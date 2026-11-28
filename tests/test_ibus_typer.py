@@ -29,16 +29,24 @@ def mock_socket(tmp_path):
     sock.settimeout(2.0)
 
     messages = []
+    cond = threading.Condition()
 
     def listener():
         while True:
             try:
                 data, addr = sock.recvfrom(65536)
                 msg = data.decode("utf-8")
-                messages.append(msg)
+                with cond:
+                    messages.append(msg)
+                    cond.notify_all()
                 if msg == "ping" and addr:
                     try:
                         sock.sendto(b"pong", addr)
+                    except OSError:
+                        pass
+                elif msg == "focus?" and addr:
+                    try:
+                        sock.sendto(b"focused", addr)
                     except OSError:
                         pass
             except socket.timeout:
@@ -46,56 +54,60 @@ def mock_socket(tmp_path):
             except OSError:
                 break
 
+    def wait_for(expected: str, timeout: float = 1.0) -> bool:
+        with cond:
+            return cond.wait_for(lambda: expected in messages, timeout=timeout)
+
     thread = threading.Thread(target=listener, daemon=True)
     thread.start()
 
     with patch("voiceio.typers.ibus.SOCKET_PATH", sock_path):
-        yield messages, sock_path
+        yield messages, sock_path, wait_for
 
     sock.close()
 
 
 class TestIBusTyper:
     def test_type_text_sends_commit(self, mock_socket):
-        messages, _ = mock_socket
+        messages, _, wait_for = mock_socket
         typer = IBusTyper()
         typer.type_text("Hello world")
-        import time; time.sleep(0.1)
+        assert wait_for("commit:Hello world")
         assert "commit:Hello world" in messages
 
     def test_type_text_empty_skipped(self, mock_socket):
-        messages, _ = mock_socket
+        messages, _, _ = mock_socket
         typer = IBusTyper()
         typer.type_text("")
-        import time; time.sleep(0.1)
+        import time; time.sleep(0.02)
         assert len(messages) == 0
 
     def test_update_preedit(self, mock_socket):
-        messages, _ = mock_socket
+        messages, _, wait_for = mock_socket
         typer = IBusTyper()
         typer.update_preedit("Hello")
-        import time; time.sleep(0.1)
+        assert wait_for("preedit:Hello")
         assert "preedit:Hello" in messages
 
     def test_commit_text_sends_commit(self, mock_socket):
-        messages, _ = mock_socket
+        messages, _, wait_for = mock_socket
         typer = IBusTyper()
         typer.commit_text("Final text")
-        import time; time.sleep(0.1)
+        assert wait_for("commit:Final text")
         assert "commit:Final text" in messages
 
     def test_commit_empty_sends_clear(self, mock_socket):
-        messages, _ = mock_socket
+        messages, _, wait_for = mock_socket
         typer = IBusTyper()
         typer.commit_text("")
-        import time; time.sleep(0.1)
+        assert wait_for("clear")
         assert "clear" in messages
 
     def test_clear_preedit(self, mock_socket):
-        messages, _ = mock_socket
+        messages, _, wait_for = mock_socket
         typer = IBusTyper()
         typer.clear_preedit()
-        import time; time.sleep(0.1)
+        assert wait_for("clear")
         assert "clear" in messages
 
     def test_delete_chars_is_noop(self):

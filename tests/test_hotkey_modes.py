@@ -106,10 +106,10 @@ def test_unknown_mode_falls_back_to_toggle():
 
 
 def test_release_tail_keeps_recording_briefly():
-    vio = _make_app("hold", tail_ms=150)
+    vio = _make_app("hold", tail_ms=120)
     vio.on_hotkey_press()
     vio.on_hotkey_release()
-    time.sleep(0.05)
+    time.sleep(0.01)
     assert vio._state == _State.RECORDING    # still capturing the last word
     assert _wait_stopped(vio)
 
@@ -120,14 +120,20 @@ def test_press_during_tail_keeps_recording():
     vio = _make_app("hold", tail_ms=100)
     vio.on_hotkey_press()
     vio.on_hotkey_release()
+    first_pending = vio._pending_stop
+    assert first_pending is not None
     _after_debounce(vio)
     vio.on_hotkey_press()                    # withdraws the stop
-    time.sleep(0.2)                          # tail timer would have fired
+    assert vio._pending_stop is None
+    first_pending.timer.join(timeout=1.0)
+    assert not first_pending.timer.is_alive()
     assert vio.stops == [] and vio._state == _State.RECORDING
     assert vio._recording == 1
     vio.on_hotkey_release()
+    second_pending = vio._pending_stop
     assert _wait_stopped(vio)
-    time.sleep(0.15)
+    if second_pending is not None:
+        second_pending.timer.join(timeout=1.0)
     assert vio.stops == [1]
 
 
@@ -136,7 +142,7 @@ def test_release_after_auto_stop_does_nothing():
     vio.on_hotkey_press()
     vio._state = _State.FINALIZING           # silence auto-stop meanwhile
     vio.on_hotkey_release()
-    time.sleep(0.05)
+    assert vio._pending_stop is None
     assert vio.stops == []
 
 
@@ -144,9 +150,12 @@ def test_release_never_stops_a_newer_recording():
     vio = _make_app("hold", tail_ms=100)
     vio.on_hotkey_press()
     vio.on_hotkey_release()
+    stale = vio._pending_stop
+    assert stale is not None
     vio._do_stop()                           # recording 1 ends some other way
     vio._do_start()                          # recording 2 starts within the tail
-    time.sleep(0.2)
+    stale.timer.join(timeout=2.0)            # let stale timer actually fire
+    assert not stale.timer.is_alive()
     assert vio.stops == [1]
     assert vio._state == _State.RECORDING
 
@@ -154,23 +163,22 @@ def test_release_never_stops_a_newer_recording():
 def test_release_while_start_is_slow_is_still_a_tap():
     """The release waits on the hotkey lock while the start runs (stream
     reopen can take 0.4s): the tap's length is when the key came up."""
-    vio = _make_app("auto", hold_ms=350)
+    vio = _make_app("auto", hold_ms=200)
     started = threading.Event()
     fast_start = vio._do_start
 
     def slow_start():
         started.set()
-        time.sleep(0.5)
+        time.sleep(0.25)
         fast_start()
 
     vio._do_start = slow_start
     press = threading.Thread(target=vio.on_hotkey_press)
     press.start()
-    started.wait(1)
-    time.sleep(0.05)
+    assert started.wait(1)
     vio.on_hotkey_release()                  # blocks until the start is done
     press.join(2)
-    time.sleep(0.05)
+    assert vio._pending_stop is None
     assert vio._state == _State.RECORDING and vio.stops == []
 
 

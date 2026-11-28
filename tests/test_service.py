@@ -90,10 +90,10 @@ def test_daemon_publishes_state_and_restart_waits_for_idle(monkeypatch):
     monkeypatch.setattr(pidlock, "daemon_alive", lambda path: False)
     assert wait_until_idle(timeout=5)                  # dead daemon: stale file, no wait
     monkeypatch.setattr(pidlock, "daemon_alive", lambda path: True)
-    threading.Timer(0.3, lambda: setattr(vio, "_state", _State.IDLE)).start()
-    assert wait_until_idle(timeout=5, poll=0.05)       # waited for the dictation
+    threading.Timer(0.06, lambda: setattr(vio, "_state", _State.IDLE)).start()
+    assert wait_until_idle(timeout=5, poll=0.01)       # waited for the dictation
     vio._state = _State.FINALIZING                     # a hung finalize: short budget
-    assert not wait_until_idle(timeout=60, poll=0.05, finalizing_timeout=0.2)
+    assert not wait_until_idle(timeout=60, poll=0.01, finalizing_timeout=0.06)
 
 
 def test_restart_after_a_long_recording_still_waits_for_its_finalize(monkeypatch):
@@ -109,9 +109,13 @@ def test_restart_after_a_long_recording_still_waits_for_its_finalize(monkeypatch
     vio._publishes_state = True
     vio._state = _State.RECORDING
     monkeypatch.setattr(pidlock, "daemon_alive", lambda path: True)
-    threading.Timer(0.4, lambda: setattr(vio, "_state", _State.FINALIZING)).start()
-    threading.Timer(0.7, lambda: setattr(vio, "_state", _State.IDLE)).start()
-    assert wait_until_idle(timeout=5, poll=0.05, finalizing_timeout=0.5)
+
+    def enter_finalizing():
+        vio._state = _State.FINALIZING
+        threading.Timer(0.05, lambda: setattr(vio, "_state", _State.IDLE)).start()
+
+    threading.Timer(0.18, enter_finalizing).start()
+    assert wait_until_idle(timeout=5, poll=0.01, finalizing_timeout=0.15)
     assert config.STATE_PATH.read_text() == "idle"
 
 

@@ -580,6 +580,10 @@ class TestStreamingWorkerExceptionHandling:
         # Start the worker (runs in its own thread)
         session._stop_event = threading.Event()
         session._pending = threading.Event()
+        orig_wait = session._pending.wait
+        session._pending.wait = lambda timeout=None: orig_wait(
+            timeout=min(timeout, 0.02) if timeout is not None else None
+        )
         session._pending.set()  # trigger immediate processing
 
         worker = threading.Thread(target=session._worker_loop, daemon=True)

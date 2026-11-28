@@ -274,9 +274,13 @@ def test_promptless_distil_models_take_no_bias():
     from voiceio.config import ModelConfig
     from voiceio.core.decoders.base import BiasMode
     from voiceio.core.decoders.faster_whisper import Transcriber
-    assert Transcriber(ModelConfig(name="distil-small.en")).capabilities.bias == BiasMode.NONE
-    assert Transcriber(ModelConfig(name="distil-large-v3")).capabilities.bias != BiasMode.NONE
-    assert Transcriber(ModelConfig(name="small")).capabilities.bias != BiasMode.NONE
+    mock_proc = MagicMock()
+    mock_proc.stdout.readline.return_value = "READY\n"
+    mock_proc.poll.return_value = None
+    with patch("voiceio.core.decoders.faster_whisper.subprocess.Popen", return_value=mock_proc):
+        assert Transcriber(ModelConfig(name="distil-small.en")).capabilities.bias == BiasMode.NONE
+        assert Transcriber(ModelConfig(name="distil-large-v3")).capabilities.bias != BiasMode.NONE
+        assert Transcriber(ModelConfig(name="small")).capabilities.bias != BiasMode.NONE
 
 
 def test_no_log_call_formats_the_transcript_itself():

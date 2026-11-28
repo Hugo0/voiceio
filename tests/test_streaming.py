@@ -519,22 +519,38 @@ class TestSetTyper:
 # --- Worker loop integration ---
 
 class TestWorkerLoop:
+    @staticmethod
+    def _track_waiting(session: StreamingSession) -> threading.Event:
+        waiting = threading.Event()
+        orig_wait = session._pending.wait
+
+        def tracked_wait(timeout=None):
+            waiting.set()
+            return orig_wait(timeout=timeout)
+
+        session._pending.wait = tracked_wait
+        return waiting
+
     def test_fires_on_event(self):
         transcriber = FakeDecoder()
         transcriber.transcribe.return_value = "Hello"
+        typed = threading.Event()
         typer = MagicMock(spec=TyperBackend)
+        typer.type_text.side_effect = lambda _: typed.set()
         recorder = MagicMock()
         recorder.sample_rate = 16000
         recorder.get_audio_so_far.return_value = np.zeros(32000, dtype=np.float32)
 
         session = StreamingSession(transcriber, typer, recorder)
+        waiting = self._track_waiting(session)
         session._worker_thread = threading.Thread(
             target=session._worker_loop, daemon=True,
         )
         session._worker_thread.start()
 
+        assert waiting.wait(timeout=2)
         session._pending.set()
-        time.sleep(0.3)
+        assert typed.wait(timeout=2)
 
         session._stop_event.set()
         session._pending.set()
@@ -563,12 +579,16 @@ class TestWorkerLoop:
 
     def test_vad_pauses_collapse(self):
         call_count = 0
+        first_started = threading.Event()
+        release_first = threading.Event()
         transcriber = FakeDecoder()
 
         def slow_transcribe(audio, final=False, context=None):
             nonlocal call_count
             call_count += 1
-            time.sleep(0.2)
+            if call_count == 1:
+                first_started.set()
+                release_first.wait(timeout=2)
             return f"text {call_count}"
 
         transcriber.transcribe.side_effect = slow_transcribe
@@ -579,21 +599,26 @@ class TestWorkerLoop:
         recorder.set_on_speech_pause = MagicMock()
 
         session = StreamingSession(transcriber, typer, recorder)
+        waiting = self._track_waiting(session)
         session._worker_thread = threading.Thread(
             target=session._worker_loop, daemon=True,
         )
         session._worker_thread.start()
 
+        assert waiting.wait(timeout=2)
+        session._pending.set()
+        assert first_started.wait(timeout=2)
+        waiting.clear()
         for _ in range(5):
             session._pending.set()
-            time.sleep(0.02)
+        release_first.set()
+        assert waiting.wait(timeout=2)
 
-        time.sleep(1.0)
         session._stop_event.set()
         session._pending.set()
         session._worker_thread.join(timeout=5)
 
-        assert transcriber.transcribe.call_count < 5
+        assert 1 <= transcriber.transcribe.call_count < 5
 
 
 # --- on_interim callback ---

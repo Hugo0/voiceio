@@ -32,6 +32,12 @@ def _armed(rec: AudioRecorder) -> threading.Event:
     return fired
 
 
+def _drain_revive_threads() -> None:
+    for t in threading.enumerate():
+        if t.name == "revive-mic":
+            t.join(timeout=2)
+
+
 def test_zeros_after_real_audio_fire_once():
     rec = _recorder()
     rec.start()
@@ -39,9 +45,11 @@ def test_zeros_after_real_audio_fire_once():
     _feed(rec, 0.02, 1.0)
     _feed(rec, 0.0, 1.2)
     assert fired.wait(2)
+    _drain_revive_threads()
     fired.clear()
     _feed(rec, 0.0, 1.2)            # still reviving: not fired again
-    assert not fired.wait(0.2)
+    _drain_revive_threads()
+    assert not fired.is_set()
 
 
 def test_a_mic_silent_from_the_start_is_left_to_the_muted_check():
@@ -49,7 +57,8 @@ def test_a_mic_silent_from_the_start_is_left_to_the_muted_check():
     rec.start()
     fired = _armed(rec)
     _feed(rec, 0.0, 2.0)
-    assert not fired.wait(0.2)
+    _drain_revive_threads()
+    assert not fired.is_set()
 
 
 def test_quiet_room_noise_is_not_a_dead_stream():
@@ -58,7 +67,8 @@ def test_quiet_room_noise_is_not_a_dead_stream():
     fired = _armed(rec)
     _feed(rec, 0.02, 0.5)
     _feed(rec, 0.0005, 3.0)        # a working mic's silence is never exact zero
-    assert not fired.wait(0.2)
+    _drain_revive_threads()
+    assert not fired.is_set()
 
 
 def test_revive_reopens_and_allows_at_most_two_attempts():
@@ -69,9 +79,13 @@ def test_revive_reopens_and_allows_at_most_two_attempts():
             fired = _armed(rec)
             _feed(rec, 0.02, 0.2)
             _feed(rec, 0.0, 1.2)
-            assert fired.wait(0.5) is expected
             if expected:
+                assert fired.wait(2.0)
+                _drain_revive_threads()
                 rec.revive_stream()
+            else:
+                _drain_revive_threads()
+                assert not fired.is_set()
         assert opened.call_count == 2
     assert rec.is_recording
 
