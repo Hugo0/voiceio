@@ -409,11 +409,12 @@ class IBusSession:
         with self._lock:
             if self._hijack_reported or self._wanted is None:
                 return False
+            wanted = self._wanted
             sources = self._claimer
         if sources is None or not sources.switched_away():
             return False
         with self._lock:
-            if self._hijack_reported:
+            if self._hijack_reported or self._wanted != wanted:
                 return False
             self._hijack_reported = True
         log.warning(
@@ -432,13 +433,15 @@ class IBusSession:
 
     def stderr_tail(self, limit: int = 500) -> str:
         """Last bytes of the engine's stderr file, for crash reporting."""
-        if self._stderr_path is None:
+        path = self._stderr_path
+        if path is None:
             return ""
         try:
-            if self._stderr_file is not None:
-                self._stderr_file.flush()
-            return self._stderr_path.read_text(errors="replace").strip()[-limit:]
-        except OSError:
+            f = self._stderr_file
+            if f is not None:
+                f.flush()
+            return path.read_text(errors="replace").strip()[-limit:]
+        except (OSError, ValueError):
             return ""
 
     def ensure_engine(self, activate: bool = True) -> None:
@@ -458,6 +461,14 @@ class IBusSession:
             self._spawn(activate)
         finally:
             self._spawn_lock.release()
+
+    def _close_stderr(self) -> None:
+        f, self._stderr_file = self._stderr_file, None
+        if f is not None:
+            try:
+                f.close()
+            except OSError:
+                pass
 
     def _spawn(self, activate: bool) -> None:
         from voiceio.config import LOG_DIR
@@ -479,6 +490,7 @@ class IBusSession:
         # mid-write — alive but frozen, so it stops answering pings and the
         # watchdog reaps it.
         log.info("Starting VoiceIO IBus engine...")
+        self._close_stderr()
         stderr_target = subprocess.DEVNULL
         try:
             self._stderr_path = LOG_DIR / "ibus-engine-stderr.log"
@@ -494,6 +506,7 @@ class IBusSession:
                 env=env,
             )
         except OSError as e:
+            self._close_stderr()
             log.warning("Could not start IBus engine: %s", e)
             return
 
@@ -663,6 +676,7 @@ class IBusSession:
                 self._proc.kill()
             self._proc = None
             log.debug("Stopped IBus engine process")
+        self._close_stderr()
         from voiceio.ibus import SOCKET_PATH
         SOCKET_PATH.unlink(missing_ok=True)
         # Don't leave ibus pointing at an engine that no longer exists — but

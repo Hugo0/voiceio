@@ -7,7 +7,6 @@ when the user stops. What reaches the screen, and how, is display.TypedText.
 from __future__ import annotations
 
 import logging
-import re
 import subprocess
 import threading
 import time
@@ -91,15 +90,6 @@ def _find_freeze_cut(
     return best_cut
 
 
-def _common_prefix_len(a: str, b: str) -> int:
-    """Length of the longest common prefix between two strings."""
-    limit = min(len(a), len(b))
-    for i in range(limit):
-        if a[i] != b[i]:
-            return i
-    return limit
-
-
 def _join_text(a: str, b: str) -> str:
     """Join two transcript fragments with a single space."""
     a, b = a.strip(), (b or "").strip()
@@ -108,22 +98,6 @@ def _join_text(a: str, b: str) -> str:
     if not b:
         return a
     return a + " " + b
-
-
-def _clean_word(w: str) -> str:
-    """Strip punctuation for fuzzy word matching."""
-    return re.sub(r'[^\w]', '', w).lower()
-
-
-def _word_match_len(old_words: list[str], new_words: list[str]) -> int:
-    """Count matching leading words, ignoring punctuation/case."""
-    count = 0
-    for o, n in zip(old_words, new_words):
-        if _clean_word(o) == _clean_word(n):
-            count += 1
-        else:
-            break
-    return count
 
 
 _TYPER_FAIL_THRESHOLD = 3  # consecutive failures before signalling re-probe
@@ -251,7 +225,22 @@ class StreamingSession:
         Resets the typed-text tracking: the old backend's on-screen state
         (e.g. a stranded IBus preedit) no longer belongs to us.
         """
-        self._display = TypedText(typer)
+        with self._apply_lock:
+            if self._cancelled or self._final_shown:
+                return
+            self._display = TypedText(typer)
+
+    def _detach_recorder(self) -> None:
+        """Release the recorder reference without clobbering a newer session's
+        speech-pause callback."""
+        recorder, self._recorder = self._recorder, None
+        if recorder is None:
+            return
+        clear = getattr(recorder, "clear_on_speech_pause", None)
+        if callable(clear):
+            clear(self._on_vad_pause)
+        elif getattr(recorder, "_on_speech_pause", None) == self._on_vad_pause:
+            recorder.set_on_speech_pause(None)
 
     def start(self) -> None:
         """Begin streaming. Recorder must already be started by caller."""
@@ -279,26 +268,30 @@ class StreamingSession:
         self._final_speech = speech
         self._stop_event.set()
         self._pending.set()  # wake the worker so it exits
-        dur = len(audio) / self._sample_rate if audio is not None else 0.0
-        pre = self._decode_past_pending_freeze(audio)
-        # Wait for an in-flight freeze (bounded like a decode), never for an
-        # in-flight interim: its result is discarded anyway.
-        if self._freeze_lock.acquire(timeout=transcribe_timeout(dur) + 2):
-            try:
-                self._transcribe_and_apply(min_seconds=0.5, final=True, pre=pre)
-            except Exception:
-                log.exception("Final transcribe/apply error")
-            finally:
-                self._freeze_lock.release()
-        else:
-            log.warning("Freeze pass did not finish in time (gen=%d)", self._generation)
-            self._commit_interim_on_final()
-        self._final_audio = None  # release memory
-        self._final_speech = None
-        # Release recorder reference — session must not touch it after stop
-        if self._recorder is not None:
-            self._recorder.set_on_speech_pause(None)
-            self._recorder = None
+        if audio is not None:
+            self._detach_recorder()
+        try:
+            if self._cancelled:
+                return self._display.text
+            dur = len(audio) / self._sample_rate if audio is not None else 0.0
+            pre = self._decode_past_pending_freeze(audio)
+            # Wait for an in-flight freeze (bounded like a decode), never for an
+            # in-flight interim: its result is discarded anyway.
+            if self._freeze_lock.acquire(timeout=transcribe_timeout(dur) + 2):
+                try:
+                    if not self._cancelled:
+                        self._transcribe_and_apply(min_seconds=0.5, final=True, pre=pre)
+                except Exception:
+                    log.exception("Final transcribe/apply error")
+                finally:
+                    self._freeze_lock.release()
+            else:
+                log.warning("Freeze pass did not finish in time (gen=%d)", self._generation)
+                self._commit_interim_on_final()
+        finally:
+            self._final_audio = None  # release memory
+            self._final_speech = None
+            self._detach_recorder()
         log.debug("Streaming session stopped, typed: %s", describe_transcript(self._display.text))
         return self._display.text
 
@@ -314,6 +307,7 @@ class StreamingSession:
         final text is already out — too late to cancel."""
         self._stop_event.set()
         self._pending.set()
+        self._detach_recorder()
         with self._apply_lock:
             if self._final_shown:
                 return False
@@ -463,11 +457,12 @@ class StreamingSession:
         only decodes the tail. Long dictations finalize in O(tail), not
         O(recording).
         """
+        recorder = self._recorder
         if final and self._final_audio is not None:
             # Use the snapshot passed to stop() — recorder may be gone
             audio = self._final_audio
-        elif self._recorder is not None:
-            audio = self._recorder.get_audio_so_far()
+        elif recorder is not None:
+            audio = recorder.get_audio_so_far()
         else:
             return  # recorder released, nothing to do
 

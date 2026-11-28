@@ -146,27 +146,28 @@ class Watchdog:
                 self._on_decoder_failed()
 
         # Check audio stream (covers ALSA underrun, PulseAudio/PipeWire
-        # restart, device disconnect, stale callback heartbeat)
+        # restart, device disconnect, stale callback heartbeat). Backoff only
+        # defers the reopen attempt — tray, idle audio, typer and IBus checks
+        # below must keep running.
         ok, reason = self._recorder.stream_health()
         if not ok:
             now = time.monotonic()
-            if now < self._next_stream_retry:
-                return  # backoff: skip this cycle
-            log.warning("Audio stream unhealthy: %s — reopening (attempt %d)",
-                        reason, self._stream_fail_count + 1)
-            try:
-                self._recorder.reopen_stream()
-                self._stream_fail_count = 0
-                self._next_stream_retry = 0
-                tray.set_error(False)
-                log.info("Audio stream recovered")
-            except Exception:
-                self._stream_fail_count += 1
-                # Backoff: 10s, 20s, 40s, 80s, max 5min
-                delay = min(10 * (2 ** (self._stream_fail_count - 1)), 300)
-                self._next_stream_retry = now + delay
-                tray.set_error(True)
-                log.error("Audio stream recovery failed (retry in %ds)", delay)
+            if now >= self._next_stream_retry:
+                log.warning("Audio stream unhealthy: %s — reopening (attempt %d)",
+                            reason, self._stream_fail_count + 1)
+                try:
+                    self._recorder.reopen_stream()
+                    self._stream_fail_count = 0
+                    self._next_stream_retry = 0
+                    tray.set_error(False)
+                    log.info("Audio stream recovered")
+                except Exception:
+                    self._stream_fail_count += 1
+                    # Backoff: 10s, 20s, 40s, 80s, max 5min
+                    delay = min(10 * (2 ** (self._stream_fail_count - 1)), 300)
+                    self._next_stream_retry = now + delay
+                    tray.set_error(True)
+                    log.error("Audio stream recovery failed (retry in %ds)", delay)
         elif self._stream_fail_count > 0:
             # Stream recovered externally (e.g. device plugged back in)
             self._stream_fail_count = 0

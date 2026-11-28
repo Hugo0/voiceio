@@ -49,6 +49,8 @@ class TyperManager:
         self._state = state
         self._shutdown = shutdown
         self._options = options or {}   # typers.typer_options(cfg)
+        self._upgrade_lock = threading.Lock()
+        self._upgrading = False
 
     # ── Daemon start ────────────────────────────────────────────────────
 
@@ -141,8 +143,10 @@ class TyperManager:
                 log.error("No working typer backend available")
                 return
             with self._lock:
-                self.typer = new
-            log.info("Switched to typer: %s", new.name)
+                cur_state = self._state()
+                if str(getattr(cur_state, "value", cur_state)).lower() == "idle":
+                    self.typer = new
+                    log.info("Switched to typer: %s", new.name)
             new.type_text(text)
 
     def clipboard_fallback(self) -> TyperBackend | None:
@@ -165,6 +169,10 @@ class TyperManager:
         The current recording is already broken — accept that, fix it
         before the next one.
         """
+        with self._upgrade_lock:
+            if self._upgrading:
+                return
+            self._upgrading = True
         threading.Thread(
             target=self._deferred_upgrade,
             daemon=True, name="typer-upgrade",
@@ -179,25 +187,30 @@ class TyperManager:
         change only while IDLE. We must never hold the lock across a typer or
         engine subprocess call.
         """
-        # Wait up to 30s for recording/finalizing to complete
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline:
-            if self._is_idle() or self._shutdown.is_set():
-                break
-            time.sleep(0.5)
-        if self._shutdown.is_set():
-            return
-        if not self._is_idle():
-            log.debug("Typer upgrade abandoned: state=%s after 30s", self._state())
-            return
-        plat.import_graphical_env()
-        if not self.swap_platform(plat.redetect()):
-            return  # left IDLE before we could apply
-        log.info(
-            "Typer broken: re-detected platform: display=%s desktop=%s",
-            self.platform.display_server, self.platform.desktop,
-        )
-        self.try_upgrade(reason="streaming-failure")
+        try:
+            # Wait up to 30s for recording/finalizing to complete
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                if self._is_idle() or self._shutdown.is_set():
+                    break
+                if self._shutdown.wait(0.5):
+                    break
+            if self._shutdown.is_set():
+                return
+            if not self._is_idle():
+                log.debug("Typer upgrade abandoned: state=%s after 30s", self._state())
+                return
+            plat.import_graphical_env()
+            if not self.swap_platform(plat.redetect()):
+                return  # left IDLE before we could apply
+            log.info(
+                "Typer broken: re-detected platform: display=%s desktop=%s",
+                self.platform.display_server, self.platform.desktop,
+            )
+            self.try_upgrade(reason="streaming-failure")
+        finally:
+            with self._upgrade_lock:
+                self._upgrading = False
 
     # ── IDLE-gated swaps ────────────────────────────────────────────────
 

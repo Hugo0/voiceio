@@ -1,7 +1,6 @@
 """Main VoiceIO engine: explicit state machine with generation-based cancellation."""
 from __future__ import annotations
 
-import enum
 import logging
 import os
 import signal
@@ -17,6 +16,12 @@ from voiceio.core.decoders.base import Bias
 from voiceio.hotkeys import chain as hotkey_chain
 from voiceio.hotkeys.socket_backend import SocketHotkey
 from voiceio.recorder import AudioRecorder
+from voiceio.state import (
+    DaemonState,
+    DaemonStateMachine,
+    OutputDisposition,
+    ToggleAction,
+)
 from voiceio.streaming import StreamingSession
 from voiceio.core.decoders import build_decoder
 from voiceio.privacy import describe_transcript
@@ -29,12 +34,8 @@ log = logging.getLogger("voiceio")
 _DEBOUNCE_SECS = 0.8
 _HOTKEY_MODES = ("toggle", "hold", "auto")
 
-
-class _State(enum.Enum):
-    IDLE = "idle"
-    RECORDING = "recording"
-    FINALIZING = "finalizing"
-    ERROR = "error"
+# Historical alias kept for tests and callers inspecting the daemon state enum.
+_State = DaemonState
 
 
 class _PendingStop:
@@ -48,13 +49,14 @@ class _PendingStop:
 
 
 class VoiceIO:
-    @property
-    def _state(self) -> _State:
-        return self.__state
+    def _get_sm(self) -> DaemonStateMachine:
+        sm = self.__dict__.get("_sm")
+        if sm is None:
+            sm = DaemonStateMachine()
+            self.__dict__["_sm"] = sm
+        return sm
 
-    @_state.setter
-    def _state(self, value: _State) -> None:
-        self.__state = value
+    def _publish_state(self, value: DaemonState) -> None:
         # Only the instance holding the PID lock speaks for the daemon: a
         # second launch must not overwrite the running one's state.
         if not getattr(self, "_publishes_state", False):
@@ -65,6 +67,47 @@ class VoiceIO:
             tmp.replace(config.STATE_PATH)
         except OSError:
             pass
+
+    @property
+    def _state(self) -> DaemonState:
+        return self._get_sm().state
+
+    @_state.setter
+    def _state(self, value: DaemonState) -> None:
+        self._get_sm().state = value
+        self._publish_state(value)
+
+    @property
+    def _generation(self) -> int:
+        return self._get_sm().generation
+
+    @_generation.setter
+    def _generation(self, value: int) -> None:
+        self._get_sm().generation = value
+
+    @property
+    def _recording(self) -> int:
+        return self._get_sm().recording_id
+
+    @_recording.setter
+    def _recording(self, value: int) -> None:
+        self._get_sm().recording_id = value
+
+    @property
+    def _cancelled(self) -> set[int]:
+        return self._get_sm().cancelled
+
+    @_cancelled.setter
+    def _cancelled(self, value: set[int]) -> None:
+        self._get_sm().cancelled = value
+
+    @property
+    def _stop_announced(self) -> int:
+        return self._get_sm().stop_announced
+
+    @_stop_announced.setter
+    def _stop_announced(self, value: int) -> None:
+        self._get_sm().stop_announced = value
 
     def __init__(self, cfg: config.Config):
         self.cfg = cfg
@@ -158,24 +201,15 @@ class VoiceIO:
         )
         self._corrections = self.engine.corrections
 
-        # Explicit state machine
-        self._state = _State.IDLE
-        # Output ownership: bumped on stop, so a finalizer whose recording was
-        # followed by another stop knows its output is stale. A recording
-        # started while the previous one finalizes does NOT supersede it —
-        # that finalizer still commits its text.
-        self._generation = 0
-        # Input-source ownership: bumped on start. A finalizer releases the
-        # IBus claim only if no newer recording has claimed it since.
-        self._recording = 0
+        # Explicit state machine (pure core in voiceio.state)
+        self._sm = DaemonStateMachine()
         self._session: StreamingSession | None = None
         # The session whose final pass is running (state FINALIZING).
         self._finalizing: StreamingSession | None = None
-        # Output generations the user cancelled: their finalizers keep nothing.
-        self._cancelled: set[int] = set()
         self._record_start: float = 0
         self._last_clip_warn: float = 0
         self._context_title: str | None = None
+        self._context_titles: dict[int, str | None] = {}
         # Prune retained recordings over the size cap (startup housekeeping)
         from voiceio import retention
         threading.Thread(
@@ -198,9 +232,6 @@ class VoiceIO:
         self._held: tuple[float, int] | None = None
         # A stop waiting out its tail; the recording is still RECORDING.
         self._pending_stop: _PendingStop | None = None
-        # Recording id whose stop chime and tray already played (at the
-        # stop press, before the tail), so _do_stop doesn't repeat them.
-        self._stop_announced = 0
 
         # TTS (text-to-speech)
         self._tts_engine = None
@@ -291,7 +322,7 @@ class VoiceIO:
         return self._typers.platform
 
     def _is_idle(self) -> bool:
-        return self._state == _State.IDLE
+        return self._get_sm().is_idle
 
     def _audio_idle(self) -> bool:
         """Nothing needs the audio streams: no recording, no finalizer or
@@ -352,14 +383,13 @@ class VoiceIO:
         released_at = time.monotonic()   # before the lock: a slow start must not stretch a tap
         with self._hotkey_lock:
             held, self._held = self._held, None
-            if held is None:
+            if not self._get_sm().decide_release(
+                held=held,
+                released_at=released_at,
+                mode=self._hotkey_mode,
+                hold_ms=self.cfg.hotkey.hold_ms,
+            ):
                 return
-            pressed_at, rid = held
-            if self._state != _State.RECORDING or self._recording != rid:
-                return
-            if (self._hotkey_mode == "auto"
-                    and released_at - pressed_at < self.cfg.hotkey.hold_ms / 1000):
-                return   # a tap: recording stays on until the next press
             latency = self.cfg.audio.input_latency_ms
             self._stop_after(max(0, self.cfg.hotkey.release_tail_ms) + latency,
                              announce=latency > 0)
@@ -440,33 +470,35 @@ class VoiceIO:
         says the mic is off."""
         with self._hotkey_lock:
             self._held = None
-            if self._state == _State.RECORDING:
+            sm = self._get_sm()
+            if sm.state is DaemonState.RECORDING:
                 self._cancel_recording()
-            elif self._state == _State.FINALIZING and self._finalizing is not None:
+            elif sm.state is DaemonState.FINALIZING and self._finalizing is not None:
                 if not self._finalizing.cancel():
                     log.info("Cancel: the text is already out")
                     return
                 self._cancel_output()
-            elif not self._streaming and self._outputs:
+            elif not self._streaming and sm.has_cancellable_batch:
                 self._cancel_output()   # batch decode in flight
 
     def _cancel_recording(self) -> None:
-        rid = self._recording
         self._take_pending_stop()
-        if self._stop_announced == rid:   # cancelled during the stop tail
-            self._stop_announced = 0
+        rid, was_announced = self._get_sm().cancel_recording()
+        self._publish_state(self._get_sm().state)
+        if was_announced:   # cancelled during the stop tail
             if self._streaming:
                 tray.set_processing(False)
         else:
             self._quiet.stop(then=lambda: self._play_record_cue(start=False))
         self.recorder.set_on_auto_stop(None)
         self.recorder.set_on_dead_stream(None)
+        self.recorder.set_on_speech_pause(None)
         self.recorder.stop()   # the audio is dropped here
         tray.set_recording(False)
         session, self._session = self._session, None
         if session is not None:
             session.cancel()
-        self._state = _State.IDLE
+        self._context_titles_map().pop(rid, None)
         self._end_recording(rid)
         self._idle_audio.touch()
         log.info("Recording cancelled")
@@ -474,22 +506,18 @@ class VoiceIO:
     def _cancel_output(self) -> None:
         """The newest stop's finalizer: its output is suppressed (generation)
         and it keeps nothing (_cancelled)."""
-        self._cancelled.add(self._generation)
-        self._generation += 1
+        sm = self._get_sm()
+        sm.cancel_output()
+        self._publish_state(sm.state)
         self._finalizing = None
-        self._state = _State.IDLE
         tray.set_processing(False)
         log.info("Dictation cancelled while finalizing")
 
-    def _discard_cancelled(self, gen: int, extra: dict) -> bool:
-        """A cancelled output's finalizer: drop the audio it retained."""
-        if gen not in self._cancelled:
-            return False
-        self._cancelled.discard(gen)
+    def _discard_cancelled_audio(self, extra: dict) -> None:
+        """Drop retained audio for a cancelled dictation."""
         if extra.get("audio"):
             from voiceio import retention
             retention.discard_audio(extra["audio"])
-        return True
 
     def paste_last(self) -> None:
         """Type the last dictation again (`voiceio paste-last`)."""
@@ -578,8 +606,9 @@ class VoiceIO:
         by silently. Generation-guarded: a newer recording owns the recorder,
         so never read its state to judge this one.
         """
-        if self._generation != gen:
-            return
+        with self._hotkey_lock:
+            if self._get_sm().generation != gen:
+                return
         if final_text.strip() or self.recorder.heard_signal:
             return
         log.warning("Recording captured no audio at all — mic muted?")
@@ -607,21 +636,24 @@ class VoiceIO:
     def _toggle(self) -> None:
         """Central state transition: IDLE/FINALIZING/ERROR → RECORDING, RECORDING → stop
         (or, during the stop tail, back to recording)."""
-        if self._stop_pending_for() is not None:
+        sm = self._get_sm()
+        action = sm.decide_toggle(has_pending_stop=self._stop_pending_for() is not None)
+        if action is ToggleAction.RESUME:
             self._resume()
-        elif self._state == _State.RECORDING:
+        elif action is ToggleAction.STOP:
             self._stop_by_hand()
-        elif self._state == _State.ERROR:
+        elif action is ToggleAction.RECOVER_AND_START:
             # Attempt recovery: try to restart worker, then start recording
             log.info("Attempting recovery from error state")
             try:
                 self.decoder.recover()
-                self._state = _State.IDLE
+                sm.on_recovered()
+                self._publish_state(sm.state)
                 tray.set_error(False)
                 self._do_start()
             except Exception:
                 log.exception("Recovery failed")
-        elif self._state in (_State.IDLE, _State.FINALIZING):
+        elif action is ToggleAction.START:
             # Allow starting a new recording even while old one finalizes.
             # The generation counter ensures the old finalizer exits cleanly.
             self._do_start()
@@ -629,9 +661,23 @@ class VoiceIO:
     def _on_decoder_failed(self) -> None:
         """Watchdog: the worker could not be recovered."""
         with self._hotkey_lock:
-            if self._state != _State.RECORDING:
-                self._state = _State.ERROR
+            sm = self._get_sm()
+            if sm.on_decoder_failed():
+                self._publish_state(sm.state)
                 tray.set_error(True)
+
+    def _context_titles_map(self) -> dict[int, str | None]:
+        titles = self.__dict__.get("_context_titles")
+        if titles is None:
+            titles = {}
+            self.__dict__["_context_titles"] = titles
+        return titles
+
+    def _begin_recording(self) -> int:
+        sm = self._get_sm()
+        rid = sm.begin_recording()
+        self._publish_state(sm.state)
+        return rid
 
     def _do_start(self) -> None:
         """Transition to RECORDING."""
@@ -686,9 +732,8 @@ class VoiceIO:
         elif not self.recorder.has_signal():
             log.warning("Mic appears silent or muted (pre-buffer is all zeros)")
 
-        self._state = _State.RECORDING
-        self._recording += 1
-        self._typers.begin(self._recording)
+        rid = self._begin_recording()
+        self._typers.begin(rid)
         # Vocabulary and corrections are mtime-cached, so edits made with
         # `voiceio vocab`/`corrections` apply from the next recording.
         bias = self.engine.bias()
@@ -697,10 +742,10 @@ class VoiceIO:
             # Snapshot the dictation target now — focus may change by finalize.
             # Off this thread: the chime and the mic never wait on it.
             self._context_title = None
-            threading.Thread(target=self._capture_context, args=(self._recording,),
+            self._context_titles_map()[rid] = None
+            threading.Thread(target=self._capture_context, args=(rid,),
                              daemon=True, name="screen-context").start()
         self._record_start = time.monotonic()
-        rid = self._recording
         self._spool.begin(rid, self.recorder.sample_rate)
         self.recorder.start(tap=lambda chunk, r=rid: self._spool.write(r, chunk))
         self.recorder.set_on_auto_stop(self._on_auto_stop)
@@ -725,80 +770,103 @@ class VoiceIO:
     def _do_stop(self) -> None:
         """Transition from RECORDING to FINALIZING (or IDLE for batch)."""
         elapsed = time.monotonic() - self._record_start
-        self._generation += 1
-        gen = self._generation
-        rid = self._recording
         self._take_pending_stop()   # e.g. an auto-stop during the tail
+        sm = self._get_sm()
+        rid = sm.recording_id
+        was_announced = sm.stop_announced == rid
 
         # Stop audio capture immediately; the stop chime follows the volume
         # restore (see _do_start), off this thread. A stop with a tail played
         # it already, at the press.
-        if self._stop_announced != rid:
+        if not was_announced:
             self._quiet.stop(then=lambda: self._play_record_cue(start=False))
-        self._stop_announced = 0
         self.recorder.set_on_auto_stop(None)
         self.recorder.set_on_dead_stream(None)
+        self.recorder.set_on_speech_pause(None)
         audio = self.recorder.stop()
         # Where the VAD heard speech and the stop press began the tail, read
         # now: the recorder may be on the next dictation by the time the
         # finalizer runs. A stop without a tail marked no press: no trimming.
         speech = speech_of(self.recorder)
+        titles = self._context_titles_map()
+        context_title = titles.get(rid)
+        if context_title is None:
+            context_title = self._context_title
+        titles[rid] = context_title
         tray.set_recording(False)
         self._idle_audio.touch()
         self._check_input_level(time.monotonic() - self._record_start)
 
-        self.engine.prepare_final(title=self._context_title)
+        self.engine.prepare_final(title=context_title)
 
-        if self._streaming and self._session is not None:
-            self._state = _State.FINALIZING
+        # Commit the state transition only after pre-stop I/O succeeds so an
+        # exception above can never strand the daemon in FINALIZING with no
+        # finalizer thread to exit it.
+        has_streaming_session = self._streaming and self._session is not None
+        gen, rid, _ = sm.stop_recording(streaming=has_streaming_session)
+        self._publish_state(sm.state)
+
+        if has_streaming_session:
             tray.set_processing(True)
             session = self._session
             self._session = None
             self._finalizing = session
             # Output-ownership gate: the moment a newer recording supersedes
             # this generation, the session must stop emitting typer output.
-            session.set_is_current(lambda g=gen: self._generation == g)
+            # Lock-free read of the immutable int avoids AB-BA deadlock with
+            # cancel() (which holds _hotkey_lock while calling session.cancel()
+            # -> _apply_lock).
+            session.set_is_current(lambda g=gen: self._get_sm().generation == g)
             # Finalize in background. Pass audio snapshot — session no longer
             # touches the recorder. Generation check cancels if superseded.
             self._output_thread(self._finalize_streaming, session, audio, elapsed, gen, rid,
                                 speech)
         elif not self._streaming:
-            self._state = _State.IDLE
             log.info("Stopped recording (%.1fs)", elapsed)
             if audio is not None:
                 # _process owns deactivation (its finally block).
+                sm.begin_batch(gen)
                 self._output_thread(self._process, audio, gen, rid, self._recording_bias,
                                     speech)
             else:
                 # No processing thread will run — release the source here.
+                self._context_titles_map().pop(rid, None)
                 self._end_recording(rid)
         else:
             # Streaming mode but session already gone (race) — nothing to do
-            self._state = _State.IDLE
             log.debug("Stop: streaming session already finalized")
             # No finalizer will run to release the input source, so do it here.
+            self._context_titles_map().pop(rid, None)
             self._end_recording(rid)
 
     def _capture_context(self, rid: int) -> None:
         from voiceio import retention
         if not self.cfg.model.screen_vocabulary:
-            self._context_title = retention.active_window_title()
+            title = retention.active_window_title()
+            with self._hotkey_lock:
+                sm = self._get_sm()
+                if sm.recording_id == rid and sm.state is DaemonState.RECORDING:
+                    self._context_title = title
+                    self._context_titles_map()[rid] = title
             return
         from voiceio import context_terms
         t0 = time.monotonic()
         screen = context_terms.capture()
-        if self.cfg.data.capture_context:
-            self._context_title = screen.title or None
         terms = self.engine.screen_terms(screen.texts())
+        bias = self.engine.bias(screen_terms=terms) if terms else None
+        with self._hotkey_lock:
+            sm = self._get_sm()
+            if sm.recording_id != rid or sm.state is not DaemonState.RECORDING:
+                return
+            if self.cfg.data.capture_context:
+                self._context_title = screen.title or None
+                self._context_titles_map()[rid] = self._context_title
+            if bias is not None:
+                self._recording_bias = bias
+                if self._session is not None:
+                    self._session.set_bias(bias)
         if not terms:
             return
-        bias = self.engine.bias(screen_terms=terms)
-        with self._hotkey_lock:
-            if self._recording != rid or self._state != _State.RECORDING:
-                return
-            self._recording_bias = bias
-            if self._session is not None:
-                self._session.set_bias(bias)
         # A count only: these are words from the user's screen.
         log.debug("Screen vocabulary: %d term(s) from %s, ready %.0f ms after start",
                   len(terms), "+".join(screen.sources()), (time.monotonic() - t0) * 1000)
@@ -869,77 +937,117 @@ class VoiceIO:
     ) -> None:
         """Run final transcription and commit in background thread."""
         t_final = time.monotonic()
-        # Snappy clipboard: make the best-so-far text pasteable the moment
-        # the user stops, instead of after the (possibly long) final decode.
-        if (self.cfg.output.copy_to_clipboard == "live"
-                and not self._typers.pastes_from_clipboard and session.interim_text):
-            from voiceio import clipboard_read
-            clipboard_read.copy_text(session.interim_text)
-        extra = self._retention_extra(audio)
-        final_text = session.stop(audio, speech)
-        with self._hotkey_lock:
-            if self._finalizing is session:
-                self._finalizing = None
-        if self._discard_cancelled(gen, extra):
-            log.info("Cancelled dictation discarded")
-            self._end_recording(rid)
-            return
-        if self._generation != gen:
-            # A later recording has already stopped: this output is stale, but
-            # the user's words must not vanish — keep them in history.
-            log.info("Finalize superseded (gen %d, current %d): %s saved to history only",
-                     gen, self._generation, describe_transcript(final_text))
+        extra: dict = {}
+        classified = False
+        try:
+            with self._hotkey_lock:
+                context_title = self._context_titles_map().pop(
+                    rid, getattr(self, "_context_title", None),
+                )
+            # Snappy clipboard: make the best-so-far text pasteable the moment
+            # the user stops, instead of after the (possibly long) final decode.
+            if (self.cfg.output.copy_to_clipboard == "live"
+                    and not self._typers.pastes_from_clipboard and session.interim_text):
+                from voiceio import clipboard_read
+                clipboard_read.copy_text(session.interim_text)
+            extra = self._retention_extra(audio)
+            if self.cfg.data.capture_context:
+                extra["context"] = context_title
+            final_text = session.stop(audio, speech)
+            with self._hotkey_lock:
+                if self._finalizing is session:
+                    self._finalizing = None
+                disposition = self._get_sm().classify_final_output(gen)
+                classified = True
+            if disposition is OutputDisposition.CANCELLED:
+                self._discard_cancelled_audio(extra)
+                log.info("Cancelled dictation discarded")
+                return
+            if disposition is OutputDisposition.SUPERSEDED:
+                # A later recording has already stopped: this output is stale, but
+                # the user's words must not vanish — keep them in history.
+                log.info("Finalize superseded (gen %d, current %d): %s saved to history only",
+                         gen, self._generation, describe_transcript(final_text))
+                if final_text:
+                    self.engine.commit(final_text, raw=session.raw_final_text,
+                                       duration=elapsed, extra=extra)
+                return
             if final_text:
+                self._copy_result_async(final_text)
+                self._play_feedback(final_text)
+                latency = dict(session.final_latency)
+                # stop-to-commit: what the user actually waits for
+                latency["finalize_total"] = round(time.monotonic() - t_final, 3)
+                extra["latency"] = latency
                 self.engine.commit(final_text, raw=session.raw_final_text,
-                                   duration=elapsed, extra=extra)
+                                   segments=session.final_segments, duration=elapsed, extra=extra)
+                from voiceio import retention
+                retention.save_trace(self.cfg.data, {
+                    "ts": time.time(),
+                    "audio": extra.get("audio"),
+                    "duration": round(elapsed, 2),
+                    "latency": latency,
+                    # Snapshot: a timed-out worker join means the thread may
+                    # still be appending while we serialize.
+                    "passes": list(session.trace),
+                })
+            log.info("Streaming done (%.1fs): %s", elapsed, describe_transcript(final_text))
+            self._warn_if_nothing_captured(final_text, gen)
+        except Exception:
+            log.exception("Streaming finalization failed")
+        finally:
+            # Always clear finalizing handle, consume any cancelled entry +
+            # retained WAV, release IBus + spool, and exit FINALIZING so an
+            # exception can never strand the daemon or leak cancelled data.
+            discard_audio = False
+            with self._hotkey_lock:
+                if self._finalizing is session:
+                    self._finalizing = None
+                if not classified:
+                    discard_audio = (
+                        self._get_sm().classify_final_output(gen)
+                        is OutputDisposition.CANCELLED
+                    )
+            if discard_audio:
+                self._discard_cancelled_audio(extra)
             self._end_recording(rid)
-            return
-        if final_text:
-            self._copy_result_async(final_text)
-            self._play_feedback(final_text)
-            latency = dict(session.final_latency)
-            # stop-to-commit: what the user actually waits for
-            latency["finalize_total"] = round(time.monotonic() - t_final, 3)
-            extra["latency"] = latency
-            self.engine.commit(final_text, raw=session.raw_final_text,
-                               segments=session.final_segments, duration=elapsed, extra=extra)
-            from voiceio import retention
-            retention.save_trace(self.cfg.data, {
-                "ts": time.time(),
-                "audio": extra.get("audio"),
-                "duration": round(elapsed, 2),
-                "latency": latency,
-                # Snapshot: a timed-out worker join means the thread may
-                # still be appending while we serialize.
-                "passes": list(session.trace),
-            })
-        log.info("Streaming done (%.1fs): %s", elapsed, describe_transcript(final_text))
-        self._warn_if_nothing_captured(final_text, gen)
-        # Release the IBus input source now that the final commit is done.
-        # A no-op if a newer recording has claimed it since.
-        self._end_recording(rid)
-        # Transition to IDLE under lock to avoid racing with _toggle
-        with self._hotkey_lock:
-            if self._generation == gen and self._state == _State.FINALIZING:
-                self._state = _State.IDLE
-                tray.set_processing(False)
+            with self._hotkey_lock:
+                sm = self._get_sm()
+                if sm.finish_finalizing(gen):
+                    self._publish_state(sm.state)
+                    tray.set_processing(False)
 
     def _process(self, audio: np.ndarray, gen: int, rid: int = 0,
                  bias: Bias | None = None, speech: SpeechSpans | None = None) -> None:
         """Batch transcription (non-streaming mode)."""
+        extra: dict = {}
+        classified = False
         try:
-            if self._generation != gen:
-                self._cancelled.discard(gen)
-                return
+            with self._hotkey_lock:
+                sm = self._get_sm()
+                if sm.generation != gen:
+                    sm.cancelled.discard(gen)
+                    classified = True
+                    self._context_titles_map().pop(rid, None)
+                    return
+                context_title = self._context_titles_map().pop(
+                    rid, getattr(self, "_context_title", None),
+                )
             extra = self._retention_extra(audio)
+            if self.cfg.data.capture_context:
+                extra["context"] = context_title
             # Trailing silence makes decoders hallucinate (see SpeechSpans).
             voiced = audio[:speech.voiced_end(0, len(audio))] if speech else audio
             result = self.engine.transcribe(voiced, bias=bias)
             # Superseded by a newer recording, cancelled, or a voice command
             # discarded it: do not touch the typer.
-            if self._discard_cancelled(gen, extra):
+            with self._hotkey_lock:
+                disposition = self._get_sm().classify_final_output(gen)
+                classified = True
+            if disposition is OutputDisposition.CANCELLED:
+                self._discard_cancelled_audio(extra)
                 return
-            if self._generation != gen or result.abort or not result.text:
+            if disposition is not OutputDisposition.CURRENT or result.abort or not result.text:
                 return
             extra["latency"] = result.latency
             self._typers.type_with_fallback(result.text)
@@ -951,6 +1059,16 @@ class VoiceIO:
         except Exception:
             log.exception("Processing failed")
         finally:
+            discard_audio = False
+            with self._hotkey_lock:
+                sm = self._get_sm()
+                if not classified:
+                    discard_audio = (
+                        sm.classify_final_output(gen) is OutputDisposition.CANCELLED
+                    )
+                sm.end_batch(gen)
+            if discard_audio:
+                self._discard_cancelled_audio(extra)
             # Release the IBus input source after the batch commit (or failure).
             self._end_recording(rid)
 
@@ -1141,7 +1259,7 @@ class VoiceIO:
         self._pid_fd.write(str(os.getpid()))
         self._pid_fd.flush()
         self._publishes_state = True
-        self._state = self._state
+        self._publish_state(self._get_sm().state)
 
         self._typers.prepare()
 

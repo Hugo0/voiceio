@@ -370,7 +370,14 @@ class AudioRecorder:
 
     def set_on_speech_pause(self, callback: Callable[[], None] | None) -> None:
         """Set/clear the speech pause callback (used by streaming session)."""
-        self._on_speech_pause = callback
+        with self._lock:
+            self._on_speech_pause = callback
+
+    def clear_on_speech_pause(self, callback: Callable[[], None]) -> None:
+        """Clear the speech pause callback only if ``callback`` is still installed."""
+        with self._lock:
+            if self._on_speech_pause == callback:
+                self._on_speech_pause = None
 
     def set_on_dead_stream(self, callback: Callable[[], None] | None) -> None:
         self._on_dead_stream = callback
