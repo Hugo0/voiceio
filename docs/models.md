@@ -47,10 +47,6 @@ decoded in pieces of at most 30 s, cut at quiet spots.
 The model comes from the sherpa-onnx GitHub release (checked against a
 pinned sha256) into `~/.cache/voiceio/models/`, never from Hugging Face.
 
-**Fine-tunes.** `voiceio learn` trains Whisper. While Parakeet is the decoder,
-`voiceio learn maintain` keeps labeling your clips but doesn't retrain (it
-says so); `voiceio learn train` still trains on request, and `voiceio learn
-promote RUN` switches you back to a fine-tune. An explicit `[model] name`,
-such as a promoted fine-tune's path, always wins over the default.
+**Fine-tunes.** `voiceio learn` fine-tunes both Whisper (`--base small`, CPU or GPU) and Parakeet-TDT (`--base parakeet-tdt-0.6b-v2`, CUDA GPU via NeMo → quantized `sherpa-onnx` int8 with multi-device microphone augmentation and preserved `#4088` BPE hotwords). While Parakeet is the decoder on a CPU-only laptop, `voiceio learn maintain` keeps labeling your clips (trimming silent stop-tails so the teacher doesn't hallucinate); export and train Parakeet on a GPU box with `voiceio learn train --base parakeet-tdt-0.6b-v2 --remote`, then benchmark with `voiceio learn eval --model sherpa:<run>/sherpa` and switch with `voiceio learn promote <run>`. An explicit `[model] name`, such as a promoted fine-tune, always wins over the default.
 
 **Licenses.** voiceio ships no model weights. Each model is downloaded from its own source on first use, under its own license. The Whisper models are MIT; Parakeet is CC-BY-4.0 (NVIDIA). A fine-tune you make with `voiceio learn` inherits the license of the base model it was trained from.

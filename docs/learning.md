@@ -18,7 +18,8 @@ voiceio learn augment    # synthesize extra examples of rare terms with local TT
 voiceio learn build      # freeze a versioned train/dev/test dataset (the test split never trains)
 voiceio learn eval       # score the current model on your held-out clips: WER and term recall
                          #   --streaming replays them through live dictation and times stop→text
-voiceio learn train      # LoRA fine-tune (needs the `train` extra; decoder-only on CPU, --full on a GPU)
+voiceio learn train      # LoRA fine-tune (Whisper on CPU/GPU, or Parakeet-TDT on GPU via --base parakeet-tdt-0.6b-v2)
+voiceio learn tts        # export your cleanest desktop recordings to fine-tune a personal Qwen3-TTS voice
 voiceio learn promote <run>   # dictate with the fine-tune; `voiceio learn rollback` undoes it
 voiceio learn maintain   # later: label what's new, and once 50+ clips piled up ([learn] min_new), retrain and compare
 voiceio learn schedule on   # …or let it run `maintain` on a schedule, and notify you when a model wins
