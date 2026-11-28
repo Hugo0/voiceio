@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import logging
+import os
+import select
 import shlex
 import threading
 import time
@@ -9,10 +11,9 @@ from pathlib import Path
 from typing import Callable
 
 from voiceio.backends import ProbeResult
+from voiceio.hotkeys.base import DEBOUNCE_SECS
 
 log = logging.getLogger(__name__)
-
-DEBOUNCE_SECS = 0.8
 
 UACCESS_RULE_NAME = "60-voiceio-uaccess.rules"
 UACCESS_RULE_PATH = f"/etc/udev/rules.d/{UACCESS_RULE_NAME}"
@@ -218,25 +219,35 @@ class EvdevHotkey:
 
         self._running = threading.Event()
         self._running.set()
+        wake_r, wake_w = os.pipe()
+        self._wake_r: int | None = wake_r
+        self._wake_w: int | None = wake_w
         combo_state = _Combo(key_code, [codes for codes in MODIFIER_MAP.values()
                                         if codes & required_mods])
         lock = threading.Lock()
 
         def read_device(dev: evdev.InputDevice) -> None:
             try:
-                for event in dev.read_loop():
-                    if not self._running.is_set():
+                while self._running.is_set():
+                    ready, _, _ = select.select([dev.fd, wake_r], [], [])
+                    if wake_r in ready or not self._running.is_set():
                         break
-                    if event.type != ecodes.EV_KEY:
-                        continue
-                    with lock:
-                        edge = combo_state.feed(event.code, event.value, time.monotonic())
-                    if edge == "press":
-                        on_trigger()
-                    elif edge == "release" and on_release is not None:
-                        on_release()
-            except OSError:
+                    for event in dev.read():
+                        if event.type != ecodes.EV_KEY:
+                            continue
+                        with lock:
+                            edge = combo_state.feed(event.code, event.value, time.monotonic())
+                        if edge == "press":
+                            on_trigger()
+                        elif edge == "release" and on_release is not None:
+                            on_release()
+            except (OSError, ValueError):
                 pass
+            finally:
+                try:
+                    dev.close()
+                except OSError:
+                    pass
 
         self._threads = []
         for dev in keyboards:
@@ -249,3 +260,24 @@ class EvdevHotkey:
     def stop(self) -> None:
         if hasattr(self, "_running"):
             self._running.clear()
+        wake_w = getattr(self, "_wake_w", None)
+        if wake_w is not None:
+            self._wake_w = None
+            try:
+                os.write(wake_w, b"\x00")
+            except OSError:
+                pass
+            try:
+                os.close(wake_w)
+            except OSError:
+                pass
+        for t in getattr(self, "_threads", ()):
+            t.join(timeout=1.0)
+        self._threads = []
+        wake_r = getattr(self, "_wake_r", None)
+        if wake_r is not None:
+            self._wake_r = None
+            try:
+                os.close(wake_r)
+            except OSError:
+                pass

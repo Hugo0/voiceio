@@ -534,17 +534,23 @@ def private_dir(path: Path) -> Path:
 def secure_write(path: Path, text: str, *, encoding: str = "utf-8") -> None:
     """Write text to a file guaranteed to be 0600 with a 0700 parent dir.
 
-    The temp file is created 0600 before any byte is written and then renamed
-    over the target, so there is no world-readable window and a crash never
+    The temp file is created uniquely at 0600 before any byte is written and
+    then renamed over the target, so there is no world-readable window,
+    concurrent writers cannot collide on a shared temp name, and a crash never
     leaves a half-written file.
     """
+    import tempfile
+
     private_dir(path.parent)
-    tmp = path.with_name(f".{path.name}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, _SECURE_FILE)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    tmp = Path(tmp_name)
     try:
-        with os.fdopen(fd, "w", encoding=encoding) as f:
-            f.write(text)
-        _chmod(tmp, _SECURE_FILE)  # O_CREAT mode is ignored for existing files
+        try:
+            with open(fd, "w", encoding=encoding, closefd=False) as f:
+                f.write(text)
+        finally:
+            os.close(fd)
+        _chmod(tmp, _SECURE_FILE)
         os.replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)

@@ -134,10 +134,9 @@ class ServerRuntime:
 
         self._tts = None
         self._tts_probed = False
+        self._tts_lock = threading.Lock()
 
         if self.vio_cfg.data.retain_audio:
-            import threading
-
             from voiceio import retention
             log.info("retaining dictations for `voiceio learn` ([data] retain_audio)")
             threading.Thread(target=retention.prune, args=(self.vio_cfg.data,),
@@ -160,7 +159,8 @@ class ServerRuntime:
             return
         keep = self.vio_cfg.data.retain_audio
         try:
-            self.engine.commit(text, raw=raw, duration=len(audio) / SAMPLE_RATE,
+            duration = len(audio) / SAMPLE_RATE if audio is not None else 0.0
+            self.engine.commit(text, raw=raw, duration=duration,
                                audio=audio if keep else None, persist=keep,
                                extra={"source": "phone", "model": self.model_cfg.name})
         except Exception:  # noqa: BLE001 — never fail a request over it
@@ -221,25 +221,27 @@ class ServerRuntime:
         model), which has no business happening during startup of a service
         whose main job is transcription."""
         if not self._tts_probed:
-            self._tts_probed = True
-            from voiceio import tts as tts_pkg
-            from voiceio.config import TTSConfig
+            with self._tts_lock:
+                if not self._tts_probed:
+                    from voiceio import tts as tts_pkg
+                    from voiceio.config import TTSConfig
 
-            tts_cfg = TTSConfig(
-                engine=self.cfg.tts_engine or "auto",
-                voice=self.cfg.tts_voice,
-                speed=self.cfg.tts_speed,
-                model=self.cfg.tts_model,
-                language=self.model_cfg.language,
-            )
-            try:
-                self._tts = tts_pkg.select(
-                    tts_cfg, allow_network=self.cfg.tts_allow_network)
-            except Exception:  # noqa: BLE001 — TTS is optional, never fatal
-                log.warning("TTS selection failed", exc_info=True)
-                self._tts = None
-            if self._tts is not None:
-                log.info("TTS engine: %s", self._tts.name)
+                    tts_cfg = TTSConfig(
+                        engine=self.cfg.tts_engine or "auto",
+                        voice=self.cfg.tts_voice,
+                        speed=self.cfg.tts_speed,
+                        model=self.cfg.tts_model,
+                        language=self.model_cfg.language,
+                    )
+                    try:
+                        self._tts = tts_pkg.select(
+                            tts_cfg, allow_network=self.cfg.tts_allow_network)
+                    except Exception:  # noqa: BLE001 — TTS is optional, never fatal
+                        log.warning("TTS selection failed", exc_info=True)
+                        self._tts = None
+                    if self._tts is not None:
+                        log.info("TTS engine: %s", self._tts.name)
+                    self._tts_probed = True
         return self._tts
 
     def synthesize(self, text: str, voice: str = "", speed: float = 0.0) -> tuple[bytes, int, str]:

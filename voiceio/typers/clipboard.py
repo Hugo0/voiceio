@@ -183,24 +183,17 @@ class ClipboardTyper(KeystrokeTyper):
     def _delete(self, n: int) -> None:
         self._resolve_tools()
 
-        if self._delete_tool and self._delete_tool[0] == "xdotool":
+        tool = self._delete_tool[0] if self._delete_tool else None
+        if tool in ("xdotool", "ydotool", "wtype"):
+            ydotool_v1 = True
+            if tool == "ydotool":
+                from voiceio.typers.ydotool import _needs_daemon
+                ydotool_v1 = _needs_daemon()
             subprocess.run(
-                ["xdotool", "key", "--clearmodifiers", "--delay", "12"] + ["BackSpace"] * n,
+                paste.backspace_command(tool, n, ydotool_v1=ydotool_v1),
                 check=True, capture_output=True,
             )
-        elif self._delete_tool and self._delete_tool[0] == "ydotool":
-            # Batch all backspaces into one subprocess call
-            keys = []
-            for _ in range(n):
-                keys.extend(["14:1", "14:0"])
-            subprocess.run(["ydotool", "key"] + keys, check=True, capture_output=True)
-        elif self._delete_tool and self._delete_tool[0] == "wtype":
-            # Batch: -k BackSpace -k BackSpace ...
-            args = ["wtype"]
-            for _ in range(n):
-                args.extend(["-k", "BackSpace"])
-            subprocess.run(args, check=True, capture_output=True)
-        elif self._delete_tool and self._delete_tool[0] == "win32_pynput":
+        elif tool == "win32_pynput":
             from pynput.keyboard import Key
             kb = self._get_pynput_kb()
             for _ in range(n):

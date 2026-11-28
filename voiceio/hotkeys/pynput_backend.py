@@ -7,10 +7,10 @@ import time
 from typing import Callable
 
 from voiceio.backends import ProbeResult
+from voiceio.hotkeys.base import DEBOUNCE_SECS
 
 log = logging.getLogger(__name__)
 
-DEBOUNCE_SECS = 0.8
 _AUTOREPEAT_SECS = 0.05
 
 
@@ -83,12 +83,13 @@ class PynputHotkey:
         # release counts only once no press follows within _AUTOREPEAT_SECS.
         down = [False]
         fired = [False]
+        stopped = [False]
         pending: list[threading.Timer | None] = [None]
         lock = threading.RLock()
 
         def released() -> None:
             with lock:
-                if pending[0] is None:   # cancelled by a press meanwhile
+                if stopped[0] or pending[0] is None:   # stopped, or cancelled by a press meanwhile
                     return
                 pending[0] = None
                 down[0] = False
@@ -99,6 +100,8 @@ class PynputHotkey:
 
         def on_press(key):
             with lock:
+                if stopped[0]:
+                    return
                 _on_press(key)
 
         def _on_press(key):
@@ -125,6 +128,8 @@ class PynputHotkey:
 
         def on_release_key(key):
             with lock:
+                if stopped[0]:
+                    return
                 _on_release_key(key)
 
         def _on_release_key(key):
@@ -136,6 +141,16 @@ class PynputHotkey:
                 pending[0].daemon = True
                 pending[0].start()
 
+        def cancel_pending() -> None:
+            with lock:
+                stopped[0] = True
+                timer, pending[0] = pending[0], None
+                if timer is not None:
+                    timer.cancel()
+                down[0] = False
+                fired[0] = False
+
+        self._cancel_pending = cancel_pending
         self._listener = keyboard.Listener(on_press=on_press, on_release=on_release_key)
         self._listener.start()
         log.info("Pynput hotkey listener started")
@@ -143,3 +158,6 @@ class PynputHotkey:
     def stop(self) -> None:
         if hasattr(self, "_listener"):
             self._listener.stop()
+        cancel = getattr(self, "_cancel_pending", None)
+        if cancel is not None:
+            cancel()

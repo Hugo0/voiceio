@@ -14,6 +14,7 @@ from voiceio.audio_source import SpeechSpans, speech_of
 from voiceio.commands import CommandProcessor
 from voiceio.core.decoders.base import Bias
 from voiceio.hotkeys import chain as hotkey_chain
+from voiceio.hotkeys.base import DEBOUNCE_SECS as _DEBOUNCE_SECS
 from voiceio.hotkeys.socket_backend import SocketHotkey
 from voiceio.recorder import AudioRecorder
 from voiceio.state import (
@@ -31,7 +32,6 @@ from voiceio.vad import load_vad
 from voiceio.watchdog import Watchdog
 
 log = logging.getLogger("voiceio")
-_DEBOUNCE_SECS = 0.8
 _HOTKEY_MODES = ("toggle", "hold", "auto")
 
 # Historical alias kept for tests and callers inspecting the daemon state enum.

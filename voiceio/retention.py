@@ -129,7 +129,7 @@ def append_jsonl(path: Path, entry: dict) -> None:
         newly_created = not path.exists()
         if not newly_created and path.stat().st_size > _JSONL_MAX_BYTES:
             lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
-            path.write_text("".join(lines[len(lines) // 2:]), encoding="utf-8")
+            config.secure_write(path, "".join(lines[len(lines) // 2:]))
             log.info("Trimmed %s to newest %d entries", path.name, len(lines) - len(lines) // 2)
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")

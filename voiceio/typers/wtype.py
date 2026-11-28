@@ -6,6 +6,7 @@ import shutil
 import subprocess
 
 from voiceio.backends import ProbeResult
+from voiceio.typers import paste
 from voiceio.typers.base import KeystrokeTyper
 
 log = logging.getLogger(__name__)
@@ -45,11 +46,7 @@ class WtypeTyper(KeystrokeTyper):
         )
 
     def _delete(self, n: int) -> None:
-        # Batch all backspaces into one call: wtype -k BackSpace -k BackSpace ...
-        args = []
-        for _ in range(n):
-            args.extend(["-k", "BackSpace"])
         subprocess.run(
-            ["wtype", *args],
+            paste.backspace_command("wtype", n),
             check=True, capture_output=True,
         )

@@ -99,6 +99,7 @@ class Transcriber:
             self.capabilities = Capabilities(bias=BiasMode.NONE)
         self._proc: subprocess.Popen | None = None
         self._lock = threading.Lock()
+        self._closed = False
         self._restarts = 0
         self._last_crash_time = 0.0  # monotonic; for restart-budget reset
         self._start_worker()
@@ -153,6 +154,8 @@ class Transcriber:
 
     def _ensure_worker(self) -> None:
         """Restart worker if it has died."""
+        if self._closed:
+            raise DecodeError("transcriber closed")
         if self._proc is not None and self._proc.poll() is None:
             return
         if hasattr(self, "_stderr_path") and self._stderr_path.exists():
@@ -225,15 +228,21 @@ class Transcriber:
                 req["initial_prompt"] = prompt
             if bias.hotwords:
                 req["hotwords"] = bias.hotwords
+            proc = self._proc
+            if proc is None or proc.stdin is None:
+                raise DecodeError("worker shut down")
             try:
-                self._proc.stdin.write(json.dumps(req) + "\n")
-                self._proc.stdin.flush()
+                proc.stdin.write(json.dumps(req) + "\n")
+                proc.stdin.flush()
             except (BrokenPipeError, OSError):
                 log.warning("Worker pipe broken, restarting")
                 self._kill_worker()
                 self._ensure_worker()
-                self._proc.stdin.write(json.dumps(req) + "\n")
-                self._proc.stdin.flush()
+                proc = self._proc
+                if proc is None or proc.stdin is None:
+                    raise DecodeError("worker unavailable after restart")
+                proc.stdin.write(json.dumps(req) + "\n")
+                proc.stdin.flush()
 
             # Read with a timeout scaled to the audio length (never kill a
             # long dictation mid-decode).
@@ -271,11 +280,14 @@ class Transcriber:
 
     def _read_with_timeout(self, timeout: float) -> str | None:
         """Read a line from stdout with a timeout."""
+        proc = self._proc
+        if proc is None or proc.stdout is None:
+            return None
         result = [None]
 
         def read():
             try:
-                result[0] = self._proc.stdout.readline()
+                result[0] = proc.stdout.readline()
             except (OSError, ValueError):
                 pass
 
@@ -288,36 +300,78 @@ class Transcriber:
 
     def _dump_worker_stack(self) -> None:
         """Ask a hung worker to write its thread stacks to worker.log."""
-        if self._proc is None or self._proc.poll() is not None:
+        proc = self._proc
+        if proc is None or proc.poll() is not None:
             return
         try:
-            os.kill(self._proc.pid, signal.SIGUSR1)
+            os.kill(proc.pid, signal.SIGUSR1)
             time.sleep(0.3)
         except OSError:
             pass
 
-    def _kill_worker(self) -> None:
-        if self._proc is not None:
+    def _close_stderr(self) -> None:
+        f = getattr(self, "_stderr_file", None)
+        self._stderr_file = None
+        if f is not None:
             try:
-                self._proc.terminate()
-                self._proc.wait(timeout=2)
+                f.close()
+            except OSError:
+                pass
+
+    def _terminate_proc(self, proc: subprocess.Popen) -> None:
+        """Terminate a worker subprocess and reap it (escalating to SIGKILL)."""
+        try:
+            proc.terminate()
+            proc.wait(timeout=2)
+        except (subprocess.TimeoutExpired, OSError):
+            try:
+                proc.kill()
+                proc.wait(timeout=2)
             except (subprocess.TimeoutExpired, OSError):
-                self._proc.kill()
-            self._proc = None
-        if hasattr(self, "_stderr_file") and self._stderr_file:
-            self._stderr_file.close()
-            self._stderr_file = None
+                pass
+        for pipe in (proc.stdin, proc.stdout):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
+
+    def _kill_worker(self) -> None:
+        proc, self._proc = self._proc, None
+        if proc is not None:
+            self._terminate_proc(proc)
+        self._close_stderr()
 
     def shutdown(self) -> None:
-        """Graceful shutdown."""
-        if self._proc is not None and self._proc.poll() is None:
-            try:
-                self._proc.stdin.write("QUIT\n")
-                self._proc.stdin.flush()
-                self._proc.wait(timeout=2)
-            except (BrokenPipeError, OSError, subprocess.TimeoutExpired):
-                self._proc.terminate()
-            self._proc = None
+        """Graceful shutdown (never blocks behind a hung decode lock)."""
+        self._closed = True
+        proc, self._proc = self._proc, None
+        try:
+            if proc is not None and proc.poll() is None:
+                acquired = self._lock.acquire(blocking=False)
+                try:
+                    if acquired and proc.stdin is not None:
+                        try:
+                            proc.stdin.write("QUIT\n")
+                            proc.stdin.flush()
+                            proc.wait(timeout=2)
+                        except (BrokenPipeError, OSError, ValueError,
+                                RuntimeError, subprocess.TimeoutExpired):
+                            self._terminate_proc(proc)
+                    else:
+                        self._terminate_proc(proc)
+                finally:
+                    if acquired:
+                        self._lock.release()
+            elif proc is not None:
+                for pipe in (proc.stdin, proc.stdout):
+                    if pipe is not None:
+                        try:
+                            pipe.close()
+                        except OSError:
+                            pass
+        finally:
+            self._close_stderr()
 
     def __del__(self):
         self._kill_worker()

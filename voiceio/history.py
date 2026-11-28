@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
-import stat
 import time
 from pathlib import Path
 
@@ -126,22 +124,12 @@ def prune(cfg: HistoryConfig | None = None, path: Path | None = None) -> int:
     kept = [ln for ln, _ in parsed]
     try:
         text = "\n".join(kept) + ("\n" if kept else "")
-        p.write_text(text, encoding="utf-8")
-        _chmod_secure(p)
+        config.secure_write(p, text)
         log.info("Pruned %d history entries (retention policy)", removed)
     except OSError as e:
         log.warning("History prune failed: %s", e)
         return 0
     return removed
-
-
-def _chmod_secure(p: Path) -> None:
-    if os.name == "posix":
-        try:
-            if stat.S_IMODE(p.stat().st_mode) != config._SECURE_FILE:
-                p.chmod(config._SECURE_FILE)
-        except OSError:
-            pass
 
 
 def read(path: Path | None = None, limit: int = 0) -> list[dict]:

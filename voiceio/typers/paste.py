@@ -55,6 +55,27 @@ def paste_command(tool: str, mods: list[str], key: str) -> list[str]:
     return ["xdotool", "key", "--clearmodifiers", "+".join(combo)]
 
 
+def backspace_command(tool: str, n: int, *, ydotool_v1: bool = True) -> list[str]:
+    """argv that presses BackSpace ``n`` times in one batched call."""
+    if n < 1:
+        raise ValueError(f"n must be >= 1, got {n}")
+    if tool == "xdotool":
+        return ["xdotool", "key", "--clearmodifiers", "--delay", "12"] + ["BackSpace"] * n
+    if tool == "ydotool":
+        if ydotool_v1:
+            keys: list[str] = []
+            for _ in range(n):
+                keys.extend(["14:1", "14:0"])
+            return ["ydotool", "key", *keys]
+        return ["ydotool", "key", "--key-delay", "2", *(["Backspace"] * n)]
+    if tool == "wtype":
+        args: list[str] = []
+        for _ in range(n):
+            args.extend(["-k", "BackSpace"])
+        return ["wtype", *args]
+    raise ValueError(f"Unknown backspace tool: {tool!r}")
+
+
 def _terminal_focused() -> bool:
     global _focus_cache
     from voiceio import focus

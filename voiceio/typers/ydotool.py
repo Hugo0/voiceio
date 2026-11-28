@@ -9,6 +9,7 @@ import shutil
 import subprocess
 
 from voiceio.backends import ProbeResult
+from voiceio.typers import paste
 from voiceio.typers.base import KeystrokeTyper
 
 log = logging.getLogger(__name__)
@@ -150,19 +151,7 @@ class YdotoolTyper(KeystrokeTyper):
         )
 
     def _delete(self, n: int) -> None:
-        if self._v1:
-            # v1.x: raw keycode:state syntax
-            args = []
-            for _ in range(n):
-                args.extend(["14:1", "14:0"])
-            subprocess.run(
-                ["ydotool", "key", *args],
-                check=True, capture_output=True,
-            )
-        else:
-            # v0.x: key names, batch all backspaces in one call
-            keys = ["Backspace"] * n
-            subprocess.run(
-                ["ydotool", "key", "--key-delay", "2", *keys],
-                check=True, capture_output=True,
-            )
+        subprocess.run(
+            paste.backspace_command("ydotool", n, ydotool_v1=self._v1),
+            check=True, capture_output=True,
+        )

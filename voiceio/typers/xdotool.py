@@ -6,6 +6,7 @@ import shutil
 import subprocess
 
 from voiceio.backends import ProbeResult
+from voiceio.typers import paste
 from voiceio.typers.base import KeystrokeTyper
 
 log = logging.getLogger(__name__)
@@ -38,6 +39,6 @@ class XdotoolTyper(KeystrokeTyper):
 
     def _delete(self, n: int) -> None:
         subprocess.run(
-            ["xdotool", "key", "--clearmodifiers", "--delay", "12"] + ["BackSpace"] * n,
+            paste.backspace_command("xdotool", n),
             check=True, capture_output=True,
         )

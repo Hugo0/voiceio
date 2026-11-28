@@ -5,7 +5,11 @@ from typing import Callable, Protocol, runtime_checkable
 
 from voiceio.backends import ProbeResult
 
-__all__ = ["ProbeResult", "HotkeyBackend"]
+__all__ = ["DEBOUNCE_SECS", "ProbeResult", "HotkeyBackend"]
+
+# Shared debounce window across hotkey backends and the daemon, so evdev and
+# the DE control socket firing for the same keypress collapse into one edge.
+DEBOUNCE_SECS = 0.8
 
 
 @runtime_checkable

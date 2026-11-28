@@ -15,13 +15,13 @@ from pathlib import Path
 from typing import Callable
 
 from voiceio.backends import ProbeResult
+from voiceio.hotkeys.base import DEBOUNCE_SECS
 
 log = logging.getLogger(__name__)
 
 _IS_WINDOWS = sys.platform == "win32"
 _UDP_PORT = 19384
 SOCKET_PATH = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "voiceio.sock"
-DEBOUNCE_SECS = 0.8
 MAX_MESSAGE = 16384   # one datagram: a command, or a `say:` payload
 
 

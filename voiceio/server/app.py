@@ -160,7 +160,12 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
     # StreamingSession's worker runs on its own thread, so interim text arrives
     # off-loop and has to be handed across explicitly.
     def on_interim(text: str) -> None:
-        loop.call_soon_threadsafe(outbox.put_nowait, text)
+        if loop.is_closed():
+            return
+        try:
+            loop.call_soon_threadsafe(outbox.put_nowait, text)
+        except RuntimeError:
+            pass
 
     session, source, _typer = runtime.new_streaming_session(on_interim=on_interim)
 
@@ -180,22 +185,23 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
                     "text": text,
                     "audio_secs": round(source.duration_secs, 2),
                 })
-            except (ConnectionResetError, RuntimeError):
+            except (ConnectionError, RuntimeError):
                 return
 
     pump_task = asyncio.create_task(pump())
-    session.start()
-    await ws.send_json({
-        "type": "ready",
-        "sample_rate": SAMPLE_RATE,
-        "format": "pcm_s16le",
-        "channels": 1,
-        "model": runtime.model_cfg.name,
-    })
-
     cut_short = ""   # why the stream ended without a stop, if it did
     overrun = False
+    started = False
     try:
+        session.start()
+        started = True
+        await ws.send_json({
+            "type": "ready",
+            "sample_rate": SAMPLE_RATE,
+            "format": "pcm_s16le",
+            "channels": 1,
+            "model": runtime.model_cfg.name,
+        })
         while True:
             try:
                 msg = await ws.receive(timeout=cfg.stall_secs or None)
@@ -215,6 +221,8 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
                     control = json.loads(msg.data)
                 except (json.JSONDecodeError, TypeError):
                     continue
+                if not isinstance(control, dict):
+                    continue
                 kind = control.get("type")
                 if kind == "stop":
                     break
@@ -223,6 +231,8 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
             elif msg.type == WSMsgType.ERROR:
                 log.warning("websocket error: %s", ws.exception())
                 break
+    except (ConnectionError, RuntimeError):
+        pass
     finally:
         source.close()
         audio = source.get_audio_so_far()
@@ -230,41 +240,53 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
             audio = audio[:int(cfg.max_audio_secs * SAMPLE_RATE)]
         secs = len(audio) / SAMPLE_RATE if audio is not None else 0.0
 
-        # stop() joins the worker thread through a final beam-search decode:
-        # seconds of CPU, and it must not block the event loop.
+        text = ""
         try:
-            text = await loop.run_in_executor(
-                app[EXECUTOR], session.stop, audio,
-            )
-        except Exception as exc:  # noqa: BLE001
-            log.exception("streaming finalization failed")
-            text = session.interim_text
-            if not ws.closed:
-                await ws.send_json({
-                    "type": "error",
-                    "error": f"finalization failed: {type(exc).__name__}: {exc}",
-                })
-
-        outbox.put_nowait(None)
-        await pump_task
+            if started:
+                # stop() joins the worker thread through a final beam-search decode:
+                # seconds of CPU, and it must not block the event loop.
+                try:
+                    text = await loop.run_in_executor(
+                        app[EXECUTOR], session.stop, audio,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    log.exception("streaming finalization failed")
+                    text = session.interim_text
+                    if not ws.closed:
+                        try:
+                            await ws.send_json({
+                                "type": "error",
+                                "error": f"finalization failed: {type(exc).__name__}: {exc}",
+                            })
+                        except (ConnectionError, RuntimeError):
+                            pass
+        finally:
+            outbox.put_nowait(None)
+            await pump_task
 
         if not ws.closed:
-            await ws.send_json({
-                "type": "final",
-                "text": text,
-                "raw": session.raw_final_text or "",
-                "audio_secs": round(secs, 2),
-                "ms": round((time.monotonic() - t0) * 1000),
-                "cut_short": bool(cut_short),
-                **({"why": cut_short} if cut_short else {}),
-            })
+            try:
+                await ws.send_json({
+                    "type": "final",
+                    "text": text,
+                    "raw": session.raw_final_text or "",
+                    "audio_secs": round(secs, 2),
+                    "ms": round((time.monotonic() - t0) * 1000),
+                    "cut_short": bool(cut_short),
+                    **({"why": cut_short} if cut_short else {}),
+                })
+            except (ConnectionError, RuntimeError):
+                pass
         if text:   # after the reply: retention must not add to the user's wait
             await loop.run_in_executor(app[EXECUTOR], runtime.commit, audio, text,
                                        session.raw_final_text or "")
         log.info("streaming %.1fs audio → %s%s", secs, describe_transcript(text),
                  f" (cut short: {cut_short})" if cut_short else "")
         if not ws.closed:
-            await ws.close()
+            try:
+                await ws.close()
+            except (ConnectionError, RuntimeError):
+                pass
 
 
 # ── text to speech ───────────────────────────────────────────────────────
@@ -276,17 +298,32 @@ async def handle_tts(request: web.Request) -> web.Response:
         body = await request.json()
     except Exception:  # noqa: BLE001
         return _error(400, "expected a JSON body: {\"text\": \"...\"}")
+    if not isinstance(body, dict):
+        return _error(400, "expected a JSON object: {\"text\": \"...\"}")
 
-    text = (body.get("text") or "").strip()
-    if not text:
-        return _error(400, "field 'text' is required and must be non-empty")
-    voice = body.get("voice") or ""
-    try:
-        speed = float(body.get("speed") or 0.0)
-    except (TypeError, ValueError):
+    raw_text = body.get("text")
+    if not isinstance(raw_text, str) or not raw_text.strip():
+        return _error(400, "field 'text' is required and must be a non-empty string")
+    text = raw_text.strip()
+    raw_voice = body.get("voice")
+    if raw_voice is None:
+        voice = ""
+    elif isinstance(raw_voice, str):
+        voice = raw_voice
+    else:
+        return _error(400, "field 'voice' must be a string")
+    raw_speed = body.get("speed")
+    if raw_speed is None or raw_speed == "":
+        speed = 0.0
+    elif isinstance(raw_speed, bool):
         return _error(400, "field 'speed' must be a number")
-    if speed and not (0.5 <= speed <= 2.0):
-        return _error(400, "field 'speed' must be between 0.5 and 2.0")
+    else:
+        try:
+            speed = float(raw_speed)
+        except (TypeError, ValueError):
+            return _error(400, "field 'speed' must be a number")
+        if not (0.5 <= speed <= 2.0):
+            return _error(400, "field 'speed' must be between 0.5 and 2.0")
 
     loop = asyncio.get_running_loop()
     try:
