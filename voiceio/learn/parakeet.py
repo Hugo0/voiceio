@@ -483,6 +483,12 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
         asr_model = nemo_asr.models.ASRModel.from_pretrained(model_name=base_id)
     asr_model = asr_model.to(device)
 
+    if getattr(asr_model.joint, "fuse_loss_wer", False):
+        # Cap fused sub-batch size so long 28s windows fit comfortably on 16-24 GB GPUs.
+        cur_fbs = getattr(asr_model.joint, "_fused_batch_size", None)
+        if cur_fbs is None or cur_fbs > 2:
+            asr_model.joint._fused_batch_size = 2
+
     adapted = 0
     if cfg.lora_r > 0:
         adapted = inject_lora(
