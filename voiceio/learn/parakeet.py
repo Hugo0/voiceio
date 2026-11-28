@@ -407,11 +407,15 @@ def export_sherpa(asr_model, out: Path, *, base_url: str = "",
                 weight_type=QuantType.QUInt8 if stem == "encoder" else QuantType.QInt8,
             )
             (tmp / f"{stem}.onnx").unlink(missing_ok=True)
-        # Drop any fp32 external data shards left by PyTorch ONNX export.
-        for leftover in tmp.glob("*.onnx.data"):
-            leftover.unlink(missing_ok=True)
-        for leftover in tmp.glob("*.weights"):
-            leftover.unlink(missing_ok=True)
+        # Drop all fp32 ONNX + PyTorch external tensor shards so only the
+        # self-contained int8 files + tokens.txt remain (~630 MB vs ~3 GB).
+        keep = {"encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"}
+        for p in list(tmp.iterdir()):
+            if p.name not in keep:
+                if p.is_dir():
+                    shutil.rmtree(p, ignore_errors=True)
+                else:
+                    p.unlink(missing_ok=True)
         _add_onnx_metadata(tmp / "encoder.int8.onnx", meta_data, external_data=False)
     else:
         _add_onnx_metadata(tmp / "encoder.onnx", meta_data, external_data=True)
