@@ -66,10 +66,11 @@ def _sherpa(model_cfg) -> Decoder:
         raise DecodeError("sherpa-onnx not installed: pip install 'python-voiceio[sherpa]'")
     name = model_cfg.name
     if name.startswith("sherpa:"):
+        from voiceio.core.decoders.catalog import sherpa_label
         model_dir = Path(name.split(":", 1)[1]).expanduser()
         if not model_dir.is_absolute():
             model_dir = fetch.models_dir() / model_dir
-        label = model_dir.name
+        label = sherpa_label(name)
     else:  # a catalog model: fetched on first use, like Whisper's
         try:
             model_dir = fetch.download(name)

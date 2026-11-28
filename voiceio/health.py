@@ -368,12 +368,16 @@ def _learning_status(cfg) -> dict[str, str]:
     out: dict[str, str] = {}
     models = learn_dir() / "models"
     name = cfg.model.name
-    from voiceio.core.decoders.catalog import is_whisper
-    if models in Path(name).expanduser().parents:
-        out["Voice model"] = f"fine-tuned on you ({Path(name).parent.name})"
+    from voiceio.core.decoders.catalog import is_parakeet, is_whisper
+    raw_path = Path(name.removeprefix("sherpa:")).expanduser()
+    if models in raw_path.parents:
+        out["Voice model"] = f"fine-tuned on you ({raw_path.parent.name})"
+    elif is_parakeet(name):
+        out["Voice model"] = (f"stock ({name}) — fine-tune on a GPU with "
+                              "`voiceio learn train --base parakeet-tdt-0.6b-v2 --remote`")
     elif not is_whisper(name):
-        out["Voice model"] = (f"{name} — `voiceio learn` fine-tunes Whisper, so its models "
-                              "aren't used while this is the decoder")
+        out["Voice model"] = (f"{name} — `voiceio learn` fine-tunes Whisper or Parakeet, so "
+                              "its models aren't used while this is the decoder")
     else:
         out["Voice model"] = f"stock ({name})"
     if cfg.data.retain_audio:

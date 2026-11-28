@@ -1,0 +1,212 @@
+"""Parakeet fine-tuning support: manifests, multi-device augmentation, sherpa
+run discovery, label collision avoidance, promotion, and stop-tail trimming."""
+from __future__ import annotations
+
+import argparse
+import json
+import types
+import wave
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from voiceio import config
+from voiceio.core.decoders import catalog
+from voiceio.learn import evaluate, metrics, parakeet, teacher, train
+
+
+def _write_wav(path: Path, secs: float, *, sr: int = 16000, amp: float = 0.2) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    n = int(secs * sr)
+    t = np.arange(n, dtype=np.float32) / sr
+    samples = (amp * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32)
+    pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype(np.int16)
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm.tobytes())
+
+
+def _fake_sherpa_run(models_root: Path, run_name: str) -> Path:
+    sherpa_dir = models_root / run_name / "sherpa"
+    sherpa_dir.mkdir(parents=True, exist_ok=True)
+    for fname in ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"):
+        (sherpa_dir / fname).write_text("x", encoding="utf-8")
+    return models_root / run_name
+
+
+# ── base detection & catalog labels ──────────────────────────────────────
+
+def test_parakeet_base_and_sherpa_dir_detection(tmp_path):
+    assert parakeet.is_parakeet_base("parakeet-tdt-0.6b-v2")
+    assert parakeet.is_parakeet_base("parakeet-tdt-0.6b-v3")
+    assert parakeet.is_parakeet_base("nvidia/parakeet-tdt-0.6b-v2")
+    assert parakeet.is_parakeet_base("/tmp/custom.nemo")
+    assert not parakeet.is_parakeet_base("small")
+    assert not parakeet.is_parakeet_base("openai/whisper-small")
+
+    incomplete = tmp_path / "run-a" / "sherpa"
+    incomplete.mkdir(parents=True)
+    (incomplete / "tokens.txt").write_text("x")
+    assert not parakeet.is_sherpa_model_dir(incomplete)
+    assert train.run_model_spec(tmp_path / "run-a") is None
+
+    run = _fake_sherpa_run(tmp_path, "v0008-parakeet-tdt-0.6b-v2-20261128-2200")
+    assert parakeet.is_sherpa_model_dir(run / "sherpa")
+    assert train.run_model_spec(run) == f"sherpa:{run / 'sherpa'}"
+
+
+def test_sherpa_label_uses_run_name_and_avoids_collisions():
+    a = "sherpa:/home/u/.local/share/voiceio/learn/models/v0008-parakeet-tdt-0.6b-v2-20261128-2200/sherpa"
+    b = "sherpa:/home/u/.local/share/voiceio/learn/models/v0009-parakeet-tdt-0.6b-v2-20261129-0100/sherpa"
+    assert catalog.sherpa_label(a) == "v0008-parakeet-tdt-0.6b-v2-20261128-2200"
+    assert catalog.sherpa_label(b) == "v0009-parakeet-tdt-0.6b-v2-20261129-0100"
+    assert catalog.sherpa_label(a) != catalog.sherpa_label(b)
+    assert catalog.sherpa_label("sherpa:/custom/my-transducer") == "my-transducer"
+    assert catalog.sherpa_label(catalog.PARAKEET) == catalog.PARAKEET
+    assert catalog.family(a) == "parakeet"
+    assert catalog.is_parakeet(a)
+
+
+# ── multi-device acoustic augmentation ───────────────────────────────────
+
+@pytest.mark.parametrize("profile", ["home", "laptop", "phone"])
+def test_augment_waveform_profiles_are_finite_and_bounded(profile):
+    rng = np.random.default_rng(42)
+    t = np.arange(16000, dtype=np.float32) / 16000
+    clean = (0.3 * np.sin(2.0 * np.pi * 300.0 * t)).astype(np.float32)
+    out = parakeet.augment_waveform(clean, rng, profile=profile)
+    assert out.dtype == np.float32
+    assert len(out) > 14000
+    assert np.all(np.isfinite(out))
+    assert np.max(np.abs(out)) <= 1.0
+    assert not np.allclose(out[:min(len(out), len(clean))], clean[:min(len(out), len(clean))])
+
+
+def test_augment_waveform_handles_empty_and_is_deterministic():
+    empty = np.zeros(0, dtype=np.float32)
+    assert len(parakeet.augment_waveform(empty, np.random.default_rng(0))) == 0
+    x = np.linspace(-0.2, 0.2, 8000, dtype=np.float32)
+    a = parakeet.augment_waveform(x, np.random.default_rng(7), profile="phone")
+    b = parakeet.augment_waveform(x, np.random.default_rng(7), profile="phone")
+    np.testing.assert_array_equal(a, b)
+
+
+# ── NeMo manifest export ─────────────────────────────────────────────────
+
+def test_export_nemo_manifests_filters_short_and_empty(tmp_path):
+    _write_wav(tmp_path / "train" / "000000.wav", 2.0)
+    _write_wav(tmp_path / "train" / "000001.wav", 0.1)   # too short
+    _write_wav(tmp_path / "train" / "000002.wav", 1.5)   # empty text
+    _write_wav(tmp_path / "dev" / "000000.wav", 3.0)
+    (tmp_path / "train.jsonl").write_text(
+        json.dumps({"audio": "train/000000.wav", "text": "Hello   Kalshi."}) + "\n"
+        + json.dumps({"audio": "train/000001.wav", "text": "too short"}) + "\n"
+        + json.dumps({"audio": "train/000002.wav", "text": "   "}) + "\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "dev.jsonl").write_text(
+        json.dumps({"audio": "dev/000000.wav", "text": "Dev clip."}) + "\n",
+        encoding="utf-8",
+    )
+    tr, dv, counts = parakeet.export_nemo_manifests(tmp_path)
+    assert counts == {"train": 1, "dev": 1}
+    row = json.loads(tr.read_text(encoding="utf-8").strip())
+    assert row["text"] == "Hello Kalshi."
+    assert row["duration"] == pytest.approx(2.0, abs=0.02)
+    assert Path(row["audio_filepath"]).is_absolute()
+    assert len(dv.read_text(encoding="utf-8").splitlines()) == 1
+
+
+# ── trailing silence trimming (teacher data hygiene) ─────────────────────
+
+def test_trim_trailing_silence_cuts_stop_tail_but_keeps_quiet_clips():
+    class FakeVad:
+        def __init__(self, speech_until_samples: int):
+            self._until = speech_until_samples
+            self._pos = 0
+
+        def reset(self):
+            self._pos = 0
+
+        def is_speech(self, chunk):
+            start = self._pos
+            self._pos += len(chunk)
+            return start < self._until
+
+    audio = np.zeros(16000 * 6, dtype=np.float32)  # 6s clip
+    # Speech ends at 2.0s → keep 2.0 + 0.4 = 2.4s (trims 3.6s tail).
+    trimmed = teacher.trim_trailing_silence(audio, FakeVad(16000 * 2))
+    assert len(trimmed) == pytest.approx(int(2.4 * 16000), abs=512)
+    # Speech ends at 5.8s → <0.3s to trim, leave untouched.
+    untouched = teacher.trim_trailing_silence(audio, FakeVad(int(5.8 * 16000)))
+    assert len(untouched) == len(audio)
+    # No speech detected → leave untouched (never wipe a quiet clip).
+    silent = teacher.trim_trailing_silence(audio, FakeVad(0))
+    assert len(silent) == len(audio)
+
+
+# ── eval matching, source breakdown, models list, health & promote ───────
+
+def test_eval_matches_parakeet_finetune_by_run_name_and_prints_sources(monkeypatch, tmp_path):
+    run = _fake_sherpa_run(tmp_path / "models", "v0008-parakeet-tdt-0.6b-v2-20261128-2200")
+    spec = f"sherpa:{run / 'sherpa'}"
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    (runs / "eval-20261128-221000.json").write_text(json.dumps({
+        "decoder": "sherpa:v0008-parakeet-tdt-0.6b-v2-20261128-2200",
+        "dataset": "v0008", "mode": "offline",
+        "metrics": metrics.METRICS_VERSION, "wer": 0.045, "term_recall": 0.88,
+        "repetitions": 0, "clips": 10,
+    }))
+    monkeypatch.setattr(evaluate, "learn_dir", lambda: tmp_path)
+    assert evaluate.latest(spec, "v0008")["wer"] == 0.045
+
+    res = evaluate.EvalResult(
+        decoder="sherpa:test", dataset="v0008", clips=2, ref_words=20, errors=2,
+        terms_spoken=4, terms_recalled=3, audio_secs=10.0, decode_secs=1.0,
+        per_clip=[
+            {"file": "a.wav", "source": "desktop", "wer": 0.0, "errors": 0, "ref_words": 10,
+             "terms": [2, 2], "secs": 0.5},
+            {"file": "b.wav", "source": "phone", "wer": 0.2, "errors": 2, "ref_words": 10,
+             "terms": [2, 1], "secs": 0.5},
+        ],
+    )
+    summary = res.summary()
+    assert "by source:" in summary and "desktop (1): WER 0.0%" in summary
+    assert "phone (1): WER 20.0%" in summary
+
+
+def test_models_and_health_and_promote_support_parakeet_finetunes(monkeypatch, tmp_path):
+    from voiceio.cli import learn as learn_cli
+    from voiceio.cli import models as models_cli
+    from voiceio.health import _learning_status
+
+    run = _fake_sherpa_run(tmp_path / "models", "v0008-parakeet-tdt-0.6b-v2-20261128-2200")
+    spec = f"sherpa:{run / 'sherpa'}"
+    monkeypatch.setattr("voiceio.learn.store.learn_dir", lambda: tmp_path)
+
+    assert models_cli._fine_tunes() == [spec]
+
+    cfg = config.Config()
+    cfg.model.name = spec
+    status = _learning_status(cfg)
+    assert "fine-tuned on you (v0008-parakeet-tdt-0.6b-v2-20261128-2200)" in status["Voice model"]
+
+    saved = {}
+    monkeypatch.setattr(config, "set_value", lambda sec, key, val: saved.update({(sec, key): val}))
+    monkeypatch.setattr(learn_cli, "_cfg", lambda: types.SimpleNamespace(
+        model=config.ModelConfig(name=catalog.PARAKEET),
+        learn=config.LearnConfig(on_promote=""),
+    ))
+    learn_cli.cmd_promote(argparse.Namespace(run=run.name, force=True))
+    assert saved[("model", "name")] == spec
+
+
+def test_remote_recipe_mentions_parakeet_module_and_eval(tmp_path):
+    recipe = parakeet.remote_recipe(tmp_path / "exp", tmp_path / "run", "parakeet-tdt-0.6b-v2")
+    assert "python -m voiceio.learn.parakeet" in recipe
+    assert "sherpa:" in recipe
+    assert "voiceio learn promote" in recipe

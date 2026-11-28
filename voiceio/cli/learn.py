@@ -74,13 +74,20 @@ def register(sub: argparse._SubParsersAction) -> None:
     e.set_defaults(func=cmd_eval)
 
     t = lsub.add_parser("train", help="Fine-tune on the latest dataset (LoRA)")
-    t.add_argument("--base", default="small")
-    t.add_argument("--epochs", type=int, default=4)
+    t.add_argument("--base", default=None,
+                   help="model to fine-tune (default: parakeet-tdt-0.6b-v2 when Parakeet is "
+                        "active, else small)")
+    t.add_argument("--epochs", type=int, default=None,
+                   help="training epochs (default: 4 for Whisper, 8 for Parakeet)")
     t.add_argument("--synthetic-share", type=float, default=0.3)
+    t.add_argument("--lora-r", type=int, default=None,
+                   help="LoRA rank for Parakeet (default: 16; 0 = full fine-tune)")
+    t.add_argument("--no-device-augment", action="store_true",
+                   help="disable multi-device (home/laptop/phone) audio augmentation for Parakeet")
     t.add_argument("--full", action="store_true",
                    help="also adapt the encoder to your voice/mic (slow on CPU; default on GPU)")
     t.add_argument("--remote", action="store_true",
-                   help="only export, and print the commands for a rented GPU")
+                   help="only export, and print the commands for a GPU box")
     t.set_defaults(func=cmd_train)
 
     mt = lsub.add_parser("maintain", help="Label new clips; retrain and compare once enough piled up")
@@ -163,15 +170,22 @@ def _cfg():
     return config.load()
 
 
+def _run_spec(run: Path, *, strict: bool = True) -> str | None:
+    from voiceio.learn.train import run_model_spec
+    return run_model_spec(run, strict=strict)
+
+
 def _whisper_unused() -> str:
-    """Why a Whisper fine-tune does nothing right now, or "": `learn` only
-    trains Whisper, and dictation may decode with something else."""
-    from voiceio.core.decoders.catalog import is_whisper
+    """Why a local Whisper fine-tune does nothing right now, or ""."""
+    from voiceio.core.decoders.catalog import is_parakeet, is_whisper
     active = _cfg().model.name
     if is_whisper(active):
         return ""
-    return (f"dictation decodes with {active}, not Whisper: a fine-tune trains Whisper and "
-            f"isn't used unless you switch back (voiceio learn promote RUN)")
+    if is_parakeet(active):
+        return (f"dictation decodes with {active}: nightly CPU training only runs Whisper; "
+                "fine-tune Parakeet on a GPU with `voiceio learn train --base parakeet-tdt-0.6b-v2 --remote`")
+    return (f"dictation decodes with {active}, not Whisper: a Whisper fine-tune "
+            "isn't used unless you switch back (voiceio learn promote RUN)")
 
 
 def _vocabulary() -> list[str]:
@@ -205,7 +219,7 @@ def cmd_status(args: argparse.Namespace) -> None:
     synth = augment.augment_dir() / "manifest.jsonl"
     if synth.exists():
         print(f"synthetic  {len(synth.read_text().splitlines())} clips")
-    runs = sorted(p.name for p in _models_dir().glob("*") if (p / "ct2").exists()) \
+    runs = sorted(p.name for p in _models_dir().glob("*") if _run_spec(p, strict=False)) \
         if _models_dir().exists() else []
     if runs:
         print(f"models     {', '.join(runs)}")
@@ -215,8 +229,6 @@ def cmd_status(args: argparse.Namespace) -> None:
         print(f"note       {unused}")
     print(f"nightly    {_schedule_state()}")
     promotable = _print_scores(ds, active, runs) if ds else None
-    if unused:   # a Whisper fine-tune can't replace another decoder on WER alone
-        promotable = None
     if promotable:
         nxt = f"promote {promotable}"
     else:
@@ -233,22 +245,29 @@ def cmd_report(args: argparse.Namespace) -> None:
 
 def _print_scores(ds: Path, active: str, runs: list[str]) -> str | None:
     """Scores on `ds` for the active model and each fine-tune; returns the
-    run that beats the active model on everything, if any."""
+    same-runtime run that beats the active model on everything, if any."""
+    from voiceio.core.decoders.catalog import runtime_of
     from voiceio.learn import evaluate
-    current = evaluate.latest(active, ds.name, beam=_cfg().model.beam_size)
-    rows = [(active + " (active)", current)] + [
-        (run, evaluate.latest(str(_models_dir() / run / "ct2"), ds.name, beam=_cfg().model.beam_size)) for run in runs]
-    if not any(r for _, r in rows):
+    beam = _cfg().model.beam_size
+    active_rt = runtime_of(active)
+    current = evaluate.latest(active, ds.name, beam=beam)
+    run_specs = [(run, _run_spec(_models_dir() / run, strict=False)) for run in runs]
+    rows = [(active + " (active)", active, current)] + [
+        (run, spec, evaluate.latest(spec, ds.name, beam=beam) if spec else None)
+        for run, spec in run_specs
+    ]
+    if not any(r for _, _, r in rows):
         return None
     print(f"\nscores on {ds.name} test clips:")
     best = None
-    for name, r in rows:
+    for name, spec, r in rows:
         if r is None:
-            print(f"  {name:<34} not evaluated — voiceio learn eval --model …")
+            print(f"  {name:<34} not evaluated — voiceio learn eval --model {spec or '…'}")
             continue
         print(f"  {name:<34} WER {r['wer']:.1%}  vocab {r['term_recall']:.0%}  "
               f"loops {r['repetitions']}  [{r.get('gold', 0)}/{r['clips']} human-verified]")
-        if current and r is not current and evaluate.promotion_verdict(r, current)[0]:
+        if (current and r is not current and spec and runtime_of(spec) == active_rt
+                and evaluate.promotion_verdict(r, current)[0]):
             if best is None or r["wer"] < best[1]["wer"]:
                 best = (name, r)
     return best[0] if best else None
@@ -432,17 +451,33 @@ def _eval_pipeline() -> None:
               "scores as \"further\".")
 
 
+def _default_train_base() -> str:
+    from voiceio.core.decoders.catalog import PARAKEET, PARAKEET_V3, is_parakeet
+    cfg = _cfg()
+    if is_parakeet(cfg.model.name):
+        return PARAKEET if cfg.model.language in ("en", "", "auto") else PARAKEET_V3
+    return "small"
+
+
 def cmd_train(args: argparse.Namespace) -> None:
     _yield_cpu()
-    if unused := _whisper_unused():
+    from voiceio.learn.parakeet import ParakeetTrainConfig, is_parakeet_base
+    base = args.base or _default_train_base()
+    parakeet = is_parakeet_base(base)
+    if not parakeet and (unused := _whisper_unused()):
         print(f"note: {unused}")
     ds = store.latest_dataset()
     if ds is None:
         raise SystemExit("no dataset — run `voiceio learn build` first")
-    run = _train(ds, base=args.base, epochs=args.epochs, synthetic_share=args.synthetic_share,
-                 full=args.full, remote=args.remote)
+    epochs = args.epochs if args.epochs is not None else (
+        ParakeetTrainConfig.epochs if parakeet else 4)
+    run = _train(ds, base=base, epochs=epochs, synthetic_share=args.synthetic_share,
+                 full=args.full, remote=args.remote,
+                 lora_r=getattr(args, "lora_r", None),
+                 device_augment=not getattr(args, "no_device_augment", False))
     if run is not None:
-        print(f"\ntrained {run.name}\nnext: voiceio learn eval --model {run / 'ct2'}"
+        spec = _run_spec(run) or str(run / "ct2")
+        print(f"\ntrained {run.name}\nnext: voiceio learn eval --model {spec}"
               f"  (compare with the current model, then `voiceio learn promote {run.name}`)")
 
 
@@ -466,7 +501,7 @@ def _runs_of(ds: Path, base: str) -> list[Path]:
 
 
 def _finished(run: Path) -> bool:
-    return (run / "ct2" / "model.bin").exists()
+    return _run_spec(run) is not None
 
 
 def _finished_run(ds: Path, base: str) -> Path | None:
@@ -474,10 +509,12 @@ def _finished_run(ds: Path, base: str) -> Path | None:
 
 
 def _train(ds: Path, *, base: str = "small", epochs: int = 4, synthetic_share: float = 0.3,
-           full: bool = False, remote: bool = False) -> Path | None:
+           full: bool = False, remote: bool = False, lora_r: int | None = None,
+           device_augment: bool = True) -> Path | None:
     """Export `ds` and fine-tune on it; returns the run dir (None for --remote).
     An interrupted run of the same dataset and base carries on where it was."""
-    from voiceio.learn import augment, train
+    from voiceio.learn import augment, parakeet, train
+    is_pk = parakeet.is_parakeet_base(base)
     folder = store.learn_dir() / "exports" / ds.name
     unfinished = [r for r in _runs_of(ds, base) if not _finished(r)]
     run = unfinished[-1] if unfinished and not remote else None
@@ -491,6 +528,16 @@ def _train(ds: Path, *, base: str = "small", epochs: int = 4, synthetic_share: f
         print(f"exported {counts} windows ({len(synth)} synthetic) to {folder}")
     # A Hugging Face id or path names the run by its last part: one directory.
     run = run or _models_dir() / f"{ds.name}-{Path(base).name}-{time.strftime('%Y%m%d-%H%M')}"
+    if is_pk:
+        if remote:
+            print("\n" + parakeet.remote_recipe(folder, run, base))
+            return None
+        parakeet.require_parakeet_deps()
+        r_val = 0 if full else (parakeet.ParakeetTrainConfig.lora_r if lora_r is None else lora_r)
+        parakeet.train(folder, run, parakeet.ParakeetTrainConfig(
+            base=base, epochs=epochs, lora_r=r_val, lora_alpha=max(r_val * 2, 16),
+            device_augment=device_augment))
+        return run
     if remote:
         print("\n" + train.remote_recipe(folder, run, base))
         return None
@@ -605,7 +652,7 @@ def _maintain(args: argparse.Namespace, learn_cfg) -> None:
                                                       epochs=learn_cfg.epochs)
     from voiceio.learn import lastrun
     lastrun.mark_retrained()
-    model = str(run / "ct2")
+    model = _run_spec(run) or str(run / "ct2")
     candidate = evaluate.latest(model, ds.name, beam=beam) or _scores(_run_eval(model, ds))
     with quiet.hold():   # from here on: seconds of work that must not be torn
         _set_pending(None)
@@ -768,17 +815,18 @@ def _scores(result) -> dict:
 
 def cmd_promote(args: argparse.Namespace) -> None:
     from voiceio.config import set_value
-    ct2 = _models_dir() / args.run / "ct2"
-    if not (ct2 / "model.bin").exists():
-        raise SystemExit(f"no converted model at {ct2}")
+    run_dir = _models_dir() / args.run
+    spec = _run_spec(run_dir)
+    if spec is None:
+        raise SystemExit(f"no converted model in {run_dir} (expected ct2/model.bin or sherpa/*.onnx)")
     if not args.force:
-        _check_beats_current(ct2)
+        _check_beats_current(spec)
     history = _models_dir() / "promotions.jsonl"
     with open(history, "a") as f:
-        f.write(json.dumps({"ts": time.time(), "from": _cfg().model.name, "to": str(ct2)}) + "\n")
-    set_value("model", "name", str(ct2))
+        f.write(json.dumps({"ts": time.time(), "from": _cfg().model.name, "to": spec}) + "\n")
+    set_value("model", "name", spec)
     print(f"now dictating with {args.run} — restart the daemon: voiceio service restart")
-    _on_promote(str(ct2))
+    _on_promote(spec)
 
 
 def _on_promote(model: str) -> None:
@@ -802,19 +850,19 @@ def _on_promote(model: str) -> None:
                         f"`{cmd}` exited {rc}; run it again by hand.")
 
 
-def _check_beats_current(ct2: Path) -> None:
+def _check_beats_current(model_spec: str) -> None:
     """Refuse a promotion the evals don't support (a fine-tune can regress)."""
     from voiceio.learn import evaluate
     ds = store.latest_dataset()
     current, beam = _cfg().model.name, _cfg().model.beam_size
     if ds is None:
         raise SystemExit("no dataset to compare on — `voiceio learn build`, or --force")
-    missing = [m for m in (current, str(ct2)) if evaluate.latest(m, ds.name, beam=beam) is None]
+    missing = [m for m in (current, model_spec) if evaluate.latest(m, ds.name, beam=beam) is None]
     if missing:
         raise SystemExit("evaluate both models on the same clips first:\n"
                          + "".join(f"  voiceio learn eval --model {m}\n" for m in missing)
                          + "(or promote anyway with --force)")
-    ok, table = evaluate.promotion_verdict(evaluate.latest(str(ct2), ds.name, beam=beam),
+    ok, table = evaluate.promotion_verdict(evaluate.latest(model_spec, ds.name, beam=beam),
                                            evaluate.latest(current, ds.name, beam=beam))
     print(f"on {ds.name} test clips, {current} → fine-tune:\n{table}")
     if not ok:

@@ -1,0 +1,673 @@
+"""Fine-tune NVIDIA Parakeet-TDT on the user's own speech, export for sherpa-onnx.
+
+    export_nemo_manifests   exported voiceio dataset → NeMo JSONL manifests
+    augment_waveform        multi-device acoustic simulation (home/laptop/phone)
+    train                   LoRA (merged cleanly) or low-LR fine-tune of a NeMo
+                            Parakeet-TDT checkpoint on a CUDA GPU
+    export_sherpa           encoder/decoder/joiner ONNX + int8 quantization +
+                            tokens.txt with exact sherpa-onnx metadata, so
+                            #4088 pre-tokenized BPE hotwords keep working
+
+Heavy dependencies (`torch`, `nemo_toolkit[asr]`, `onnx`, `onnxruntime`) are
+imported lazily so desktop/server installs stay lightweight. Fine-tuning
+Parakeet needs a CUDA GPU (e.g. a rented GPU or Google Colab); inference runs
+on CPU via `sherpa-onnx` at the same latency as the stock model because LoRA
+weights are merged directly back into the base `nn.Linear` layers before export.
+
+A fine-tuned Parakeet model inherits NVIDIA's CC-BY-4.0 base model license.
+"""
+from __future__ import annotations
+
+import dataclasses
+import importlib.util
+import json
+import logging
+import math
+import os
+import shutil
+import time
+import wave
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+log = logging.getLogger(__name__)
+
+SAMPLE_RATE = 16000
+
+# Catalog names mapped to their Hugging Face / NeMo pretrained identifiers.
+PARAKEET_HF = {
+    "parakeet-tdt-0.6b-v2": "nvidia/parakeet-tdt-0.6b-v2",
+    "parakeet-tdt-0.6b-v3": "nvidia/parakeet-tdt-0.6b-v3",
+}
+
+PARAKEET_HINT = "pip install 'nemo_toolkit[asr]' onnx onnxruntime"
+
+
+@dataclass
+class ParakeetTrainConfig:
+    base: str = "parakeet-tdt-0.6b-v2"
+    epochs: int = 8
+    lr: float = 1e-4
+    weight_decay: float = 1e-3
+    batch_size: int = 16
+    grad_accum: int = 2
+    # LoRA rank; 0 runs a low-LR full fine-tune. LoRA merges cleanly back into
+    # the base Linear layers before ONNX export: zero runtime overhead and far
+    # less catastrophic forgetting on a few hours of personal dictation.
+    lora_r: int = 16
+    lora_alpha: int = 32
+    lora_dropout: float = 0.05
+    warmup_frac: float = 0.1
+    max_grad_norm: float = 1.0
+    # Simulate home desk mic, laptop built-in mic, and phone narrowband/noise
+    # so one fine-tune generalizes across all devices the user dictates from.
+    device_augment: bool = True
+    augment_prob: float = 0.65
+    seed: int = 0
+    min_secs: float = 0.4
+    max_secs: float = 28.0
+    quantize: bool = True
+
+
+def is_parakeet_base(base: str) -> bool:
+    """Whether `base` names a NeMo Parakeet model (catalog, HF id, or .nemo)."""
+    b = base.strip()
+    if b in PARAKEET_HF:
+        return True
+    lower = Path(b).name.lower()
+    return "parakeet" in lower or lower.endswith(".nemo")
+
+
+def is_sherpa_model_dir(path: Path) -> bool:
+    """Whether `path` holds a complete sherpa-onnx transducer export."""
+    if not path.is_dir() or not (path / "tokens.txt").is_file():
+        return False
+    return all(any(path.glob(f"{stem}*.onnx")) for stem in ("encoder", "decoder", "joiner"))
+
+
+def missing_parakeet_deps() -> list[str]:
+    """Packages needed to fine-tune and export Parakeet (GPU box)."""
+    return [m for m in ("torch", "nemo", "onnx", "onnxruntime")
+            if importlib.util.find_spec(m) is None]
+
+
+def require_parakeet_deps() -> None:
+    missing = missing_parakeet_deps()
+    if missing:
+        raise RuntimeError(f"Parakeet fine-tuning needs {', '.join(missing)}: {PARAKEET_HINT}")
+
+
+# ── pure multi-device acoustic augmentation (NumPy, zero extra deps) ─────
+
+def _one_pole_highpass(x: np.ndarray, cutoff_hz: float, sr: int) -> np.ndarray:
+    if len(x) < 2 or cutoff_hz <= 0:
+        return x
+    rc = 1.0 / (2.0 * math.pi * cutoff_hz)
+    dt = 1.0 / sr
+    alpha = rc / (rc + dt)
+    # Vectorized FFT approximation for fast, exact zero-phase high-pass tilt.
+    freqs = np.fft.rfftfreq(len(x), d=dt)
+    gain = freqs / np.sqrt(freqs * freqs + cutoff_hz * cutoff_hz)
+    # Blend slightly with RC slope for natural roll-off.
+    gain = np.clip(gain * (0.5 + 0.5 * alpha) / max(0.5, alpha), 0.0, 1.0)
+    return np.fft.irfft(np.fft.rfft(x) * gain, n=len(x)).astype(np.float32)
+
+
+def _band_filter(x: np.ndarray, low_hz: float, high_hz: float, sr: int) -> np.ndarray:
+    """Smooth frequency-domain bandpass for mic / telephony response simulation."""
+    if len(x) < 4:
+        return x
+    freqs = np.fft.rfftfreq(len(x), d=1.0 / sr)
+    hp = freqs / np.sqrt(freqs * freqs + max(low_hz, 1.0) ** 2) if low_hz > 0 else 1.0
+    lp = 1.0 / np.sqrt(1.0 + (freqs / max(high_hz, 100.0)) ** 4) if high_hz > 0 else 1.0
+    return np.fft.irfft(np.fft.rfft(x) * (hp * lp), n=len(x)).astype(np.float32)
+
+
+def _add_reverb(x: np.ndarray, rt60: float, wet: float,
+                rng: np.random.Generator, sr: int) -> np.ndarray:
+    """Lightweight synthetic room impulse response (exponentially decaying noise)."""
+    rir_len = max(16, min(int(rt60 * sr), sr // 2))
+    t = np.arange(rir_len, dtype=np.float32) / sr
+    decay = np.exp(-6.9078 * t / max(rt60, 0.05))
+    rir = rng.standard_normal(rir_len).astype(np.float32) * decay
+    rir[0] = 1.0
+    rir /= np.sqrt(np.sum(rir * rir) + 1e-12)
+    n_fft = 1 << (len(x) + rir_len - 1).bit_length()
+    conv = np.fft.irfft(np.fft.rfft(x, n_fft) * np.fft.rfft(rir, n_fft), n_fft)[:len(x)]
+    return ((1.0 - wet) * x + wet * conv).astype(np.float32)
+
+
+def _add_noise(x: np.ndarray, snr_db: float, pink: bool,
+               rng: np.random.Generator) -> np.ndarray:
+    sig_rms = float(np.sqrt(np.mean(x * x) + 1e-12))
+    if sig_rms < 1e-5:
+        return x
+    noise = rng.standard_normal(len(x)).astype(np.float32)
+    if pink:
+        freqs = np.fft.rfftfreq(len(x), d=1.0)
+        scale = 1.0 / np.sqrt(np.maximum(freqs, 1e-3))
+        scale[0] = 0.0
+        noise = np.fft.irfft(np.fft.rfft(noise) * scale, n=len(x)).astype(np.float32)
+    noise_rms = float(np.sqrt(np.mean(noise * noise) + 1e-12))
+    target_rms = sig_rms * (10.0 ** (-snr_db / 20.0))
+    return (x + noise * (target_rms / noise_rms)).astype(np.float32)
+
+
+def _speed_perturb(x: np.ndarray, rate: float) -> np.ndarray:
+    if len(x) < 16 or abs(rate - 1.0) < 1e-3:
+        return x
+    new_len = max(16, int(round(len(x) / rate)))
+    pos = np.linspace(0.0, len(x) - 1, new_len, dtype=np.float32)
+    return np.interp(pos, np.arange(len(x), dtype=np.float32), x).astype(np.float32)
+
+
+def augment_waveform(audio: np.ndarray, rng: np.random.Generator, *,
+                     sr: int = SAMPLE_RATE, profile: str | None = None) -> np.ndarray:
+    """Apply a realistic microphone / environment perturbation to a 16 kHz clip.
+
+    Profiles model the three real dictation environments:
+      - ``home``: close desk condenser/dynamic mic (gain jitter, mild tilt)
+      - ``laptop``: built-in laptop mic (high-pass, short room reverb, fan hum)
+      - ``phone``: mobile handset / codec (bandpass 250-3800/6500 Hz, soft
+        compression, ambient street/room pink noise)
+    """
+    x = np.asarray(audio, dtype=np.float32)
+    if len(x) == 0:
+        return x
+    if rng.random() < 0.30:
+        x = _speed_perturb(x, float(rng.uniform(0.95, 1.05)))
+    chosen = profile or str(rng.choice(("home", "laptop", "phone"), p=(0.25, 0.40, 0.35)))
+    if chosen == "home":
+        gain_db = float(rng.uniform(-6.0, 5.0))
+        x = x * (10.0 ** (gain_db / 20.0))
+        if rng.random() < 0.5:
+            x = _band_filter(x, float(rng.uniform(40.0, 100.0)), 0.0, sr)
+    elif chosen == "laptop":
+        x = _band_filter(x, float(rng.uniform(110.0, 230.0)),
+                         float(rng.uniform(5500.0, 7600.0)), sr)
+        x = _add_reverb(x, float(rng.uniform(0.14, 0.38)),
+                        float(rng.uniform(0.15, 0.35)), rng, sr)
+        x = _add_noise(x, float(rng.uniform(20.0, 32.0)), pink=True, rng=rng)
+        gain_db = float(rng.uniform(-10.0, 4.0))
+        x = x * (10.0 ** (gain_db / 20.0))
+    else:  # phone
+        high_hz = float(rng.uniform(3300.0, 4200.0) if rng.random() < 0.5
+                        else rng.uniform(5000.0, 7200.0))
+        x = _band_filter(x, float(rng.uniform(200.0, 350.0)), high_hz, sr)
+        if rng.random() < 0.4:
+            x = _add_reverb(x, float(rng.uniform(0.10, 0.25)),
+                            float(rng.uniform(0.10, 0.22)), rng, sr)
+        # Subtle dynamic range compression like mobile AGC / Opus encoding.
+        x = np.tanh(x * float(rng.uniform(1.1, 2.2))).astype(np.float32)
+        x = _add_noise(x, float(rng.uniform(16.0, 28.0)), pink=True, rng=rng)
+        gain_db = float(rng.uniform(-8.0, 4.0))
+        x = x * (10.0 ** (gain_db / 20.0))
+    return np.clip(x, -1.0, 1.0).astype(np.float32)
+
+
+# ── NeMo manifest export ─────────────────────────────────────────────────
+
+def _wav_duration(path: Path) -> float:
+    with wave.open(str(path), "rb") as wf:
+        rate = wf.getframerate()
+        return wf.getnframes() / rate if rate else 0.0
+
+
+def export_nemo_manifests(folder: Path, *, min_secs: float = 0.4,
+                          max_secs: float = 28.0) -> tuple[Path, Path, dict[str, int]]:
+    """Convert a voiceio exported folder (`train.jsonl`, `dev.jsonl`) into NeMo
+    ASR manifests (`nemo_train.json`, `nemo_dev.json`) with exact durations."""
+    counts: dict[str, int] = {}
+    out_paths: dict[str, Path] = {}
+    for split in ("train", "dev"):
+        src = folder / f"{split}.jsonl"
+        dst = folder / f"nemo_{split}.json"
+        out_paths[split] = dst
+        lines: list[str] = []
+        if src.exists():
+            for raw in src.read_text(encoding="utf-8").splitlines():
+                if not raw.strip():
+                    continue
+                row = json.loads(raw)
+                text = " ".join(str(row.get("text", "")).split())
+                if not text:
+                    continue
+                wav = (folder / row["audio"]).resolve()
+                if not wav.is_file():
+                    continue
+                dur = _wav_duration(wav)
+                if dur < min_secs or dur > max_secs:
+                    continue
+                lines.append(json.dumps(
+                    {"audio_filepath": str(wav), "duration": round(dur, 3), "text": text},
+                    ensure_ascii=False))
+        dst.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+        counts[split] = len(lines)
+    return out_paths["train"], out_paths["dev"], counts
+
+
+# ── LoRA injection & merge (clean ONNX graph after merge) ────────────────
+
+# Linear submodules in Parakeet-TDT (FastConformer encoder + LSTM/pred decoder
+# + joint network) that carry speaker acoustics and vocabulary spelling.
+_DEFAULT_LORA_SUFFIXES = (
+    "linear_q", "linear_k", "linear_v", "linear_out", "linear_pos",
+    "linear1", "linear2",
+    "enc", "pred", "joint_net.2",
+)
+
+
+def _make_lora_linear_cls():
+    import torch
+    import torch.nn as nn
+
+    class LoRALinear(nn.Module):
+        def __init__(self, base: nn.Linear, r: int, alpha: int, dropout: float):
+            super().__init__()
+            self.base = base
+            self.r = r
+            self.scale = alpha / r
+            self.drop = nn.Dropout(dropout) if dropout > 0 else nn.Identity()
+            self.lora_a = nn.Parameter(
+                torch.empty(r, base.in_features, device=base.weight.device, dtype=torch.float32))
+            self.lora_b = nn.Parameter(
+                torch.zeros(base.out_features, r, device=base.weight.device, dtype=torch.float32))
+            nn.init.kaiming_uniform_(self.lora_a, a=math.sqrt(5))
+            self.base.weight.requires_grad_(False)
+            if self.base.bias is not None:
+                self.base.bias.requires_grad_(False)
+
+        def forward(self, x):
+            out = self.base(x)
+            delta = (self.drop(x.float()) @ self.lora_a.t() @ self.lora_b.t()) * self.scale
+            return out + delta.to(out.dtype)
+
+        def merge(self) -> nn.Linear:
+            with torch.no_grad():
+                delta = (self.lora_b @ self.lora_a) * self.scale
+                self.base.weight.data.add_(delta.to(self.base.weight.dtype))
+            return self.base
+
+    return LoRALinear
+
+
+def inject_lora(module, *, r: int = 16, alpha: int = 32, dropout: float = 0.05,
+                target_suffixes: tuple[str, ...] = _DEFAULT_LORA_SUFFIXES) -> int:
+    """Freeze `module` and wrap matching `nn.Linear` layers with LoRA adapters.
+    Returns the number of adapted layers."""
+    import torch.nn as nn
+
+    LoRALinear = _make_lora_linear_cls()
+    for p in module.parameters():
+        p.requires_grad_(False)
+    targets: list[tuple[str, nn.Linear]] = []
+    for name, child in module.named_modules():
+        if isinstance(child, nn.Linear) and any(
+            name == s or name.endswith("." + s) for s in target_suffixes
+        ):
+            targets.append((name, child))
+    for name, linear in targets:
+        parent_name, _, attr = name.rpartition(".")
+        parent = module.get_submodule(parent_name) if parent_name else module
+        setattr(parent, attr, LoRALinear(linear, r=r, alpha=alpha, dropout=dropout))
+    return len(targets)
+
+
+def merge_lora(module) -> int:
+    """Fold every LoRA adapter back into its base `nn.Linear` and unwrap it so
+    the module tree is identical to the stock model for ONNX export."""
+    merged = 0
+    to_replace = [(name, child) for name, child in module.named_modules()
+                  if hasattr(child, "merge") and hasattr(child, "lora_a")]
+    for name, wrapper in to_replace:
+        parent_name, _, attr = name.rpartition(".")
+        parent = module.get_submodule(parent_name) if parent_name else module
+        setattr(parent, attr, wrapper.merge())
+        merged += 1
+    return merged
+
+
+# ── sherpa-onnx ONNX export & quantization ───────────────────────────────
+
+def _add_onnx_metadata(filename: Path, meta_data: dict[str, object], *,
+                       external_data: bool = False) -> None:
+    import onnx
+    model = onnx.load(str(filename))
+    while len(model.metadata_props):
+        model.metadata_props.pop()
+    for key, value in meta_data.items():
+        meta = model.metadata_props.add()
+        meta.key = str(key)
+        meta.value = str(value)
+    if external_data:
+        onnx.save(
+            model, str(filename), save_as_external_data=True,
+            all_tensors_to_one_file=True, location=filename.stem + ".weights",
+        )
+    else:
+        onnx.save(model, str(filename))
+
+
+def export_sherpa(asr_model, out: Path, *, base_url: str = "",
+                  quantize: bool = True) -> Path:
+    """Export a NeMo Parakeet-TDT model into a sherpa-onnx transducer directory.
+
+    Follows upstream `k2-fsa/sherpa-onnx/scripts/nemo/parakeet-tdt-0.6b-v2`:
+    separate encoder/decoder/joiner ONNX graphs, `QUInt8` encoder and `QInt8`
+    decoder/joiner quantization, exact `tokens.txt` (preserving #4088 BPE
+    hotword matching), and required NeMo TDT metadata on the encoder.
+    """
+    import torch
+    from onnxruntime.quantization import QuantType, quantize_dynamic
+
+    tmp = out.with_name(out.name + ".tmp")
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True, exist_ok=True)
+    asr_model.eval()
+    asr_model.to("cpu")
+
+    tokens_path = tmp / "tokens.txt"
+    vocab = list(asr_model.joint.vocabulary)
+    with open(tokens_path, "w", encoding="utf-8") as f:
+        for i, piece in enumerate(vocab):
+            f.write(f"{piece} {i}\n")
+        f.write(f"<blk> {len(vocab)}\n")
+
+    with torch.no_grad():
+        asr_model.encoder.export(str(tmp / "encoder.onnx"))
+        asr_model.decoder.export(str(tmp / "decoder.onnx"))
+        asr_model.joint.export(str(tmp / "joiner.onnx"))
+
+    normalize_type = str(asr_model.cfg.preprocessor.normalize)
+    if normalize_type == "NA":
+        normalize_type = ""
+    feat_dim = int(getattr(asr_model.cfg.preprocessor, "features", 128))
+    subsampling = int(getattr(asr_model.cfg.encoder, "subsampling_factor", 8))
+    meta_data = {
+        "vocab_size": int(asr_model.decoder.vocab_size),
+        "normalize_type": normalize_type,
+        "pred_rnn_layers": int(asr_model.decoder.pred_rnn_layers),
+        "pred_hidden": int(asr_model.decoder.pred_hidden),
+        "subsampling_factor": subsampling,
+        "model_type": "EncDecRNNTBPEModel",
+        "version": "2",
+        "model_author": "NeMo",
+        "url": base_url or "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2",
+        "comment": "Only the transducer branch is exported",
+        "feat_dim": feat_dim,
+    }
+
+    if quantize:
+        for stem in ("encoder", "decoder", "joiner"):
+            quantize_dynamic(
+                model_input=str(tmp / f"{stem}.onnx"),
+                model_output=str(tmp / f"{stem}.int8.onnx"),
+                weight_type=QuantType.QUInt8 if stem == "encoder" else QuantType.QInt8,
+            )
+            (tmp / f"{stem}.onnx").unlink(missing_ok=True)
+        # Drop any fp32 external data shards left by PyTorch ONNX export.
+        for leftover in tmp.glob("*.onnx.data"):
+            leftover.unlink(missing_ok=True)
+        for leftover in tmp.glob("*.weights"):
+            leftover.unlink(missing_ok=True)
+        _add_onnx_metadata(tmp / "encoder.int8.onnx", meta_data, external_data=False)
+    else:
+        _add_onnx_metadata(tmp / "encoder.onnx", meta_data, external_data=True)
+
+    shutil.rmtree(out, ignore_errors=True)
+    os.replace(tmp, out)
+    return out
+
+
+# ── GPU training loop ────────────────────────────────────────────────────
+
+def _load_pcm16(path: str) -> np.ndarray:
+    with wave.open(path, "rb") as wf:
+        pcm = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16)
+    return pcm.astype(np.float32) / 32768.0
+
+
+def _tdt_step(asr_model, batch, device: str, *, train_mode: bool):
+    """Run one TDT forward + loss step directly through NeMo's modules."""
+    signal, signal_len, tokens, tokens_len = (t.to(device) for t in batch)
+    processed, processed_len = asr_model.preprocessor(
+        input_signal=signal, length=signal_len)
+    if train_mode and getattr(asr_model, "spec_augmentation", None) is not None:
+        processed = asr_model.spec_augmentation(
+            input_spec=processed, length=processed_len)
+    encoded, encoded_len = asr_model.encoder(
+        audio_signal=processed, length=processed_len)
+    decoder_out, target_len, _ = asr_model.decoder(
+        targets=tokens, target_length=tokens_len)
+    joint_out = asr_model.joint(encoder_outputs=encoded, decoder_outputs=decoder_out)
+    return asr_model.loss(
+        log_probs=joint_out, targets=tokens,
+        input_lengths=encoded_len, target_lengths=target_len)
+
+
+def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfig()) -> Path:
+    """Fine-tune Parakeet-TDT on an exported voiceio folder and write the
+    quantized sherpa-onnx model under `out / "sherpa"`. Returns `out / "sherpa"`."""
+    require_parakeet_deps()
+    import nemo.collections.asr as nemo_asr
+    import torch
+    from torch.utils.data import DataLoader, Dataset
+
+    torch.manual_seed(cfg.seed)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    if device != "cuda":
+        log.warning("Parakeet fine-tuning on CPU will be very slow; use a CUDA GPU")
+
+    train_manifest, dev_manifest, counts = export_nemo_manifests(
+        folder, min_secs=cfg.min_secs, max_secs=cfg.max_secs)
+    if counts["train"] == 0:
+        raise RuntimeError(f"no usable training windows in {folder}")
+
+    base_id = PARAKEET_HF.get(cfg.base, cfg.base)
+    t0 = time.monotonic()
+    if Path(base_id).is_file():
+        asr_model = nemo_asr.models.ASRModel.restore_from(base_id)
+    else:
+        asr_model = nemo_asr.models.ASRModel.from_pretrained(model_name=base_id)
+    asr_model = asr_model.to(device)
+
+    adapted = 0
+    if cfg.lora_r > 0:
+        adapted = inject_lora(
+            asr_model, r=cfg.lora_r, alpha=cfg.lora_alpha, dropout=cfg.lora_dropout)
+        # Keep the joint output bias/layer norms frozen; train LoRA adapters only.
+        trainable = [(n, p) for n, p in asr_model.named_parameters() if p.requires_grad]
+    else:
+        for p in asr_model.parameters():
+            p.requires_grad_(True)
+        trainable = [(n, p) for n, p in asr_model.named_parameters() if p.requires_grad]
+
+    n_trainable = sum(p.numel() for _, p in trainable)
+    n_total = sum(p.numel() for p in asr_model.parameters())
+    print(f"Parakeet {base_id} on {device}: {counts['train']} train / {counts['dev']} dev "
+          f"windows, {'LoRA r=' + str(cfg.lora_r) + f' ({adapted} layers)' if cfg.lora_r else 'full FT'} "
+          f"({n_trainable:,}/{n_total:,} params = {n_trainable / max(n_total, 1):.2%})",
+          flush=True)
+
+    tokenizer = asr_model.tokenizer
+
+    class _ManifestDataset(Dataset):
+        def __init__(self, manifest_path: Path, *, augment: bool):
+            self.rows = [json.loads(ln) for ln in manifest_path.read_text(encoding="utf-8").splitlines()
+                         if ln.strip()]
+            self.augment = augment
+            self.rng = np.random.default_rng(cfg.seed + (101 if augment else 202))
+
+        def __len__(self) -> int:
+            return len(self.rows)
+
+        def __getitem__(self, idx: int):
+            r = self.rows[idx]
+            audio = _load_pcm16(r["audio_filepath"])
+            if self.augment and self.rng.random() < cfg.augment_prob:
+                audio = augment_waveform(audio, self.rng)
+            ids = tokenizer.text_to_ids(r["text"])
+            return audio, ids
+
+    def _collate(batch):
+        max_audio = max(len(a) for a, _ in batch)
+        max_tok = max(max(len(t), 1) for _, t in batch)
+        sig = torch.zeros(len(batch), max_audio, dtype=torch.float32)
+        sig_len = torch.zeros(len(batch), dtype=torch.long)
+        toks = torch.zeros(len(batch), max_tok, dtype=torch.long)
+        tok_len = torch.zeros(len(batch), dtype=torch.long)
+        for i, (a, t) in enumerate(batch):
+            sig[i, :len(a)] = torch.from_numpy(a)
+            sig_len[i] = len(a)
+            if t:
+                toks[i, :len(t)] = torch.tensor(t, dtype=torch.long)
+                tok_len[i] = len(t)
+        return sig, sig_len, toks, tok_len
+
+    train_loader = DataLoader(
+        _ManifestDataset(train_manifest, augment=cfg.device_augment),
+        batch_size=cfg.batch_size, shuffle=True, collate_fn=_collate, num_workers=2,
+        pin_memory=(device == "cuda"))
+    dev_loader = DataLoader(
+        _ManifestDataset(dev_manifest, augment=False),
+        batch_size=cfg.batch_size, shuffle=False, collate_fn=_collate, num_workers=2,
+        pin_memory=(device == "cuda")) if counts["dev"] else None
+
+    params = [p for _, p in trainable]
+    opt = torch.optim.AdamW(params, lr=cfg.lr, weight_decay=cfg.weight_decay)
+    opt_steps_per_epoch = max(1, math.ceil(len(train_loader) / max(1, cfg.grad_accum)))
+    total_steps = opt_steps_per_epoch * cfg.epochs
+    warm_steps = max(1, int(total_steps * cfg.warmup_frac))
+
+    def _lr_factor(step: int) -> float:
+        if step < warm_steps:
+            return (step + 1) / warm_steps
+        progress = (step - warm_steps) / max(1, total_steps - warm_steps)
+        return max(0.05, 0.5 * (1.0 + math.cos(math.pi * min(1.0, progress))))
+
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, _lr_factor)
+    use_bf16 = device == "cuda" and torch.cuda.is_bf16_supported()
+    amp_dtype = torch.bfloat16 if use_bf16 else torch.float16
+
+    def _eval_dev() -> float:
+        if dev_loader is None:
+            return float("nan")
+        asr_model.eval()
+        losses = []
+        with torch.no_grad():
+            for batch in dev_loader:
+                with torch.amp.autocast(device, dtype=amp_dtype, enabled=(device == "cuda")):
+                    loss = _tdt_step(asr_model, batch, device, train_mode=False)
+                if torch.isfinite(loss):
+                    losses.append(float(loss.item()))
+        return float(np.mean(losses)) if losses else float("inf")
+
+    out.mkdir(parents=True, exist_ok=True)
+    dev_before = _eval_dev()
+    best_dev = dev_before
+    best_state = {n: p.detach().cpu().clone() for n, p in trainable}
+    print(f"  epoch 0/{cfg.epochs}: baseline dev loss {dev_before:.4f}", flush=True)
+
+    for epoch in range(1, cfg.epochs + 1):
+        asr_model.train()
+        opt.zero_grad(set_to_none=True)
+        running, n_batches = 0.0, 0
+        et0 = time.monotonic()
+        for step, batch in enumerate(train_loader, 1):
+            with torch.amp.autocast(device, dtype=amp_dtype, enabled=(device == "cuda")):
+                loss = _tdt_step(asr_model, batch, device, train_mode=True)
+                scaled = loss / max(1, cfg.grad_accum)
+            if not torch.isfinite(loss):
+                opt.zero_grad(set_to_none=True)
+                continue
+            scaled.backward()
+            running += float(loss.item())
+            n_batches += 1
+            if step % cfg.grad_accum == 0 or step == len(train_loader):
+                torch.nn.utils.clip_grad_norm_(params, cfg.max_grad_norm)
+                opt.step()
+                sched.step()
+                opt.zero_grad(set_to_none=True)
+        dev_loss = _eval_dev()
+        tr_loss = running / max(1, n_batches)
+        improved = math.isnan(dev_loss) or dev_loss <= best_dev
+        if improved:
+            best_dev = dev_loss
+            best_state = {n: p.detach().cpu().clone() for n, p in trainable}
+        print(f"  epoch {epoch}/{cfg.epochs}: train {tr_loss:.4f}  dev {dev_loss:.4f}  "
+              f"({'best' if improved else 'kept prev'})  {time.monotonic() - et0:.0f}s",
+              flush=True)
+
+    with torch.no_grad():
+        for n, p in trainable:
+            p.copy_(best_state[n].to(p.device))
+    if cfg.lora_r > 0:
+        n_merged = merge_lora(asr_model)
+        log.info("Merged %d LoRA layers back into base Parakeet weights", n_merged)
+
+    base_url = f"https://huggingface.co/{base_id}" if "/" in base_id else ""
+    sherpa_dir = export_sherpa(asr_model, out / "sherpa", base_url=base_url, quantize=cfg.quantize)
+    meta = {
+        **dataclasses.asdict(cfg),
+        "runtime": "sherpa-onnx",
+        "base_id": base_id,
+        "train_windows": counts["train"],
+        "dev_windows": counts["dev"],
+        "dev_loss_before": None if math.isnan(dev_before) else round(dev_before, 4),
+        "best_dev_loss": None if math.isnan(best_dev) else round(best_dev, 4),
+        "elapsed_secs": round(time.monotonic() - t0, 1),
+    }
+    (out / "train.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    return sherpa_dir
+
+
+def remote_recipe(folder: Path, run: Path, base: str) -> str:
+    """Commands to fine-tune Parakeet on a CUDA GPU box and bring back the
+    sherpa-onnx int8 model."""
+    return f"""\
+# 1. copy the exported windows (audio + text only) to a CUDA GPU box
+rsync -a {folder}/ gpu:voiceio-train/
+# 2. on the GPU box (requires CUDA + NeMo)
+pip install 'python-voiceio' 'nemo_toolkit[asr]' onnx onnxruntime
+python -m voiceio.learn.parakeet ~/voiceio-train ~/voiceio-run --base {base}
+# 3. bring the quantized sherpa-onnx model back (then delete remote audio!)
+rsync -a gpu:voiceio-run/sherpa/ {run}/sherpa/
+rsync -a gpu:voiceio-run/train.json {run}/train.json
+# 4. benchmark & promote on your machine
+voiceio learn eval --model sherpa:{run}/sherpa
+voiceio learn promote {run.name}"""
+
+
+def main(argv: list[str] | None = None) -> None:
+    """`python -m voiceio.learn.parakeet FOLDER OUT [--base parakeet-tdt-0.6b-v2]`."""
+    import argparse
+    ap = argparse.ArgumentParser(prog="python -m voiceio.learn.parakeet")
+    ap.add_argument("folder", type=Path)
+    ap.add_argument("out", type=Path)
+    ap.add_argument("--base", default=ParakeetTrainConfig.base)
+    ap.add_argument("--epochs", type=int, default=ParakeetTrainConfig.epochs)
+    ap.add_argument("--lr", type=float, default=ParakeetTrainConfig.lr)
+    ap.add_argument("--batch-size", type=int, default=ParakeetTrainConfig.batch_size)
+    ap.add_argument("--grad-accum", type=int, default=ParakeetTrainConfig.grad_accum)
+    ap.add_argument("--lora-r", type=int, default=ParakeetTrainConfig.lora_r,
+                    help="LoRA rank (0 = full fine-tune)")
+    ap.add_argument("--no-device-augment", action="store_true",
+                    help="disable multi-device (home/laptop/phone) audio augmentation")
+    ap.add_argument("--no-quantize", action="store_true",
+                    help="keep fp32 ONNX instead of int8 quantization")
+    args = ap.parse_args(argv)
+    logging.basicConfig(level=logging.INFO)
+    sherpa_dir = train(args.folder, args.out, ParakeetTrainConfig(
+        base=args.base, epochs=args.epochs, lr=args.lr,
+        batch_size=args.batch_size, grad_accum=args.grad_accum,
+        lora_r=args.lora_r, lora_alpha=max(args.lora_r * 2, 16),
+        device_augment=not args.no_device_augment,
+        quantize=not args.no_quantize,
+    ))
+    print(f"done: sherpa:{sherpa_dir}")
+
+
+if __name__ == "__main__":
+    main()

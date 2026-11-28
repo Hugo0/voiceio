@@ -36,10 +36,42 @@ def load_wav(path: Path) -> np.ndarray:
     return pcm.astype(np.float32) / 32768.0
 
 
+def trim_trailing_silence(audio: np.ndarray, vad=None, *, pad_secs: float = 0.4,
+                          min_trim_secs: float = 0.3, sr: int = 16000) -> np.ndarray:
+    """Trim silent stop-tails past the last VAD speech + `pad_secs`.
+
+    Retained clips can end with several seconds of silence (e.g. a stop tail
+    from `audio.input_latency_ms` or `hotkey.release_tail_ms`), which makes
+    Whisper teachers hallucinate ("Thank you for watching.", echoed hotwords).
+    If VAD hears no speech at all, return `audio` unchanged (never wipe a quiet
+    clip).
+    """
+    if len(audio) == 0:
+        return audio
+    if vad is None:
+        try:
+            from voiceio.vad import SileroVad
+            vad = SileroVad(threshold=0.5)
+        except Exception:  # noqa: BLE001 — onnxruntime missing: keep untrimmed
+            return audio
+    vad.reset()
+    step = 512
+    last_speech_end = 0
+    for pos in range(0, len(audio) - step + 1, step):
+        if vad.is_speech(audio[pos:pos + step]):
+            last_speech_end = pos + step
+    if last_speech_end == 0:
+        return audio
+    keep = min(len(audio), last_speech_end + int(pad_secs * sr))
+    if len(audio) - keep < int(min_trim_secs * sr):
+        return audio
+    return audio[:keep]
+
+
 class WhisperTeacher:
     def __init__(self, model: str = DEFAULT_TEACHER, *, device: str = "auto",
                  compute_type: str = "int8", vocabulary: Iterable[str] = (),
-                 language: str = "en", threads: int = 0):
+                 language: str = "en", threads: int = 0, trim_tail: bool = True):
         from voiceio.core.decoders.faster_whisper.worker import load_model
         self.name = f"teacher:{model}"
         # A background batch job (see cli.learn._yield_cpu); `[learn] threads`.
@@ -51,8 +83,18 @@ class WhisperTeacher:
         # of the most important terms still biases spelling. The tokenizer
         # truncates from the front, so put the bulk first, best terms last.
         self._prompt = ", ".join(reversed(terms)) or None
+        self._trim_tail = trim_tail
+        self._vad = None
+        if trim_tail:
+            try:
+                from voiceio.vad import SileroVad
+                self._vad = SileroVad(threshold=0.5)
+            except Exception:  # noqa: BLE001
+                self._vad = None
 
     def transcribe(self, audio: np.ndarray) -> tuple[Segment, ...]:
+        if self._trim_tail and self._vad is not None:
+            audio = trim_trailing_silence(audio, self._vad)
         segs, _ = self._model.transcribe(
             audio, language=self._language, beam_size=5, vad_filter=False,
             initial_prompt=self._prompt, condition_on_previous_text=False,

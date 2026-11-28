@@ -116,6 +116,20 @@ def runtime_of(name: str) -> str:
     return m.runtime if m is not None else "faster-whisper"
 
 
+def sherpa_label(name: str) -> str:
+    """Stable short label for a sherpa-onnx model spec (`sherpa:<path>` or
+    catalog name). A fine-tune lives at `<run>/sherpa`, so use its run name
+    rather than colliding every fine-tune on `sherpa:sherpa`."""
+    from pathlib import Path
+    if info(name) is not None:
+        return name
+    raw = name.removeprefix("sherpa:")
+    path = Path(raw).expanduser()
+    if path.name == "sherpa" and path.parent.name:
+        return path.parent.name
+    return path.name
+
+
 def family(name: str) -> str:
     """'parakeet', 'whisper', 'whisper.cpp' or 'sherpa-onnx': the kind of
     model, never the name itself (a fine-tune's name is a path under $HOME)."""
@@ -125,13 +139,21 @@ def family(name: str) -> str:
     if runtime == "whisper.cpp":
         return "whisper.cpp"
     m = info(name)
-    return "parakeet" if m is not None and m.name.startswith("parakeet") else "sherpa-onnx"
+    if m is not None and m.name.startswith("parakeet"):
+        return "parakeet"
+    if "parakeet" in sherpa_label(name).lower():
+        return "parakeet"
+    return "sherpa-onnx"
 
 
 def is_whisper(name: str) -> bool:
-    """Whether `voiceio learn` fine-tunes can stand in for this model: they
-    are Whisper, so they only matter while dictation decodes with Whisper."""
+    """Whether `name` decodes with faster-whisper (Whisper CT2 fine-tunes)."""
     return runtime_of(name) == "faster-whisper"
+
+
+def is_parakeet(name: str) -> bool:
+    """Whether `name` decodes with a Parakeet sherpa-onnx model (stock or fine-tuned)."""
+    return family(name) == "parakeet"
 
 
 def default_model(language: str = "en") -> str:

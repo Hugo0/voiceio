@@ -100,6 +100,22 @@ def require_train_deps() -> None:
             f"training needs {', '.join(missing)}: pip install 'python-voiceio[train]'")
 
 
+def run_model_spec(run: Path, *, strict: bool = True) -> str | None:
+    """`[model] name` for a fine-tune run dir, or None if not present.
+
+    Supports both Parakeet/sherpa-onnx runs (`<run>/sherpa/`) and Whisper
+    CTranslate2 runs (`<run>/ct2/model.bin`). With `strict=False`, any
+    existing `sherpa/` or `ct2/` directory is accepted (for `learn status`)."""
+    from voiceio.learn.parakeet import is_sherpa_model_dir
+    sherpa_dir = run / "sherpa"
+    if is_sherpa_model_dir(sherpa_dir) or (not strict and sherpa_dir.is_dir()):
+        return f"sherpa:{sherpa_dir}"
+    ct2_dir = run / "ct2"
+    if (ct2_dir / "model.bin").exists() or (not strict and ct2_dir.is_dir()):
+        return str(ct2_dir)
+    return None
+
+
 # ── export ───────────────────────────────────────────────────────────────
 
 def export(dataset: Path, out: Path, *, extra_train_rows: list[dict] = (),

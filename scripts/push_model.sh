@@ -20,20 +20,25 @@ shift
 unit=""
 if [ "${1:-}" = "--reload-unit" ]; then unit="${2:?--reload-unit needs a unit name}"; fi
 model="${VOICEIO_MODEL:-$(voiceio config get model.name)}"
+raw_model="${model#sherpa:}"
 
-if [ ! -f "$model/model.bin" ]; then
+if [ -f "$raw_model/model.bin" ]; then
+  kind="ct2"
+elif [ -f "$raw_model/tokens.txt" ] && ls "$raw_model"/encoder*.onnx >/dev/null 2>&1; then
+  kind="sherpa"
+else
   echo "push_model: '$model' is not a local fine-tune; nothing to push."
   exit 0
 fi
-run="$(basename "$(dirname "$model")")"
-dest=".local/share/voiceio/learn/models/$run/ct2"
+run="$(basename "$(dirname "$raw_model")")"
+dest=".local/share/voiceio/learn/models/$run/$kind"
 
 ssh "$host" "umask 077; mkdir -p '$dest'"
-rsync -a --partial --chmod=D700,F600 "$model/" "$host:$dest/"
+rsync -a --partial --chmod=D700,F600 "$raw_model/" "$host:$dest/"
 ssh "$host" "set -e; cd .local/share/voiceio/learn/models
   [ -L current ] && ln -sfn \"\$(readlink current)\" previous.tmp && mv -T previous.tmp previous
-  ln -sfn '$run/ct2' current.tmp && mv -T current.tmp current"
-echo "pushed $run → $host (current)"
+  ln -sfn '$run/$kind' current.tmp && mv -T current.tmp current"
+echo "pushed $run ($kind) → $host (current)"
 if [ -n "$unit" ]; then
   ssh "$host" "systemctl --user start --no-block '$unit'"
   echo "started $unit on $host"

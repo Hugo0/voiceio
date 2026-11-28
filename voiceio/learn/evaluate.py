@@ -75,10 +75,24 @@ class EvalResult:
         return self._scores() + wait
 
     def _scores(self) -> str:
-        return (f"{self.decoder}: WER {self.wer:.1%}  vocab recall {self.term_recall:.1%} "
+        base = (f"{self.decoder}: WER {self.wer:.1%}  vocab recall {self.term_recall:.1%} "
                 f"({self.terms_recalled}/{self.terms_spoken})  loops {self.repetitions}  "
                 f"failures {self.failures}  {self.rtf:.1f}x realtime  "
                 f"[{self.clips} clips, {self.gold} human-verified]")
+        sources = sorted({c.get("source") for c in self.per_clip if c.get("source")})
+        if len(sources) > 1:
+            parts = []
+            for src in sources:
+                rows = [c for c in self.per_clip if c.get("source") == src]
+                rw = sum(c["ref_words"] for c in rows)
+                err = sum(c["errors"] for c in rows)
+                sp = sum(c["terms"][0] for c in rows)
+                rc = sum(c["terms"][1] for c in rows)
+                w = err / rw if rw else 0.0
+                tr = f", vocab {rc / sp:.0%}" if sp else ""
+                parts.append(f"{src} ({len(rows)}): WER {w:.1%}{tr}")
+            base += "\n  by source: " + "  |  ".join(parts)
+        return base
 
 
 def evaluate(decoder: Decoder, dataset: Path, *, bias: Bias = Bias(),
@@ -112,7 +126,8 @@ def evaluate(decoder: Decoder, dataset: Path, *, bias: Bias = Bias(),
         res.terms_spoken += spoken
         res.terms_recalled += recalled
         res.repetitions += metrics.count_repetitions(hyp)
-        clip = {"file": Path(row["file_name"]).name, "wer": round(a.wer, 4),
+        clip = {"file": Path(row["file_name"]).name, "source": row.get("source", "desktop"),
+                "wer": round(a.wer, 4),
                 "errors": a.errors, "ref_words": a.ref_words,
                 "terms": [spoken, recalled], "secs": round(dt, 2)}
         if streaming:
@@ -170,10 +185,10 @@ def latest(model: str, dataset: str, mode: str = "offline", beam: int = 5) -> di
 def latest_run(model: str, dataset: str, mode: str = "offline",
                beam: int = 5) -> tuple[Path, dict] | None:
     """`latest()` with the file it came from (its name holds the run's time)."""
-    from voiceio.core.decoders.catalog import runtime_of
+    from voiceio.core.decoders.catalog import runtime_of, sherpa_label
     runs = learn_dir() / "runs"
     if runtime_of(model) == "sherpa-onnx":
-        want = "sherpa:" + Path(model.removeprefix("sherpa:")).name
+        want = "sherpa:" + sherpa_label(model)
     else:
         want = f"faster-whisper:{model}" + (f"@beam{beam}" if beam != 5 else "")
     for path in sorted(runs.glob("eval-*.json"), reverse=True) if runs.exists() else []:

@@ -44,9 +44,12 @@ def _bias_label(bias: BiasMode) -> str:
 
 def _fine_tunes() -> list[str]:
     from voiceio.learn.store import learn_dir
+    from voiceio.learn.train import run_model_spec
     root = learn_dir() / "models"
-    return sorted(str(p / "ct2") for p in root.glob("*") if (p / "ct2" / "model.bin").exists()) \
-        if root.exists() else []
+    if not root.exists():
+        return []
+    specs = [spec for p in sorted(root.glob("*")) if (spec := run_model_spec(p))]
+    return specs
 
 
 def _sherpa_note() -> str:

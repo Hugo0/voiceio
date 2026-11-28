@@ -433,7 +433,7 @@ def test_learn_says_fine_tunes_are_unused_while_parakeet_decodes(monkeypatch):
     from voiceio.cli import learn
     monkeypatch.setattr(learn, "_cfg", lambda: types.SimpleNamespace(
         model=ModelConfig(name=catalog.PARAKEET)))
-    assert "isn't used" in learn._whisper_unused()
+    assert "parakeet-tdt-0.6b-v2" in learn._whisper_unused()
     monkeypatch.setattr(learn, "_cfg", lambda: types.SimpleNamespace(
         model=ModelConfig(name="small")))
     assert learn._whisper_unused() == ""
@@ -463,7 +463,7 @@ def test_doctor_reports_the_decoder(monkeypatch):
     assert "NO vocabulary biasing" in _decoder_status(cfg)["Decoder"]
     monkeypatch.setattr(sherpa, "features", lambda: FIXED)
     assert "pre-tokenized" in _decoder_status(cfg)["Decoder"]
-    assert "aren't used" in _learning_status(cfg)["Voice model"]
+    assert "parakeet-tdt-0.6b-v2 --remote" in _learning_status(cfg)["Voice model"]
     cfg.model.name = "small"
     assert catalog.PARAKEET in _decoder_status(cfg)["Decoder"]
     cfg.model.language = "es"
