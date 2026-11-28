@@ -243,8 +243,10 @@ def remote_recipe(out_dir: Path, *, model: str = DEFAULT_TTS_MODEL,
 # 1. copy your clean personal voice export to a CUDA GPU box (delete when done!)
 rsync -a {out_dir}/ gpu:voiceio-tts/
 # 2. on the GPU box
-pip install qwen-tts
+pip install qwen-tts huggingface_hub
 git clone --depth 1 https://github.com/QwenLM/Qwen3-TTS.git ~/Qwen3-TTS
+# Download the base checkpoint locally (sft_12hz.py copies its config dir)
+BASE_DIR=$(python -c "from huggingface_hub import snapshot_download; print(snapshot_download('{model}'))")
 cd ~/voiceio-tts
 python ~/Qwen3-TTS/finetuning/prepare_data.py \\
   --device cuda:0 \\
@@ -252,7 +254,7 @@ python ~/Qwen3-TTS/finetuning/prepare_data.py \\
   --input_jsonl train_raw.jsonl \\
   --output_jsonl train_with_codes.jsonl
 python ~/Qwen3-TTS/finetuning/sft_12hz.py \\
-  --init_model_path {model} \\
+  --init_model_path "$BASE_DIR" \\
   --output_model_path ~/voiceio-tts-model \\
   --train_jsonl train_with_codes.jsonl \\
   --batch_size 2 --lr 2e-6 --num_epochs 5 --speaker_name {speaker}"""
