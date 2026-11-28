@@ -441,6 +441,16 @@ def _tdt_step(asr_model, batch, device: str, *, train_mode: bool):
         audio_signal=processed, length=processed_len)
     decoder_out, target_len, _ = asr_model.decoder(
         targets=tokens, target_length=tokens_len)
+    if getattr(asr_model.joint, "fuse_loss_wer", False):
+        loss, _, _, _ = asr_model.joint(
+            encoder_outputs=encoded,
+            decoder_outputs=decoder_out,
+            encoder_lengths=encoded_len,
+            transcripts=tokens,
+            transcript_lengths=tokens_len,
+            compute_wer=False,
+        )
+        return loss
     joint_out = asr_model.joint(encoder_outputs=encoded, decoder_outputs=decoder_out)
     return asr_model.loss(
         log_probs=joint_out, targets=tokens,
