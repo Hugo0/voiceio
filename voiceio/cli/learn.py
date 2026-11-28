@@ -124,6 +124,17 @@ def register(sub: argparse._SubParsersAction) -> None:
     lsub.add_parser("rollback", help="Return to the model used before the last promote"
                     ).set_defaults(func=cmd_rollback)
 
+    tts_p = lsub.add_parser("tts", help="Export your cleanest recordings to fine-tune a personal TTS voice (Qwen3-TTS)")
+    tts_p.add_argument("--minutes", type=float, default=45.0,
+                       help="target minutes of cleanest speech to export (default: 45)")
+    tts_p.add_argument("--min-snr", type=float, default=22.0,
+                       help="minimum estimated SNR in dB (default: 22)")
+    tts_p.add_argument("--speaker", default="my_voice",
+                       help="speaker name for Qwen3-TTS fine-tuning (default: my_voice)")
+    tts_p.add_argument("--out", type=Path, default=None,
+                       help="export directory (default: learn/exports/tts)")
+    tts_p.set_defaults(func=cmd_tts)
+
 
 def _yield_cpu() -> None:
     """Run heavy learn jobs on CPU nobody else wants, so dictation never waits.
@@ -880,3 +891,17 @@ def cmd_rollback(args: argparse.Namespace) -> None:
     history.write_text("".join(r + "\n" for r in rows[:-1]))
     print(f"back to {last['from']} — restart the daemon: voiceio service restart")
     _on_promote(last["from"])
+
+
+def cmd_tts(args: argparse.Namespace) -> None:
+    from voiceio.learn import tts_voice
+    out = args.out or (store.learn_dir() / "exports" / "tts")
+    try:
+        stats = tts_voice.export_qwen_tts(
+            out, target_minutes=args.minutes, min_snr_db=args.min_snr)
+    except RuntimeError as e:
+        raise SystemExit(str(e)) from None
+    print(f"exported {stats.clips} clean clips ({stats.minutes} min, median SNR "
+          f"{stats.median_snr_db} dB) to {stats.out_dir}")
+    print(f"reference clip: ref.wav ({stats.ref_secs}s, SNR {stats.ref_snr_db} dB)")
+    print("\n" + tts_voice.remote_recipe(stats.out_dir, speaker=args.speaker))
