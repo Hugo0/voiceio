@@ -185,7 +185,9 @@ def show() -> int:
     failed = 0
     read: dict[str, float] = {}
     for r in reports:
-        print(f"Report from {_when(r['posted_at'])}: {post_url(r['id'])}")
+        url = post_url(r["id"])
+        print(f"Report from {_when(r['posted_at'])}")
+        print(f"  Reply in this thread: {url}")
         try:
             replies = parse_thread(fetch(r["id"]), r["id"], r["read_until"])
         except Exception as e:  # noqa: BLE001 — offline, a bad answer: say so, go on
@@ -208,7 +210,7 @@ def show() -> int:
               "the reports in a browser.")
         return 1
     if read:
-        print("To answer, open the report's link and reply there.")
+        print("To follow up, open the 'Reply in this thread' link above (don't start a new report).")
     return 0
 
 

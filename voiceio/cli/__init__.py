@@ -15,7 +15,7 @@ def main() -> None:
     from voiceio import __version__
     from voiceio.cli import (
         configcmd, corrections, doctor, history, learn, models, replies, servicecmd, uninstall,
-        vocab,
+        upgrade, vocab,
     )
 
     parser = argparse.ArgumentParser(
@@ -78,6 +78,7 @@ def main() -> None:
     learn.register(sub)
     history.register(sub)
     configcmd.register(sub)
+    upgrade.register(sub)
 
     sub.add_parser("demo", help="Guided tour of the features").set_defaults(
         func=lambda a: __import__("voiceio.demo", fromlist=["run_demo"]).run_demo())
