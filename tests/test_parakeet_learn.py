@@ -214,3 +214,37 @@ def test_remote_recipe_mentions_parakeet_module_and_eval(tmp_path):
     assert "python -m voiceio.learn.parakeet" in recipe
     assert "sherpa:" in recipe
     assert "voiceio learn promote" in recipe
+
+
+def test_stop_press_sample_flows_from_history_to_teacher(monkeypatch, tmp_path):
+    from voiceio.learn import store
+
+    rec_dir = tmp_path / "recordings"
+    rec_dir.mkdir()
+    _write_wav(rec_dir / "clip1.wav", 2.0)
+    hist = tmp_path / "history.jsonl"
+    hist.write_text(json.dumps({
+        "audio": "clip1.wav", "ts": 1.0, "duration": 2.0,
+        "text": "hello", "raw": "hello", "stop_press_sample": 24000,
+    }) + "\n", encoding="utf-8")
+
+    monkeypatch.setattr(config, "RECORDINGS_DIR", rec_dir)
+    monkeypatch.setattr(config, "HISTORY_PATH", hist)
+    monkeypatch.setattr(store, "learn_dir", lambda: tmp_path / "learn")
+
+    found = list(store.clips())
+    assert len(found) == 1
+    assert found[0].stop_press_sample == 24000
+
+    seen = []
+
+    class _FakeTeacher:
+        name = "teacher:fake"
+
+        def transcribe(self, audio, *, stop_press_sample=None):
+            seen.append(stop_press_sample)
+            return (store.Segment(0.0, 1.0, "hello"),)
+
+    n = teacher.label_clips(found, _FakeTeacher())
+    assert n == 1
+    assert seen == [24000]

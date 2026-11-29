@@ -554,7 +554,7 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
     train_loader = DataLoader(
         _ManifestDataset(train_manifest, augment=cfg.device_augment),
         batch_size=cfg.batch_size, shuffle=True, collate_fn=_collate, num_workers=2,
-        worker_init_fn=_worker_init, pin_memory=(device == "cuda"))
+        persistent_workers=True, worker_init_fn=_worker_init, pin_memory=(device == "cuda"))
     dev_loader = DataLoader(
         _ManifestDataset(dev_manifest, augment=False),
         batch_size=cfg.batch_size, shuffle=False, collate_fn=_collate, num_workers=2,

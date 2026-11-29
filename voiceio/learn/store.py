@@ -56,6 +56,7 @@ class Clip:
     raw: str                # decoder output (before the text pipeline)
     final: str              # what was committed
     source: str = "desktop"
+    stop_press_sample: int | None = None
 
     @property
     def path(self) -> Path:
@@ -109,6 +110,7 @@ def _history_clips() -> Iterator[Clip]:
                 audio=name, ts=row.get("ts", 0.0), duration=row.get("duration") or 0.0,
                 raw=_strip_prefix(row.get("raw") or final), final=final,
                 source=row.get("source", "desktop"),
+                stop_press_sample=row.get("stop_press_sample"),
             )
 
 

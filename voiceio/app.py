@@ -167,6 +167,7 @@ class VoiceIO:
         self._quiet = QuietAudio(cfg.audio.pause_media, cfg.audio.duck_volume)
         from voiceio.mic_gain import MicGain
         self._mic_gain = MicGain(cfg.audio.auto_gain, cfg.audio.device)
+        self._notified_gain_restore = False
 
         self._command_processor = CommandProcessor(enabled=cfg.commands.enabled, editing=cfg.commands.editing)
         self._streaming = cfg.output.streaming
@@ -746,6 +747,9 @@ class VoiceIO:
             threading.Thread(target=self._capture_context, args=(rid,),
                              daemon=True, name="screen-context").start()
         self._record_start = time.monotonic()
+        if self._mic_gain.has_ceiling:
+            threading.Thread(target=self._restore_gain, daemon=True,
+                             name="mic-gain-restore").start()
         self._spool.begin(rid, self.recorder.sample_rate)
         self.recorder.start(tap=lambda chunk, r=rid: self._spool.write(r, chunk))
         self.recorder.set_on_auto_stop(self._on_auto_stop)
@@ -914,6 +918,17 @@ class VoiceIO:
             "Input is clipping — lower your mic gain in system sound settings.",
         )
 
+    def _restore_gain(self) -> None:
+        change = self._mic_gain.before_recording()
+        if change is None or getattr(self, "_notified_gain_restore", False):
+            return
+        self._notified_gain_restore = True
+        from voiceio import feedback
+        feedback.notify(
+            "VoiceIO restored your mic volume",
+            f"Another app raised it to {change.old:.0%} — set back to {change.new:.0%}.",
+        )
+
     def _adjust_gain(self, meter: dict[str, float], secs: float) -> None:
         change = self._mic_gain.after_recording(meter["peak"], meter["clip_ratio"], secs)
         if change is None or change.reason != "clipping":
@@ -951,6 +966,8 @@ class VoiceIO:
                 from voiceio import clipboard_read
                 clipboard_read.copy_text(session.interim_text)
             extra = self._retention_extra(audio)
+            if speech is not None and speech.press is not None:
+                extra["stop_press_sample"] = speech.press
             if self.cfg.data.capture_context:
                 extra["context"] = context_title
             final_text = session.stop(audio, speech)
@@ -982,7 +999,7 @@ class VoiceIO:
                 self.engine.commit(final_text, raw=session.raw_final_text,
                                    segments=session.final_segments, duration=elapsed, extra=extra)
                 from voiceio import retention
-                retention.save_trace(self.cfg.data, {
+                trace_entry = {
                     "ts": time.time(),
                     "audio": extra.get("audio"),
                     "duration": round(elapsed, 2),
@@ -990,7 +1007,10 @@ class VoiceIO:
                     # Snapshot: a timed-out worker join means the thread may
                     # still be appending while we serialize.
                     "passes": list(session.trace),
-                })
+                }
+                if "stop_press_sample" in extra:
+                    trace_entry["stop_press_sample"] = extra["stop_press_sample"]
+                retention.save_trace(self.cfg.data, trace_entry)
             log.info("Streaming done (%.1fs): %s", elapsed, describe_transcript(final_text))
             self._warn_if_nothing_captured(final_text, gen)
         except Exception:
@@ -1034,6 +1054,8 @@ class VoiceIO:
                     rid, getattr(self, "_context_title", None),
                 )
             extra = self._retention_extra(audio)
+            if speech is not None and speech.press is not None:
+                extra["stop_press_sample"] = speech.press
             if self.cfg.data.capture_context:
                 extra["context"] = context_title
             # Trailing silence makes decoders hallucinate (see SpeechSpans).

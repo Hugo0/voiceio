@@ -122,7 +122,8 @@ def label_clips(clips: Iterable[Clip], teacher: WhisperTeacher, *,
             continue
         t0 = time.monotonic()
         try:
-            segments = teacher.transcribe(load_wav(clip.path))
+            segments = teacher.transcribe(
+                load_wav(clip.path), stop_press_sample=clip.stop_press_sample)
         except Exception:  # noqa: BLE001 — one bad file must not stop a batch
             log.exception("teacher failed on %s", clip.audio)
             continue
