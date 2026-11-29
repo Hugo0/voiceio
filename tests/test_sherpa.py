@@ -526,3 +526,32 @@ def test_download_without_a_pin_refuses_before_fetching(monkeypatch, tmp_path):
     monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: pytest.fail("fetched"))
     with pytest.raises(OSError, match="no pinned sha256"):
         fetch.download("pk-test")
+
+
+def test_collapse_loops_drops_3x_phrase_repeats_and_keeps_natural_speech():
+    # 4x back-to-back 3-word loop -> collapsed to 1 copy
+    looped = "Okay, check the log. Check the log. Check the log. Check the log. Done."
+    assert sherpa.collapse_loops(looped) == "Okay, check the log. Done."
+
+    # 1-2 word emphases and 2x phrase repeats stay intact
+    emph = "No, no, no, I said very very good! Check the log. Check the log."
+    assert sherpa.collapse_loops(emph) == emph
+
+
+def test_sherpa_decode_collapses_loops_and_uses_gentler_hotwords_for_finetunes(fake, tmp_path):
+    fake.text = "alpha beta gamma alpha beta gamma alpha beta gamma tail"
+    run_dir = tmp_path / "run1"
+    (run_dir / "sherpa").mkdir(parents=True)
+    model_dir = _model_dir(run_dir / "sherpa")
+    (run_dir / "train.json").write_text('{"base": "parakeet-tdt-0.6b-v2"}\n', encoding="utf-8")
+
+    dec = build_decoder(ModelConfig(name=f"sherpa:{model_dir}"))
+    assert fake.created[-1]["hotwords_score"] == sherpa.FINETUNE_HOTWORDS_SCORE
+    assert dec.decode(_audio(1.0), final=True).text == "alpha beta gamma tail"
+
+    # Non-finetuned sherpa dir keeps stock HOTWORDS_SCORE
+    plain_dir = tmp_path / "stock_sherpa"
+    plain_dir.mkdir()
+    _model_dir(plain_dir)
+    build_decoder(ModelConfig(name=f"sherpa:{plain_dir}"))
+    assert fake.created[-1]["hotwords_score"] == sherpa.HOTWORDS_SCORE

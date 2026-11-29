@@ -61,16 +61,25 @@ def _sherpa(model_cfg) -> Decoder:
     from pathlib import Path
 
     from voiceio.core.decoders import fetch
-    from voiceio.core.decoders.sherpa import SherpaTransducer, default_threads, features
+    from voiceio.core.decoders.sherpa import (
+        FINETUNE_HOTWORDS_SCORE,
+        HOTWORDS_SCORE,
+        SherpaTransducer,
+        default_threads,
+        features,
+    )
     if not features().installed:   # before a 500 MB download it couldn't use
         raise DecodeError("sherpa-onnx not installed: pip install 'python-voiceio[sherpa]'")
     name = model_cfg.name
+    hotwords_score = HOTWORDS_SCORE
     if name.startswith("sherpa:"):
         from voiceio.core.decoders.catalog import sherpa_label
         model_dir = Path(name.split(":", 1)[1]).expanduser()
         if not model_dir.is_absolute():
             model_dir = fetch.models_dir() / model_dir
         label = sherpa_label(name)
+        if (model_dir.parent / "train.json").is_file():
+            hotwords_score = FINETUNE_HOTWORDS_SCORE
     else:  # a catalog model: fetched on first use, like Whisper's
         try:
             model_dir = fetch.download(name)
@@ -78,4 +87,5 @@ def _sherpa(model_cfg) -> Decoder:
             raise DecodeError(f"could not get model {name}: {e}") from e
         label = name
     return SherpaTransducer(model_dir, threads=model_cfg.cpu_threads or default_threads(),
-                            method=model_cfg.decoding, label=label)
+                            method=model_cfg.decoding, hotwords_score=hotwords_score,
+                            label=label)
