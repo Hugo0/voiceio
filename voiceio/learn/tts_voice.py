@@ -62,8 +62,9 @@ def measure_quality(audio: np.ndarray, *, frame: int = 512) -> ClipQuality:
     frames = x[:n_frames * frame].reshape(n_frames, frame)
     f_rms = np.sqrt(np.mean(frames * frames, axis=1) + 1e-12)
     speech_lvl = float(np.percentile(f_rms, 90))
-    noise_lvl = float(np.percentile(f_rms, 10))
-    snr_db = 20.0 * math.log10((speech_lvl + 1e-6) / (noise_lvl + 1e-6))
+    # Clamp noise floor so digital-zero padding doesn't produce fake ~100 dB SNR.
+    noise_lvl = max(float(np.percentile(f_rms, 10)), 1e-4)
+    snr_db = 20.0 * math.log10((speech_lvl + 1e-6) / noise_lvl)
     return ClipQuality(snr_db=snr_db, peak=peak, rms=rms, clipped_frac=clipped)
 
 

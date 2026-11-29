@@ -58,8 +58,10 @@ def test_parakeet_base_and_sherpa_dir_detection(tmp_path):
     assert train.run_model_spec(run) == f"sherpa:{run / 'sherpa'}"
 
 
-def test_sherpa_label_uses_run_name_and_avoids_collisions():
-    a = "sherpa:/home/u/.local/share/voiceio/learn/models/v0008-parakeet-tdt-0.6b-v2-20261128-2200/sherpa"
+def test_sherpa_label_uses_run_name_and_avoids_collisions(tmp_path):
+    run_a = _fake_sherpa_run(tmp_path, "v0008-parakeet-tdt-0.6b-v2-20261128-2200")
+    (run_a / "train.json").write_text(json.dumps({"base": "parakeet-tdt-0.6b-v2"}))
+    a = f"sherpa:{run_a / 'sherpa'}"
     b = "sherpa:/home/u/.local/share/voiceio/learn/models/v0009-parakeet-tdt-0.6b-v2-20261129-0100/sherpa"
     assert catalog.sherpa_label(a) == "v0008-parakeet-tdt-0.6b-v2-20261128-2200"
     assert catalog.sherpa_label(b) == "v0009-parakeet-tdt-0.6b-v2-20261129-0100"
@@ -68,6 +70,8 @@ def test_sherpa_label_uses_run_name_and_avoids_collisions():
     assert catalog.sherpa_label(catalog.PARAKEET) == catalog.PARAKEET
     assert catalog.family(a) == "parakeet"
     assert catalog.is_parakeet(a)
+    # Arbitrary user directory names must NOT leak into telemetry family.
+    assert catalog.family("sherpa:/home/alice/models/parakeet-custom-sherpa-onnx") == "sherpa-onnx"
 
 
 # ── multi-device acoustic augmentation ───────────────────────────────────

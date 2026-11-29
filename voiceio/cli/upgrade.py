@@ -20,12 +20,32 @@ class InstallMethod:
     instructions: str
 
 
+def _is_voiceio_checkout(root: Path) -> bool:
+    pyproject = root / "pyproject.toml"
+    if not ((root / ".git").exists() and pyproject.is_file()):
+        return False
+    try:
+        text = pyproject.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return f'name = "{PYPI_NAME}"' in text or f"name = '{PYPI_NAME}'" in text
+
+
 def detect_install(prefix: str | Path | None = None,
-                   pkg_file: str | Path | None = None) -> InstallMethod:
+                   pkg_file: str | Path | None = None,
+                   *, pacman_root: Path = Path("/var/lib/pacman/local")) -> InstallMethod:
     """Identify how this voiceio environment was installed."""
     pref = Path(prefix if prefix is not None else sys.prefix).expanduser()
     pref_str = str(pref)
     parts = pref.parts
+
+    if pref_str.startswith("/nix/store"):
+        return InstallMethod(
+            "nix",
+            None,
+            "Installed via Nix — update your flake input and rebuild:\n"
+            "  nix flake update voiceio && sudo nixos-rebuild switch   # or: home-manager switch",
+        )
 
     if "pipx" in parts:
         cmd = ("pipx", "upgrade", PYPI_NAME)
@@ -36,6 +56,12 @@ def detect_install(prefix: str | Path | None = None,
         return InstallMethod("uv-tool", cmd, shlex.join(cmd))
 
     if pref_str.startswith(("/opt/voiceio", "/usr/lib/voiceio", "/usr/share/voiceio")):
+        if pacman_root.is_dir() and any(pacman_root.glob("voiceio-*")):
+            return InstallMethod(
+                "aur",
+                None,
+                "Installed from the AUR — upgrade with your AUR helper (e.g. `yay -Syu voiceio`).",
+            )
         return InstallMethod(
             "deb",
             None,
@@ -46,7 +72,7 @@ def detect_install(prefix: str | Path | None = None,
 
     pkg = Path(pkg_file if pkg_file is not None else __file__).resolve()
     for parent in pkg.parents:
-        if (parent / ".git").exists() and (parent / "pyproject.toml").is_file():
+        if _is_voiceio_checkout(parent):
             return InstallMethod(
                 "source",
                 None,

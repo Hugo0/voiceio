@@ -130,6 +130,27 @@ def sherpa_label(name: str) -> str:
     return path.name
 
 
+def _finetune_is_parakeet(name: str) -> bool:
+    """True when `name` is a local voiceio Parakeet fine-tune (`<run>/sherpa`
+    whose sibling `train.json` records a Parakeet base). Never inspects the
+    user's directory name, so telemetry family cannot leak custom names."""
+    import json
+    from pathlib import Path
+    if not name.startswith("sherpa:"):
+        return False
+    path = Path(name.removeprefix("sherpa:")).expanduser()
+    if path.name != "sherpa":
+        return False
+    meta_path = path.parent / "train.json"
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    base = str(meta.get("base", ""))
+    base_id = str(meta.get("base_id", ""))
+    return base in (PARAKEET, PARAKEET_V3) or base_id.startswith("nvidia/parakeet")
+
+
 def family(name: str) -> str:
     """'parakeet', 'whisper', 'whisper.cpp' or 'sherpa-onnx': the kind of
     model, never the name itself (a fine-tune's name is a path under $HOME)."""
@@ -141,7 +162,7 @@ def family(name: str) -> str:
     m = info(name)
     if m is not None and m.name.startswith("parakeet"):
         return "parakeet"
-    if "parakeet" in sherpa_label(name).lower():
+    if _finetune_is_parakeet(name):
         return "parakeet"
     return "sherpa-onnx"
 

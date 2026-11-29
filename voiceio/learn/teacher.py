@@ -36,15 +36,16 @@ def load_wav(path: Path) -> np.ndarray:
     return pcm.astype(np.float32) / 32768.0
 
 
-def trim_trailing_silence(audio: np.ndarray, vad=None, *, pad_secs: float = 0.4,
+def trim_trailing_silence(audio: np.ndarray, vad=None, *,
+                          stop_press_sample: int | None = None,
+                          pad_secs: float = 0.4,
                           min_trim_secs: float = 0.3, sr: int = 16000) -> np.ndarray:
     """Trim silent stop-tails past the last VAD speech + `pad_secs`.
 
-    Retained clips can end with several seconds of silence (e.g. a stop tail
-    from `audio.input_latency_ms` or `hotkey.release_tail_ms`), which makes
-    Whisper teachers hallucinate ("Thank you for watching.", echoed hotwords).
-    If VAD hears no speech at all, return `audio` unchanged (never wipe a quiet
-    clip).
+    When `stop_press_sample` is given (matching `audio_source.voiced_end`),
+    everything before the stop press is always preserved verbatim and only
+    trailing silence after `stop_press_sample` is trimmed. If VAD hears no
+    speech at all, `audio` is returned unchanged.
     """
     if len(audio) == 0:
         return audio
@@ -62,7 +63,8 @@ def trim_trailing_silence(audio: np.ndarray, vad=None, *, pad_secs: float = 0.4,
             last_speech_end = pos + step
     if last_speech_end == 0:
         return audio
-    keep = min(len(audio), last_speech_end + int(pad_secs * sr))
+    floor = max(0, int(stop_press_sample)) if stop_press_sample is not None else 0
+    keep = min(len(audio), max(floor, last_speech_end + int(pad_secs * sr)))
     if len(audio) - keep < int(min_trim_secs * sr):
         return audio
     return audio[:keep]
@@ -71,7 +73,7 @@ def trim_trailing_silence(audio: np.ndarray, vad=None, *, pad_secs: float = 0.4,
 class WhisperTeacher:
     def __init__(self, model: str = DEFAULT_TEACHER, *, device: str = "auto",
                  compute_type: str = "int8", vocabulary: Iterable[str] = (),
-                 language: str = "en", threads: int = 0, trim_tail: bool = True):
+                 language: str = "en", threads: int = 0, trim_tail: bool = False):
         from voiceio.core.decoders.faster_whisper.worker import load_model
         self.name = f"teacher:{model}"
         # A background batch job (see cli.learn._yield_cpu); `[learn] threads`.
@@ -92,9 +94,11 @@ class WhisperTeacher:
             except Exception:  # noqa: BLE001
                 self._vad = None
 
-    def transcribe(self, audio: np.ndarray) -> tuple[Segment, ...]:
-        if self._trim_tail and self._vad is not None:
-            audio = trim_trailing_silence(audio, self._vad)
+    def transcribe(self, audio: np.ndarray, *,
+                   stop_press_sample: int | None = None) -> tuple[Segment, ...]:
+        if stop_press_sample is not None or (self._trim_tail and self._vad is not None):
+            audio = trim_trailing_silence(
+                audio, self._vad, stop_press_sample=stop_press_sample)
         segs, _ = self._model.transcribe(
             audio, language=self._language, beam_size=5, vad_filter=False,
             initial_prompt=self._prompt, condition_on_previous_text=False,

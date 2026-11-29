@@ -546,10 +546,15 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
                 tok_len[i] = len(t)
         return sig, sig_len, toks, tok_len
 
+    def _worker_init(worker_id: int) -> None:
+        info = torch.utils.data.get_worker_info()
+        if info is not None and hasattr(info.dataset, "rng"):
+            info.dataset.rng = np.random.default_rng(cfg.seed + 101 + worker_id)
+
     train_loader = DataLoader(
         _ManifestDataset(train_manifest, augment=cfg.device_augment),
         batch_size=cfg.batch_size, shuffle=True, collate_fn=_collate, num_workers=2,
-        pin_memory=(device == "cuda"))
+        worker_init_fn=_worker_init, pin_memory=(device == "cuda"))
     dev_loader = DataLoader(
         _ManifestDataset(dev_manifest, augment=False),
         batch_size=cfg.batch_size, shuffle=False, collate_fn=_collate, num_workers=2,
@@ -570,6 +575,7 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
     sched = torch.optim.lr_scheduler.LambdaLR(opt, _lr_factor)
     use_bf16 = device == "cuda" and torch.cuda.is_bf16_supported()
     amp_dtype = torch.bfloat16 if use_bf16 else torch.float16
+    scaler = torch.amp.GradScaler("cuda", enabled=(device == "cuda" and not use_bf16))
 
     def _eval_dev() -> float:
         if dev_loader is None:
@@ -602,12 +608,14 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
             if not torch.isfinite(loss):
                 opt.zero_grad(set_to_none=True)
                 continue
-            scaled.backward()
+            scaler.scale(scaled).backward()
             running += float(loss.item())
             n_batches += 1
             if step % cfg.grad_accum == 0 or step == len(train_loader):
+                scaler.unscale_(opt)
                 torch.nn.utils.clip_grad_norm_(params, cfg.max_grad_norm)
-                opt.step()
+                scaler.step(opt)
+                scaler.update()
                 sched.step()
                 opt.zero_grad(set_to_none=True)
         dev_loss = _eval_dev()
@@ -668,7 +676,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("out", type=Path)
     ap.add_argument("--base", default=ParakeetTrainConfig.base)
     ap.add_argument("--epochs", type=int, default=ParakeetTrainConfig.epochs)
-    ap.add_argument("--lr", type=float, default=ParakeetTrainConfig.lr)
+    ap.add_argument("--lr", type=float, default=None,
+                    help="learning rate (default: 1e-4 for LoRA, 1e-5 for full fine-tune)")
     ap.add_argument("--batch-size", type=int, default=ParakeetTrainConfig.batch_size)
     ap.add_argument("--grad-accum", type=int, default=ParakeetTrainConfig.grad_accum)
     ap.add_argument("--lora-r", type=int, default=ParakeetTrainConfig.lora_r,
@@ -679,8 +688,9 @@ def main(argv: list[str] | None = None) -> None:
                     help="keep fp32 ONNX instead of int8 quantization")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO)
+    lr = args.lr if args.lr is not None else (1e-5 if args.lora_r == 0 else ParakeetTrainConfig.lr)
     sherpa_dir = train(args.folder, args.out, ParakeetTrainConfig(
-        base=args.base, epochs=args.epochs, lr=args.lr,
+        base=args.base, epochs=args.epochs, lr=lr,
         batch_size=args.batch_size, grad_accum=args.grad_accum,
         lora_r=args.lora_r, lora_alpha=max(args.lora_r * 2, 16),
         device_augment=not args.no_device_augment,

@@ -74,9 +74,9 @@ def register(sub: argparse._SubParsersAction) -> None:
     e.set_defaults(func=cmd_eval)
 
     t = lsub.add_parser("train", help="Fine-tune on the latest dataset (LoRA)")
-    t.add_argument("--base", default=None,
-                   help="model to fine-tune (default: parakeet-tdt-0.6b-v2 when Parakeet is "
-                        "active, else small)")
+    t.add_argument("--base", default="small",
+                   help="model to fine-tune (default: small; pass parakeet-tdt-0.6b-v2 "
+                        "with --remote for Parakeet on a GPU)")
     t.add_argument("--epochs", type=int, default=None,
                    help="training epochs (default: 4 for Whisper, 8 for Parakeet)")
     t.add_argument("--synthetic-share", type=float, default=0.3)
@@ -462,18 +462,10 @@ def _eval_pipeline() -> None:
               "scores as \"further\".")
 
 
-def _default_train_base() -> str:
-    from voiceio.core.decoders.catalog import PARAKEET, PARAKEET_V3, is_parakeet
-    cfg = _cfg()
-    if is_parakeet(cfg.model.name):
-        return PARAKEET if cfg.model.language in ("en", "", "auto") else PARAKEET_V3
-    return "small"
-
-
 def cmd_train(args: argparse.Namespace) -> None:
     _yield_cpu()
     from voiceio.learn.parakeet import ParakeetTrainConfig, is_parakeet_base
-    base = args.base or _default_train_base()
+    base = args.base or "small"
     parakeet = is_parakeet_base(base)
     if not parakeet and (unused := _whisper_unused()):
         print(f"note: {unused}")
@@ -482,10 +474,13 @@ def cmd_train(args: argparse.Namespace) -> None:
         raise SystemExit("no dataset — run `voiceio learn build` first")
     epochs = args.epochs if args.epochs is not None else (
         ParakeetTrainConfig.epochs if parakeet else 4)
-    run = _train(ds, base=base, epochs=epochs, synthetic_share=args.synthetic_share,
-                 full=args.full, remote=args.remote,
-                 lora_r=getattr(args, "lora_r", None),
-                 device_augment=not getattr(args, "no_device_augment", False))
+    try:
+        run = _train(ds, base=base, epochs=epochs, synthetic_share=args.synthetic_share,
+                     full=args.full, remote=args.remote,
+                     lora_r=getattr(args, "lora_r", None),
+                     device_augment=not getattr(args, "no_device_augment", False))
+    except RuntimeError as e:
+        raise SystemExit(str(e)) from None
     if run is not None:
         spec = _run_spec(run) or str(run / "ct2")
         print(f"\ntrained {run.name}\nnext: voiceio learn eval --model {spec}"
@@ -543,10 +538,16 @@ def _train(ds: Path, *, base: str = "small", epochs: int = 4, synthetic_share: f
         if remote:
             print("\n" + parakeet.remote_recipe(folder, run, base))
             return None
-        parakeet.require_parakeet_deps()
+        try:
+            parakeet.require_parakeet_deps()
+        except RuntimeError as e:
+            raise SystemExit(
+                f"{e}\n(or export for a GPU box with: voiceio learn train --base {base} --remote)"
+            ) from None
         r_val = 0 if full else (parakeet.ParakeetTrainConfig.lora_r if lora_r is None else lora_r)
+        lr_val = 1e-5 if r_val == 0 else parakeet.ParakeetTrainConfig.lr
         parakeet.train(folder, run, parakeet.ParakeetTrainConfig(
-            base=base, epochs=epochs, lora_r=r_val, lora_alpha=max(r_val * 2, 16),
+            base=base, epochs=epochs, lr=lr_val, lora_r=r_val, lora_alpha=max(r_val * 2, 16),
             device_augment=device_augment))
         return run
     if remote:

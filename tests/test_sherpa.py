@@ -463,6 +463,8 @@ def test_doctor_reports_the_decoder(monkeypatch):
     assert "NO vocabulary biasing" in _decoder_status(cfg)["Decoder"]
     monkeypatch.setattr(sherpa, "features", lambda: FIXED)
     assert "pre-tokenized" in _decoder_status(cfg)["Decoder"]
+    assert _learning_status(cfg)["Voice model"] == f"stock ({catalog.PARAKEET})"
+    cfg.data.retain_audio = True
     assert "parakeet-tdt-0.6b-v2 --remote" in _learning_status(cfg)["Voice model"]
     cfg.model.name = "small"
     assert catalog.PARAKEET in _decoder_status(cfg)["Decoder"]

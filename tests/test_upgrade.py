@@ -6,30 +6,42 @@ import argparse
 from voiceio.cli import upgrade
 
 
-def test_detect_install_identifies_pipx_uv_deb_source_and_pip(tmp_path):
+def test_detect_install_identifies_pipx_uv_deb_aur_nix_source_and_pip(tmp_path):
+    empty_pacman = tmp_path / "no-pacman"
+    m = upgrade.detect_install(prefix="/nix/store/abc123-python-voiceio")
+    assert m.kind == "nix" and m.command is None and "nix flake update" in m.instructions
+
     m = upgrade.detect_install(prefix="/home/u/.local/share/pipx/venvs/python-voiceio")
     assert m.kind == "pipx" and m.command == ("pipx", "upgrade", "python-voiceio")
 
     m = upgrade.detect_install(prefix="/home/u/.local/share/uv/tools/python-voiceio")
     assert m.kind == "uv-tool" and m.command == ("uv", "tool", "upgrade", "python-voiceio")
 
-    m = upgrade.detect_install(prefix="/opt/voiceio/venv")
+    m = upgrade.detect_install(prefix="/opt/voiceio/venv", pacman_root=empty_pacman)
     assert m.kind == "deb" and m.command is None and "sudo apt install ./voiceio_*.deb" in m.instructions
+
+    pacman = tmp_path / "pacman"
+    (pacman / "voiceio-1.18.20-1").mkdir(parents=True)
+    m = upgrade.detect_install(prefix="/usr/lib/voiceio/venv", pacman_root=pacman)
+    assert m.kind == "aur" and m.command is None and "AUR" in m.instructions
 
     repo = tmp_path / "voiceio"
     (repo / ".git").mkdir(parents=True)
-    (repo / "pyproject.toml").write_text("[project]\nname='python-voiceio'\n")
+    (repo / "pyproject.toml").write_text('[project]\nname = "python-voiceio"\n')
     pkg = repo / "voiceio" / "cli" / "upgrade.py"
     pkg.parent.mkdir(parents=True)
     pkg.write_text("")
     m = upgrade.detect_install(prefix=repo / ".venv", pkg_file=pkg)
     assert m.kind == "source" and m.command is None and "git -C" in m.instructions
 
-    plain = tmp_path / "venv"
-    plain_pkg = plain / "lib" / "python3.12" / "site-packages" / "voiceio" / "cli" / "upgrade.py"
-    plain_pkg.parent.mkdir(parents=True)
-    plain_pkg.write_text("")
-    m = upgrade.detect_install(prefix=plain, pkg_file=plain_pkg)
+    # An unrelated project's venv must NOT be misdetected as a voiceio source checkout.
+    other = tmp_path / "other-project"
+    (other / ".git").mkdir(parents=True)
+    (other / "pyproject.toml").write_text('[project]\nname = "my-other-app"\n')
+    other_pkg = other / ".venv" / "lib" / "python3.12" / "site-packages" / "voiceio" / "cli" / "upgrade.py"
+    other_pkg.parent.mkdir(parents=True)
+    other_pkg.write_text("")
+    m = upgrade.detect_install(prefix=other / ".venv", pkg_file=other_pkg)
     assert m.kind == "pip" and m.command is not None and "pip" in m.command
 
 
