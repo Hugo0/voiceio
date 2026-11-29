@@ -143,8 +143,12 @@ def _yield_cpu() -> None:
     level idle class that yields to every other cgroup. SCHED_IDLE or nice
     alone only rank threads *inside* one cgroup — measured here, a SCHED_IDLE
     labeler in another slice still took ~5 cores from the dictation service.
+    Skipped when already inside an idle or resource-capped cgroup so we never
+    escape a supervisor's CPUQuota/MemoryMax limits into a sibling scope.
     """
-    if os.environ.get("VOICEIO_IDLE_SCOPE") != "1" and _idle_scope_available():
+    if (os.environ.get("VOICEIO_IDLE_SCOPE") != "1"
+            and not _in_constrained_cgroup()
+            and _idle_scope_available()):
         import sys
         os.environ["VOICEIO_IDLE_SCOPE"] = "1"
         # orig_argv keeps "-m voiceio": re-running __main__.py as a script
@@ -162,6 +166,32 @@ def _yield_cpu() -> None:
 
 _IDLE_SCOPE = ["systemd-run", "--user", "--scope", "--quiet", "--collect",
                "-p", "CPUWeight=idle", "-p", "IOWeight=1"]
+
+
+def _in_constrained_cgroup(cgroup_proc: Path = Path("/proc/self/cgroup"),
+                           cgroup_root: Path = Path("/sys/fs/cgroup")) -> bool:
+    """True when the process already runs in an idle or resource-capped cgroup."""
+    try:
+        rel = ""
+        for line in cgroup_proc.read_text(encoding="utf-8").splitlines():
+            if line.startswith("0::"):
+                rel = line[3:].lstrip("/")
+                break
+        if not rel:
+            return False
+        cg = cgroup_root / rel
+        cpu_idle = cg / "cpu.idle"
+        if cpu_idle.is_file() and cpu_idle.read_text(encoding="utf-8").strip() == "1":
+            return True
+        cpu_max = cg / "cpu.max"
+        if cpu_max.is_file() and not cpu_max.read_text(encoding="utf-8").strip().startswith("max"):
+            return True
+        mem_max = cg / "memory.max"
+        if mem_max.is_file() and mem_max.read_text(encoding="utf-8").strip() != "max":
+            return True
+    except OSError:
+        return False
+    return False
 
 
 def _idle_scope_available() -> bool:
