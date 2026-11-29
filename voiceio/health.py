@@ -705,6 +705,13 @@ def usage_findings(cfg=None) -> list[tuple[bool, str, str]]:
         pass
 
     try:
+        finding = mic_level_finding()
+        if finding is not None:
+            out.append(finding)
+    except Exception:  # noqa: BLE001
+        pass
+
+    try:
         from voiceio.learn.clean import clean
         junk = sum(r.removed for r in clean(apply=False))
         if junk:
@@ -713,6 +720,40 @@ def usage_findings(cfg=None) -> list[tuple[bool, str, str]]:
     except Exception:  # noqa: BLE001
         pass
     return out
+
+
+def mic_level_finding(run=None, recordings_dir: Path | None = None) -> tuple[bool, str, str] | None:
+    """Read-only doctor check for default mic volume and latest recording level."""
+    from voiceio import mic_gain
+
+    vol = mic_gain.current_volume(run=run)
+    latest = mic_gain.latest_recording_level(recordings_dir=recordings_dir)
+    if vol is None and latest is None:
+        return None
+    parts: list[str] = []
+    ok = True
+    clipped = False
+    if vol is not None:
+        if vol > 1.0:
+            ok = False
+            parts.append(f"{vol:.0%} (software boost clips audio)")
+        else:
+            parts.append(f"{vol:.0%}")
+    if latest is not None:
+        peak, clip_ratio = latest
+        if clip_ratio >= mic_gain.CLIP_RATIO:
+            ok = False
+            clipped = True
+            parts.append(f"last recording clipped ({clip_ratio * 100:.1f}%, peak {peak:.2f})")
+        else:
+            parts.append(f"last recording peak {peak:.2f}, clip {clip_ratio * 100:.1f}%")
+    hint = ""
+    if not ok:
+        if vol is not None and vol > 1.0 and not clipped:
+            hint = f"lower input gain (e.g. wpctl set-volume @DEFAULT_AUDIO_SOURCE@ 0.70); {mic_gain.PIPEWIRE_BLOCK_AGC_HINT}"
+        else:
+            hint = mic_gain.PIPEWIRE_BLOCK_AGC_HINT
+    return (ok, f"mic input: {', '.join(parts)}", hint)
 
 
 def format_usage(findings: list[tuple[bool, str, str]]) -> str:
