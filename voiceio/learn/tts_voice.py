@@ -38,6 +38,7 @@ class ClipQuality:
     peak: float
     rms: float
     clipped_frac: float
+    voiced_frac: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -51,10 +52,10 @@ class TTSExportStats:
 
 
 def measure_quality(audio: np.ndarray, *, frame: int = 512) -> ClipQuality:
-    """Estimate speech-to-noise ratio (dB), peak, RMS, and clipping fraction."""
+    """Estimate speech-to-noise ratio (dB), peak, RMS, clipping, and voiced ratio."""
     x = np.asarray(audio, dtype=np.float32)
     if len(x) < frame * 4:
-        return ClipQuality(0.0, 0.0, 0.0, 0.0)
+        return ClipQuality(0.0, 0.0, 0.0, 0.0, 0.0)
     peak = float(np.max(np.abs(x)))
     rms = float(np.sqrt(np.mean(x * x) + 1e-12))
     clipped = float(np.mean(np.abs(x) >= 0.98))
@@ -65,7 +66,11 @@ def measure_quality(audio: np.ndarray, *, frame: int = 512) -> ClipQuality:
     # Clamp noise floor so digital-zero padding doesn't produce fake ~100 dB SNR.
     noise_lvl = max(float(np.percentile(f_rms, 10)), 1e-4)
     snr_db = 20.0 * math.log10((speech_lvl + 1e-6) / noise_lvl)
-    return ClipQuality(snr_db=snr_db, peak=peak, rms=rms, clipped_frac=clipped)
+    voiced_thr = max(speech_lvl * 0.12, 0.006)
+    voiced_frac = float(np.mean(f_rms >= voiced_thr))
+    return ClipQuality(
+        snr_db=snr_db, peak=peak, rms=rms, clipped_frac=clipped, voiced_frac=voiced_frac,
+    )
 
 
 def resample_linear(audio: np.ndarray, src_sr: int, dst_sr: int) -> np.ndarray:
@@ -140,7 +145,7 @@ def export_qwen_tts(out_dir: Path, *, target_minutes: float = 45.0,
     """Select the cleanest desktop segments from `voiceio learn` and write a
     Qwen3-TTS fine-tuning folder (`wavs/`, `ref.wav`, `train_raw.jsonl`)."""
     labels = store.load_labels()
-    candidates: list[tuple[float, float, Path, float, float, str]] = []
+    candidates: list[tuple[float, float, float, Path, float, float, str]] = []
     for clip in store.clips():
         if source and clip.source != source:
             continue
@@ -165,9 +170,10 @@ def export_qwen_tts(out_dir: Path, *, target_minutes: float = 45.0,
             if len(seg_audio) < int(min_secs * SOURCE_SR):
                 continue
             q = measure_quality(seg_audio)
-            if q.snr_db < min_snr_db or q.clipped_frac > 0.005 or q.rms < 0.008:
+            if (q.snr_db < min_snr_db or q.clipped_frac > 0.005
+                    or q.rms < 0.008 or q.voiced_frac < 0.50):
                 continue
-            candidates.append((q.snr_db, dur, clip.path, s0, s1, text))
+            candidates.append((q.snr_db, q.voiced_frac, dur, clip.path, s0, s1, text))
 
     if not candidates:
         raise RuntimeError(
@@ -177,16 +183,20 @@ def export_qwen_tts(out_dir: Path, *, target_minutes: float = 45.0,
     # Highest SNR first so the dataset uses your studio/home-mic recordings.
     candidates.sort(key=lambda c: c[0], reverse=True)
     budget_secs = target_minutes * 60.0
-    selected: list[tuple[float, float, Path, float, float, str]] = []
+    selected: list[tuple[float, float, float, Path, float, float, str]] = []
     total_secs = 0.0
     for item in candidates:
         if total_secs >= budget_secs:
             break
         selected.append(item)
-        total_secs += item[1]
+        total_secs += item[2]
 
-    # Pick the single cleanest 5-10s clip as the consistent `ref.wav` speaker prompt.
-    ref_item = next((c for c in selected if 5.0 <= c[1] <= 10.0), selected[0])
+    # Pick a continuous, high-SNR 6-11s clip as the consistent `ref.wav` prompt.
+    ref_pool = [c for c in selected if 6.0 <= c[2] <= 11.0 and c[1] >= 0.70]
+    if ref_pool:
+        ref_item = max(ref_pool, key=lambda c: c[1] * 0.6 + min(c[0], 45.0) / 45.0 * 0.4)
+    else:
+        ref_item = next((c for c in selected if 5.0 <= c[2] <= 10.0), selected[0])
 
     config.private_dir(out_dir)
     wavs_dir = out_dir / "wavs"
@@ -202,15 +212,15 @@ def export_qwen_tts(out_dir: Path, *, target_minutes: float = 45.0,
         seg = _normalize_rms(seg)
         return resample_linear(seg, SOURCE_SR, target_sr)
 
-    ref_audio = _slice(ref_item[2], ref_item[3], ref_item[4])
+    ref_audio = _slice(ref_item[3], ref_item[4], ref_item[5])
     ref_path = out_dir / "ref.wav"
     _write_wav(ref_path, ref_audio, target_sr)
-    (out_dir / "ref.txt").write_text(ref_item[5] + "\n", encoding="utf-8")
+    (out_dir / "ref.txt").write_text(ref_item[6] + "\n", encoding="utf-8")
 
     lines: list[str] = []
     written_secs = 0.0
     snrs: list[float] = []
-    for i, (snr, _dur, path, s0, s1, text) in enumerate(selected, 1):
+    for i, (snr, _vf, _dur, path, s0, s1, text) in enumerate(selected, 1):
         seg = _slice(path, s0, s1)
         if len(seg) < int(1.5 * target_sr):
             continue
@@ -238,15 +248,24 @@ def export_qwen_tts(out_dir: Path, *, target_minutes: float = 45.0,
 
 def remote_recipe(out_dir: Path, *, model: str = DEFAULT_TTS_MODEL,
                   speaker: str = "my_voice") -> str:
-    """Commands to fine-tune Qwen3-TTS on a CUDA GPU (24 GB VRAM) using the
-    exported personal voice dataset."""
+    """Commands to clone or fine-tune a personal TTS voice on a CUDA GPU (24 GB VRAM)
+    using the exported dataset."""
     return f"""\
 # 1. copy your clean personal voice export to a CUDA GPU box (delete when done!)
 rsync -a {out_dir}/ gpu:voiceio-tts/
-# 2. on the GPU box
-pip install qwen-tts huggingface_hub
+# 2a. fast zero-shot in-context voice clone (Qwen3-TTS — preserves exact accent & timbre)
+pip install qwen-tts huggingface_hub soundfile
+python -c "
+import soundfile as sf, torch
+from pathlib import Path
+from qwen_tts import Qwen3TTSModel
+tts = Qwen3TTSModel.from_pretrained('{model}', device_map='cuda:0', dtype=torch.bfloat16)
+prompt = tts.create_voice_clone_prompt(ref_audio='~/voiceio-tts/ref.wav', ref_text=Path('~/voiceio-tts/ref.txt').expanduser().read_text().strip())
+wavs, sr = tts.generate_voice_clone(text='Hello from my own cloned voice!', language='English', voice_clone_prompt=prompt)
+sf.write('sample.wav', wavs[0], sr)
+"
+# 2b. permanent weight fine-tuning (Qwen3-TTS SFT, 12 epochs)
 git clone --depth 1 https://github.com/QwenLM/Qwen3-TTS.git ~/Qwen3-TTS
-# Download the base checkpoint locally (sft_12hz.py copies its config dir)
 BASE_DIR=$(python -c "from huggingface_hub import snapshot_download; print(snapshot_download('{model}'))")
 cd ~/voiceio-tts
 python ~/Qwen3-TTS/finetuning/prepare_data.py \\
@@ -258,4 +277,6 @@ python ~/Qwen3-TTS/finetuning/sft_12hz.py \\
   --init_model_path "$BASE_DIR" \\
   --output_model_path ~/voiceio-tts-model \\
   --train_jsonl train_with_codes.jsonl \\
-  --batch_size 2 --lr 2e-6 --num_epochs 5 --speaker_name {speaker}"""
+  --batch_size 2 --lr 2e-6 --num_epochs 12 --speaker_name {speaker}
+# Tip: for highest single-speaker English timbre similarity, F5-TTS (pip install f5-tts)
+# fine-tuning on the same wavs/ combines fine-tuned weights with ref.wav prompting."""

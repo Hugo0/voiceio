@@ -42,6 +42,7 @@ def test_measure_quality_distinguishes_clean_from_noisy():
     assert qc.snr_db > 25.0
     assert qn.snr_db < 15.0
     assert qc.clipped_frac == 0.0
+    assert qc.voiced_frac >= 0.65
 
 
 def test_resample_linear_preserves_duration_and_bounds():
