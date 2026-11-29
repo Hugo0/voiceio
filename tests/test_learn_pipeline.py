@@ -114,6 +114,7 @@ def test_learn_jobs_reexec_into_an_idle_scope(monkeypatch):
 
     from voiceio.cli import learn
     monkeypatch.delenv("VOICEIO_IDLE_SCOPE")
+    monkeypatch.setattr(learn, "_in_constrained_cgroup", lambda: False)
     monkeypatch.setattr(learn, "_idle_scope_available", lambda: True)
     monkeypatch.setattr(sys, "orig_argv", ["python3", "-m", "voiceio", "learn", "label"])
     calls = []
@@ -129,6 +130,28 @@ def test_learn_jobs_reexec_into_an_idle_scope(monkeypatch):
     assert "CPUWeight=idle" in argv
     assert argv[argv.index("--") + 1:] == [sys.executable, "-m", "voiceio", "learn", "label"]
     assert learn.os.environ["VOICEIO_IDLE_SCOPE"] == "1"  # the child won't loop
+
+
+def test_learn_jobs_stay_in_constrained_cgroup(tmp_path, monkeypatch):
+    """A job already under MemoryMax/CPUQuota/CPUWeight=idle must not escape its cgroup."""
+    from voiceio.cli import learn
+    proc = tmp_path / "cgroup"
+    proc.write_text("0::/user.slice/capped.service\n", encoding="utf-8")
+    cg = tmp_path / "sys" / "user.slice" / "capped.service"
+    cg.mkdir(parents=True)
+    (cg / "cpu.idle").write_text("0\n", encoding="utf-8")
+    (cg / "cpu.max").write_text("max 100000\n", encoding="utf-8")
+    (cg / "memory.max").write_text("max\n", encoding="utf-8")
+    assert not learn._in_constrained_cgroup(proc, tmp_path / "sys")
+
+    (cg / "memory.max").write_text("12884901888\n", encoding="utf-8")
+    assert learn._in_constrained_cgroup(proc, tmp_path / "sys")
+
+    monkeypatch.delenv("VOICEIO_IDLE_SCOPE")
+    monkeypatch.setattr(learn, "_in_constrained_cgroup", lambda: True)
+    monkeypatch.setattr(learn, "_idle_scope_available", lambda: True)
+    monkeypatch.setattr(learn.os, "execvp", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("escaped cgroup")))
+    learn._yield_cpu()
 
 
 def test_promotion_requires_a_winning_eval():
