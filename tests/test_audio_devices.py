@@ -288,3 +288,51 @@ def test_a_close_that_raises_propagates_and_skips_the_reinit(pa):
     assert audio_devices.refresh() is not None   # not left "refreshing"
     with audio_devices.stream_in_use():
         pass
+
+
+def test_concurrent_reopen_is_serialized_and_coalesced(pa):
+    """Watchdog and hotkey racing on reopen_stream must not close the same
+    PortAudio stream concurrently or trigger a redundant second reopen."""
+    rec = _recorder()
+    rec.open_stream()
+    old_stream = rec._stream
+
+    closing = threading.Event()
+    release = threading.Event()
+    stop_calls = 0
+    orig_stop = old_stream.stop
+
+    def slow_stop():
+        nonlocal stop_calls
+        stop_calls += 1
+        closing.set()
+        release.wait(2.0)
+        orig_stop()
+
+    old_stream.stop = slow_stop
+
+    errors: list[Exception] = []
+
+    def run_reopen():
+        try:
+            rec.reopen_stream()
+        except Exception as e:  # pragma: no cover
+            errors.append(e)
+
+    t1 = threading.Thread(target=run_reopen)
+    t2 = threading.Thread(target=run_reopen)
+    t1.start()
+    assert closing.wait(2.0)
+    t2.start()
+    # Give t2 time to block on _stream_lock while t1 is inside slow_stop()
+    release.wait(0.05)
+    assert stop_calls == 1
+    release.set()
+    t1.join(2.0)
+    t2.join(2.0)
+
+    assert not errors
+    assert stop_calls == 1
+    assert len(pa.streams) == 2          # initial + one coalesced reopen
+    assert rec._stream is not old_stream
+    assert not rec._stream.closed and rec._stream.active
