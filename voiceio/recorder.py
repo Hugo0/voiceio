@@ -150,6 +150,10 @@ class AudioRecorder:
         # Heartbeat: updated by _callback, checked by health watchdog
         self._last_callback_time: float = 0.0
         self._opened_at: float = 0.0
+        # Serializes stream open/close/reopen so watchdog and hotkey threads
+        # never call PortAudio stop/close concurrently on the same stream.
+        self._stream_lock = threading.RLock()
+        self._reopen_gen: int = 0
 
         # Level meter for the current/last recording (peak, flat-top clipping)
         self._meter_peak = 0.0
@@ -158,27 +162,28 @@ class AudioRecorder:
 
     def open_stream(self) -> None:
         """Start the always-on audio stream (feeds ring buffer)."""
-        self._parked = False
-        if self._stream is not None:
-            return
-        # A heartbeat left over from before a close would read as a stale stream.
-        self._last_callback_time = 0.0
-        from voiceio.audio_devices import stream_in_use
-        with stream_in_use():
-            # device=None is PortAudio's default input, a name is matched
-            # against its device list: both resolved here, at every open.
-            stream = sd.InputStream(
-                samplerate=self.sample_rate,
-                channels=1,
-                dtype="float32",
-                device=self.device,
-                callback=self._callback,
-            )
-            self._stream = stream
-            stream.start()
-            self._opened_at = time.monotonic()
-            log.info("Mic open: %s", self._describe_device(stream))
-        log.debug("Audio stream opened (prebuffer=%.1fs)", self.prebuffer_secs)
+        with self._stream_lock:
+            self._parked = False
+            if self._stream is not None:
+                return
+            # A heartbeat left over from before a close would read as a stale stream.
+            self._last_callback_time = 0.0
+            from voiceio.audio_devices import stream_in_use
+            with stream_in_use():
+                # device=None is PortAudio's default input, a name is matched
+                # against its device list: both resolved here, at every open.
+                stream = sd.InputStream(
+                    samplerate=self.sample_rate,
+                    channels=1,
+                    dtype="float32",
+                    device=self.device,
+                    callback=self._callback,
+                )
+                self._stream = stream
+                stream.start()
+                self._opened_at = time.monotonic()
+                log.info("Mic open: %s", self._describe_device(stream))
+            log.debug("Audio stream opened (prebuffer=%.1fs)", self.prebuffer_secs)
 
     def _describe_device(self, stream: object) -> str:
         """Which device an open stream captures from, for the log."""
@@ -263,31 +268,40 @@ class AudioRecorder:
         PortAudio is re-initialised in between (rate-limited), so the reopen
         lands on the current default input, or the configured name's current
         index, rather than the device list from daemon start."""
-        log.info("Reopening audio stream")
-        self._reopen()
+        gen = self._reopen_gen
+        with self._stream_lock:
+            if self._reopen_gen != gen and self._stream is not None:
+                log.debug("Audio stream already reopened by another caller")
+                return
+            log.info("Reopening audio stream")
+            self._reopen()
 
     def _reopen(self) -> None:
-        from voiceio.audio_devices import refresh
-        refresh(close=self.close_stream)
-        self._last_callback_time = 0.0
-        self.open_stream()
+        with self._stream_lock:
+            from voiceio.audio_devices import refresh
+            refresh(close=self.close_stream)
+            self._last_callback_time = 0.0
+            self.open_stream()
+            self._reopen_gen += 1
 
     def close_stream(self) -> None:
         """Stop the always-on audio stream."""
-        if self._stream is not None:
-            self._stream.stop()
-            self._stream.close()
-            self._stream = None
-            self._opened_at = 0.0
-            self._ring.clear()
+        with self._stream_lock:
+            if self._stream is not None:
+                self._stream.stop()
+                self._stream.close()
+                self._stream = None
+                self._opened_at = 0.0
+                self._ring.clear()
 
     def park(self) -> None:
         """Close the stream while idle; the next open_stream() resumes it.
         Never while recording: the caller holds the daemon's state lock."""
-        if self._recording:
-            raise RuntimeError("cannot park the mic while recording")
-        self.close_stream()
-        self._parked = True
+        with self._stream_lock:
+            if self._recording:
+                raise RuntimeError("cannot park the mic while recording")
+            self.close_stream()
+            self._parked = True
 
     @property
     def is_parked(self) -> bool:
