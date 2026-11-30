@@ -289,6 +289,26 @@ class TestStreamHealth:
         assert ok is True
         assert reason == ""
 
+    def test_never_fired_stream_becomes_unhealthy_after_timeout(self):
+        """A stream that opened >5s ago and never fired a single callback is dead."""
+        rec = _make_recorder()
+        mock_stream = MagicMock()
+        mock_stream.active = True
+        mock_stream.closed = False
+        mock_stream.stopped = False
+        rec._stream = mock_stream
+        rec._last_callback_time = 0.0
+
+        # Freshly opened: still healthy while warming up.
+        rec._opened_at = time.monotonic()
+        assert rec.stream_health() == (True, "")
+
+        # Opened 10s ago with zero callbacks: watchdog must reopen it.
+        rec._opened_at = time.monotonic() - 10.0
+        ok, reason = rec.stream_health()
+        assert ok is False
+        assert "since open" in reason
+
 
 # ===========================================================================
 # 2. has_signal() tests

@@ -149,6 +149,7 @@ class AudioRecorder:
 
         # Heartbeat: updated by _callback, checked by health watchdog
         self._last_callback_time: float = 0.0
+        self._opened_at: float = 0.0
 
         # Level meter for the current/last recording (peak, flat-top clipping)
         self._meter_peak = 0.0
@@ -175,6 +176,7 @@ class AudioRecorder:
             )
             self._stream = stream
             stream.start()
+            self._opened_at = time.monotonic()
             log.info("Mic open: %s", self._describe_device(stream))
         log.debug("Audio stream opened (prebuffer=%.1fs)", self.prebuffer_secs)
 
@@ -212,10 +214,13 @@ class AudioRecorder:
             return False, "stream not active"
         if self._stream.stopped:
             return False, "stream stopped"
-        if self._last_callback_time > 0:
-            stale = time.monotonic() - self._last_callback_time
+        ref_time = self._last_callback_time or self._opened_at
+        if ref_time > 0:
+            stale = time.monotonic() - ref_time
             if stale > self._HEARTBEAT_TIMEOUT:
-                return False, f"no audio callback for {stale:.1f}s"
+                if self._last_callback_time > 0:
+                    return False, f"no audio callback for {stale:.1f}s"
+                return False, f"no audio callback since open ({stale:.1f}s)"
         return True, ""
 
     def is_zombie(self) -> bool:
@@ -273,6 +278,7 @@ class AudioRecorder:
             self._stream.stop()
             self._stream.close()
             self._stream = None
+            self._opened_at = 0.0
             self._ring.clear()
 
     def park(self) -> None:
