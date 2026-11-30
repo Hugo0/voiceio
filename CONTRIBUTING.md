@@ -32,7 +32,8 @@ voiceio/
 ├── cli/             # CLI: __init__ (entry point, run/toggle/setup), doctor, servicecmd,
 │                    #   uninstall, models, vocab, corrections, learn, history, configcmd, replies
 ├── server/          # Headless HTTP/WebSocket server (python -m voiceio.server)
-├── app.py           # Desktop daemon state machine (IDLE/RECORDING/FINALIZING/ERROR)
+├── app.py           # Desktop daemon orchestration (hotkeys, recording lifecycle, finalization)
+├── state.py         # Pure daemon state machine (DaemonState, ALLOWED_TRANSITIONS, DaemonStateMachine)
 ├── watchdog.py      # Health thread: worker recovery, audio stream, tray, resume detection
 ├── streaming.py     # Streaming session: interim/freeze/final decode scheduling
 ├── display.py       # TypedText: what the session showed, preedit or keystroke edits
@@ -92,7 +93,7 @@ NixOS module, Home Manager module).
 
 ## Key patterns
 
-**State machine** — `app.py` uses `_State` enum protected by `_hotkey_lock`. Two counters: the generation (bumped on stop) decides who may still write output, so a slow finalizer never stomps a newer recording; the recording id (bumped on start) pairs each IBus claim with its release. A stop with a tail (`hotkey.release_tail_ms`, `audio.input_latency_ms`) stays RECORDING with a `_PendingStop` timer tagged with its recording id; a press during the tail withdraws it, `cancel` drops it, and a timer that is no longer `_pending_stop` does nothing.
+**State machine** — `voiceio/state.py` owns the pure, zero-I/O daemon state machine (`DaemonState`, `ALLOWED_TRANSITIONS`, `DaemonStateMachine`); `app.py` guards calls to it under `_hotkey_lock` (and aliases `_State = DaemonState`). Two counters: the generation (bumped on stop) decides who may still write output, so a slow finalizer never stomps a newer recording; the recording id (bumped on start) pairs each IBus claim with its release. A stop with a tail (`hotkey.release_tail_ms`, `audio.input_latency_ms`) stays RECORDING with a `_PendingStop` timer tagged with its recording id; a press during the tail withdraws it, `cancel` drops it, and a timer that is no longer `_pending_stop` does nothing.
 
 **One engine, many front ends** — the desktop daemon, the server, `voiceio eval` and `voiceio learn` all compose `core.engine.Engine` (decoder + bias + pipeline) instead of wiring those pieces themselves, so they cannot drift apart.
 
@@ -102,7 +103,7 @@ NixOS module, Home Manager module).
 
 **Adding a backend** — Create `voiceio/typers/my_backend.py`, implement `TyperBackend` (or `StreamingTyper` for preedit; a backend that synthesizes key events subclasses `KeystrokeTyper` and implements `_type`/`_delete`, so it waits for held modifiers first), register in `__init__.py`, add to `chain.py`, add probe test.
 
-**Hotkey deduplication** — evdev and socket both fire for the same keypress. `on_hotkey()` uses lock + 0.3s debounce.
+**Hotkey deduplication** — evdev and socket both fire for the same keypress. `on_hotkey()` and all hotkey backends share the single canonical `DEBOUNCE_SECS` (`0.8s`) in `voiceio/hotkeys/base.py` under `_hotkey_lock`.
 
 **Streaming** — IBus path uses preedit (underlined preview) + commit. Fallback path uses word-level append with char-level diff on final.
 
@@ -136,6 +137,7 @@ uv run pytest tests/ -x -q
 - Use `spec=TyperBackend` on MagicMock (Python 3.11 protocol quirk)
 - Test race conditions with `threading.Event` + timeouts
 - `tests/conftest.py` sandboxes `HOME` and every XDG dir before voiceio is imported: a test can never touch your real config, history or recordings
+- `tests/test_architecture_ratchets.py` enforces architectural invariants via AST checks (single owner for daemon state mutations, single `DEBOUNCE_SECS`, headless import boundary, atomic `secure_write` persistence, bounded IBus text calls, and finite-table transition proofs)
 - Speed and accuracy changes need numbers from real speech, not just green tests: `voiceio learn eval` (one decode per held-out clip) and `voiceio learn eval --streaming` (replays clips through live dictation, also times stop→text). Compare before/after on the same dataset version. `scripts/bench/finalize_latency.py` A/B-tests versions of `streaming.py` on your retained recordings at real-time pace (release→text latency and WER vs teacher labels), interleaved so every version sees the same machine load
 
 ## Pull requests
