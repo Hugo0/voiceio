@@ -37,7 +37,7 @@ def _fake_sd(clock: _Clock, level, deliver: bool = True):
     `level(t)` is the speech amplitude of the audio recorded at t."""
 
     class InputStream:
-        def __init__(self, samplerate, channels, dtype, blocksize, callback):
+        def __init__(self, samplerate, channels, dtype, blocksize, callback, device=None):
             self.cb = callback
             self.sent = 0
             clock.stream = self
@@ -183,3 +183,71 @@ def test_first_loud_sample_inside_a_block():
     block = np.zeros(SR // 2, dtype=np.float32)
     block[4000:] = 0.1
     assert speech._first_loud_sample(block.reshape(-1, 1), 0.01, SR) == 3840  # its 20 ms frame
+
+
+# ── A mic that won't open ────────────────────────────────────────────────
+
+class _PortAudioError(Exception):
+    pass
+
+
+def _failing_sd(fail_on: str, seen: dict):
+    class InputStream:
+        def __init__(self, samplerate, channels, dtype, blocksize, callback, device=None):
+            seen["device"] = device
+            if fail_on == "open":
+                raise _PortAudioError("Error opening InputStream: Device unavailable [PaErrorCode -9985]")
+            self.closed = False
+            seen["stream"] = self
+
+        def start(self):
+            if fail_on == "start":
+                raise _PortAudioError("Error starting stream: Invalid sample rate [PaErrorCode -9997]")
+
+        def stop(self):
+            pass
+
+        def close(self):
+            self.closed = True
+
+    return types.SimpleNamespace(InputStream=InputStream, PortAudioError=_PortAudioError)
+
+
+@pytest.mark.parametrize("fail_on", ["open", "start"])
+def test_mic_that_wont_open_fails_the_test_without_crashing(monkeypatch, capsys, fail_on):
+    seen: dict = {}
+    monkeypatch.setitem(__import__("sys").modules, "sounddevice", _failing_sd(fail_on, seen))
+    model = _Model()
+    assert speech._streaming_test(model=model, language="en") == ""
+    out = capsys.readouterr().out
+    assert "Couldn't open the default microphone" in out
+    assert "PaErrorCode" in out
+    assert "voiceio doctor" in out and "pipewire-alsa" in out
+    assert "audio.device" in out
+    assert "Speak now" not in out
+    assert model.calls == 0
+    if fail_on == "start":
+        assert seen["stream"].closed
+
+
+def test_mic_test_uses_the_configured_device(monkeypatch, capsys, tmp_path):
+    from voiceio import config
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('[audio]\ndevice = "USB Mic"\n')
+    monkeypatch.setattr(config, "CONFIG_PATH", cfg)
+    seen: dict = {}
+    monkeypatch.setitem(__import__("sys").modules, "sounddevice", _failing_sd("open", seen))
+    speech._streaming_test(model=_Model(), language="en")
+    assert seen["device"] == "USB Mic"
+    assert "Couldn't open the microphone 'USB Mic'" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("given,device", [("default", None), ("", None), ("hw:1", "hw:1")])
+def test_mic_device_explicit(given, device):
+    assert speech._mic_device(given) == device
+
+
+def test_mic_device_defaults_to_the_default_input(monkeypatch, tmp_path):
+    from voiceio import config
+    monkeypatch.setattr(config, "CONFIG_PATH", tmp_path / "none.toml")
+    assert speech._mic_device(None) is None

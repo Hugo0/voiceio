@@ -7,6 +7,7 @@ import subprocess
 from voiceio.config import CONFIG_PATH
 from voiceio.setup.configfile import _record_cloud_consent, _write_config
 from voiceio.setup.hotkey import _setup_gnome_shortcut
+from voiceio.setup.languages import normalize_language
 from voiceio.setup.speech import _download_model, default_choice, model_choices
 from voiceio.setup.system import _check_system
 
@@ -56,7 +57,11 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
     unknown = set(answers) - _ALLOWED_ANSWER_KEYS
     if unknown:
         return _fail("validate", f"unknown answer keys: {sorted(unknown)}", 2)
-    language = str(answers.get("language", "en")).strip() or "en"
+    answered = str(answers.get("language", "en")).strip() or "en"
+    language = normalize_language(answered)
+    if language is None:
+        return _fail("validate", f"invalid language '{answered}'; use a Whisper language "
+                     "code (en, pl, sv, ...), its English name, or auto", 2)
     choices = model_choices(language)
     valid_models = {m[0] for m in choices}
     model = str(answers.get("model", choices[default_choice(choices)][0]))

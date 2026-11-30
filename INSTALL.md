@@ -105,7 +105,8 @@ Add `--yes` to let setup run the system-package install command itself if a
 dependency is still missing (otherwise it only prints the command).
 
 Accepted `--answers` keys: `model` (tiny|base|small|distil-large-v3|large-v3-turbo),
-`language`, `hotkey`, `backend` (auto|evdev|socket|pynput), `streaming`,
+`language` (any Whisper code such as en, pl or sv, its English name, or auto),
+`hotkey`, `backend` (auto|evdev|socket|pynput), `streaming`,
 `tts_enabled`, `tts_engine`, `tts_speed`, `llm_enabled`, `llm_model`,
 `cloud_api_key`, `cloud_base_url`, `cloud_model`,
 `sound_enabled`, `notify_clipboard`, `commands_enabled`, `punctuation_cleanup`,

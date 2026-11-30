@@ -14,8 +14,10 @@ from voiceio.setup.configfile import _record_cloud_consent, _write_config
 from voiceio.setup.extras import _run_advanced_options, _setup_ollama, _tts_demo
 from voiceio.setup.hotkey import _setup_gnome_shortcut, _test_hotkey, _wm_bind_lines
 from voiceio.setup.speech import (
-    LANGUAGES, _download_model, _get_or_load_model, _streaming_test, default_choice, model_choices,
+    OTHER_LANGUAGE, _download_model, _get_or_load_model, _streaming_test, default_choice,
+    language_menu, model_choices,
 )
+from voiceio.setup.languages import language_name, normalize_language
 from voiceio.setup.system import _check_system, _preflight_deps, _wait_for_service_ready
 from voiceio.setup.ui import (
     LOGO, Spinner, _ask, _ask_choice, _ask_yn, _current_note, _index_of,
@@ -287,11 +289,38 @@ def _step_language(state: SetupState) -> None:
     cur = state.cur
     _print_step(2, _TOTAL_STEPS, "Language")
     print(f"  {DIM}Pick your primary language, or auto-detect.{RESET}")
-    _current_note(state.is_rerun, cur.model.language if cur else "")
+    current = cur.model.language if cur else ""
+    _current_note(state.is_rerun, current)
     print()
-    lang_default = _index_of(LANGUAGES, cur.model.language, 0) if cur else 0
-    lang_idx = _ask_choice(LANGUAGES, default=lang_default)
-    state.language = LANGUAGES[lang_idx][0]
+    current = (normalize_language(current) or "") if current else ""
+    menu = language_menu(current)
+    default = _index_of(menu, current, 0)
+    while True:
+        idx = _ask_choice(menu, default=default)
+        if menu[idx] != OTHER_LANGUAGE:
+            state.language = menu[idx][0]
+            return
+        typed = _ask_language_code()
+        if typed:
+            state.language = typed
+            return
+        default = idx  # empty answer: back to the menu, on "Other"
+
+
+def _ask_language_code() -> str:
+    """A Whisper language code typed by the user (a code or English name, any
+    case); "" when they leave it empty to go back to the menu."""
+    while True:
+        answer = _ask("Language code or name, e.g. sv or Swedish (empty: back to the list)")
+        if not answer:
+            print()
+            return ""
+        code = normalize_language(answer)
+        if code:
+            print(f"  {GREEN}✓{RESET} {language_name(code)} ({code})\n")
+            return code
+        print(f"  {YELLOW}⚠{RESET}  Whisper doesn't know the language '{answer}'. "
+              "Type a code such as pl, sv or fi, or its English name.")
 
 
 # ── Step 3: Speech recognition model ─────────────────────────────────────

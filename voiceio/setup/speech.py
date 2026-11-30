@@ -5,6 +5,7 @@ import sys
 import time
 
 from voiceio.setup.hotkey import _test_hotkey
+from voiceio.setup.languages import WHISPER_LANGUAGES
 from voiceio.setup.ui import Spinner, _ask_choice
 from voiceio.ui import BOLD, CYAN, DIM, GREEN, RESET, YELLOW
 
@@ -94,16 +95,23 @@ class _SherpaModel:
         return [types.SimpleNamespace(text=text)], None
 
 
-LANGUAGES = [
-    ("en", "English"),
-    ("es", "Spanish"),
-    ("fr", "French"),
-    ("de", "German"),
-    ("pt", "Portuguese"),
-    ("zh", "Chinese"),
-    ("ja", "Japanese"),
-    ("auto", "Auto-detect (slower)"),
-]
+# The language menu: English, the most used Whisper languages by name, then
+# "type any code" and auto-detect. Every Whisper language is reachable through
+# OTHER_LANGUAGE (voiceio/setup/languages.py).
+_MENU_CODES = ("en", "zh", "nl", "fr", "de", "it", "ja", "ko", "pl", "pt",
+               "ru", "es", "tr", "uk")
+OTHER_LANGUAGE = ("other", "type a language code")
+AUTO_LANGUAGE = ("auto", "Auto-detect (slower)")
+LANGUAGES = [(c, WHISPER_LANGUAGES[c]) for c in _MENU_CODES] + [OTHER_LANGUAGE, AUTO_LANGUAGE]
+
+
+def language_menu(current: str = "") -> list[tuple[str, str]]:
+    """LANGUAGES, plus `current` (a configured language not in the menu, such
+    as "sv") just above "Other", so a re-run keeps it as the default."""
+    if current in WHISPER_LANGUAGES and current not in _MENU_CODES:
+        i = LANGUAGES.index(OTHER_LANGUAGE)
+        return LANGUAGES[:i] + [(current, WHISPER_LANGUAGES[current])] + LANGUAGES[i:]
+    return list(LANGUAGES)
 
 
 _cached_model = None
@@ -183,8 +191,32 @@ def _test_should_stop(elapsed: float, heard_at: float | None, silent_secs: float
             or elapsed - heard_at >= _MAX_SPEECH_SECS)
 
 
-def _streaming_test(model=None, language: str | None = None) -> str:
-    """Record audio and stream transcription results in real-time. Returns transcribed text."""
+def _mic_device(device: str | None) -> str | None:
+    """sounddevice's `device` for the mic test: `[audio] device` as the daemon
+    uses it (voiceio/recorder.py), None for PortAudio's default input."""
+    if device is None:
+        try:
+            from voiceio.config import load
+            device = load().audio.device
+        except Exception:  # a broken config.toml: setup is about to rewrite it
+            device = "default"
+    return None if device in ("", "default") else device
+
+
+def _mic_open_failed(error: Exception, device: str | None) -> None:
+    which = "the default microphone" if device is None else f"the microphone '{device}'"
+    print(f"\n  {YELLOW}⚠{RESET}  Couldn't open {which}: {error}")
+    print(f"  {DIM}It may be busy, missing, or unable to record at 16 kHz. To fix it:{RESET}")
+    print(f"  {DIM}  - run: voiceio doctor{RESET}")
+    print(f"  {DIM}  - with PipeWire, install its ALSA and PulseAudio bridges "
+          f"(Arch: sudo pacman -S pipewire-alsa pipewire-pulse){RESET}")
+    print(f"  {DIM}  - pick another input: voiceio config set audio.device \"<device name>\"{RESET}")
+
+
+def _streaming_test(model=None, language: str | None = None, device: str | None = None) -> str:
+    """Record audio and stream transcription results in real-time. Returns
+    transcribed text; "" also when the microphone can't be opened. `device`:
+    an `[audio] device` value, None to read it from the config."""
     import numpy as np
     import sounddevice as sd
 
@@ -207,12 +239,6 @@ def _streaming_test(model=None, language: str | None = None) -> str:
 
     lang = language if language != "auto" else None
     lang_str = lang or "en"
-
-    print(f"\n  {YELLOW}Speak now!{RESET} (stops {_STOP_SILENCE_SECS:g}s after you finish, "
-          f"waits up to {_WAIT_FOR_SPEECH_SECS}s for your voice)")
-    print(f"  {DIM}{'─' * 40}{RESET}")
-    sys.stdout.write(f"  {BOLD}")
-    sys.stdout.flush()
 
     audio_chunks: list[np.ndarray] = []
     silent_time = 0.0       # seconds of audio below the threshold, in a row
@@ -240,11 +266,31 @@ def _streaming_test(model=None, language: str | None = None) -> str:
                     indata, silence_threshold, sample_rate)) / sample_rate
         samples_seen += frames
 
-    stream = sd.InputStream(
-        samplerate=sample_rate, channels=1, dtype="float32",
-        blocksize=chunk_size, callback=callback,
-    )
-    stream.start()
+    device = _mic_device(device)
+    # A busy or missing device, no default input, or 16 kHz on raw ALSA with
+    # no sound server: PortAudioError; a device name with no match: ValueError.
+    open_errors = (getattr(sd, "PortAudioError", OSError), ValueError, OSError)
+    stream = None
+    try:
+        stream = sd.InputStream(
+            samplerate=sample_rate, channels=1, dtype="float32",
+            blocksize=chunk_size, callback=callback, device=device,
+        )
+        stream.start()
+    except open_errors as e:
+        if stream is not None:
+            try:
+                stream.close()
+            except Exception:
+                pass
+        _mic_open_failed(e, device)
+        return ""
+
+    print(f"\n  {YELLOW}Speak now!{RESET} (stops {_STOP_SILENCE_SECS:g}s after you finish, "
+          f"waits up to {_WAIT_FOR_SPEECH_SECS}s for your voice)")
+    print(f"  {DIM}{'─' * 40}{RESET}")
+    sys.stdout.write(f"  {BOLD}")
+    sys.stdout.flush()
     start_time = time.time()
     elapsed = 0.0
 

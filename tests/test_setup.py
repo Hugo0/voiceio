@@ -579,3 +579,114 @@ def test_noninteractive_skips_ibus_install_when_unused(cfg_paths, monkeypatch, c
     monkeypatch.setattr("voiceio.ibus.install.ensure", ensure)
     assert noninteractive.run_setup_noninteractive({}) == 0
     ensure.assert_not_called()
+
+
+# ── Language step ────────────────────────────────────────────────────────
+
+from voiceio.setup import languages, speech, steps  # noqa: E402
+
+
+def test_language_table_matches_faster_whisper():
+    tokenizer = pytest.importorskip("faster_whisper.tokenizer")
+    assert set(languages.WHISPER_LANGUAGES) == set(tokenizer._LANGUAGE_CODES)
+
+
+def test_language_menu_shape():
+    codes = [c for c, _ in speech.LANGUAGES]
+    assert codes[0] == "en" and codes[-2:] == ["other", "auto"]
+    for code in ("it", "nl", "pl", "ru", "uk", "ko"):
+        assert code in codes
+    assert all(c in languages.WHISPER_LANGUAGES for c in codes[:-2])
+    assert len(codes) <= 16
+
+
+@pytest.mark.parametrize("typed,code", [
+    ("pl", "pl"), ("PL", "pl"), (" Sv ", "sv"), ("polish", "pl"), ("Swedish", "sv"),
+    ("haitian creole", "ht"), ("farsi", "fa"), ("yue", "yue"), ("auto", "auto"),
+    ("xx", None), ("", None), ("klingon", None),
+])
+def test_normalize_language(typed, code):
+    assert languages.normalize_language(typed) == code
+
+
+@pytest.fixture
+def lang_wizard(monkeypatch):
+    """Run `_step_language` with scripted menu picks and typed answers."""
+    monkeypatch.setattr(steps, "_print_step", lambda *a: None)
+
+    def run(picks, typed=(), current=""):
+        picks, typed, shown = list(picks), list(typed), []
+
+        def ask_choice(options, default=0):
+            shown.append((list(options), default))
+            pick = picks.pop(0)
+            return default if pick is None else pick  # None: Enter
+        monkeypatch.setattr(steps, "_ask_choice", ask_choice)
+        monkeypatch.setattr(steps, "_ask", lambda *a, **k: typed.pop(0))
+        cur = config.Config() if current else None
+        if cur:
+            cur.model.language = current
+        state = steps.SetupState(cur=cur)
+        steps._step_language(state)
+        return state.language, shown
+    return run
+
+
+def _other_index(options=None):
+    return (options or speech.LANGUAGES).index(speech.OTHER_LANGUAGE)
+
+
+def test_language_menu_pick(lang_wizard):
+    lang, shown = lang_wizard([speech.LANGUAGES.index(("pl", "Polish"))])
+    assert lang == "pl"
+    assert shown[0][1] == 0  # English by default
+
+
+def test_language_other_accepts_a_typed_code(lang_wizard, capsys):
+    lang, _ = lang_wizard([_other_index()], typed=["klingon", "SV"])
+    assert lang == "sv"
+    out = capsys.readouterr().out
+    assert "doesn't know the language 'klingon'" in out
+    assert "Swedish (sv)" in out
+
+
+def test_language_other_empty_goes_back_to_the_menu(lang_wizard):
+    lang, shown = lang_wizard([_other_index(), 0], typed=[""])
+    assert lang == "en"
+    assert len(shown) == 2 and shown[1][1] == _other_index()
+
+
+@pytest.mark.parametrize("current", ["pl", "sv", "fi", "PL"])
+def test_language_rerun_keeps_the_configured_language(lang_wizard, capsys, current):
+    _, shown = lang_wizard([0], current=current)
+    options, default = shown[0]
+    assert options[default][0] == current.lower()
+    assert options[-2:] == [speech.OTHER_LANGUAGE, speech.AUTO_LANGUAGE]
+    assert f"(current: {current})" in capsys.readouterr().out
+
+
+def test_language_rerun_keeps_its_language_on_enter(lang_wizard):
+    lang, _ = lang_wizard([None], current="sv")
+    assert lang == "sv"
+
+
+@pytest.mark.parametrize("language", ["pl", "sv", "ko", "auto"])
+def test_non_english_never_defaults_to_english_only_parakeet(language):
+    choices = speech.model_choices(language, offer_install=True)
+    assert choices[speech.default_choice(choices)][0] != speech.PARAKEET_CHOICE[0]
+
+
+@pytest.mark.parametrize("answer,stored", [("pl", "pl"), ("SV", "sv"), ("polish", "pl"),
+                                           ("auto", "auto")])
+def test_noninteractive_accepts_any_whisper_language(cfg_paths, monkeypatch, answer, stored):
+    _patch_noninteractive(monkeypatch)
+    assert noninteractive.run_setup_noninteractive({"language": answer}) == 0
+    loaded = config.load(cfg_paths)
+    assert loaded.model.language == stored
+    assert loaded.model.name == "small"
+
+
+def test_noninteractive_rejects_unknown_language(cfg_paths, monkeypatch, capsys):
+    _patch_noninteractive(monkeypatch)
+    assert noninteractive.run_setup_noninteractive({"language": "klingon"}) == 2
+    assert "invalid language 'klingon'" in capsys.readouterr().out
