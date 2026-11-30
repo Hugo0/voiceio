@@ -10,8 +10,23 @@ from voiceio.core.decoders.base import (
 
 __all__ = [
     "Bias", "BiasMode", "Capabilities", "DecodeError", "DecodeResult", "Decoder",
-    "build_decoder",
+    "build_decoder", "capabilities_of",
 ]
+
+
+def capabilities_of(model_cfg) -> Capabilities:
+    """The `Capabilities` build_decoder(model_cfg) would declare, without
+    loading a model (doctor, `voiceio vocab show`)."""
+    name = model_cfg.name
+    if name.startswith("whispercpp:"):
+        from voiceio.core.decoders.whispercpp import WhisperCppServer
+        return WhisperCppServer.capabilities
+    from voiceio.core.decoders.catalog import runtime_of
+    if runtime_of(name) == "sherpa-onnx":
+        from voiceio.core.decoders.sherpa import capabilities_for
+        return capabilities_for(model_cfg.decoding)
+    from voiceio.core.decoders.faster_whisper import capabilities_for
+    return capabilities_for(name)
 
 
 def build_decoder(model_cfg, lanes: int | None = None) -> Decoder:

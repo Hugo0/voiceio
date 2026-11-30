@@ -30,6 +30,7 @@ import os
 import tempfile
 import threading
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -185,6 +186,24 @@ def _usable(term: str) -> bool:
     return "/" not in term and not any(w.startswith(":") for w in term.split())
 
 
+def hotword_terms(terms: Iterable[str]) -> list[str]:
+    """The terms that become hotwords: proper nouns only, deduplicated, and
+    none that would break sherpa's hotword syntax."""
+    return [t for t in dict.fromkeys(t.strip() for t in terms)
+            if t and is_proper_noun(t) and _usable(t)]
+
+
+def _default_method() -> str:
+    return MBS if features().length_reward else GREEDY
+
+
+def capabilities_for(method: str = "") -> Capabilities:
+    """What a SherpaTransducer decoding with `method` ("" = the default for
+    the installed sherpa-onnx) can be biased with, without loading it."""
+    return Capabilities(bias=BiasMode.UNBOUNDED if (method or _default_method()) == MBS
+                        else BiasMode.NONE)
+
+
 class Tokenizer:
     """The model's own BPE split of a term, from tokens.txt.
 
@@ -280,14 +299,14 @@ class SherpaTransducer:
         feats = features()
         self._dir = Path(model_dir).expanduser()
         if not method:
-            method = MBS if feats.length_reward else GREEDY
+            method = _default_method()
         elif method == MBS and not feats.length_reward:
             log.warning("This sherpa-onnx lacks the NeMo TDT beam-search fix: modified_beam_search "
                         "may drop speech. Upgrade it: pip install -U 'sherpa-onnx>=2.0.2'")
         self._method = method
         mbs = method == MBS
         self.name = f"sherpa:{label or self._dir.name}" + ("" if mbs else f"@{method}")
-        self.capabilities = Capabilities(bias=BiasMode.UNBOUNDED if mbs else BiasMode.NONE)
+        self.capabilities = capabilities_for(method)
         self.draft = self
         self._pretokenized = mbs and feats.pretokenized_hotwords
         self._tokenizer = Tokenizer(self._dir / "tokens.txt") if mbs else None
@@ -324,10 +343,8 @@ class SherpaTransducer:
             return ""
         if self._hotwords_cache[0] == hotwords:
             return self._hotwords_cache[1]
-        terms = [t for t in dict.fromkeys(t.strip() for t in hotwords.split(","))
-                 if t and is_proper_noun(t) and _usable(t)]
         out = []
-        for term in terms:
+        for term in hotword_terms(hotwords.split(",")):
             pieces = self._tokenizer.encode(term)
             if pieces is None:
                 continue  # a character the model can't write

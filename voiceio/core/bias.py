@@ -98,6 +98,19 @@ class BiasProvider:
         except Exception:  # noqa: BLE001 — a counter must never break dictation
             log.debug("vocab usage update failed", exc_info=True)
 
+    def vocabulary_hotwords(self, caps: Capabilities) -> list[str]:
+        """The vocabulary terms that actually bias a decoder with `caps`:
+        the ranked budget for a bounded one (Whisper), every proper noun for
+        an unbounded one (sherpa-onnx), none for a prompt-only one. Never
+        counts Whisper tokens unless the decoder has a token budget."""
+        if not caps.bias & (BiasMode.HOTWORDS | BiasMode.UNBOUNDED):
+            return []
+        terms = self._static_terms(caps)
+        if caps.bias & BiasMode.UNBOUNDED:
+            from voiceio.core.decoders.sherpa import hotword_terms
+            terms = hotword_terms(terms)
+        return terms
+
     def _budget(self, caps: Capabilities) -> int:
         return caps.max_bias_tokens or DEFAULT_HOTWORDS_TOKEN_BUDGET
 

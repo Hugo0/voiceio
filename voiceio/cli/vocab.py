@@ -29,33 +29,46 @@ def cmd_show(args: argparse.Namespace) -> None:
 
     A bounded decoder (Whisper) can only be biased with ~35 terms; the rest
     still help elsewhere (eval, learn, the optional cloud pass) but do NOT
-    bias decoding — this makes that line visible.
+    bias decoding — this makes that line visible. Parakeet (sherpa-onnx)
+    takes every proper noun with no cap, and never counts Whisper tokens.
     """
     from voiceio.config import load
-    from voiceio.tokens import HOTWORDS_TOKEN_BUDGET, count_tokens
+    from voiceio.core.bias import BiasProvider
+    from voiceio.core.decoders import BiasMode, capabilities_of
     from voiceio.vocab_stats import VocabStats
-    from voiceio.vocabulary import load_terms, select_terms
+    from voiceio.vocabulary import VocabularyLoader
 
     cfg = load()
-    terms = load_terms(cfg.model)
+    loader = VocabularyLoader(cfg.model)
+    terms = loader.get_all()
     if not terms:
         print("No vocabulary yet. Add names and jargon: voiceio vocab add Kalshi HyperNEAT")
         print("Find candidates in your history:     voiceio vocab suggest")
         return
     stats = VocabStats()
     stats.load()
-    selected = select_terms(terms, token_budget=HOTWORDS_TOKEN_BUDGET,
-                            model_name=cfg.model.name, stats=stats)
-    used = count_tokens(", ".join(selected), cfg.model.name)
-    print(f"{BOLD}Biasing the decoder{RESET} {DIM}({used}/{HOTWORDS_TOKEN_BUDGET} tokens, "
-          f"ranked by recent use){RESET}")
+    caps = capabilities_of(cfg.model)
+    selected = BiasProvider(loader).vocabulary_hotwords(caps)
+    if caps.bias & BiasMode.UNBOUNDED:
+        header = "every proper noun, no cap"
+        why = "with no capital letter — lowercase hotwords cause false insertions"
+    elif caps.bias & BiasMode.HOTWORDS:
+        from voiceio.core.bias import DEFAULT_HOTWORDS_TOKEN_BUDGET
+        from voiceio.tokens import count_tokens
+        budget = caps.max_bias_tokens or DEFAULT_HOTWORDS_TOKEN_BUDGET
+        used = count_tokens(", ".join(selected), cfg.model.name)
+        header = f"{used}/{budget} tokens, ranked by recent use"
+        why = "past the budget — a fine-tune learns them: voiceio learn"
+    else:
+        header = "none: this decoder takes no hotwords"
+        why = "— this decoder takes no hotwords"
+    print(f"{BOLD}Biasing the decoder{RESET} {DIM}({header}){RESET}")
     for t in selected:
         hits = stats.get(t).get("hits", 0)
         print(f"  {GREEN}●{RESET} {t}" + (f" {DIM}({hits} uses){RESET}" if hits else ""))
     tail = [t for t in terms if t not in set(selected)]
     if tail:
-        print(f"\n{BOLD}Not biasing{RESET} {DIM}({len(tail)} terms past the budget — "
-              f"a fine-tune learns them: voiceio learn){RESET}")
+        print(f"\n{BOLD}Not biasing{RESET} {DIM}({len(tail)} terms {why}){RESET}")
         print(f"  {DIM}{', '.join(tail[:12])}{'…' if len(tail) > 12 else ''}{RESET}")
     print(f"\n{len(terms)} terms: {len(selected)} biasing, {len(tail)} not")
 

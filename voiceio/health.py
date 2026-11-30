@@ -684,13 +684,19 @@ def usage_findings(cfg=None) -> list[tuple[bool, str, str]]:
                     f"stack dumps of hung decodes: {config.LOG_DIR / 'worker.log'}"))
 
     try:
-        from voiceio.tokens import HOTWORDS_TOKEN_BUDGET
+        from voiceio.core.bias import BiasProvider
+        from voiceio.core.decoders import BiasMode, capabilities_of
         from voiceio.vocabulary import VocabularyLoader
-        loader = VocabularyLoader(config.load().model)
+        model = (cfg or config.load()).model
+        loader = VocabularyLoader(model)
         total = len(loader.get_all())
         if total:
-            biasing = len(loader.get_selected(token_budget=HOTWORDS_TOKEN_BUDGET))
-            out.append((True, f"vocabulary: {biasing} of {total} terms bias the decoder",
+            caps = capabilities_of(model)
+            biasing = len(BiasProvider(loader).vocabulary_hotwords(caps))
+            how = (" (every proper noun, no cap)" if caps.bias & BiasMode.UNBOUNDED
+                   else "" if caps.bias & BiasMode.HOTWORDS
+                   else " (this decoder takes no hotwords)")
+            out.append((True, f"vocabulary: {biasing} of {total} terms bias the decoder{how}",
                         "see which: voiceio vocab show"))
     except Exception:  # noqa: BLE001 — a diagnostic must not crash doctor
         pass

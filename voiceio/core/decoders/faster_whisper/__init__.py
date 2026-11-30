@@ -81,6 +81,12 @@ def normalize_audio(audio: np.ndarray) -> np.ndarray:
 _PROMPTLESS = re.compile(r"distil-(small|medium|large-v2)")
 
 
+def capabilities_for(name: str) -> Capabilities:
+    """What a Transcriber for `[model] name` can be biased with."""
+    return Capabilities(bias=BiasMode.NONE) if _PROMPTLESS.search(name) \
+        else Transcriber.capabilities
+
+
 class Transcriber:
     """faster-whisper `Decoder`. Bias travels with each request; the object
     holds no per-recording state, so concurrent sessions can share it."""
@@ -95,8 +101,7 @@ class Transcriber:
         self.name = f"faster-whisper:{cfg.name}"
         if cfg.beam_size != 5:   # scored separately from the default
             self.name += f"@beam{cfg.beam_size}"
-        if _PROMPTLESS.search(cfg.name):
-            self.capabilities = Capabilities(bias=BiasMode.NONE)
+        self.capabilities = capabilities_for(cfg.name)
         self._proc: subprocess.Popen | None = None
         self._lock = threading.Lock()
         self._closed = False

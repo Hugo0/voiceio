@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from unittest.mock import patch, MagicMock
 
+import pytest
+
 from voiceio.health import check_health, format_report
 from voiceio.backends import ProbeResult
 from voiceio.platform import Platform
@@ -105,6 +107,62 @@ def test_usage_decoder_counts_incidents_on_the_current_release(tmp_path, monkeyp
     assert ok
     assert finding.startswith(f"decoder: 0 hangs, 1 crashes in the last 7 days on {__version__}")
     assert f"(1 more before {__version__})" in finding
+
+
+VOCAB = ["Kalshi", "HyperNEAT", "Hetzner", "kubectl", "pgvector", "a/b Test", "Kalshi"]
+
+
+def _vocab_finding(cfg) -> str:
+    from voiceio.health import usage_findings
+    return next(f for _, f, _ in usage_findings(cfg) if f.startswith("vocabulary:"))
+
+
+def _vocab_cfg(tmp_path, name: str):
+    from voiceio import config
+    vocab = tmp_path / "vocabulary.txt"
+    vocab.write_text("\n".join(VOCAB) + "\n")
+    cfg = config.Config()
+    cfg.model.name = name
+    cfg.model.vocabulary_file = str(vocab)
+    return cfg
+
+
+def test_usage_vocabulary_counts_every_proper_noun_for_parakeet(tmp_path, monkeypatch, caplog):
+    """sherpa-onnx takes every proper noun, uncapped: no Whisper budget, and
+    no Whisper tokenizer lookup for a model that has none."""
+    from test_sherpa import FIXED
+
+    from voiceio import tokens
+    from voiceio.core.decoders import sherpa
+    monkeypatch.setattr(sherpa, "features", lambda: FIXED)
+    monkeypatch.setattr(tokens, "fit_prefix", lambda *a: pytest.fail("Whisper budget"))
+    monkeypatch.setattr(tokens, "count_tokens", lambda *a: pytest.fail("Whisper tokens"))
+    run = tmp_path / "run" / "sherpa"
+    run.mkdir(parents=True)
+    # Kalshi, HyperNEAT, Hetzner: lowercase jargon, the "/" term and the
+    # duplicate never reach the decoder.
+    assert _vocab_finding(_vocab_cfg(tmp_path, f"sherpa:{run}")) == \
+        "vocabulary: 3 of 7 terms bias the decoder (every proper noun, no cap)"
+    assert "No tokenizer" not in caplog.text
+
+
+def test_usage_vocabulary_parakeet_without_beam_search_biases_nothing(tmp_path, monkeypatch):
+    from voiceio.core.decoders import catalog, sherpa
+    from voiceio.core.decoders.sherpa import SherpaFeatures
+    monkeypatch.setattr(sherpa, "features", lambda: SherpaFeatures(True, False, False))
+    assert _vocab_finding(_vocab_cfg(tmp_path, catalog.PARAKEET)) == \
+        "vocabulary: 0 of 7 terms bias the decoder (this decoder takes no hotwords)"
+
+
+def test_usage_vocabulary_whisper_keeps_the_token_budget(tmp_path):
+    from voiceio.tokens import HOTWORDS_TOKEN_BUDGET
+    from voiceio.vocabulary import VocabularyLoader
+    cfg = _vocab_cfg(tmp_path, "small")
+    biasing = len(VocabularyLoader(cfg.model).get_selected(token_budget=HOTWORDS_TOKEN_BUDGET))
+    assert _vocab_finding(cfg) == f"vocabulary: {biasing} of 7 terms bias the decoder"
+    # whisper.cpp only takes a prompt; the vocabulary is not in it.
+    assert _vocab_finding(_vocab_cfg(tmp_path, "whispercpp:http://127.0.0.1:8080")) == \
+        "vocabulary: 0 of 7 terms bias the decoder (this decoder takes no hotwords)"
 
 
 def test_learning_status_and_tips(monkeypatch):

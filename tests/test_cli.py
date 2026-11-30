@@ -46,6 +46,24 @@ def test_vocab_add_show_remove(monkeypatch, capsys):
     assert "Kalshi" not in out and "HyperNEAT" in out
 
 
+def test_vocab_show_for_parakeet_lists_every_proper_noun(tmp_path, monkeypatch, capsys):
+    from test_sherpa import FIXED
+
+    from voiceio import tokens
+    from voiceio.core.decoders import catalog, sherpa
+    monkeypatch.setattr(sherpa, "features", lambda: FIXED)
+    monkeypatch.setattr(tokens, "count_tokens", lambda *a: pytest.fail("Whisper tokens"))
+    cfg = config.Config()
+    cfg.model.name = catalog.PARAKEET
+    cfg.model.vocabulary_file = str(tmp_path / "vocabulary.txt")
+    monkeypatch.setattr(config, "load", lambda: cfg)
+    run(monkeypatch, capsys, "vocab", "add", "Kalshi", "Hetzner", "kubectl")
+    out = run(monkeypatch, capsys, "vocab", "show")
+    assert "every proper noun, no cap" in out and "tokens" not in out
+    assert "1 terms with no capital letter" in out
+    assert out.rstrip().endswith("3 terms: 2 biasing, 1 not")
+
+
 def test_corrections_add_list_remove(monkeypatch, capsys):
     run(monkeypatch, capsys, "corrections", "add", "kalchi", "Kalshi")
     assert "kalchi → Kalshi" in run(monkeypatch, capsys, "corrections", "list")
