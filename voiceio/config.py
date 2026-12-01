@@ -280,12 +280,14 @@ class TTSConfig:
     # installed": no engine is a quiet no-op (doctor says "off"), never a
     # warning. Naming an engine that is missing does warn.
     enabled: bool = True
-    engine: str = "auto"         # "auto" | "piper" | "supertonic" | "espeak" | "edge-tts"
+    engine: str = "auto"         # "auto" | "piper" | "supertonic" | "espeak" | "edge-tts" | "openai"
     hotkey: str = "ctrl+alt+s"   # "s" for speak
     voice: str = ""              # empty = engine default
     speed: float = 1.0           # 0.5–2.0
-    model: str = ""              # piper model name, empty = default
+    model: str = ""              # piper voice name or local .onnx path, or openai model id
     language: str = ""           # supertonic: language to read in (en, es, de…), empty = en
+    base_url: str = ""           # openai engine: e.g. "http://localhost:8880/v1" (qwen3_tts serve)
+    api_key: str = ""            # openai engine: optional (not needed for localhost)
 
 
 @dataclass

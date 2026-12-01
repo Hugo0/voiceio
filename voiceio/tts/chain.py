@@ -14,6 +14,7 @@ _ENGINES = {
     "piper": "voiceio.tts.piper_engine:PiperEngine",
     "edge-tts": "voiceio.tts.edge_engine:EdgeEngine",
     "supertonic": "voiceio.tts.supertonic_engine:SupertonicEngine",
+    "openai": "voiceio.tts.openai_engine:OpenAITTSEngine",
 }
 
 # Preference order when engine = "auto"
@@ -38,6 +39,8 @@ def _create(name: str, cfg: TTSConfig):
         return cls(model=cfg.model)
     if name == "supertonic":
         return cls(language=cfg.language)
+    if name == "openai":
+        return cls(base_url=cfg.base_url, api_key=cfg.api_key, model=cfg.model)
     return cls()
 
 
@@ -76,6 +79,11 @@ def select(cfg: TTSConfig, allow_network: bool = True):
             log.warning("TTS: '%s' is a cloud engine and network use is off",
                         cfg.engine)
             return None
+        if not allow_network and cfg.engine == "openai":
+            from voiceio.llm_api import _is_local
+            if cfg.base_url and not _is_local(cfg.base_url):
+                log.warning("TTS: 'openai' points to a remote host and network use is off")
+                return None
         engine = _create(cfg.engine, cfg)
         probe = engine.probe()
         if probe.ok:
