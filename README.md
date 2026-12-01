@@ -70,7 +70,7 @@ voiceio say --from build-bot "tests are green"     # chime, notification, then i
 voiceio say --from deploy --urgent "I need your approval"
 ```
 
-Running several coding agents? Have each one call `voiceio say` when it needs you, so you hear *which* one. It never talks over you: while you dictate, announcements wait (speech into an open mic would get typed). They are read in your [tts] voice, offline.
+Running several coding agents? Have each one call `voiceio say` when it needs you, so you hear *which* one. It never talks over you: while you dictate, announcements wait (speech into an open mic would get typed). They are read in your [tts] voice, offline — including your own fine-tuned voice on laptop CPU ([custom voice guide](https://voiceio.dev/fine-tune-qwen3-tts/)).
 
 ## Configure
 
