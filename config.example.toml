@@ -91,12 +91,12 @@ log_level = "INFO"
 
 [tts]
 enabled = true                # read selected text aloud (auto: once an engine is installed)
-engine = "auto"               # auto | piper | supertonic | espeak | edge-tts (cloud) | openai
+engine = "auto"               # auto | pocket | piper | supertonic | espeak | edge-tts (cloud) | openai
 hotkey = "ctrl+alt+s"
-voice = ""
+voice = ""                    # pocket: built-in name ("alba") or local ref .wav/.safetensors
 speed = 1.0
-model = ""                    # piper voice name or local .onnx path, or openai model id
-language = ""                 # supertonic: language to read in (en, es, de…), empty = en
+model = ""                    # piper .onnx, pocket merged .safetensors, or openai model id
+language = ""                 # supertonic / pocket: language to read in (en, es, de…), empty = en
 base_url = ""                 # openai engine: e.g. "http://localhost:8880/v1" (qwen3_tts serve)
 api_key = ""                  # openai engine: optional for local servers
 

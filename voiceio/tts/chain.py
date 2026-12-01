@@ -14,11 +14,12 @@ _ENGINES = {
     "piper": "voiceio.tts.piper_engine:PiperEngine",
     "edge-tts": "voiceio.tts.edge_engine:EdgeEngine",
     "supertonic": "voiceio.tts.supertonic_engine:SupertonicEngine",
+    "pocket": "voiceio.tts.pocket_engine:PocketTTSEngine",
     "openai": "voiceio.tts.openai_engine:OpenAITTSEngine",
 }
 
 # Preference order when engine = "auto"
-_AUTO_ORDER = ["piper", "supertonic", "edge-tts", "espeak"]
+_AUTO_ORDER = ["piper", "supertonic", "pocket", "edge-tts", "espeak"]
 
 # Engines that send the text off this machine to be synthesized. Auto-selection
 # can silently land on one (edge-tts needs no install, so it probes OK wherever
@@ -39,6 +40,8 @@ def _create(name: str, cfg: TTSConfig):
         return cls(model=cfg.model)
     if name == "supertonic":
         return cls(language=cfg.language)
+    if name == "pocket":
+        return cls(model=cfg.model, language=cfg.language)
     if name == "openai":
         return cls(base_url=cfg.base_url, api_key=cfg.api_key, model=cfg.model)
     return cls()
