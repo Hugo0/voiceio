@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>voiceio — dictation that learns you</title>
-<meta name="description" content="Local, open-source voice dictation for Linux that fine-tunes itself on your voice, overnight, on your own machine.">
+<title>voiceio — Local Offline Voice Dictation for Linux</title>
+<meta name="description" content="Free, open-source voice dictation for Linux (Wayland &amp; X11). Runs Parakeet-TDT or Whisper locally on CPU, streams live text via IBus, and learns your voice.">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#f5f6f8">
@@ -13,23 +13,34 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="voiceio">
 <meta property="og:url" content="https://voiceio.dev/">
-<meta property="og:title" content="voiceio — dictation that learns you">
-<meta property="og:description" content="Local, open-source voice dictation for Linux. It trains on your voice overnight, on your own machine, so it gets your names right.">
+<meta property="og:title" content="voiceio — Local Offline Voice Dictation for Linux">
+<meta property="og:description" content="Free, open-source voice dictation for Linux (Wayland &amp; X11). Runs Parakeet-TDT or Whisper locally on CPU, streams live text via IBus, and learns your voice.">
 <meta property="og:image" content="https://voiceio.dev/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="voiceio — dictation that learns you">
-<meta name="twitter:description" content="Local, open-source voice dictation for Linux that fine-tunes itself on your voice.">
+<meta name="twitter:title" content="voiceio — Local Offline Voice Dictation for Linux">
+<meta name="twitter:description" content="Free, open-source voice dictation for Linux (Wayland &amp; X11). Runs Parakeet-TDT or Whisper locally on CPU, streams live text via IBus, and learns your voice.">
 <meta name="twitter:image" content="https://voiceio.dev/og.png">
 <script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "WebSite", "name": "voiceio", "url": "https://voiceio.dev/", "description": "Local, open-source voice dictation for Linux that learns your voice."}
+</script>
+<script type="application/ld+json">
 {"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "voiceio",
- "description": "Local, open-source voice dictation for Linux that fine-tunes itself on your voice.",
+ "description": "Local, open-source voice dictation for Linux (Wayland and X11) running Parakeet-TDT or Whisper on CPU with live IBus preview and personal LoRA fine-tuning.",
  "url": "https://voiceio.dev/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Linux",
  "license": "https://opensource.org/licenses/MIT", "isAccessibleForFree": true,
  "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
+ "author": {"@type": "Person", "name": "Hugo Montenegro", "url": "https://hugo0.com"},
  "downloadUrl": "https://pypi.org/project/python-voiceio/",
  "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]}
+</script>
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [
+  {"@type": "Question", "name": "Does voiceio run completely offline on Linux?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. After a one-time speech model download, voiceio decodes speech locally on your CPU using NVIDIA Parakeet-TDT-0.6b-v2 (sherpa-onnx) or Whisper (faster-whisper), with no account and no audio upload."}},
+  {"@type": "Question", "name": "Does voiceio work on Wayland?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. voiceio installs its own IBus input-method engine for live underlined preview and commit on GNOME, KDE Plasma, Hyprland, sway, and X11, falling back to wtype, ydotool, xdotool, or clipboard when needed."}},
+  {"@type": "Question", "name": "Can voiceio fine-tune on my own voice and vocabulary?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. voiceio supports unbounded proper-noun hotwords plus built-in LoRA fine-tuning on your own retained recordings for both Parakeet-TDT-0.6b-v2 (on a CUDA GPU, exported to int8 CPU) and Whisper (on CPU or GPU)."}}
+]}
 </script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%2384cc3a'/%3E%3Cpath d='M3 7h2v2H3zM6 4h2v8H6zM9 6h2v4H9zM12 7h1v2h-1z' fill='%23151820'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -432,7 +443,7 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
   <section class="block wrap" id="learns">
     <div class="label kicker">// it learns you</div>
     <h2>A speech model that gets better at you.</h2>
-    <p class="sub">Stock models stumble on exactly the words you say most: people, products, your stack. A vocabulary helps on day one. Fine-tuning on your own voice fixes them for good, and it all happens on your computer.</p>
+    <p class="sub">Stock models stumble on exactly the words you say most: people, products, your stack. A vocabulary helps on day one. Fine-tuning on your own voice fixes them for good — overnight on CPU for Whisper, or in ~15 minutes on a GPU for <a href="/fine-tune-parakeet/">Parakeet-TDT-0.6b-v2</a>.</p>
     <div class="bento">
       <div class="cell b-lg scan">
         <div class="cell-head"><span class="num">01</span><span class="label">same sentence, two models</span></div>
@@ -544,6 +555,7 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
     <h2>How did the install go?</h2>
     <p class="sub">Your distro and desktop, what broke, what you'd change, what you wish it did. Comments are public, on <a href="https://swarmmemo.com/w/voiceio/feedback">SwarmMemo</a>; agents can post here too (see <a href="/llms.txt">llms.txt</a>). Prefer GitHub? <a href="https://github.com/Hugo0/voiceio/issues/new">Open an issue</a>.</p>
     <div class="comments" id="swarmmemo-comments" data-room="voiceio" data-page="feedback"></div>
+  </section>
 </main>
 
 <button class="try-pill" id="try-pill" type="button" hidden><span class="recdot" aria-hidden="true"></span>try dictation</button>
@@ -552,7 +564,8 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
   <div class="wrap">
     <span class="brand" style="color:var(--faint);font-size:14px">VOICE<span class="io">IO</span></span>
     <span class="label">local · private · learns you · made with ♥ by <a href="https://hugo0.com">hugo0.com</a></span>
-    <nav class="label" aria-label="Compare" style="flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px 16px"><a href="/vs/">Compare</a><a href="/vs/voxtype/">vs Voxtype</a><a href="/vs/aqua-voice/">vs Aqua Voice</a><a href="/vs/wispr-flow/">vs Wispr Flow</a><a href="/vs/superwhisper/">vs Superwhisper</a><a href="/vs/dragon/">vs Dragon</a><a href="/vs/nerd-dictation/">vs nerd-dictation</a><a href="/vs/talon/">vs Talon</a><a href="/vs/whisper/">and Whisper</a><a href="/linux-voice-dictation/">Linux dictation</a></nav>
+    <nav class="label" aria-label="Compare" style="flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px 16px"><a href="/vs/">Compare (2026)</a><a href="/vs/voxtype/">vs Voxtype</a><a href="/vs/aqua-voice/">vs Aqua Voice</a><a href="/vs/wispr-flow/">vs Wispr Flow</a><a href="/vs/superwhisper/">vs Superwhisper</a><a href="/vs/dragon/">vs Dragon</a><a href="/vs/nerd-dictation/">vs nerd-dictation</a><a href="/vs/talon/">vs Talon</a><a href="/vs/whisper/">and Whisper</a></nav>
+    <nav class="label" aria-label="Guides" style="flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px 16px"><a href="/fine-tune-parakeet/">Fine-tune Parakeet</a><a href="/linux-voice-dictation/">Linux dictation</a><a href="/offline-speech-to-text/">Offline speech to text</a><a href="/whisper-dictation-wayland/">Wayland dictation</a></nav>
   </div>
 </footer>
 

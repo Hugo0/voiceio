@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Fine-tune Parakeet-TDT-0.6b-v2 on your own voice | voiceio</title>
-<meta name="description" content="DIY guide to LoRA fine-tuning NVIDIA Parakeet-TDT-0.6b-v2 on your own voice, accent and vocabulary with voiceio, then exporting an int8 sherpa-onnx model that runs at ~12x realtime on a laptop CPU.">
+<title>Fine-Tune Parakeet-TDT-0.6b-v2 on Your Voice (2026) | voiceio</title>
+<meta name="description" content="LoRA fine-tune NVIDIA Parakeet-TDT-0.6b-v2 on your voice using an 8–32 GB CUDA GPU, then export an int8 sherpa-onnx model that runs ~12x realtime on CPU.">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#f5f6f8">
@@ -12,15 +12,18 @@
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="voiceio">
 <meta property="og:url" content="https://voiceio.dev/fine-tune-parakeet/">
-<meta property="og:title" content="Fine-tune Parakeet-TDT-0.6b-v2 on your own voice | voiceio">
-<meta property="og:description" content="LoRA fine-tune NVIDIA Parakeet-TDT-0.6b-v2 on a 12–32 GB GPU (RTX 5090, 4090, L4 or Google Colab T4), merge LoRA back into base weights, and run int8 at ~12x realtime on CPU.">
+<meta property="og:title" content="Fine-Tune Parakeet-TDT-0.6b-v2 on Your Voice (2026) | voiceio">
+<meta property="og:description" content="LoRA fine-tune NVIDIA Parakeet-TDT-0.6b-v2 on your voice using an 8–32 GB CUDA GPU, then export an int8 sherpa-onnx model that runs ~12x realtime on CPU.">
 <meta property="og:image" content="https://voiceio.dev/og/fine-tune-parakeet.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Fine-tune Parakeet-TDT-0.6b-v2 on your own voice | voiceio">
-<meta name="twitter:description" content="LoRA fine-tune NVIDIA Parakeet-TDT-0.6b-v2 on a 12–32 GB GPU (RTX 5090, 4090, L4 or Colab T4), merge LoRA into base weights, and run int8 at ~12x realtime on a laptop CPU.">
+<meta name="twitter:title" content="Fine-Tune Parakeet-TDT-0.6b-v2 on Your Voice (2026) | voiceio">
+<meta name="twitter:description" content="LoRA fine-tune NVIDIA Parakeet-TDT-0.6b-v2 on your voice using an 8–32 GB CUDA GPU, then export an int8 sherpa-onnx model that runs ~12x realtime on CPU.">
 <meta name="twitter:image" content="https://voiceio.dev/og/fine-tune-parakeet.png">
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Fine-Tune Parakeet-TDT-0.6b-v2 on Your Own Voice (2026)", "description": "DIY guide to LoRA fine-tuning NVIDIA Parakeet-TDT-0.6b-v2 on your own voice with voiceio and exporting an int8 sherpa-onnx model for CPU dictation.", "datePublished": "2026-12-01", "dateModified": "2026-12-01", "author": {"@type": "Person", "name": "Hugo Montenegro", "url": "https://hugo0.com"}, "publisher": {"@type": "Organization", "name": "voiceio", "url": "https://voiceio.dev/"}, "mainEntityOfPage": "https://voiceio.dev/fine-tune-parakeet/"}
+</script>
 <script type="application/ld+json">
 {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "voiceio", "item": "https://voiceio.dev/"}, {"@type": "ListItem", "position": 2, "name": "Fine-tune Parakeet on your voice", "item": "https://voiceio.dev/fine-tune-parakeet/"}]}
 </script>
@@ -87,6 +90,7 @@
       <tr><th scope="row">24–32 GB <span class="muted">(RTX 3090, 4090, 5090, L4, A100)</span></th><td><code>--lora-r 64 --batch-size 16 --grad-accum 2</code></td><td>~10–15 min</td></tr>
       <tr><th scope="row">16 GB <span class="muted">(Colab T4, RTX 4060 Ti 16GB, 4080)</span></th><td><code>--lora-r 64 --batch-size 8 --grad-accum 4</code></td><td>~20–30 min</td></tr>
       <tr><th scope="row">12 GB <span class="muted">(RTX 3060, 4070)</span></th><td><code>--lora-r 16 --batch-size 4 --grad-accum 8</code></td><td>~25–35 min</td></tr>
+      <tr><th scope="row">8 GB floor <span class="muted">(RTX 3060 Ti, 3070, 4060)</span></th><td><code>--lora-r 16 --batch-size 2 --grad-accum 16</code></td><td>~35–50 min</td></tr>
       <tr><th scope="row">CPU only <span class="muted">(no CUDA GPU)</span></th><td>Use stock Parakeet + hotwords, or fine-tune <code>whisper-small</code> on CPU</td><td>—</td></tr>
     </tbody>
   </table></div>
@@ -98,7 +102,7 @@
   <span class="label">// diy guide</span>
   <h2 id="steps">Step-by-step: train your own Parakeet model</h2>
   <ol class="steps">
-    <li><b>Install voiceio with Parakeet (<code>sherpa</code>) support</b> and turn on local audio retention:
+    <li><b>Install voiceio with Parakeet (<code>sherpa</code>) support</b> and turn on local audio retention (see <a href="/linux-voice-dictation/">Linux setup</a> or <a href="/whisper-dictation-wayland/">Wayland setup</a> for system packages):
 <pre><code><span class="p">$</span> pipx install 'python-voiceio[desktop,sherpa]'
 <span class="p">$</span> voiceio setup
 <span class="p">$</span> voiceio config set data.retain_audio true</code></pre>

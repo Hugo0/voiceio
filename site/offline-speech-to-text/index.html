@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Offline speech to text on Linux, no cloud | voiceio</title>
-<meta name="description" content="Dictate offline on Linux: voiceio runs Whisper on your own CPU, types into any app, uploads nothing and has no telemetry unless you opt in to one anonymous weekly count. Setup steps and model choices.">
+<title>Offline Speech to Text on Linux (2026, No Cloud) | voiceio</title>
+<meta name="description" content="Dictate offline on Linux with voiceio: runs Parakeet-TDT or Whisper locally on CPU, types into any app via IBus, uploads nothing, and needs no account.">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#f5f6f8">
@@ -12,14 +12,14 @@
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="voiceio">
 <meta property="og:url" content="https://voiceio.dev/offline-speech-to-text/">
-<meta property="og:title" content="Offline speech to text on Linux, no cloud | voiceio">
-<meta property="og:description" content="Dictate offline on Linux: voiceio runs Whisper on your own CPU, types into any app, uploads nothing and has no telemetry unless you opt in to one anonymous weekly count. Setup steps and model choices.">
+<meta property="og:title" content="Offline Speech to Text on Linux (2026, No Cloud) | voiceio">
+<meta property="og:description" content="Dictate offline on Linux with voiceio: runs Parakeet-TDT or Whisper locally on CPU, types into any app via IBus, uploads nothing, and needs no account.">
 <meta property="og:image" content="https://voiceio.dev/og/offline-speech-to-text.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Offline speech to text on Linux, no cloud | voiceio">
-<meta name="twitter:description" content="Dictate offline on Linux: voiceio runs Whisper on your own CPU, types into any app, uploads nothing and has no telemetry unless you opt in to one anonymous weekly count. Setup steps and model choices.">
+<meta name="twitter:title" content="Offline Speech to Text on Linux (2026, No Cloud) | voiceio">
+<meta name="twitter:description" content="Dictate offline on Linux with voiceio: runs Parakeet-TDT or Whisper locally on CPU, types into any app via IBus, uploads nothing, and needs no account.">
 <meta name="twitter:image" content="https://voiceio.dev/og/offline-speech-to-text.png">
 <script type="application/ld+json">
 {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "voiceio", "item": "https://voiceio.dev/"}, {"@type": "ListItem", "position": 2, "name": "Offline speech to text", "item": "https://voiceio.dev/offline-speech-to-text/"}]}
@@ -85,11 +85,11 @@
   <div class="table-scroll"><table class="cmp">
     <thead><tr><th scope="col">Model</th><th scope="col">Runtime</th><th scope="col">Notes (README)</th></tr></thead>
     <tbody>
-      <tr><th scope="row">small</th><td>faster-whisper</td><td>Default. About 5x realtime on a laptop CPU</td></tr>
+      <tr><th scope="row">Parakeet-TDT-0.6b-v2</th><td>sherpa-onnx &gt;= 2.0.2</td><td>Default when the <code>sherpa</code> extra is installed (~12x realtime on CPU, unbounded proper-noun hotwords, <a href="/fine-tune-parakeet/">LoRA fine-tunable on GPU</a>)</td></tr>
+      <tr><th scope="row">small</th><td>faster-whisper</td><td>Default without <code>sherpa</code>. About 5x realtime on a laptop CPU; multilingual</td></tr>
       <tr><th scope="row">medium</th><td>faster-whisper</td><td>Better on names, about 2.5x slower</td></tr>
       <tr><th scope="row">large-v3-turbo</th><td>faster-whisper</td><td>Most accurate Whisper option for dictation; wants a GPU</td></tr>
       <tr><th scope="row">distil-large-v3</th><td>faster-whisper</td><td>English only</td></tr>
-      <tr><th scope="row">Parakeet TDT 0.6b v3</th><td>sherpa-onnx</td><td>Experimental. Fast, no vocabulary biasing yet</td></tr>
       <tr><th scope="row">whisper.cpp server</th><td>whisper.cpp</td><td>Experimental. E.g. a Vulkan build on an AMD iGPU</td></tr>
     </tbody>
   </table></div>
@@ -164,6 +164,7 @@
         <a href="/vs/whisper/">and Whisper</a>
     </nav>
     <nav class="compare label" aria-label="Guides">
+        <a href="/fine-tune-parakeet/">Fine-tune Parakeet</a>
         <a href="/linux-voice-dictation/">Voice dictation on Linux</a>
         <a href="/offline-speech-to-text/">Offline speech to text</a>
         <a href="/whisper-dictation-wayland/">Whisper dictation on Wayland</a>
