@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fine-Tune Qwen3-TTS 1.7B on Any Voice (2026) | voiceio</title>
+<meta name="description" content="LoRA fine-tune Qwen3-TTS 1.7B on any voice (with consent), fix 4 upstream sft_12hz.py bugs, hit 0.91 GE2E similarity, or run Piper on laptop CPU.">
+<meta name="color-scheme" content="light">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#f5f6f8">
+<link rel="canonical" href="https://voiceio.dev/fine-tune-qwen3-tts/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="voiceio">
+<meta property="og:url" content="https://voiceio.dev/fine-tune-qwen3-tts/">
+<meta property="og:title" content="Fine-Tune Qwen3-TTS 1.7B on Any Voice (2026) | voiceio">
+<meta property="og:description" content="LoRA fine-tune Qwen3-TTS 1.7B on any voice (with consent), fix 4 upstream sft_12hz.py bugs, hit 0.91 GE2E similarity, or run Piper on laptop CPU.">
+<meta property="og:image" content="https://voiceio.dev/og/fine-tune-qwen3-tts.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Fine-Tune Qwen3-TTS 1.7B on Any Voice (2026) | voiceio">
+<meta name="twitter:description" content="LoRA fine-tune Qwen3-TTS 1.7B on any voice (with consent), fix 4 upstream sft_12hz.py bugs, hit 0.91 GE2E similarity, or run Piper on laptop CPU.">
+<meta name="twitter:image" content="https://voiceio.dev/og/fine-tune-qwen3-tts.png">
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Fine-Tune Qwen3-TTS 1.7B on Any Voice with True-ICL LoRA (2026)", "description": "How to LoRA fine-tune Qwen3-TTS-12Hz-1.7B-Base across both talker and code_predictor, fix four upstream sft_12hz.py bugs, and serve a custom local TTS voice in voiceio.", "datePublished": "2026-12-01", "dateModified": "2026-12-01", "author": {"@type": "Person", "name": "Hugo Montenegro", "url": "https://hugo0.com"}, "publisher": {"@type": "Organization", "name": "voiceio", "url": "https://voiceio.dev/"}, "mainEntityOfPage": "https://voiceio.dev/fine-tune-qwen3-tts/"}
+</script>
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "voiceio", "item": "https://voiceio.dev/"}, {"@type": "ListItem", "position": 2, "name": "Fine-tune Qwen3-TTS on any voice", "item": "https://voiceio.dev/fine-tune-qwen3-tts/"}]}
+</script>
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "How much audio do I need to fine-tune Qwen3-TTS 1.7B?", "acceptedAnswer": {"@type": "Answer", "text": "Zero-shot Qwen3-TTS needs only a 5 to 10 second reference clip, but True-ICL LoRA fine-tuning with 20 to 60 minutes of clean, pace-filtered speech (including recordings you already collected with voiceio or voice notes recorded with consent) closes the remaining gap in accent, cadence, and timbre — pushing speaker similarity within 0.003 of real human-to-human recordings."}}, {"@type": "Question", "name": "What GPU and VRAM do I need to train and run Qwen3-TTS 1.7B?", "acceptedAnswer": {"@type": "Answer", "text": "Training a pure-PyTorch r=32 LoRA with gradient checkpointing fits comfortably in 16 GB VRAM (Google Colab T4 or L4, RTX 4060 Ti 16GB, RTX 4080) and finishes 6 epochs in roughly 15 to 25 minutes on an L4/A100. Live synthesis also needs a CUDA GPU (8+ GB VRAM); on a CPU-only laptop, either serve Qwen3-TTS from a GPU box over LAN/Tailscale or fine-tune a ~60 MB Piper VITS .onnx voice for instant offline CPU playback."}}, {"@type": "Question", "name": "Why did upstream Qwen3-TTS sft_12hz.py underperform zero-shot?", "acceptedAnswer": {"@type": "Answer", "text": "Upstream sft_12hz.py had four bugs: it skipped talker.text_projection on text embeddings, double-shifted codec_0 labels, misaligned past_hidden on the code_predictor loss, and converted the checkpoint from base to custom_voice — throwing away the speaker encoder and live reference-clip conditioning. Fixing all four and training LoRA in True In-Context Learning format lets live ref.wav voice cloning run directly on top of the fine-tuned weights."}}, {"@type": "Question", "name": "Can my CPU-only laptop speak in a custom voice offline?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Qwen3-TTS 1.7B is an autoregressive model that needs a GPU for realtime speech, so for a CPU-only laptop you have two clean paths in voiceio: run python -m voiceio.learn.qwen3_tts serve on a GPU box over LAN/Tailscale (tts.engine = openai), or fine-tune a Piper VITS .onnx model and set tts.model to its local .onnx path for <150ms offline CPU speech."}}, {"@type": "Question", "name": "Does fine-tuning Qwen3-TTS work across languages (e.g. English and Spanish)?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Because True-ICL LoRA preserves the base model and trains with mixed language-tag conditioning (55% language-tagged, 45% language-agnostic), a voice trained mostly on English clips still transfers cleanly to Spanish and other languages supported by Qwen3-TTS-12Hz-1.7B-Base."}}, {"@type": "Question", "name": "Can I clone someone else's voice for my PC?", "acceptedAnswer": {"@type": "Answer", "text": "Only with their explicit consent. Always keep voice datasets and trained LoRA adapters private on your own disk (0600 permissions), never upload someone else's voice to a public hub, and delete temporary remote GPU/Colab runtimes as soon as you download the ~74 MB adapter."}}]}
+</script>
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "voiceio", "description": "Local, open-source voice dictation and TTS for Linux that fine-tunes itself on your voice.", "url": "https://voiceio.dev/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Linux", "license": "https://opensource.org/licenses/MIT", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "downloadUrl": "https://pypi.org/project/python-voiceio/", "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]}
+</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%2384cc3a'/%3E%3Cpath d='M3 7h2v2H3zM6 4h2v8H6zM9 6h2v4H9zM12 7h1v2h-1z' fill='%23151820'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Spline+Sans+Mono:wght@400;500;600&family=Tiny5&display=swap">
+<link rel="stylesheet" href="/assets/pages.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="voiceio home">VOICE<span class="io">IO</span><span class="flick">_</span></a>
+    <nav aria-label="Site">
+      <a class="opt" href="/#how">How it works</a>
+      <a href="/vs/">Compare</a>
+      <a class="opt" href="/#install">Install</a>
+    </nav>
+    <a class="gh" href="https://github.com/Hugo0/voiceio">GitHub <span aria-hidden="true">↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap">
+<nav class="crumbs label" aria-label="Breadcrumb"><ol><li><a href="/">voiceio</a></li><li aria-current="page">Fine-tune Qwen3-TTS on any voice</li></ol></nav>
+<header class="head">
+  <span class="label">// guide · custom voice tts</span>
+  <h1>Fine-tune Qwen3-TTS 1.7B on any voice</h1>
+  <p class="lede">Train a 74 MB True-ICL LoRA adapter for <code>Qwen3-TTS-12Hz-1.7B-Base</code> across both the 28-layer talker and 5-layer code predictor on a single 16 GB GPU (Colab T4/L4 or RTX 4060 Ti+), fix four silent bugs in upstream <code>sft_12hz.py</code>, and plug the cloned voice straight into <code>voiceio say</code> — or train a 60 MB Piper voice for instant offline laptop CPU speech.</p>
+  <div class="meta"><span class="chip on">0.9105 GE2E (0.9134 real ceiling)</span><span class="chip on">3.7% round-trip WER</span><span class="chip">74 MB fp16 LoRA adapter</span><span class="chip">16 GB VRAM to train</span></div>
+</header>
+
+<section class="band" style="margin-top:28px;max-width:760px" aria-labelledby="shortcut-h">
+  <span class="label">// skip the plumbing</span>
+  <h2 id="shortcut-h" style="margin-top:8px">Want your PC to talk to you in a custom voice?</h2>
+  <p><b>voiceio</b> is a free, open-source Linux voice dictation and TTS tool. It already collects your own local speech dataset (if you opt in), ships the reusable <code>voiceio.learn.qwen3_tts</code> trainer and OpenAI-compatible speech server below, and plays custom Piper <code>.onnx</code> voices or LAN Qwen3-TTS servers directly through <code>voiceio say</code> and your read-aloud hotkey.</p>
+  <div class="cta">
+    <a class="pill solid" href="/#install"><span class="d" aria-hidden="true">◇</span>Download &amp; install voiceio</a>
+    <a class="pill" href="/fine-tune-parakeet/"><span class="d" aria-hidden="true">▸</span>Also: fine-tune Parakeet ASR</a>
+    <a class="pill" href="#steps"><span class="d" aria-hidden="true">↓</span>Jump to DIY steps</a>
+  </div>
+</section>
+
+<div class="prose">
+
+<section class="part" aria-labelledby="results">
+  <span class="label">// benchmarks</span>
+  <h2 id="results">What True-ICL LoRA actually achieved</h2>
+  <p>Zero-shot voice cloning on <code>Qwen3-TTS-12Hz-1.7B-Base</code> is already surprisingly good with a clean 6–10 second reference clip — but on longer, conversational sentences it still drifts on subtle accent vowels, speaking cadence, and vocal-tract timbre. Naive fine-tuning with upstream <code>sft_12hz.py</code> actually made things <em>worse</em> because of four bugs (detailed below).</p>
+  <p>Once we fixed all four bugs and injected pure-PyTorch LoRA (<code>r=32, alpha=64</code>, 231 linear layers) into <b>both</b> <code>model.talker</code> (prosody, pauses, accent) and <code>model.talker.code_predictor</code> (codebooks 1–15, timbre and crispness) while keeping live <code>ref.wav</code> In-Context Learning active, the fine-tune landed within <b>0.003</b> of the real human-to-human similarity ceiling:</p>
+  <div class="table-scroll"><table class="cmp">
+    <thead><tr><th scope="col">System (10-clip held-out eval, EN + ES)</th><th scope="col">GE2E sim ↑</th><th scope="col">ECAPA sim ↑</th><th scope="col">Whisper WER ↓</th><th scope="col">Adapter size</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Real human recordings (ceiling)</th><td>0.9134</td><td>0.990+</td><td>—</td><td>—</td></tr>
+      <tr><th scope="row">Qwen3-TTS 1.7B zero-shot ICL (best <code>ref.wav</code>)</th><td>0.88–0.89</td><td>0.978</td><td>~4.5%</td><td>0 MB</td></tr>
+      <tr><th scope="row"><b>Qwen3-TTS 1.7B True-ICL LoRA (r=32, talker + code_predictor)</b></th><td><b>0.9105</b></td><td><b>0.9876</b></td><td><b>3.7%</b></td><td><b>74 MB</b></td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">Scored objectively across three axes: Resemblyzer GE2E cosine similarity + Qwen ECAPA-TDNN cosine similarity against 15 held-out real clips from the same speaker, plus Whisper-small round-trip WER (English and cross-lingual Spanish) and speaking pace (words/sec vs the speaker's natural pace).</p>
+</section>
+
+<section class="part" aria-labelledby="bugs">
+  <span class="label">// upstream fixes</span>
+  <h2 id="bugs">Four bugs in upstream <code>sft_12hz.py</code> we fixed</h2>
+  <p>If you tried Qwen3-TTS's official <code>finetuning/sft_12hz.py</code> script and got metallic audio, rushed pacing, or worse likeness than zero-shot, you weren't imagining it. Inspecting the forward pass against <code>generate_voice_clone()</code> turned up four bugs that <code>voiceio.learn.qwen3_tts</code> fixes out of the box:</p>
+  <ul class="ticks">
+    <li><b>1. Missing <code>model.talker.text_projection(...)</code>:</b> Upstream fed raw <code>get_text_embeddings()</code> straight into the talker backbone during training, whereas inference projects every text token through <code>text_projection</code>. Applying <code>text_projection</code> restores 100% train/inference parity.</li>
+    <li><b>2. Double causal shift on <code>codec_0</code> labels:</b> Upstream shifted target labels manually and then let the causal LM head shift them again, misaligning next-token prediction on codebook 0. Using the exact slice <code>logits[tgt_start - 1 : tgt_start + T]</code> against unshifted <code>[tc[:, 0], codec_eos]</code> fixes alignment cleanly.</li>
+    <li><b>3. Misaligned <code>past_hidden</code> in <code>code_predictor</code>:</b> Fine-tuning codebooks 1–15 requires feeding each step's preceding talker hidden state <code>h[tgt_start - 1 : tgt_start - 1 + T]</code> into <code>forward_sub_talker_finetune()</code> with unshifted cross-entropy on <code>tc[:, 1:]</code>. Without this, fine-tuning blurs crisp consonant timbre.</li>
+    <li><b>4. Converting <code>base</code> to <code>custom_voice</code> throws away ICL:</b> Upstream overwrites <code>tts_model_type</code> and strips the frozen <code>speaker_encoder</code>, forcing the model to memorize the speaker from scratch. Keeping <code>tts_model_type="base"</code> and training LoRA in mixed <b>True-ICL format</b> (55% streaming ICL, 30% non-streaming ICL, 15% no-ICL, pairing each utterance with a random reference clip from the same speaker) lets <code>generate_voice_clone(ref_audio, ref_text)</code> stack directly on top of your fine-tuned weights — and keeps cross-lingual transfer intact.</li>
+  </ul>
+  <p>We also use a tiny <b>pure-PyTorch <code>LoRALinear</code></b> wrapper (231 linear layers across <code>q/k/v/o/gate/up/down_proj</code>) instead of <code>peft</code>, avoiding <code>peft</code>/<code>torchao</code> version conflicts on Colab and saving a clean ~74 MB fp16 <code>adapter.pt</code> with a runtime <code>--scale</code> knob.</p>
+</section>
+
+<section class="part" aria-labelledby="cpu-vs-gpu">
+  <span class="label">// laptop cpu vs gpu</span>
+  <h2 id="cpu-vs-gpu">Qwen3-TTS (GPU) vs Piper (CPU): pick the right tier</h2>
+  <p>Before you train, check where the voice will actually play every day (for example, letting coding agents talk to you via <code>voiceio say</code> or reading highlighted text aloud):</p>
+  <div class="table-scroll"><table class="cmp">
+    <thead><tr><th scope="col">Tier</th><th scope="col">Voice likeness</th><th scope="col">Inference hardware</th><th scope="col">Latency</th><th scope="col">How voiceio uses it</th></tr></thead>
+    <tbody>
+      <tr><th scope="row"><b>Qwen3-TTS 1.7B True-ICL LoRA</b></th><td>Near-indistinguishable (<code>0.91</code> GE2E, natural pauses, cross-lingual)</td><td>CUDA GPU (8+ GB VRAM — local desktop GPU or home GPU server over LAN/Tailscale)</td><td>~0.5–1.5 s</td><td><code>python -m voiceio.learn.qwen3_tts serve</code> + <code>tts.engine = "openai"</code></td></tr>
+      <tr><th scope="row"><b>Piper VITS fine-tune (<code>.onnx</code>)</b></th><td>Clearly recognizable, slight VITS cadence, ~60 MB on disk</td><td><b>Any laptop CPU</b> (no GPU required)</td><td><b>&lt;150 ms (~15x RT)</b></td><td><code>tts.engine = "piper"</code> + <code>tts.model = "~/voices/custom.onnx"</code></td></tr>
+    </tbody>
+  </table></div>
+  <p>If your daily machine is a CPU-only laptop and you want instant offline custom speech (e.g. your own voice or a partner's voice recorded with consent), fine-tuning a Piper VITS checkpoint into a <code>.onnx</code> + <code>.onnx.json</code> pair gives you sub-150ms local playback, while Qwen3-TTS 1.7B LoRA is the gold standard whenever you have a GPU box or want studio-grade voice clones.</p>
+</section>
+
+<section class="part" aria-labelledby="steps">
+  <span class="label">// diy guide</span>
+  <h2 id="steps">Step-by-step: train &amp; serve a custom Qwen3-TTS voice</h2>
+  <ol class="steps">
+    <li><b>Gather 20–60 minutes of clean speech</b> (your own recordings from <code>voiceio</code>, or any folder of WAV/M4A/OGG voice notes recorded with explicit consent). Prepare a clean 24 kHz dataset + auto-selected <code>ref.wav</code>:
+<pre><code><span class="c"># Works on a voiceio dataset export (manifest.jsonl) OR any folder of audio clips.</span>
+<span class="c"># Auto-transcribes missing labels with faster-whisper, filters pace (1.5–3.6 wps),</span>
+<span class="c"># peak-normalizes, and picks the cleanest 5–10s clip as ref.wav.</span>
+<span class="p">$</span> python -m voiceio.learn.qwen3_tts prepare ~/voice-clips ~/tts-dataset</code></pre>
+    </li>
+
+    <li><b>Train the True-ICL LoRA adapter on a CUDA GPU</b> (16 GB VRAM fits with gradient checkpointing enabled automatically — Google Colab T4/L4 or a local RTX 4060 Ti / 4090 / 5090):
+<pre><code><span class="c"># On your GPU box or Colab runtime:</span>
+<span class="p">$</span> pip install 'python-voiceio' qwen-tts soundfile librosa
+<span class="p">$</span> python -m voiceio.learn.qwen3_tts train ~/tts-dataset ~/tts-adapter \
+    --lora-r 32 --epochs 6 --grad-accum 8 --lr 8e-5</code></pre>
+    This precomputes 12 Hz audio codes and speaker embeddings once (<code>precomputed.pt</code>), injects 231 pure-PyTorch LoRA layers into <code>talker</code> + <code>code_predictor</code>, saves the best validation-loss checkpoint to <code>~/tts-adapter/adapter.pt</code> (~74 MB, <code>0600</code> permissions), and copies <code>ref.wav</code> + <code>ref.txt</code> alongside it. On a Colab L4 or A100, 6 epochs take ~15–25 minutes. Delete the remote Colab runtime after downloading <code>~/tts-adapter/</code>.
+    </li>
+
+    <li><b>Synthesize a test WAV</b> right from the CLI:
+<pre><code><span class="p">$</span> python -m voiceio.learn.qwen3_tts speak ~/tts-adapter \
+    --text "All tests are green and the release is ready." \
+    --lang English --out test.wav</code></pre>
+    </li>
+
+    <li><b>Serve it over HTTP and connect <code>voiceio say</code></b> (works locally on a GPU PC or over Tailscale/LAN from a GPU box to a CPU laptop):
+<pre><code><span class="c"># On the GPU machine: expose OpenAI-compatible POST /v1/audio/speech</span>
+<span class="p">$</span> python -m voiceio.learn.qwen3_tts serve ~/tts-adapter --host 127.0.0.1 --port 8880
+
+<span class="c"># On your Linux desktop/laptop: point voiceio at it</span>
+<span class="p">$</span> voiceio config set tts.engine openai
+<span class="p">$</span> voiceio config set tts.base_url http://127.0.0.1:8880/v1
+<span class="p">$</span> voiceio say --from build-bot "Tests are green."</code></pre>
+    </li>
+
+    <li><b>Alternative for CPU-only laptops (Piper <code>.onnx</code>):</b> if you trained a custom Piper VITS voice (<code>custom.onnx</code> + <code>custom.onnx.json</code>), point <code>voiceio</code> straight at the local file — no server or GPU required:
+<pre><code><span class="p">$</span> voiceio config set tts.engine piper
+<span class="p">$</span> voiceio config set tts.model ~/voices/custom.onnx
+<span class="p">$</span> voiceio say "Running completely offline on CPU."</code></pre>
+    </li>
+  </ol>
+</section>
+
+<section class="part" aria-labelledby="lessons">
+  <span class="label">// hard-won lessons</span>
+  <h2 id="lessons">Five lessons from our voice-cloning bake-off</h2>
+  <ul class="ticks">
+    <li><b>Pace-filtering beats raw volume:</b> Dictated speech often has rushed clips (&gt;3.8 words/sec) mixed with calm ones. Filtering training data to 1.5–3.6 wps stopped the model from rushing and made generated speech sound relaxed and human.</li>
+    <li><b>Train both <code>talker</code> and <code>code_predictor</code>:</b> LoRA on the 28-layer talker captures rhythm and accent; LoRA on the 5-layer code predictor (codebooks 1–15) is what locks in crisp vocal-tract timbre.</li>
+    <li><b>Your <code>ref.wav</code> still sets the tone:</b> Even after fine-tuning, picking a calm, high-SNR 6–9 second clip near the speaker's median pace makes a huge difference in naturalness.</li>
+    <li><b>Mix language tags during training:</b> Training 55% with an explicit language token and 45% language-agnostic preserved cross-lingual transfer (for example, English training data speaking clean Spanish in the same voice).</li>
+    <li><b>Consent and privacy are non-negotiable:</b> Only train on your own voice or someone else's with their explicit consent. Keep raw audio and <code>adapter.pt</code> local with <code>0600</code> permissions, and wipe temporary Colab/cloud runtimes as soon as you pull back the adapter.</li>
+  </ul>
+</section>
+
+<section class="part" aria-labelledby="faq">
+  <span class="label">// faq</span>
+  <h2 id="faq">Questions</h2>
+  <div class="faq">
+<details>
+  <summary>How much audio do I need to fine-tune Qwen3-TTS 1.7B?</summary>
+  <p>Zero-shot Qwen3-TTS needs only a 5–10 second reference clip, but True-ICL LoRA fine-tuning with 20–60 minutes of clean, pace-filtered speech closes the remaining gap in accent, cadence, and timbre — pushing speaker similarity within 0.003 of real human-to-human recordings.</p>
+</details>
+<details>
+  <summary>What GPU and VRAM do I need to train and run it?</summary>
+  <p>Training a pure-PyTorch <code>r=32</code> LoRA with gradient checkpointing fits comfortably in 16 GB VRAM (Google Colab T4/L4, RTX 4060 Ti 16GB, RTX 4080/4090/5090) and finishes 6 epochs in ~15–25 minutes on an L4/A100. Live Qwen3-TTS synthesis also needs an 8+ GB CUDA GPU; for a CPU-only laptop, serve it from a GPU box over LAN/Tailscale or use a local Piper <code>.onnx</code> voice.</p>
+</details>
+<details>
+  <summary>Why did upstream <code>sft_12hz.py</code> underperform zero-shot?</summary>
+  <p>It skipped <code>talker.text_projection</code>, double-shifted <code>codec_0</code> labels, misaligned <code>past_hidden</code> in <code>code_predictor</code>, and converted the checkpoint from <code>base</code> to <code>custom_voice</code> (discarding live reference-clip ICL). <code>voiceio.learn.qwen3_tts</code> fixes all four.</p>
+</details>
+<details>
+  <summary>Can my CPU-only laptop speak in a custom voice offline?</summary>
+  <p>Yes. Fine-tune a Piper VITS <code>.onnx</code> voice (~60 MB) and set <code>tts.engine = "piper"</code> and <code>tts.model = "~/voices/custom.onnx"</code>. <code>voiceio say</code> and your read-aloud hotkey will synthesize offline in under 150ms on CPU.</p>
+</details>
+<details>
+  <summary>Does fine-tuning preserve cross-lingual speech?</summary>
+  <p>Yes. Because True-ICL LoRA keeps the base model intact and mixes language-tagged and language-agnostic training examples, an adapter trained on English audio still transfers cleanly to Spanish and other languages Qwen3-TTS supports.</p>
+</details>
+<details>
+  <summary>Can I train someone else's voice for my PC?</summary>
+  <p>Only with their explicit consent. Keep recordings and trained adapters private on your own disk (<code>0600</code> permissions) and wipe any temporary cloud GPU runtime once the adapter is downloaded.</p>
+</details>
+</div>
+</section>
+</div>
+
+<section class="band" aria-labelledby="cta-h">
+  <span class="label">// get it</span>
+  <h2 id="cta-h" style="margin-top:10px">Try voiceio</h2>
+  <p>Free and MIT licensed. Dictate locally with Parakeet or Whisper, let agents talk back with <code>voiceio say</code>, and train your own ASR and TTS models with your own data.</p>
+  <div class="cta">
+    <a class="pill solid" href="/#install"><span class="d" aria-hidden="true">◇</span>Install voiceio</a>
+    <a class="pill" href="/fine-tune-parakeet/"><span class="d" aria-hidden="true">▸</span>Fine-tune Parakeet ASR</a>
+    <a class="pill" href="https://github.com/Hugo0/voiceio/blob/main/voiceio/learn/qwen3_tts.py"><span class="d" aria-hidden="true">↗</span>Read qwen3_tts.py</a>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <nav class="compare label" aria-label="Compare">
+        <a href="/vs/">Compare</a>
+        <a href="/vs/voxtype/">vs Voxtype</a>
+        <a href="/vs/aqua-voice/">vs Aqua Voice</a>
+        <a href="/vs/wispr-flow/">vs Wispr Flow</a>
+        <a href="/vs/superwhisper/">vs Superwhisper</a>
+        <a href="/vs/dragon/">vs Dragon</a>
+        <a href="/vs/nerd-dictation/">vs nerd-dictation</a>
+        <a href="/vs/talon/">vs Talon</a>
+        <a href="/vs/whisper/">and Whisper</a>
+    </nav>
+    <nav class="compare label" aria-label="Guides">
+        <a href="/fine-tune-parakeet/">Fine-tune Parakeet</a>
+        <a href="/fine-tune-qwen3-tts/">Fine-tune Qwen3-TTS</a>
+        <a href="/linux-voice-dictation/">Voice dictation on Linux</a>
+        <a href="/offline-speech-to-text/">Offline speech to text</a>
+        <a href="/whisper-dictation-wayland/">Whisper dictation on Wayland</a>
+    </nav>
+    <div class="row">
+      <span class="brand" style="color:var(--faint);font-size:14px">VOICE<span class="io">IO</span></span>
+      <span class="label">local · private · learns you · made with ♥ by <a href="https://hugo0.com">hugo0.com</a></span>
+    </div>
+  </div>
+</footer>
+</body>
+</html>
