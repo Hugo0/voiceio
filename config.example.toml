@@ -118,14 +118,19 @@ max_age_days = 0
 # Off unless you enable it. Text only — audio never leaves the machine.
 
 [postcorrect]
-enabled = false               # fix misheard words at the end of each dictation
+enabled = false               # LLM pass at the end of each dictation (cloud or local OpenAI-compatible API)
 model = "google/gemini-2.5-flash-lite"
 timeout_secs = 3.0            # past this the original text is kept
 min_words = 4
+mode = "auto"                 # "auto" (clean if remove_disfluencies else fix) | "fix" | "clean" | "ramble"
+prompt = ""                   # inline custom system prompt (overrides mode)
+prompt_file = ""              # path to prompt file, e.g. "~/.config/voiceio/prompt.txt" (live-reloaded)
 
 [cloud]
-# The endpoint for the opt-in cloud pass above; [autocorrect] before 1.0. Or set
+# The endpoint for [postcorrect] above; [autocorrect] before 1.0. Or set
 # OPENROUTER_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY instead of a key here.
+# Point base_url at http://localhost:11434/v1 (Ollama) or llama-server to run
+# [postcorrect] completely locally with no API key.
 api_key = ""
 base_url = "https://openrouter.ai/api/v1"
 model = "moonshotai/kimi-k2-0905"
@@ -136,6 +141,9 @@ enabled = false               # local Ollama cleanup pass
 model = ""
 base_url = "http://localhost:11434"
 timeout_secs = 15.0
+mode = "auto"                 # "auto" (fix) | "fix" | "clean" | "ramble"
+prompt = ""                   # inline custom system prompt (overrides mode)
+prompt_file = ""              # path to prompt file (live-reloaded; overrides prompt and mode)
 
 [learn]
 on_promote = ""               # run after every model switch, model in $VOICEIO_MODEL (see scripts/push_model.sh)

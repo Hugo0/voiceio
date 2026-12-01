@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import shutil
 import subprocess
 import time
@@ -12,20 +11,17 @@ import urllib.request
 from enum import Enum
 
 from voiceio.config import LLMConfig
+from voiceio.llm_prompts import (
+    PROMPT_LLM_FIX,
+    PromptResolver,
+    build_user_message,
+    looks_like_refusal,
+    strip_wrapping,
+)
 
 log = logging.getLogger(__name__)
 
-_SYSTEM_PROMPT = (
-    "Fix any grammar, spelling, and punctuation errors in the following dictated text. "
-    "Do not change the meaning, add words, or rephrase. Only output the corrected text, nothing else."
-)
-
-# Patterns that indicate the model echoed its instructions
-_ECHO_PATTERNS = [
-    re.compile(r"^(here\s+(is|are)\s+the\s+corrected\s+text\s*[:\-]\s*)", re.IGNORECASE),
-    re.compile(r"^(corrected\s+text\s*[:\-]\s*)", re.IGNORECASE),
-    re.compile(r'^["\'](.+)["\']$'),  # quoted response
-]
+_SYSTEM_PROMPT = PROMPT_LLM_FIX
 
 # Cooldown before retrying availability after failure
 _RETRY_COOLDOWN = 30.0  # seconds
@@ -139,14 +135,37 @@ def pull_model(model: str) -> bool:
 # ── LLM Processor ────────────────────────────────────────────────────────
 
 class LLMProcessor:
-    """Send text to a local Ollama instance for grammar/spelling correction."""
+    """Send text to a local Ollama instance for post-processing."""
 
     def __init__(self, cfg: LLMConfig):
         self._model = cfg.model
         self._base_url = cfg.base_url.rstrip("/")
         self._timeout = cfg.timeout_secs
+        self._prompts = PromptResolver(
+            mode=cfg.mode,
+            prompt=cfg.prompt,
+            prompt_file=cfg.prompt_file,
+            default_mode="fix",
+            fix_prompt=PROMPT_LLM_FIX,
+        )
         self._available: bool | None = None
         self._last_check: float = 0
+        self._vocabulary = ""
+        self._recent: list[str] = []
+        self._context: str | None = None
+
+    def set_context(
+        self, vocabulary: str = "", recent: list[str] | None = None,
+        title: str | None = None,
+    ) -> None:
+        """Set per-recording context used on the next process() call."""
+        self._vocabulary = vocabulary or ""
+        self._recent = list(recent or [])
+        self._context = title
+
+    def describe_mode(self) -> str:
+        """Short label for doctor/logs (e.g. 'ramble', 'custom (prompt.txt)')."""
+        return self._prompts.describe()
 
     def is_available(self) -> bool:
         """Check if Ollama is running and has the configured model. Caches result."""
@@ -179,17 +198,23 @@ class LLMProcessor:
         from voiceio.config import CloudConfig
         cfg = CloudConfig(base_url=f"{self._base_url}/v1", model=self._model,
                           timeout_secs=timeout or self._timeout)
-        result = llm_api.chat(cfg, system or _SYSTEM_PROMPT, prompt, api_key="ollama")
+        sys_prompt = system or self._prompts.resolve().system
+        result = llm_api.chat(cfg, sys_prompt, prompt, api_key="ollama")
         return result.strip() if result else None
 
     def process(self, text: str) -> str:
-        """Send text to Ollama for correction. Returns original on any failure."""
+        """Send text to Ollama for post-processing. Returns original on any failure."""
         if not text or not text.strip():
             return text
 
+        resolved = self._prompts.resolve()
+        user_msg = build_user_message(
+            text, vocabulary=self._vocabulary, recent=self._recent,
+            context=self._context, always_label=False,
+        )
         t0 = time.monotonic()
         try:
-            result = self.generate(text)
+            result = self.generate(user_msg, system=resolved.system)
         except Exception as e:
             log.warning("LLM request failed (%.2fs): %s", time.monotonic() - t0, e)
             return text
@@ -198,14 +223,21 @@ class LLMProcessor:
             log.debug("LLM returned empty response, keeping original")
             return text
 
-        # Strip prompt echo patterns
+        # Strip prompt echo / wrapping patterns
         result = _strip_echo(result)
+        if not result:
+            log.debug("LLM response empty after stripping, keeping original")
+            return text
 
-        # Sanity guard: reject if result is wildly different length
-        ratio = len(result) / len(text)
-        if ratio > 2.0 or ratio < 0.3:
-            log.warning("LLM output length ratio %.1f, rejecting (in=%d, out=%d)",
-                        ratio, len(text), len(result))
+        if looks_like_refusal(result, text):
+            log.warning("LLM output looked like a refusal, keeping original")
+            return text
+
+        # Mode-aware sanity guard against hallucination / collapse
+        if not _length_ok(text, result, resolved.mode):
+            ratio = len(result) / len(text)
+            log.warning("LLM output length ratio %.1f (%s), rejecting (in=%d, out=%d)",
+                        ratio, resolved.mode, len(text), len(result))
             return text
 
         elapsed = time.monotonic() - t0
@@ -237,13 +269,20 @@ class LLMProcessor:
         return name == self._model or name.startswith(f"{self._model}:")
 
 
+def _length_ok(original: str, result: str, mode: str) -> bool:
+    """Mode-aware length sanity guard."""
+    if mode == "custom":
+        return len(result) <= max(int(len(original) * 3.0), len(original) + 300)
+    if mode == "ramble":
+        if len(result) > max(int(len(original) * 2.5), len(original) + 200):
+            return False
+        if len(original) >= 80 and len(result) < len(original) * 0.1:
+            return False
+        return True
+    ratio = len(result) / len(original)
+    return 0.3 <= ratio <= 2.0
+
+
 def _strip_echo(text: str) -> str:
-    """Remove common prompt-echo prefixes from LLM output."""
-    for pattern in _ECHO_PATTERNS:
-        m = pattern.match(text)
-        if m:
-            # For quoted pattern, extract inner text
-            if m.lastindex and pattern == _ECHO_PATTERNS[-1]:
-                return m.group(1)
-            return text[m.end():]
-    return text
+    """Remove common prompt-echo prefixes and wrapping from LLM output."""
+    return strip_wrapping(text)

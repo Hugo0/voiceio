@@ -376,3 +376,105 @@ def test_nothing_recorded_unless_opted_in(tmp_path, monkeypatch):
     with patch("voiceio.llm_api.chat", return_value="Crisp chat is the tool"):
         PostCorrector(cfg).correct("Chris chat is the tool")
     assert not pairs.exists()
+
+
+# ── Rambler mode, configurable prompts, and local endpoint parity ────────
+
+
+def test_ramble_mode_allows_self_correction_and_formatting():
+    cfg = _cfg(remove_disfluencies=True)
+    cfg.postcorrect.mode = "ramble"
+    pc = PostCorrector(cfg)
+    original = (
+        "so hey let's meet at 3 actually no wait make it 4 and put two things "
+        "on the agenda first release notes second pricing"
+    )
+    edited = "Let's meet at 4.\n\nAgenda:\n- Release notes\n- Pricing"
+    with patch("voiceio.llm_api.chat", return_value=edited) as mock_chat:
+        assert pc.correct(original) == edited
+    sys_prompt = mock_chat.call_args[0][1]
+    assert "self-corrections" in sys_prompt.lower()
+
+
+def test_ramble_mode_rejects_refusal_and_expansion():
+    cfg = _cfg()
+    cfg.postcorrect.mode = "ramble"
+    pc = PostCorrector(cfg)
+    original = "hey can you check why the deploy broke last night on staging"
+    assert pc._guard(original, "I'm sorry, I cannot help with that request.") == (False, "refusal")
+    assert pc._guard(original, "As an AI language model, I do not have access.") == (False, "refusal")
+    assert pc._guard(original, "word " * 200) == (False, "expanded")
+
+
+def test_explicit_fix_and_clean_modes_override_remove_disfluencies():
+    # mode="fix" forces conservative guards even when remove_disfluencies=True
+    cfg_fix = _cfg(remove_disfluencies=True)
+    cfg_fix.postcorrect.mode = "fix"
+    pc_fix = PostCorrector(cfg_fix)
+    with patch("voiceio.llm_api.chat", return_value="so we should ship the thing today"):
+        assert pc_fix.correct("so um we should like ship the thing today") == (
+            "so um we should like ship the thing today"
+        )
+
+    # mode="clean" forces delete-only guards even when remove_disfluencies=False
+    cfg_clean = _cfg(remove_disfluencies=False)
+    cfg_clean.postcorrect.mode = "clean"
+    pc_clean = PostCorrector(cfg_clean)
+    with patch("voiceio.llm_api.chat", return_value="so we should ship the thing today"):
+        assert pc_clean.correct("so um we should like ship the thing today") == (
+            "so we should ship the thing today"
+        )
+
+
+def test_inline_custom_prompt_overrides_mode():
+    cfg = _cfg()
+    cfg.postcorrect.mode = "fix"
+    cfg.postcorrect.prompt = "Rewrite as terse lowercase Slack bullets."
+    pc = PostCorrector(cfg)
+    assert pc.describe_mode() == "custom (custom prompt)"
+    with patch("voiceio.llm_api.chat", return_value="- ship v1.19\n- notify team") as mock_chat:
+        assert pc.correct("we should ship v1.19 and then notify the team") == (
+            "- ship v1.19\n- notify team"
+        )
+    assert mock_chat.call_args[0][1] == "Rewrite as terse lowercase Slack bullets."
+
+
+def test_prompt_file_live_reloads_on_mtime_change(tmp_path):
+    import os
+    pfile = tmp_path / "prompt.txt"
+    pfile.write_text("First custom instruction.", encoding="utf-8")
+    cfg = _cfg()
+    cfg.postcorrect.prompt_file = str(pfile)
+    pc = PostCorrector(cfg)
+    assert pc.describe_mode() == "custom (prompt.txt)"
+
+    with patch("voiceio.llm_api.chat", return_value="cleaned one") as mock_chat:
+        pc.correct("some dictated text here")
+    assert mock_chat.call_args[0][1] == "First custom instruction."
+
+    pfile.write_text("Second custom instruction.", encoding="utf-8")
+    st = pfile.stat()
+    os.utime(pfile, (st.st_atime + 2, st.st_mtime + 2))
+    with patch("voiceio.llm_api.chat", return_value="cleaned two") as mock_chat:
+        pc.correct("some dictated text here")
+    assert mock_chat.call_args[0][1] == "Second custom instruction."
+
+
+def test_missing_prompt_file_falls_back_cleanly(tmp_path):
+    cfg = _cfg()
+    cfg.postcorrect.mode = "ramble"
+    cfg.postcorrect.prompt_file = str(tmp_path / "does-not-exist.txt")
+    pc = PostCorrector(cfg)
+    assert pc.describe_mode() == "ramble"
+
+
+def test_local_base_url_works_without_api_key():
+    import os
+    with patch.dict(os.environ, {}, clear=True):
+        cfg = _cfg(api_key="")
+        cfg.cloud.base_url = "http://localhost:11434/v1"
+        pc = PostCorrector(cfg)
+        assert pc.is_available() is True
+        with patch("voiceio.llm_api.chat", return_value="Crisp chat is the tool") as mock_chat:
+            assert pc.correct("Chris chat is the tool") == "Crisp chat is the tool"
+        assert mock_chat.call_args.kwargs.get("api_key") == "local"
