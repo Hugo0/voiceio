@@ -121,11 +121,36 @@ class _Combo:
                 return "release"
         return None
 
+    def clear_pressed(self) -> None:
+        """Drop held modifier state if a keyboard disconnects mid-chord."""
+        self._pressed.clear()
+
+
+def _device_sig(path: Path) -> tuple[int, int, int] | None:
+    """Signature for /dev/input/event* that changes on replug or udev ACL change."""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_ino, st.st_rdev, st.st_ctime_ns)
+
 
 class EvdevHotkey:
     """Hotkey detection via Linux evdev (needs read access to /dev/input)."""
 
     name = "evdev"
+    _RESCAN_SECS = 2.0
+
+    def __init__(self, *, rescan_secs: float | None = None, input_dir: Path | None = None):
+        self._rescan_secs = self._RESCAN_SECS if rescan_secs is None else rescan_secs
+        self._input_dir = Path("/dev/input") if input_dir is None else input_dir
+        self._dev_lock = threading.Lock()
+        self._watched: dict[str, threading.Thread] = {}
+
+    @property
+    def _threads(self) -> list[threading.Thread]:
+        with self._dev_lock:
+            return list(self._watched.values())
 
     def probe(self) -> ProbeResult:
         try:
@@ -139,7 +164,7 @@ class EvdevHotkey:
         # grants keyboards only, so the first node being unreadable proves
         # nothing.
         denied = False
-        for path in sorted(Path("/dev/input/").glob("event*")):
+        for path in sorted(self._input_dir.glob("event*")):
             try:
                 with open(path, "rb"):
                     return ProbeResult(ok=True)
@@ -202,35 +227,43 @@ class EvdevHotkey:
         if key_code is None:
             raise ValueError(f"Unknown key: {parts[-1]}")
 
-        keyboards = []
-        for path in sorted(Path("/dev/input/").glob("event*")):
+        def _try_open_keyboard(path: Path):
             try:
                 dev = evdev.InputDevice(str(path))
+            except (PermissionError, OSError):
+                return None
+            try:
                 caps = dev.capabilities(verbose=False)
                 if ecodes.EV_KEY in caps:
                     keys = caps[ecodes.EV_KEY]
                     if ecodes.KEY_A in keys and ecodes.KEY_Z in keys:
-                        keyboards.append(dev)
-            except (PermissionError, OSError):
-                continue
+                        return dev
+            except OSError:
+                pass
+            try:
+                dev.close()
+            except OSError:
+                pass
+            return None
 
-        if not keyboards:
-            raise RuntimeError("No keyboard devices accessible")
-
-        self._running = threading.Event()
-        self._running.set()
+        self._stop_event = threading.Event()
         wake_r, wake_w = os.pipe()
         self._wake_r: int | None = wake_r
         self._wake_w: int | None = wake_w
         combo_state = _Combo(key_code, [codes for codes in MODIFIER_MAP.values()
                                         if codes & required_mods])
         lock = threading.Lock()
+        dev_lock = threading.Lock()
+        watched: dict[str, threading.Thread] = {}
+        ignored: dict[str, tuple[int, int, int]] = {}
+        self._watched = watched
+        self._dev_lock = dev_lock
 
-        def read_device(dev: evdev.InputDevice) -> None:
+        def read_device(path_str: str, dev: evdev.InputDevice) -> None:
             try:
-                while self._running.is_set():
+                while not self._stop_event.is_set():
                     ready, _, _ = select.select([dev.fd, wake_r], [], [])
-                    if wake_r in ready or not self._running.is_set():
+                    if wake_r in ready or self._stop_event.is_set():
                         break
                     for event in dev.read():
                         if event.type != ecodes.EV_KEY:
@@ -242,24 +275,86 @@ class EvdevHotkey:
                         elif edge == "release" and on_release is not None:
                             on_release()
             except (OSError, ValueError):
-                pass
+                if not self._stop_event.is_set():
+                    log.info("Evdev keyboard disconnected: %s", path_str)
+                    with lock:
+                        combo_state.clear_pressed()
             finally:
                 try:
                     dev.close()
                 except OSError:
                     pass
+                with dev_lock:
+                    if watched.get(path_str) is threading.current_thread():
+                        watched.pop(path_str, None)
 
-        self._threads = []
-        for dev in keyboards:
-            t = threading.Thread(target=read_device, args=(dev,), daemon=True)
-            t.start()
-            self._threads.append(t)
+        def scan_devices(*, initial: bool = False) -> int:
+            added = 0
+            current_paths: set[str] = set()
+            for path in sorted(self._input_dir.glob("event*")):
+                path_str = str(path)
+                current_paths.add(path_str)
+                sig = _device_sig(path)
+                with dev_lock:
+                    if path_str in watched:
+                        continue
+                    if sig is not None and ignored.get(path_str) == sig:
+                        continue
+                dev = _try_open_keyboard(path)
+                if dev is None:
+                    if sig is not None:
+                        with dev_lock:
+                            ignored[path_str] = sig
+                    continue
+                with dev_lock:
+                    if self._stop_event.is_set() or path_str in watched:
+                        try:
+                            dev.close()
+                        except OSError:
+                            pass
+                        continue
+                    ignored.pop(path_str, None)
+                    t = threading.Thread(target=read_device, args=(path_str, dev), daemon=True)
+                    watched[path_str] = t
+                    t.start()
+                    added += 1
+                    if not initial:
+                        log.info("Evdev hotplug: attached keyboard %s (%s)",
+                                 path_str, getattr(dev, "name", "unknown"))
+            with dev_lock:
+                for stale in list(ignored):
+                    if stale not in current_paths:
+                        ignored.pop(stale, None)
+            return added
 
-        log.info("Evdev hotkey listener started on %d keyboards", len(keyboards))
+        initial_count = scan_devices(initial=True)
+        if initial_count == 0:
+            self.stop()
+            raise RuntimeError("No keyboard devices accessible")
+
+        def rescan_loop() -> None:
+            while not self._stop_event.wait(self._rescan_secs):
+                try:
+                    scan_devices(initial=False)
+                except Exception:
+                    log.debug("Evdev rescan failed", exc_info=True)
+
+        self._rescan_thread: threading.Thread | None = None
+        if self._rescan_secs > 0:
+            rt = threading.Thread(target=rescan_loop, daemon=True, name="evdev-hotplug")
+            rt.start()
+            self._rescan_thread = rt
+
+        log.info("Evdev hotkey listener started on %d keyboards", initial_count)
 
     def stop(self) -> None:
-        if hasattr(self, "_running"):
-            self._running.clear()
+        stop_event = getattr(self, "_stop_event", None)
+        if stop_event is not None:
+            stop_event.set()
+        rescan_thread = getattr(self, "_rescan_thread", None)
+        if rescan_thread is not None:
+            rescan_thread.join(timeout=1.0)
+            self._rescan_thread = None
         wake_w = getattr(self, "_wake_w", None)
         if wake_w is not None:
             self._wake_w = None
@@ -271,9 +366,14 @@ class EvdevHotkey:
                 os.close(wake_w)
             except OSError:
                 pass
-        for t in getattr(self, "_threads", ()):
-            t.join(timeout=1.0)
-        self._threads = []
+        dev_lock = getattr(self, "_dev_lock", None)
+        watched = getattr(self, "_watched", None)
+        if dev_lock is not None and watched is not None:
+            with dev_lock:
+                threads = list(watched.values())
+                watched.clear()
+            for t in threads:
+                t.join(timeout=1.0)
         wake_r = getattr(self, "_wake_r", None)
         if wake_r is not None:
             self._wake_r = None
