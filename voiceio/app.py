@@ -612,8 +612,16 @@ class VoiceIO:
                 return
         if final_text.strip() or self.recorder.heard_signal:
             return
-        log.warning("Recording captured no audio at all — mic muted?")
         from voiceio import feedback
+        if self.recorder.stream_was_stalled:
+            log.warning("Recording captured no audio callbacks — mic stream stalled")
+            feedback.mic_alert(
+                "VoiceIO: microphone stream stalled — nothing recorded",
+                "No audio callbacks arrived from the mic. Try replugging it or restarting audio.",
+                hint="",
+            )
+            return
+        log.warning("Recording captured no audio at all — mic muted?")
         feedback.mic_alert(
             "VoiceIO: microphone is muted — nothing recorded",
             "No audio reached voiceio for that entire recording.",

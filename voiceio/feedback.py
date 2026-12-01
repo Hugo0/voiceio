@@ -153,11 +153,12 @@ def play_alert_sound() -> None:
 MIC_HINT = "Is the mic switched off or muted (privacy switch, mute key)?"
 
 
-def mic_alert(title: str, body: str) -> None:
+def mic_alert(title: str, body: str, *, hint: str = MIC_HINT) -> None:
     """A dead or muted mic: an alert sound as well as the notification, since
     you are talking, not looking at the screen."""
     _play("alert")
-    notify(title, f"{body} {MIC_HINT}", urgent=True)
+    msg = f"{body} {hint}".strip() if hint else body
+    notify(title, msg, urgent=True)
 
 
 def cue_secs(name: str) -> float:

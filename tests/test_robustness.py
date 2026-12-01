@@ -201,6 +201,22 @@ class TestNothingCapturedWarning:
             vio._warn_if_nothing_captured("", vio._generation - 1)
         assert not notify.called
 
+    def test_warns_stream_stalled_when_zero_callbacks_arrived(self):
+        """A recording that received zero audio callbacks is a stalled stream,
+        not a muted mic — tell the user the truth."""
+        vio, _, _ = _make_vio()
+        vio.recorder._stream = MagicMock()
+        vio.recorder.start()
+        vio.recorder.stop()  # zero _callback() calls during the recording
+        assert vio.recorder.stream_was_stalled is True
+        with patch("voiceio.feedback.notify") as notify:
+            vio._warn_if_nothing_captured("", vio._generation)
+        assert notify.called
+        msg = " ".join(notify.call_args[0]).lower()
+        assert "stalled" in msg
+        assert "muted" not in msg
+        assert notify.call_args.kwargs.get("urgent") is True
+
 
 # ===========================================================================
 # 1. stream_health() tests
@@ -521,6 +537,51 @@ class TestHealthWatchdogAudioBackoff:
 
         # Each delay should be larger (10, 20, 40)
         assert delays[0] < delays[1] < delays[2]
+
+    def test_zero_callback_reopen_loop_backs_off_and_sets_tray_error(self):
+        """If a reopened stream never fires a callback ('since open'), watchdog
+        must back off exponentially and show tray error instead of hammering
+        PortAudio every 10s forever."""
+        vio, _, _ = _make_vio()
+        vio.recorder.stream_health = MagicMock(
+            return_value=(False, "no audio callback since open (10.0s)")
+        )
+        vio.recorder.reopen_stream = MagicMock()  # opens without raising, still silent
+        vio.decoder.healthy = MagicMock(return_value=True)
+
+        delays = []
+        with patch("voiceio.watchdog.tray") as mock_tray:
+            for _ in range(3):
+                vio._watchdog._next_stream_retry = 0
+                before = time.monotonic()
+                vio._watchdog.check()
+                delays.append(vio._watchdog._next_stream_retry - before)
+
+        assert vio._watchdog._stream_fail_count == 3
+        assert delays[0] < delays[1] < delays[2]
+        mock_tray.set_error.assert_called_with(True)
+
+    def test_backoff_waits_for_first_callback_before_resetting(self):
+        """During a freshly reopened stream's 5s grace window (_opened_at > 0,
+        _last_callback_time == 0), healthy stream_health() must not clear backoff
+        until a real callback actually arrives."""
+        vio, _, _ = _make_vio()
+        vio._watchdog._stream_fail_count = 2
+        vio._watchdog._next_stream_retry = time.monotonic() + 20
+        vio.recorder.stream_health = MagicMock(return_value=(True, ""))
+        vio.recorder._opened_at = time.monotonic()
+        vio.recorder._last_callback_time = 0.0
+        vio.decoder.healthy = MagicMock(return_value=True)
+
+        with patch("voiceio.watchdog.tray") as mock_tray:
+            vio._watchdog.check()
+            assert vio._watchdog._stream_fail_count == 2  # still waiting for audio
+
+            vio.recorder._last_callback_time = time.monotonic()
+            vio._watchdog.check()
+            assert vio._watchdog._stream_fail_count == 0
+            assert vio._watchdog._next_stream_retry == 0
+            mock_tray.set_error.assert_called_with(False)
 
 
 # ===========================================================================

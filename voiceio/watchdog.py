@@ -153,14 +153,29 @@ class Watchdog:
         if not ok:
             now = time.monotonic()
             if now >= self._next_stream_retry:
+                never_fired = "since open" in reason
                 log.warning("Audio stream unhealthy: %s — reopening (attempt %d)",
                             reason, self._stream_fail_count + 1)
                 try:
                     self._recorder.reopen_stream()
-                    self._stream_fail_count = 0
-                    self._next_stream_retry = 0
-                    tray.set_error(False)
-                    log.info("Audio stream recovered")
+                    if never_fired:
+                        # The previous reopen succeeded in opening a stream that
+                        # never delivered a single callback. Back off and keep the
+                        # error badge lit until callbacks actually resume instead of
+                        # hammering PortAudio every 10s forever.
+                        self._stream_fail_count += 1
+                        delay = min(10 * (2 ** (self._stream_fail_count - 1)), 300)
+                        self._next_stream_retry = now + delay
+                        tray.set_error(True)
+                        log.warning(
+                            "Audio stream reopened with zero callbacks on prior open "
+                            "(next retry in %ds)", delay,
+                        )
+                    else:
+                        self._stream_fail_count = 0
+                        self._next_stream_retry = 0
+                        tray.set_error(False)
+                        log.info("Audio stream recovered")
                 except Exception:
                     self._stream_fail_count += 1
                     # Backoff: 10s, 20s, 40s, 80s, max 5min
@@ -169,10 +184,14 @@ class Watchdog:
                     tray.set_error(True)
                     log.error("Audio stream recovery failed (retry in %ds)", delay)
         elif self._stream_fail_count > 0:
-            # Stream recovered externally (e.g. device plugged back in)
-            self._stream_fail_count = 0
-            self._next_stream_retry = 0
-            tray.set_error(False)
+            # Wait for at least one real callback on a freshly reopened stream
+            # before clearing backoff, so a dead stream doesn't reset backoff
+            # during its initial 5s grace window.
+            opened_at = getattr(self._recorder, "_opened_at", 0.0)
+            if opened_at == 0.0 or getattr(self._recorder, "has_received_callback", True):
+                self._stream_fail_count = 0
+                self._next_stream_retry = 0
+                tray.set_error(False)
 
         # Idle audio policy: close the streams once the warm window ran out,
         # reopen them when it is wanted again (plugged into AC).

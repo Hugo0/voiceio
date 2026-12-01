@@ -138,6 +138,8 @@ class AudioRecorder:
         # Raw-signal (amplitude) tracking for the muted-mic auto-stop, kept
         # separate from the VAD-based _heard_speech / _sustained_silence above.
         self._heard_signal = False
+        self._recording_callbacks = 0
+        self._stream_was_stalled = False
         self._silent_signal_secs = 0.0
         # Called with a reason: "silence" (spoke then paused) or "no_speech"
         # (nothing ever heard — a muted mic or a forgotten hotkey).
@@ -250,6 +252,17 @@ class AudioRecorder:
         """
         return self._heard_signal
 
+    @property
+    def stream_was_stalled(self) -> bool:
+        """True if the recording just finished received zero audio callbacks
+        (a stalled/dead hardware or PipeWire stream, rather than a muted mic)."""
+        return self._stream_was_stalled
+
+    @property
+    def has_received_callback(self) -> bool:
+        """True once the currently open stream has delivered at least one callback."""
+        return self._last_callback_time > 0.0
+
     def has_signal(self) -> bool:
         """Check if the pre-buffer ring contains non-silence audio.
 
@@ -337,6 +350,8 @@ class AudioRecorder:
             self._sustained_silence = 0.0
             self._heard_speech = False
             self._heard_signal = False
+            self._recording_callbacks = 0
+            self._stream_was_stalled = False
             self._silent_signal_secs = 0.0
             self._revives = 0
             self._reviving = False
@@ -355,6 +370,7 @@ class AudioRecorder:
                 return None
             self._recording = False
             self._tap = None
+            self._stream_was_stalled = self._recording_callbacks == 0
 
             if not len(self._audio):
                 log.warning("No audio captured")
@@ -448,6 +464,7 @@ class AudioRecorder:
         if not self._recording:
             return
 
+        self._recording_callbacks += 1
         chunk = indata.copy()
         with self._lock:
             self._audio.append(chunk)
