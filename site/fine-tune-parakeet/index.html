@@ -25,7 +25,7 @@
 {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "voiceio", "item": "https://voiceio.dev/"}, {"@type": "ListItem", "position": 2, "name": "Fine-tune Parakeet on your voice", "item": "https://voiceio.dev/fine-tune-parakeet/"}]}
 </script>
 <script type="application/ld+json">
-{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "How much VRAM do I need to fine-tune Parakeet-TDT-0.6b-v2?", "acceptedAnswer": {"@type": "Answer", "text": "About 10 to 13 GB VRAM for LoRA fine-tuning in bf16/fp16. Any 16 GB GPU (Colab T4, L4, RTX 4060 Ti 16GB, 4080) fits comfortably with --batch-size 8 --grad-accum 4. A 24 to 32 GB GPU (RTX 3090, 4090, 5090, L4, A100) runs at the default --batch-size 16 in 10 to 15 minutes. A 12 GB card works with --batch-size 4 --grad-accum 8 --lora-r 16."}}, {"@type": "Question", "name": "Do I need a GPU to dictate with the fine-tuned model?", "acceptedAnswer": {"@type": "Answer", "text": "No. LoRA weights are merged back into the base linear layers before int8 ONNX export, so the fine-tuned model runs on a regular laptop CPU via sherpa-onnx at the exact same speed as stock Parakeet (~11 to 12x realtime, ~650 MB on disk)."}}, {"@type": "Question", "name": "How much audio of my own voice do I need?", "acceptedAnswer": {"@type": "Answer", "text": "30 to 60 minutes of your real dictation is enough to see a clear jump on names, jargon and your accent; 2 to 5 hours gives the best results. voiceio can also import existing recordings or phone voice notes and adds multi-device acoustic augmentation during training."}}, {"@type": "Question", "name": "Can I do this on Google Colab without owning a GPU?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. voiceio learn train --base parakeet-tdt-0.6b-v2 --remote exports a self-contained folder of audio windows and transcripts. Upload it to a Colab T4 or L4 (including the free Colab credits in Google AI Pro / Gemini subscriptions), run python -m voiceio.learn.parakeet, download the ~650 MB sherpa/ folder, and wipe the remote runtime."}}, {"@type": "Question", "name": "Why Parakeet-TDT-0.6b-v2 instead of v3 or Whisper?", "acceptedAnswer": {"@type": "Answer", "text": "Parakeet-TDT-0.6b-v2 int8 is roughly 2x faster than Whisper small on CPU and supports unbounded Aho-Corasick hotwords in sherpa-onnx >= 2.0.2 (Whisper caps hotwords at 223 tokens, roughly 35 terms). Parakeet v3 int8 currently drops whole sentences in our benchmarks, so v2 is the right base for English."}}]}
+{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "How much VRAM do I need to fine-tune Parakeet-TDT-0.6b-v2?", "acceptedAnswer": {"@type": "Answer", "text": "Roughly 10 to 13 GB VRAM for LoRA fine-tuning in bf16/fp16 (an estimate; watch nvidia-smi on your first run and lower --batch-size if you run out of memory). A 16 GB GPU (Colab T4, L4, RTX 4060 Ti 16GB, 4080) should fit with --batch-size 8 --grad-accum 4. A 24 to 32 GB GPU (RTX 3090, 4090, 5090, L4, A100) runs at the default --batch-size 16 in 10 to 15 minutes. A 12 GB card works with --batch-size 4 --grad-accum 8 --lora-r 16."}}, {"@type": "Question", "name": "Do I need a GPU to dictate with the fine-tuned model?", "acceptedAnswer": {"@type": "Answer", "text": "No. LoRA weights are merged back into the base linear layers before int8 ONNX export, so the fine-tuned model runs on a regular laptop CPU via sherpa-onnx at the exact same speed as stock Parakeet (~11 to 12x realtime, ~650 MB on disk)."}}, {"@type": "Question", "name": "How much audio of my own voice do I need?", "acceptedAnswer": {"@type": "Answer", "text": "30 to 60 minutes of your real dictation is enough to see a clear jump on names, jargon and your accent; 2 to 5 hours gives the best results. voiceio can also import existing recordings or phone voice notes and adds multi-device acoustic augmentation during training."}}, {"@type": "Question", "name": "Can I do this on Google Colab without owning a GPU?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. voiceio learn train --base parakeet-tdt-0.6b-v2 --remote exports a self-contained folder of audio windows and transcripts. Upload it to a Colab T4 or L4, run python -m voiceio.learn.parakeet, download the ~650 MB sherpa/ folder, and wipe the remote runtime."}}, {"@type": "Question", "name": "Why Parakeet-TDT-0.6b-v2 instead of v3 or Whisper?", "acceptedAnswer": {"@type": "Answer", "text": "Parakeet-TDT-0.6b-v2 int8 is roughly 2x faster than Whisper small on CPU and supports unbounded Aho-Corasick hotwords in sherpa-onnx >= 2.0.2 (Whisper caps hotwords at 223 tokens, roughly 35 terms). Parakeet v3 int8 currently drops whole sentences in our benchmarks, so v2 is the right base for English."}}]}
 </script>
 <script type="application/ld+json">
 {"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "voiceio", "description": "Local, open-source voice dictation for Linux that fine-tunes itself on your voice.", "url": "https://voiceio.dev/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Linux", "license": "https://opensource.org/licenses/MIT", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "downloadUrl": "https://pypi.org/project/python-voiceio/", "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]}
@@ -55,7 +55,7 @@
 <header class="head">
   <span class="label">// guide · fine-tuning</span>
   <h1>Fine-tune Parakeet-TDT-0.6b-v2 on your own voice</h1>
-  <p class="lede">Train a LoRA adapter for NVIDIA's <code>parakeet-tdt-0.6b-v2</code> on a few hours of your own speech using any 12–32 GB CUDA GPU (RTX 5090, 4090, L4, or a Colab T4), merge the LoRA back into the base weights, and export an int8 <code>sherpa-onnx</code> model that runs at ~12x realtime on a regular laptop CPU with zero latency overhead.</p>
+  <p class="lede">Train a LoRA adapter for NVIDIA's <code>parakeet-tdt-0.6b-v2</code> on a few hours of your own speech using any 12–32 GB CUDA GPU (RTX 5090, 4090, L4, or a Colab T4), merge the LoRA back into the base weights, and export an int8 <code>sherpa-onnx</code> model that runs at ~12x realtime on a regular laptop CPU with no extra latency.</p>
   <div class="meta"><span class="chip on">12–32 GB VRAM to train</span><span class="chip on">CPU-only to dictate (~12x RT)</span><span class="chip">LoRA merged into int8 ONNX</span><span class="chip">CC-BY-4.0 weights</span></div>
 </header>
 
@@ -64,14 +64,14 @@
 <section class="part" aria-labelledby="results">
   <span class="label">// results</span>
   <h2 id="results">What it actually improved</h2>
-  <p>Most dictation errors aren't everyday English — they're your accent, your cadence, and the proper nouns and jargon you say every day. Fine-tuning with LoRA (<code>r=64</code>, 8 epochs, multi-device acoustic augmentation) on ~5 hours of real dictations gave a large drop in both word error rate and missed vocabulary while keeping identical CPU inference speed:</p>
+  <p>Most dictation errors aren't everyday English — they're your accent, your cadence, and the proper nouns and jargon you say every day. Fine-tuning with LoRA (<code>r=64</code>, 8 epochs, multi-device acoustic augmentation) on a few hours of real dictations gave a large drop in both word error rate and missed vocabulary while keeping identical CPU inference speed:</p>
   <div class="table-scroll"><table class="cmp">
     <thead><tr><th scope="col">Held-out eval set</th><th scope="col">Model</th><th scope="col">WER</th><th scope="col">Vocab recall</th><th scope="col">CPU speed</th></tr></thead>
     <tbody>
       <tr><th scope="row">409 mixed clips (desktop + phone)</th><td>Stock <code>parakeet-tdt-0.6b-v2</code> int8</td><td>8.2%</td><td>75.5%</td><td>~12x RT</td></tr>
       <tr><th scope="row">409 mixed clips (desktop + phone)</th><td><b>Fine-tuned LoRA r=64 int8</b></td><td><b>6.4%</b></td><td><b>86.8%</b> <span class="muted">(100% phone)</span></td><td><b>11.9x RT</b></td></tr>
       <tr><th scope="row">84 desktop clips (vocab-bearing)</th><td>Stock <code>parakeet-tdt-0.6b-v2</code> int8</td><td>6.71%</td><td>77.9%</td><td>~12x RT</td></tr>
-      <tr><th scope="row">84 desktop clips (vocab-bearing)</th><td><b>Fine-tuned LoRA r=64 int8</b></td><td><b>4.94%</b></td><td><b>92.6%</b> <span class="muted">(63/68)</span></td><td><b>~12x RT</b></td></tr>
+      <tr><th scope="row">84 desktop clips (vocab-bearing)</th><td><b>Fine-tuned LoRA r=64 int8</b></td><td><b>6.0%</b></td><td><b>95.6%</b></td><td><b>~12x RT</b></td></tr>
     </tbody>
   </table></div>
   <p class="note">Measured on a Ryzen 9 7940HS laptop CPU with <code>sherpa-onnx &gt;= 2.0.2</code> (modified beam search, 4 paths, proper-noun hotwords). Your mileage depends on mic quality and how many hours of labeled speech you have.</p>
@@ -90,7 +90,8 @@
       <tr><th scope="row">CPU only <span class="muted">(no CUDA GPU)</span></th><td>Use stock Parakeet + hotwords, or fine-tune <code>whisper-small</code> on CPU</td><td>—</td></tr>
     </tbody>
   </table></div>
-  <p><b>Don't own a GPU?</b> A Google Colab T4 or L4 (including the Colab compute units bundled with Google AI Pro / Gemini subscriptions) works great: upload only the exported training folder, train in ~15–25 minutes, download the ~650 MB <code>sherpa/</code> directory, and delete the Colab runtime so no audio stays in the cloud.</p>
+  <p class="note">Times and memory are rough estimates; watch <code>nvidia-smi</code> on your first run and lower <code>--batch-size</code> if you run out of memory.</p>
+  <p><b>Don't own a GPU?</b> A Google Colab T4 or L4 GPU works: upload only the exported training folder, train in ~15–25 minutes, download the ~650 MB <code>sherpa/</code> directory, and delete the Colab runtime so no audio stays in the cloud.</p>
 </section>
 
 <section class="part" aria-labelledby="steps">
@@ -118,7 +119,7 @@
 
     <li><b>Train + merge LoRA + export int8 ONNX on your GPU</b> (local GPU box or Colab terminal/notebook):
 <pre><code><span class="c"># Copy exported windows to the GPU box (skip if training on your own GPU PC)</span>
-<span class="p">$</span> rsync -a ~/.local/share/voiceio/learn/export/&lt;ds&gt;/ gpu:voiceio-train/
+<span class="p">$</span> rsync -a ~/.local/share/voiceio/learn/exports/&lt;ds&gt;/ gpu:voiceio-train/
 
 <span class="c"># On the GPU box / Colab: install trainer deps and run LoRA fine-tuning + ONNX export</span>
 <span class="p">$</span> pip install 'python-voiceio' 'nemo_toolkit[asr]' onnx onnxruntime
@@ -148,7 +149,7 @@
   <h2 id="gotchas">Four gotchas we already fixed for you</h2>
   <ul class="ticks">
     <li><b>LoRA beats full fine-tuning on personal data:</b> On a few hours of speech, full fine-tuning drifts and loses generalization across microphones. LoRA (<code>r=64</code>) merged back into the base linear layers beat full FT on held-out WER and vocab recall with zero inference overhead.</li>
-    <li><b>Fine-tuned models need a gentler hotword boost:</b> Stock Parakeet uses <code>hotwords_score = 2.0</code>, which works great out of the box — but once a fine-tuned model already knows your vocabulary, <code>2.0</code> can hallucinate repeated proper nouns on quiet clips. <code>voiceio</code> automatically drops <code>hotwords_score</code> to <code>1.2</code> for fine-tuned Parakeet models (eliminated silence loops completely while improving WER).</li>
+    <li><b>Fine-tuned models need a gentler hotword boost:</b> Stock Parakeet uses <code>hotwords_score = 2.0</code>, which works out of the box. But once a fine-tuned model already knows your vocabulary, <code>2.0</code> can hallucinate repeated proper nouns on quiet clips. <code>voiceio</code> automatically drops <code>hotwords_score</code> to <code>1.2</code> for fine-tuned Parakeet models (this removed the repeated-name loops in our test clips).</li>
     <li><b>Use <code>parakeet-tdt-0.6b-v2</code>, not <code>v3</code> int8:</b> In our held-out benchmarks, <code>v3</code>'s int8 encoder drops whole sentences. Stick with <code>v2</code> for English.</li>
     <li><b>Make sure you have <code>sherpa-onnx &gt;= 2.0.2</code>:</b> Older releases truncated NeMo TDT speech under modified beam search and mis-split BPE hotwords. Both fixes (<a href="https://github.com/k2-fsa/sherpa-onnx/pull/4084">#4084</a> and <a href="https://github.com/k2-fsa/sherpa-onnx/pull/4088">#4088</a>) landed upstream in <code>2.0.2</code>, and the <code>sherpa</code> extra pulls it automatically.</li>
   </ul>
@@ -160,7 +161,7 @@
   <div class="faq">
 <details>
   <summary>Can I fine-tune Parakeet-TDT-0.6b-v2 on an RTX 5090 / 4090 / 3090?</summary>
-  <p>Yes — effortlessly. Peak VRAM for LoRA <code>r=64</code> in <code>bf16</code> is ~10–13 GB at <code>batch_size=8</code> and ~16–20 GB at <code>batch_size=16</code>. An RTX 5090 (32 GB) or 4090 (24 GB) finishes an 8-epoch personal fine-tune in roughly 10–15 minutes.</p>
+  <p>Yes. Peak VRAM for LoRA <code>r=64</code> in <code>bf16</code> is roughly 10–13 GB at <code>batch_size=8</code> and ~16–20 GB at <code>batch_size=16</code>. An RTX 5090 (32 GB) or 4090 (24 GB) finishes an 8-epoch personal fine-tune in roughly 10–15 minutes.</p>
 </details>
 <details>
   <summary>Do I need a GPU every day to dictate?</summary>
@@ -176,7 +177,7 @@
 </details>
 <details>
   <summary>What about Zipformer?</summary>
-  <p>Zipformer is a great streaming transducer architecture in <code>sherpa-onnx</code> (and fast on CPU), too — we picked Parakeet-TDT-0.6b-v2 here because its pretrained English accuracy, punctuation/casing, and unbounded BPE hotwords (once TDT beam search was fixed in <code>sherpa-onnx 2.0.2</code>) beat every smaller model on our held-out dictation benchmarks.</p>
+  <p>Zipformer is a great streaming transducer architecture in <code>sherpa-onnx</code> (and fast on CPU), too. We picked Parakeet-TDT-0.6b-v2 here for its English accuracy, punctuation and casing, and unbounded BPE hotwords in <code>sherpa-onnx 2.0.2+</code>.</p>
 </details>
 </div>
 </section>
