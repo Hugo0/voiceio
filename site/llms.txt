@@ -49,6 +49,7 @@ The full runbook, with every `--answers` key and a troubleshooting tree keyed on
 - [voiceio vs Talon](https://voiceio.dev/vs/talon/): hands-free computer control (X11 only on Linux) vs dictation
 - [voiceio and Whisper](https://voiceio.dev/vs/whisper/): voiceio is built on Whisper; what it adds
 - [Fine-tune Parakeet-TDT-0.6b-v2 on your voice](https://voiceio.dev/fine-tune-parakeet/): LoRA fine-tuning on a 12–32 GB GPU and int8 CPU export via sherpa-onnx
+- [Fine-tune Qwen3-TTS 1.7B on any voice](https://voiceio.dev/fine-tune-qwen3-tts/): True-ICL LoRA voice cloning across talker + code_predictor, 4 upstream sft_12hz.py fixes, and Piper CPU vs GPU TTS in voiceio
 - [Voice dictation on Linux](https://voiceio.dev/linux-voice-dictation/): setup guide for Wayland and X11
 - [Offline speech to text](https://voiceio.dev/offline-speech-to-text/): local dictation with no upload
 - [Whisper dictation on Wayland](https://voiceio.dev/whisper-dictation-wayland/): how text reaches Wayland apps through IBus
