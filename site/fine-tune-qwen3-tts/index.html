@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Fine-Tune Qwen3-TTS 1.7B on Any Voice (2026) | voiceio</title>
-<meta name="description" content="LoRA fine-tune Qwen3-TTS 1.7B on any voice (with consent), fix 4 upstream sft_12hz.py bugs, hit 0.91 GE2E similarity, or run Piper on laptop CPU.">
+<title>Fine-Tune Qwen3-TTS &amp; Pocket TTS on Any Voice (GPU + CPU, 2026) | voiceio</title>
+<meta name="description" content="LoRA fine-tune Qwen3-TTS 1.7B (GPU, 0.91 GE2E) or Kyutai Pocket TTS 109M (219 MB merged safetensors, 2x RT offline laptop CPU) on any voice in voiceio.">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#f5f6f8">
@@ -12,14 +12,14 @@
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="voiceio">
 <meta property="og:url" content="https://voiceio.dev/fine-tune-qwen3-tts/">
-<meta property="og:title" content="Fine-Tune Qwen3-TTS 1.7B on Any Voice (2026) | voiceio">
-<meta property="og:description" content="LoRA fine-tune Qwen3-TTS 1.7B on any voice (with consent), fix 4 upstream sft_12hz.py bugs, hit 0.91 GE2E similarity, or run Piper on laptop CPU.">
+<meta property="og:title" content="Fine-Tune Qwen3-TTS &amp; Pocket TTS on Any Voice (GPU + CPU, 2026) | voiceio">
+<meta property="og:description" content="LoRA fine-tune Qwen3-TTS 1.7B (GPU, 0.91 GE2E) or Kyutai Pocket TTS 109M (219 MB merged safetensors, 2x RT offline laptop CPU) on any voice in voiceio.">
 <meta property="og:image" content="https://voiceio.dev/og/fine-tune-qwen3-tts.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Fine-Tune Qwen3-TTS 1.7B on Any Voice (2026) | voiceio">
-<meta name="twitter:description" content="LoRA fine-tune Qwen3-TTS 1.7B on any voice (with consent), fix 4 upstream sft_12hz.py bugs, hit 0.91 GE2E similarity, or run Piper on laptop CPU.">
+<meta name="twitter:title" content="Fine-Tune Qwen3-TTS &amp; Pocket TTS on Any Voice (GPU + CPU, 2026) | voiceio">
+<meta name="twitter:description" content="LoRA fine-tune Qwen3-TTS 1.7B (GPU, 0.91 GE2E) or Kyutai Pocket TTS 109M (219 MB merged safetensors, 2x RT offline laptop CPU) on any voice in voiceio.">
 <meta name="twitter:image" content="https://voiceio.dev/og/fine-tune-qwen3-tts.png">
 <script type="application/ld+json">
 {"@context": "https://schema.org", "@type": "TechArticle", "headline": "Fine-Tune Qwen3-TTS 1.7B on Any Voice with True-ICL LoRA (2026)", "description": "How to LoRA fine-tune Qwen3-TTS-12Hz-1.7B-Base across both talker and code_predictor, fix four upstream sft_12hz.py bugs, and serve a custom local TTS voice in voiceio.", "datePublished": "2026-12-01", "dateModified": "2026-12-01", "author": {"@type": "Person", "name": "Hugo Montenegro", "url": "https://hugo0.com"}, "publisher": {"@type": "Organization", "name": "voiceio", "url": "https://voiceio.dev/"}, "mainEntityOfPage": "https://voiceio.dev/fine-tune-qwen3-tts/"}
@@ -28,7 +28,7 @@
 {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "voiceio", "item": "https://voiceio.dev/"}, {"@type": "ListItem", "position": 2, "name": "Fine-tune Qwen3-TTS on any voice", "item": "https://voiceio.dev/fine-tune-qwen3-tts/"}]}
 </script>
 <script type="application/ld+json">
-{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "How much audio do I need to fine-tune Qwen3-TTS 1.7B?", "acceptedAnswer": {"@type": "Answer", "text": "Zero-shot Qwen3-TTS needs only a 5 to 10 second reference clip, but True-ICL LoRA fine-tuning with 20 to 60 minutes of clean, pace-filtered speech (including recordings you already collected with voiceio or voice notes recorded with consent) closes the remaining gap in accent, cadence, and timbre — pushing speaker similarity within 0.003 of real human-to-human recordings."}}, {"@type": "Question", "name": "What GPU and VRAM do I need to train and run Qwen3-TTS 1.7B?", "acceptedAnswer": {"@type": "Answer", "text": "Training a pure-PyTorch r=32 LoRA with gradient checkpointing fits comfortably in 16 GB VRAM (Google Colab T4 or L4, RTX 4060 Ti 16GB, RTX 4080) and finishes 6 epochs in roughly 15 to 25 minutes on an L4/A100. Live synthesis also needs a CUDA GPU (8+ GB VRAM); on a CPU-only laptop, either serve Qwen3-TTS from a GPU box over LAN/Tailscale or fine-tune a ~60 MB Piper VITS .onnx voice for instant offline CPU playback."}}, {"@type": "Question", "name": "Why did upstream Qwen3-TTS sft_12hz.py underperform zero-shot?", "acceptedAnswer": {"@type": "Answer", "text": "Upstream sft_12hz.py had four bugs: it skipped talker.text_projection on text embeddings, double-shifted codec_0 labels, misaligned past_hidden on the code_predictor loss, and converted the checkpoint from base to custom_voice — throwing away the speaker encoder and live reference-clip conditioning. Fixing all four and training LoRA in True In-Context Learning format lets live ref.wav voice cloning run directly on top of the fine-tuned weights."}}, {"@type": "Question", "name": "Can my CPU-only laptop speak in a custom voice offline?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Qwen3-TTS 1.7B is an autoregressive model that needs a GPU for realtime speech, so for a CPU-only laptop you have two clean paths in voiceio: run python -m voiceio.learn.qwen3_tts serve on a GPU box over LAN/Tailscale (tts.engine = openai), or fine-tune a Piper VITS .onnx model and set tts.model to its local .onnx path for <150ms offline CPU speech."}}, {"@type": "Question", "name": "Does fine-tuning Qwen3-TTS work across languages (e.g. English and Spanish)?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Because True-ICL LoRA preserves the base model and trains with mixed language-tag conditioning (55% language-tagged, 45% language-agnostic), a voice trained mostly on English clips still transfers cleanly to Spanish and other languages supported by Qwen3-TTS-12Hz-1.7B-Base."}}, {"@type": "Question", "name": "Can I clone someone else's voice for my PC?", "acceptedAnswer": {"@type": "Answer", "text": "Only with their explicit consent. Always keep voice datasets and trained LoRA adapters private on your own disk (0600 permissions), never upload someone else's voice to a public hub, and delete temporary remote GPU/Colab runtimes as soon as you download the ~74 MB adapter."}}]}
+{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "How much audio do I need to fine-tune Qwen3-TTS 1.7B or Pocket TTS?", "acceptedAnswer": {"@type": "Answer", "text": "Zero-shot cloning needs only a 5 to 10 second reference clip, but LoRA fine-tuning with 20 to 60 minutes of clean, pace-filtered speech closes the remaining gap in accent, cadence, and timbre — pushing Qwen3-TTS 1.7B within 0.003 of real human recordings (0.9105 GE2E) and boosting Kyutai Pocket TTS 109M on laptop CPU from 0.805 to 0.841 GE2E while fixing rushed pacing (3.67 to 2.20 wps)."}}, {"@type": "Question", "name": "What GPU and VRAM do I need to train and run custom TTS voices?", "acceptedAnswer": {"@type": "Answer", "text": "Qwen3-TTS 1.7B pure-PyTorch LoRA trains in 16 GB VRAM (Colab T4/L4, RTX 4060 Ti+) in ~15–25 min and needs an 8+ GB GPU for live serving. Kyutai Pocket TTS (109M params) trains in 5–8 min on a single Colab L4/T4, merges LoRA weights back into a standalone 219 MB bfloat16 safetensors file, and runs completely offline on a laptop CPU at ~2x real-time with zero GPU required."}}, {"@type": "Question", "name": "Why did upstream Qwen3-TTS sft_12hz.py underperform zero-shot?", "acceptedAnswer": {"@type": "Answer", "text": "Upstream sft_12hz.py had four bugs: it skipped talker.text_projection on text embeddings, double-shifted codec_0 labels, misaligned past_hidden on the code_predictor loss, and converted the checkpoint from base to custom_voice — throwing away the speaker encoder and live reference-clip conditioning. Fixing all four and training LoRA in True In-Context Learning format lets live ref.wav voice cloning run directly on top of the fine-tuned weights."}}, {"@type": "Question", "name": "Can my CPU-only laptop speak in a custom voice offline?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. The best offline CPU architecture in voiceio is a fine-tuned Kyutai Pocket TTS (109M, 24 kHz continuous Mimi codec + FlowLM): train a LoRA with python -m voiceio.learn.pocket_tts, merge it into a single 219 MB .safetensors file, and set tts.engine = pocket for ~2x real-time natural CPU speech (0.841 GE2E). For clean studio audiobook datasets where <150ms latency matters most, Piper VITS .onnx (16–18x RT) is also supported."}}, {"@type": "Question", "name": "Does fine-tuning Qwen3-TTS work across languages (e.g. English and Spanish)?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Because True-ICL LoRA preserves the base model and trains with mixed language-tag conditioning (55% language-tagged, 45% language-agnostic), a voice trained mostly on English clips still transfers cleanly to Spanish and other languages supported by Qwen3-TTS-12Hz-1.7B-Base."}}, {"@type": "Question", "name": "Can I clone someone else's voice for my PC?", "acceptedAnswer": {"@type": "Answer", "text": "Only with their explicit consent. Always keep voice datasets and trained checkpoints private on your own disk (0600 permissions), never upload someone else's voice to a public hub, and delete temporary remote GPU/Colab runtimes as soon as you download the weights."}}]}
 </script>
 <script type="application/ld+json">
 {"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "voiceio", "description": "Local, open-source voice dictation and TTS for Linux that fine-tunes itself on your voice.", "url": "https://voiceio.dev/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Linux", "license": "https://opensource.org/licenses/MIT", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "downloadUrl": "https://pypi.org/project/python-voiceio/", "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]}
@@ -56,10 +56,10 @@
 <main id="main" class="wrap">
 <nav class="crumbs label" aria-label="Breadcrumb"><ol><li><a href="/">voiceio</a></li><li aria-current="page">Fine-tune Qwen3-TTS on any voice</li></ol></nav>
 <header class="head">
-  <span class="label">// guide · custom voice tts</span>
-  <h1>Fine-tune Qwen3-TTS 1.7B on any voice</h1>
-  <p class="lede">Train a 74 MB True-ICL LoRA adapter for <code>Qwen3-TTS-12Hz-1.7B-Base</code> across both the 28-layer talker and 5-layer code predictor on a single 16 GB GPU (Colab T4/L4 or RTX 4060 Ti+), fix four silent bugs in upstream <code>sft_12hz.py</code>, and plug the cloned voice straight into <code>voiceio say</code> — or train a 60 MB Piper voice for instant offline laptop CPU speech.</p>
-  <div class="meta"><span class="chip on">0.9105 GE2E (0.9134 real ceiling)</span><span class="chip on">3.7% round-trip WER</span><span class="chip">74 MB fp16 LoRA adapter</span><span class="chip">16 GB VRAM to train</span></div>
+  <span class="label">// guide · custom voice tts (gpu + cpu)</span>
+  <h1>Fine-tune Qwen3-TTS &amp; Pocket TTS on any voice</h1>
+  <p class="lede">Train a studio-grade 74 MB True-ICL LoRA for <code>Qwen3-TTS-12Hz-1.7B-Base</code> (GPU, <code>0.9105</code> GE2E) or a <b>219 MB merged LoRA for Kyutai Pocket TTS 109M</b> that runs completely offline at <b>~2× real-time on a laptop CPU</b> — and wire either straight into <code>voiceio say</code>.</p>
+  <div class="meta"><span class="chip on">Qwen3 GPU: 0.9105 GE2E</span><span class="chip on">Pocket CPU: 0.8414 GE2E · 2× RT</span><span class="chip">219 MB merged safetensors</span><span class="chip">Offline laptop CPU ready</span></div>
 </header>
 
 <section class="band" style="margin-top:28px;max-width:760px" aria-labelledby="shortcut-h">
@@ -105,17 +105,19 @@
 </section>
 
 <section class="part" aria-labelledby="cpu-vs-gpu">
-  <span class="label">// laptop cpu vs gpu</span>
-  <h2 id="cpu-vs-gpu">Qwen3-TTS (GPU) vs Piper (CPU): pick the right tier</h2>
-  <p>Before you train, check where the voice will actually play every day (for example, letting coding agents talk to you via <code>voiceio say</code> or reading highlighted text aloud):</p>
+  <span class="label">// laptop cpu vs gpu architecture</span>
+  <h2 id="cpu-vs-gpu">Qwen3-TTS (GPU) vs Fine-Tuned Pocket TTS (CPU) vs Piper (CPU)</h2>
+  <p>Before you train, pick the tier that matches where the voice will actually play every day (for example, letting coding agents alert you via <code>voiceio say</code> or reading highlighted text aloud):</p>
   <div class="table-scroll"><table class="cmp">
-    <thead><tr><th scope="col">Tier</th><th scope="col">Voice likeness</th><th scope="col">Inference hardware</th><th scope="col">Latency</th><th scope="col">How voiceio uses it</th></tr></thead>
+    <thead><tr><th scope="col">Tier &amp; Architecture</th><th scope="col">Measured quality</th><th scope="col">Hardware</th><th scope="col">Speed / Size</th><th scope="col">How voiceio uses it</th></tr></thead>
     <tbody>
-      <tr><th scope="row"><b>Qwen3-TTS 1.7B True-ICL LoRA</b></th><td>Near-indistinguishable (<code>0.91</code> GE2E, natural pauses, cross-lingual)</td><td>CUDA GPU (8+ GB VRAM — local desktop GPU or home GPU server over LAN/Tailscale)</td><td>~0.5–1.5 s</td><td><code>python -m voiceio.learn.qwen3_tts serve</code> + <code>tts.engine = "openai"</code></td></tr>
-      <tr><th scope="row"><b>Piper VITS fine-tune (<code>.onnx</code>)</b></th><td>Clearly recognizable, slight VITS cadence, ~60 MB on disk</td><td><b>Any laptop CPU</b> (no GPU required)</td><td><b>&lt;150 ms (~15x RT)</b></td><td><code>tts.engine = "piper"</code> + <code>tts.model = "~/voices/custom.onnx"</code></td></tr>
+      <tr><th scope="row"><b>Qwen3-TTS 1.7B True-ICL LoRA</b><br>(28L talker + 5L code predictor)</th><td><b>0.9105 GE2E</b> / 0.988 ECAPA · 3.7% WER · cross-lingual EN/ES</td><td>CUDA GPU (8+ GB VRAM — local or over LAN/Tailscale)</td><td>~0.5–1.5 s · 74 MB adapter</td><td><code>voiceio.learn.qwen3_tts serve</code> + <code>tts.engine = "openai"</code></td></tr>
+      <tr><th scope="row"><b>Kyutai Pocket TTS 109M Merged LoRA</b><br>(6L FlowLM + 1-step LSD + 24 kHz Mimi)</th><td><b>0.8414 GE2E</b> (+0.036 vs 0-shot) · natural 2.20 wps (vs 3.67 0-shot) · ~2% WER</td><td><b>Any laptop CPU</b> (100% offline, zero GPU)</td><td><b>~2× RT</b> · 219 MB standalone <code>.safetensors</code></td><td><code>tts.engine = "pocket"</code> + <code>tts.model = "~/voices/custom_pocket.safetensors"</code></td></tr>
+      <tr><th scope="row"><b>Kyutai Pocket TTS 109M Zero-Shot</b><br>(stock weights + 6–10s <code>ref.wav</code>)</th><td>0.8051 GE2E · 0% WER · rushes slightly (3.67 wps)</td><td><b>Any laptop CPU</b> (no training needed)</td><td>~2× RT · 219 MB stock</td><td><code>tts.engine = "pocket"</code> + <code>tts.voice = "~/voices/ref.wav"</code></td></tr>
+      <tr><th scope="row"><b>Piper VITS fine-tune (<code>.onnx</code>)</b><br>(phoneme-to-spectrogram VITS)</th><td>Needs studio 22 kHz read speech; conversational mic data underfits</td><td><b>Any laptop CPU</b></td><td><b>16–18× RT (&lt;150 ms)</b> · 61 MB</td><td><code>tts.engine = "piper"</code> + <code>tts.model = "~/voices/custom.onnx"</code></td></tr>
     </tbody>
   </table></div>
-  <p>If your daily machine is a CPU-only laptop and you want instant offline custom speech (e.g. your own voice or a partner's voice recorded with consent), fine-tuning a Piper VITS checkpoint into a <code>.onnx</code> + <code>.onnx.json</code> pair gives you sub-150ms local playback, while Qwen3-TTS 1.7B LoRA is the gold standard whenever you have a GPU box or want studio-grade voice clones.</p>
+  <p><b>Why Fine-Tuned Pocket TTS wins on laptop CPU:</b> VITS (Piper) learns alignment from scratch on mel spectrograms, so conversational 16 kHz microphone dictations sound muffled or mumbly even after +200 epochs. <b>Kyutai Pocket TTS</b> splits generation into a frozen 24 kHz <b>Mimi neural audio codec</b> (20M params) and an 89M <b>FlowLM</b> with 1-step Lagrangian Self Distillation (LSD). Fine-tuning FlowLM via pure-PyTorch LoRA on ~1 hour of pace-filtered speech takes just <b>5–8 minutes on a single Colab L4/T4</b>, merges directly back into a stock-shape 219 MB <code>bfloat16</code> <code>.safetensors</code> file (zero LoRA runtime cost!), fixes zero-shot's rushed cadence, and stays crisp at ~2× real-time on an AMD Ryzen laptop CPU.</p>
 </section>
 
 <section class="part" aria-labelledby="steps">
@@ -153,7 +155,20 @@
 <span class="p">$</span> voiceio say --from build-bot "Tests are green."</code></pre>
     </li>
 
-    <li><b>Alternative for CPU-only laptops (Piper <code>.onnx</code>):</b> if you trained a custom Piper VITS voice (<code>custom.onnx</code> + <code>custom.onnx.json</code>), point <code>voiceio</code> straight at the local file — no server or GPU required:
+    <li><b>Offline laptop CPU path (Fine-Tuned Kyutai Pocket TTS — recommended for CPU):</b> train a 109M FlowLM LoRA on the exact same dataset (5–8 min on a Colab L4/T4), merge to a standalone 219 MB <code>.safetensors</code>, and play locally on CPU with zero GPU or server:
+<pre><code><span class="c"># 1. Train &amp; merge into a standalone 219 MB bf16 .safetensors (+ sidecar _ref.wav):</span>
+<span class="p">$</span> pip install pocket-tts safetensors soundfile
+<span class="p">$</span> python -m voiceio.learn.pocket_tts train --data ~/tts-dataset \
+    --out ~/.local/share/voiceio/tts-models/custom_pocket.safetensors \
+    --epochs 12 --lora-r 16 --lr 1e-4
+
+<span class="c"># 2. Wire straight into voiceio say on your laptop CPU (sidecar _ref.wav auto-discovered):</span>
+<span class="p">$</span> voiceio config set tts.engine pocket
+<span class="p">$</span> voiceio config set tts.model ~/.local/share/voiceio/tts-models/custom_pocket.safetensors
+<span class="p">$</span> voiceio say "Running completely offline on laptop CPU at 2x real-time."</code></pre>
+    </li>
+
+    <li><b>Ultra-fast CPU alternative for studio read datasets (Piper <code>.onnx</code>):</b> if you have clean 22 kHz read speech and trained a Piper VITS voice (<code>custom.onnx</code> + <code>custom.onnx.json</code>), point <code>voiceio</code> straight at the local file:
 <pre><code><span class="p">$</span> voiceio config set tts.engine piper
 <span class="p">$</span> voiceio config set tts.model ~/voices/custom.onnx
 <span class="p">$</span> voiceio say "Running completely offline on CPU."</code></pre>
@@ -191,7 +206,7 @@
 </details>
 <details>
   <summary>Can my CPU-only laptop speak in a custom voice offline?</summary>
-  <p>Yes. Fine-tune a Piper VITS <code>.onnx</code> voice (~60 MB) and set <code>tts.engine = "piper"</code> and <code>tts.model = "~/voices/custom.onnx"</code>. <code>voiceio say</code> and your read-aloud hotkey will synthesize offline in under 150ms on CPU.</p>
+  <p>Yes — the cleanest offline CPU path in voiceio is <b>Fine-Tuned Kyutai Pocket TTS (109M)</b>. Train a FlowLM LoRA with <code>python -m voiceio.learn.pocket_tts</code> (5–8 min on a Colab L4/T4), merge it back into a standalone 219 MB <code>.safetensors</code> file, and set <code>tts.engine = "pocket"</code> and <code>tts.model = "~/voices/custom_pocket.safetensors"</code> for ~2× real-time 24 kHz CPU speech (0.841 GE2E). For studio-clean audiobook datasets needing &lt;150ms latency, Piper VITS <code>.onnx</code> (<code>tts.engine = "piper"</code>) is also supported.</p>
 </details>
 <details>
   <summary>Does fine-tuning preserve cross-lingual speech?</summary>
