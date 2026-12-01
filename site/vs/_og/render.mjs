@@ -19,6 +19,7 @@ export const CARDS = {
   "nerd-dictation":            { k: "// compare", t: "voiceio vs nerd-dictation", s: "Two offline, open-source Linux dictation tools. Where each one fits." },
   "talon":                     { k: "// compare", t: "voiceio vs Talon", s: "Hands-free computer control vs dictation that learns your voice." },
   "whisper":                   { k: "// compare", t: "voiceio and Whisper", s: "voiceio is built on Whisper. What it adds on top." },
+  "fine-tune-parakeet":        { k: "// guide", t: "Fine-tune Parakeet on your voice", s: "LoRA fine-tune Parakeet-TDT-0.6b-v2 on a GPU, run int8 at ~12x RT on CPU." },
   "linux-voice-dictation":     { k: "// guide", t: "Voice dictation on Linux", s: "Speak into any app on Wayland or X11. Local, private, open source." },
   "offline-speech-to-text":    { k: "// guide", t: "Offline speech to text", s: "Dictation that runs on your own computer, with no cloud and no account." },
   "whisper-dictation-wayland": { k: "// guide", t: "Whisper dictation on Wayland", s: "Live Whisper dictation into any Wayland app through IBus." },
