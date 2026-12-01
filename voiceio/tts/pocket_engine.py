@@ -48,6 +48,15 @@ def _normalize_language(language: str) -> str:
     return raw
 
 
+_POCKET_LANG_PREFIXES = tuple(_LANG_MAP.values())
+
+
+def _is_pocket_preset(value: str) -> bool:
+    """Return True if value looks like a Pocket TTS language/model preset name."""
+    low = (value or "").strip().lower()
+    return any(low == lang or low.startswith(f"{lang}_") for lang in _POCKET_LANG_PREFIXES)
+
+
 def _is_explicit_path(value: str) -> bool:
     if not value:
         return False
@@ -192,11 +201,23 @@ class PocketTTSEngine:
                     config=p,
                     quantize=self._quantize,
                 )
-            else:
-                # Treat bare name as a Pocket TTS language/model preset
+            elif _is_pocket_preset(self._model_spec):
                 log.info("TTS: loading Pocket TTS preset '%s'…", self._model_spec)
                 self._tts = TTSModel.load_model(
                     language=self._model_spec,
+                    quantize=self._quantize,
+                )
+            else:
+                # [tts].model is shared across engines (e.g. a Piper voice name like
+                # "en_US-lessac-medium" or an OpenAI model id); ignore foreign names
+                # and fall back to the configured language.
+                log.debug(
+                    "TTS: ignoring non-pocket tts.model '%s', using language '%s'",
+                    self._model_spec,
+                    self._language,
+                )
+                self._tts = TTSModel.load_model(
+                    language=self._language,
                     quantize=self._quantize,
                 )
 

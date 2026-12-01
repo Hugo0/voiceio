@@ -139,6 +139,30 @@ def test_chain_select_pocket_offline_allowed(tmp_path: Path):
     assert eng._language == "english"
 
 
+def test_pocket_ignores_foreign_model_name():
+    from voiceio.tts.pocket_engine import _is_pocket_preset
+
+    assert _is_pocket_preset("english")
+    assert _is_pocket_preset("english_2026-10")
+    assert _is_pocket_preset("french_24l")
+    assert not _is_pocket_preset("en_US-lessac-medium")
+    assert not _is_pocket_preset("gpt-4o-mini-tts")
+
+    fake_tts_cls = MagicMock()
+    fake_instance = MagicMock()
+    fake_instance.sample_rate = 24000
+    fake_tts_cls.load_model.return_value = fake_instance
+    fake_mod = types.ModuleType("pocket_tts")
+    fake_mod.TTSModel = fake_tts_cls
+    fake_torch = types.ModuleType("torch")
+    fake_torch.set_num_threads = MagicMock()
+
+    eng = PocketTTSEngine(model="en_US-lessac-medium", language="en")
+    with patch.dict(sys.modules, {"pocket_tts": fake_mod, "torch": fake_torch}):
+        eng._ensure_model()
+    fake_tts_cls.load_model.assert_called_once_with(language="english", quantize=False)
+
+
 def test_lora_inject_merge_and_lsd_loss():
     torch = pytest.importorskip("torch")
     from torch import nn
