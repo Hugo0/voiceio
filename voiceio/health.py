@@ -228,10 +228,11 @@ def _check_features() -> FeatureGroups:
 
         # LLM
         if cfg.llm.enabled:
-            from voiceio.llm import OllamaStatus, diagnose_ollama
+            from voiceio.llm import LLMProcessor, OllamaStatus, diagnose_ollama
             status, _ = diagnose_ollama(cfg.llm)
+            mode_desc = LLMProcessor(cfg.llm).describe_mode()
             if status == OllamaStatus.OK:
-                groups.processing["LLM cleanup"] = f"on ({cfg.llm.model or 'auto'} via Ollama)"
+                groups.processing["LLM cleanup"] = f"on ({cfg.llm.model or 'auto'} via Ollama, mode={mode_desc})"
             elif status == OllamaStatus.NOT_INSTALLED:
                 groups.processing["LLM cleanup"] = "enabled but Ollama not installed (ollama.com)"
             elif status == OllamaStatus.NOT_RUNNING:
@@ -304,8 +305,14 @@ def _check_features() -> FeatureGroups:
         groups.accuracy.update(_learning_status(cfg))
 
         if cfg.postcorrect.enabled:
+            from voiceio.llm_api import _is_local
+            from voiceio.postcorrect import PostCorrector
             model = cfg.postcorrect.model or cfg.cloud.model
-            groups.accuracy["Cloud postcorrect"] = f"on ({model}), adds up to {cfg.postcorrect.timeout_secs:g}s"
+            mode_desc = PostCorrector(cfg).describe_mode()
+            label = "Local postcorrect" if _is_local(cfg.cloud.base_url) else "Cloud postcorrect"
+            groups.accuracy[label] = (
+                f"on ({model}, mode={mode_desc}), adds up to {cfg.postcorrect.timeout_secs:g}s"
+            )
     except Exception:
         pass
     return groups

@@ -179,17 +179,20 @@ class VoiceIO:
             from voiceio.llm import LLMProcessor
             self._llm = LLMProcessor(cfg.llm)
             if self._llm.is_available():
-                log.info("LLM: %s via %s", cfg.llm.model or "auto", cfg.llm.base_url)
+                log.info("LLM: %s via %s (mode=%s)",
+                         cfg.llm.model or "auto", cfg.llm.base_url, self._llm.describe_mode())
             else:
                 log.warning("LLM enabled but Ollama not available (will retry)")
 
-        # Constrained LLM post-correction (optional, cloud API, final pass only)
+        # LLM post-processing (optional, cloud or local OpenAI-compatible API, final pass only)
         self._postcorrect = None
         if cfg.postcorrect.enabled:
             from voiceio.postcorrect import PostCorrector
             self._postcorrect = PostCorrector(cfg)
             if self._postcorrect.is_available():
-                log.info("PostCorrect: %s", cfg.postcorrect.model or cfg.cloud.model)
+                log.info("PostCorrect: %s (mode=%s)",
+                         cfg.postcorrect.model or cfg.cloud.model,
+                         self._postcorrect.describe_mode())
             else:
                 log.warning("PostCorrect enabled but no API key resolved (disabled)")
 

@@ -186,6 +186,57 @@ class TestStripEcho:
         assert _strip_echo("Hello world.") == "Hello world."
 
 
+class TestModesAndPrompts:
+    @patch("voiceio.llm_api._post_json")
+    def test_ramble_mode_uses_ramble_prompt_and_allows_condensation(self, mock_post):
+        original = (
+            "um so basically I was thinking we should meet at 3 pm "
+            "actually no wait let's make it 4 pm instead"
+        )
+        edited = "Let's meet at 4 pm."
+        mock_post.return_value = _reply(edited)
+        proc = _make_processor(mode="ramble")
+        assert proc.describe_mode() == "ramble"
+        assert proc.process(original) == edited
+        sent_messages = mock_post.call_args[0][2]["messages"]
+        assert "self-corrections" in sent_messages[0]["content"].lower()
+
+    @patch("voiceio.llm_api._post_json")
+    def test_ramble_mode_rejects_refusal(self, mock_post):
+        mock_post.return_value = _reply("I'm sorry, I cannot assist with that.")
+        proc = _make_processor(mode="ramble")
+        original = "please check why the server crashed at midnight"
+        assert proc.process(original) == original
+
+    @patch("voiceio.llm_api._post_json")
+    def test_custom_prompt_file_and_context(self, mock_post, tmp_path):
+        pfile = tmp_path / "ollama_prompt.txt"
+        pfile.write_text("Summarize into one crisp sentence.", encoding="utf-8")
+        mock_post.return_value = _reply("Ship v1.19 today.")
+        proc = _make_processor(prompt_file=str(pfile))
+        proc.set_context(vocabulary="voiceio, Parakeet", recent=["last note"], title="Slack")
+        assert proc.process("we should ship voiceio 1.19 today after tests pass") == "Ship v1.19 today."
+        sent_messages = mock_post.call_args[0][2]["messages"]
+        assert sent_messages[0]["content"] == "Summarize into one crisp sentence."
+        assert "voiceio, Parakeet" in sent_messages[1]["content"]
+        assert "Active window: Slack" in sent_messages[1]["content"]
+
+
+def test_cli_config_prompt_command(capsys, tmp_path, monkeypatch):
+    import argparse
+    from voiceio.cli.configcmd import cmd_prompt
+    from voiceio.llm_prompts import PROMPT_RAMBLE
+
+    cmd_prompt(argparse.Namespace(preset="ramble"))
+    assert capsys.readouterr().out.strip() == PROMPT_RAMBLE.strip()
+
+    from voiceio import config as cfgmod
+    monkeypatch.setattr(cfgmod, "CONFIG_PATH", tmp_path / "config.toml")
+    cmd_prompt(argparse.Namespace(preset=None))
+    out = capsys.readouterr().out
+    assert "[postcorrect]" in out and "[llm]" in out
+
+
 class TestIntegration:
     """Integration tests requiring a running Ollama instance. Skipped by default."""
 

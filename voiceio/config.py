@@ -229,6 +229,11 @@ class LLMConfig:
     model: str = ""          # empty = auto-select first available
     base_url: str = "http://localhost:11434"
     timeout_secs: float = 15.0
+    # Editing preset: "auto" (fix), "fix", "clean" (strip fillers), or
+    # "ramble" (Rambler-style cleanup, self-corrections, and restructuring).
+    mode: str = "auto"
+    prompt: str = ""         # inline custom system prompt (overrides mode)
+    prompt_file: str = ""    # path to custom prompt file (live-reloaded; overrides prompt/mode)
 
 
 @dataclass
@@ -243,11 +248,13 @@ class CloudConfig:
 
 @dataclass
 class PostCorrectConfig:
-    """Constrained LLM post-correction of final transcripts.
+    """LLM post-processing of final transcripts.
 
-    Uses the [cloud] section's API key / base_url resolution (config key →
-    OPENROUTER_API_KEY → OPENAI_API_KEY → ANTHROPIC_API_KEY). Only the model
-    can be overridden here; empty falls back to the [cloud] model.
+    Uses the [cloud] section's base_url / API key resolution (config key →
+    OPENROUTER_API_KEY → OPENAI_API_KEY → ANTHROPIC_API_KEY), or runs locally
+    with no key when [cloud].base_url points to localhost (e.g. Ollama or
+    llama-server). Only the model can be overridden here; empty falls back to
+    the [cloud] model.
     """
     enabled: bool = False
     # Latency-critical (blocks the commit): default to a fast cheap model.
@@ -259,6 +266,12 @@ class PostCorrectConfig:
     # It blocks the commit: past this the original text is kept.
     timeout_secs: float = 3.0
     min_words: int = 4           # skip utterances shorter than this
+    # Editing preset: "auto" ("clean" if output.remove_disfluencies else "fix"),
+    # "fix" (ASR words only), "clean" (delete-only disfluency removal), or
+    # "ramble" (Rambler-style self-corrections, tightening, and formatting).
+    mode: str = "auto"
+    prompt: str = ""             # inline custom system prompt (overrides mode)
+    prompt_file: str = ""        # path to custom prompt file (live-reloaded; overrides prompt/mode)
 
 
 @dataclass

@@ -19,6 +19,14 @@ import threading
 import time
 
 from voiceio.config import CloudConfig, Config
+from voiceio.llm_prompts import (
+    PROMPT_CLEAN,
+    PROMPT_FIX,
+    PromptResolver,
+    build_user_message,
+    looks_like_refusal,
+    strip_wrapping,
+)
 
 log = logging.getLogger(__name__)
 
@@ -96,55 +104,10 @@ def _norm_words(text: str) -> list[str]:
     return out
 
 
-_SYSTEM_PROMPT = (
-    "You fix automatic speech recognition errors in dictated text. "
-    "Fix ONLY misrecognized words (wrong proper nouns, homophone errors, "
-    "garbled technical terms). NEVER rephrase, summarize, add or remove "
-    "content, or change style/punctuation beyond the fixed words. "
-    "Return only the corrected text with no commentary."
-)
-
-# Disfluency mode: also strip spoken filler, delete-only. The strict rules
-# mirror the guards — the model is told exactly what the diff check enforces.
-_SYSTEM_PROMPT_CLEAN = (
-    "You convert dictated speech into clean, concise written text. The user "
-    "wants it to read like something they wrote, not spoke. Do exactly two things:\n"
-    "1. Fix words the recognizer misheard (wrong proper nouns, homophones, "
-    "garbled technical terms).\n"
-    "2. Cut spoken disfluency so it reads tight and clear:\n"
-    "   - filler sounds (um, uh, er);\n"
-    "   - filler discourse markers with no content: leading 'so', 'yeah', "
-    "'okay', 'well', 'now', 'right', and 'you know', 'I mean', 'like', 'sort "
-    "of'/'kind of' when used as filler, 'or something'/'or whatever', a "
-    "trailing 'right?' tag;\n"
-    "   - false starts and self-corrections (keep only the corrected version);\n"
-    "   - stray word and phrase repetitions.\n"
-    "Lean toward the briefer version — remove hesitation and padding freely.\n"
-    "HARD LIMITS (these protect meaning): only DELETE and FIX — NEVER add "
-    "words, rephrase, reword, reorder, or summarize. NEVER change what a "
-    "statement asserts — above all never flip its polarity (do NOT turn 'I "
-    "don't think we should ship' into 'we should ship'), and keep hedges that "
-    "carry real uncertainty about a claim ('maybe', 'probably'). A trailing "
-    "verbal shrug like 'I don't know' with nothing after it is filler you may "
-    "drop. Keep the speaker's own wording. Return only the cleaned text."
-)
-
+_SYSTEM_PROMPT = PROMPT_FIX
+_SYSTEM_PROMPT_CLEAN = PROMPT_CLEAN
 _MAX_RECENT = 3
-
-
-def _strip_wrapping(text: str) -> str:
-    """Strip markdown fences and a single layer of surrounding quotes."""
-    text = text.strip()
-    if text.startswith("```"):
-        lines = text.split("\n")
-        lines = [ln for ln in lines if not ln.strip().startswith("```")]
-        text = "\n".join(lines).strip()
-    # Strip one matching pair of surrounding quotes.
-    for q in ('"', "'", "`"):
-        if len(text) >= 2 and text[0] == q and text[-1] == q:
-            text = text[1:-1].strip()
-            break
-    return text
+_strip_wrapping = strip_wrapping
 
 
 def _word_edit_ratio(a: str, b: str) -> float:
@@ -177,6 +140,12 @@ class PostCorrector:
         self._cfg = cfg
         self._pc = cfg.postcorrect
         self._remove_disfluencies = cfg.output.remove_disfluencies
+        self._prompts = PromptResolver(
+            mode=cfg.postcorrect.mode,
+            prompt=cfg.postcorrect.prompt,
+            prompt_file=cfg.postcorrect.prompt_file,
+            default_mode="clean" if cfg.output.remove_disfluencies else "fix",
+        )
         # API key / base_url come from [cloud].
         self._cloud = cfg.cloud
         self._available: bool | None = None
@@ -186,9 +155,9 @@ class PostCorrector:
         self._vocabulary = ""
         self._recent: list[str] = []
         self._context: str | None = None
-        # Context actually sent with the in-progress correct() call (what
-        # _record must persist — may differ from self._context).
+        # Context and mode actually sent with the in-progress correct() call.
         self._effective_ctx: str | None = None
+        self._effective_mode: str = self._prompts.resolve().mode
         # A worker abandoned at the deadline may block indefinitely on a hung
         # endpoint; cap leakage at one thread/socket by skipping new calls
         # while it is still alive.
@@ -197,15 +166,22 @@ class PostCorrector:
     # ── availability ────────────────────────────────────────────────────
 
     def is_available(self) -> bool:
-        """True when enabled and an API key resolves. Cached after first check."""
+        """True when enabled and a local endpoint or API key resolves."""
         if not self._pc.enabled:
             return False
         if self._available is None:
-            from voiceio.llm_api import resolve_api_key
-            self._available = bool(resolve_api_key(self._cloud))
+            from voiceio.llm_api import _is_local, resolve_api_key
+            self._available = (
+                _is_local(self._cloud.base_url)
+                or bool(resolve_api_key(self._cloud))
+            )
             if not self._available:
                 log.debug("PostCorrector disabled: no API key resolved")
         return self._available
+
+    def describe_mode(self) -> str:
+        """Short label for doctor/logs (e.g. 'ramble', 'custom (prompt.txt)')."""
+        return self._prompts.describe()
 
     # ── context ─────────────────────────────────────────────────────────
 
@@ -229,19 +205,10 @@ class PostCorrector:
         )
 
     def _build_user_message(self, text: str, vocabulary: str, recent, context) -> str:
-        parts: list[str] = []
-        if vocabulary:
-            parts.append(
-                "The user's known vocabulary (correct spellings may appear "
-                f"here):\n{vocabulary}"
-            )
-        if recent:
-            joined = "\n".join(f"- {r}" for r in recent[-_MAX_RECENT:])
-            parts.append(f"Recent dictation for context:\n{joined}")
-        if context:
-            parts.append(f"Active window: {context}")
-        parts.append(f"Transcript to correct:\n{text}")
-        return "\n\n".join(parts)
+        return build_user_message(
+            text, vocabulary=vocabulary, recent=recent, context=context,
+            max_recent=_MAX_RECENT, always_label=True,
+        )
 
     def _record(self, before: str, after: str | None, outcome: str) -> None:
         """Persist one LLM attempt (before/after/outcome) as training data.
@@ -261,6 +228,7 @@ class PostCorrector:
             "outcome": outcome,
             "secs": round(self.last_secs, 3) if self.last_secs is not None else None,
             "model": self._pc.model or self._cloud.model,
+            "mode": self._effective_mode,
             "context": self._effective_ctx,
         })
 
@@ -296,23 +264,29 @@ class PostCorrector:
                 return text
             self._abandoned = None
 
-        from voiceio.llm_api import chat
+        from voiceio.llm_api import _is_local, chat, resolve_api_key
         user_msg = self._build_user_message(text, vocab, rec, ctx)
+        resolved = self._prompts.resolve()
+        self._effective_mode = resolved.mode
         # timeout_secs must bound the WALL CLOCK the user waits, but urllib's
         # timeout is per-socket-read — a slowly streaming response can run
         # far past it (observed ~14s with an 8s config). Run the call in a
         # thread and abandon it at the deadline.
         t0 = time.monotonic()
         outcome: dict = {}
-
-        system_prompt = (
-            _SYSTEM_PROMPT_CLEAN if self._remove_disfluencies else _SYSTEM_PROMPT
+        local_key = (
+            "local"
+            if _is_local(self._cloud.base_url) and not resolve_api_key(self._cloud)
+            else None
         )
 
         def _call() -> None:
             try:
+                kwargs: dict = {"max_tokens": 1024}
+                if local_key is not None:
+                    kwargs["api_key"] = local_key
                 outcome["response"] = chat(
-                    self._client_cfg(), system_prompt, user_msg, max_tokens=1024,
+                    self._client_cfg(), resolved.system, user_msg, **kwargs,
                 )
             except Exception as e:
                 outcome["error"] = e
@@ -350,7 +324,7 @@ class PostCorrector:
             self._record(text, corrected, "unchanged")
             return text
 
-        accept, reject_reason = self._guard(text, corrected)
+        accept, reject_reason = self._guard(text, corrected, mode=resolved.mode)
         if not accept:
             log.debug("PostCorrector reject (%s) — keeping original", reject_reason)
             self._record(text, corrected, f"rejected_{reject_reason}")
@@ -360,25 +334,43 @@ class PostCorrector:
         self._record(text, corrected, "applied")
         return corrected
 
-    def _guard(self, text: str, corrected: str) -> tuple[bool, str]:
-        """Decide whether the LLM's edit is within bounds.
+    def _guard(
+        self, text: str, corrected: str, *, mode: str | None = None,
+    ) -> tuple[bool, str]:
+        """Decide whether the LLM's edit is within bounds for the active mode.
 
-        Returns (accept, reject_reason). In disfluency mode the LLM is trusted
-        to judge what's filler; the diff only backstops gross failure — nothing
-        ADDED (no rewrite/hallucination) and not more than a bounded fraction
-        deleted or word-swapped. Comparison is on normalized tokens (lowercased,
-        punctuation stripped) so cosmetic restructuring — a sentence split, a
-        capital letter, a comma — is never miscounted as rewording. Outside
-        disfluency mode the original conservative fix-only guards apply.
+        Returns (accept, reject_reason).
+        - ``fix``: conservative ASR fixes only (bounded word count & edit ratio).
+        - ``clean``: delete-only disfluency removal (nothing inserted, bounded
+          replacements/deletions, no markdown, numbers preserved).
+        - ``ramble``: Rambler-style editing (allows self-corrections, condensation,
+          and formatting; still blocks refusals, wild expansion, and collapse).
+        - ``custom``: user-supplied prompt (blocks refusals and runaway expansion).
         """
-        # Hard limits in both modes: no formatting, and every number survives
-        # (the model kept turning numbers.py's "1" back into "one").
+        active = mode or self._prompts.resolve().mode
+        if looks_like_refusal(corrected, text):
+            return False, "refusal"
+
+        if active == "custom":
+            if len(corrected) > max(int(len(text) * 3.0), len(text) + 300):
+                return False, "expanded"
+            return True, ""
+
+        if active == "ramble":
+            if len(corrected) > max(int(len(text) * 2.5), len(text) + 200):
+                return False, "expanded"
+            if len(text) >= 80 and len(corrected) < len(text) * 0.1:
+                return False, "collapsed"
+            return True, ""
+
+        # Hard limits in strict fix/clean modes: no formatting, and every
+        # number survives (the model kept turning numbers.py's "1" back into "one").
         if any(m in corrected and m not in text for m in _MARKDOWN):
             return False, "markdown"
         if _numbers(_norm_words(text)) != _numbers(_norm_words(corrected)):
             return False, "numbers"
         aw, bw = text.split(), corrected.split()
-        if not self._remove_disfluencies:
+        if active == "fix":
             n = len(aw)
             if n and abs(len(bw) - n) / n > _MAX_WORDCOUNT_DELTA:
                 return False, "wordcount"

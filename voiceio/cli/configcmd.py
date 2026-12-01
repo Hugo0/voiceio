@@ -24,6 +24,13 @@ def register(sub: argparse._SubParsersAction) -> None:
     s.add_argument("key")
     s.add_argument("value")
     s.set_defaults(func=cmd_set)
+    pr = cs.add_parser(
+        "prompt",
+        help="Show the active LLM post-processing prompt or print a built-in preset (fix, clean, ramble)",
+    )
+    pr.add_argument("preset", nargs="?", choices=("fix", "clean", "ramble"), default=None,
+                    help="Print a built-in preset prompt to stdout (great for redirecting to a prompt_file)")
+    pr.set_defaults(func=cmd_prompt)
 
 
 def redact(text: str) -> str:
@@ -75,3 +82,33 @@ def cmd_set(args: argparse.Namespace) -> None:
         value = args.value
     set_value(section, key, value)
     print(f"[{section}] {key} = {value!r}")
+
+
+def cmd_prompt(args: argparse.Namespace) -> None:
+    from voiceio.config import load
+    from voiceio.llm_prompts import PRESET_PROMPTS, PROMPT_LLM_FIX, PromptResolver
+
+    if args.preset:
+        print(PRESET_PROMPTS[args.preset])
+        return
+
+    cfg = load()
+    pc = PromptResolver(
+        mode=cfg.postcorrect.mode,
+        prompt=cfg.postcorrect.prompt,
+        prompt_file=cfg.postcorrect.prompt_file,
+        default_mode="clean" if cfg.output.remove_disfluencies else "fix",
+    ).resolve()
+    lm = PromptResolver(
+        mode=cfg.llm.mode,
+        prompt=cfg.llm.prompt,
+        prompt_file=cfg.llm.prompt_file,
+        default_mode="fix",
+        fix_prompt=PROMPT_LLM_FIX,
+    ).resolve()
+
+    print(f"[postcorrect] enabled={str(cfg.postcorrect.enabled).lower()}  mode={pc.mode}  source={pc.source}")
+    print(pc.system)
+    print()
+    print(f"[llm]         enabled={str(cfg.llm.enabled).lower()}  mode={lm.mode}  source={lm.source}")
+    print(lm.system)
