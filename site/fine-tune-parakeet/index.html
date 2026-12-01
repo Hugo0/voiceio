@@ -62,6 +62,17 @@
   <div class="meta"><span class="chip on">12–32 GB VRAM to train</span><span class="chip on">CPU-only to dictate (~12x RT)</span><span class="chip">LoRA merged into int8 ONNX</span><span class="chip">CC-BY-4.0 weights</span></div>
 </header>
 
+<section class="band" style="margin-top:28px;max-width:760px" aria-labelledby="shortcut-h">
+  <span class="label">// skip the plumbing</span>
+  <h2 id="shortcut-h" style="margin-top:8px">Just want to use it? Download voiceio</h2>
+  <p>You don't have to build a dictation stack around Parakeet yourself. <b>voiceio</b> is a free, open-source Linux dictation app that ships with local <code>parakeet-tdt-0.6b-v2</code> + hotwords out of the box and automates the whole fine-tuning pipeline below (recording, teacher labeling, LoRA training, int8 ONNX export, and eval). You can also test stock Parakeet directly in your browser first.</p>
+  <div class="cta">
+    <a class="pill solid" href="/#install"><span class="d" aria-hidden="true">◇</span>Download &amp; install voiceio</a>
+    <a class="pill" href="/"><span class="d" aria-hidden="true">▸</span>Try Parakeet in your browser</a>
+    <a class="pill" href="#steps"><span class="d" aria-hidden="true">↓</span>Jump to DIY steps</a>
+  </div>
+</section>
+
 <div class="prose">
 
 <section class="part" aria-labelledby="results">

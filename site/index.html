@@ -1394,7 +1394,29 @@ void main(){
     o.disconnect();
     const sc = document.createElement("script");
     sc.src = "https://swarmmemo.com/embed/v1.js";
-    Object.assign(sc.dataset, { room: "voiceio", page: "feedback", url: location.origin + "/#feedback", title: "voiceio feedback", target: "#swarmmemo-comments" });
+    Object.assign(sc.dataset, { room: "voiceio", page: "feedback", url: location.origin + "/#feedback", title: "voiceio feedback", target: "#swarmmemo-comments", sort: "newest" });
+    const pickNewest = () => {
+      const root = comments.shadowRoot;
+      if (!root) return false;
+      const btn = [...root.querySelectorAll(".sort button")].find((b) => b.textContent.trim().toLowerCase() === "newest");
+      if (!btn) return false;
+      if (btn.getAttribute("aria-pressed") !== "true") btn.click();
+      return true;
+    };
+    sc.addEventListener("load", () => {
+      if (pickNewest()) return;
+      const watch = () => {
+        if (pickNewest()) return true;
+        if (!comments.shadowRoot) return false;
+        const mo = new MutationObserver(() => { if (pickNewest()) mo.disconnect(); });
+        mo.observe(comments.shadowRoot, { childList: true, subtree: true });
+        return true;
+      };
+      if (!watch()) {
+        let tries = 0;
+        const t = setInterval(() => { if (watch() || ++tries > 40) clearInterval(t); }, 100);
+      }
+    });
     document.body.appendChild(sc);
   }, { rootMargin: "600px" }).observe(comments);
 
