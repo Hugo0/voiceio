@@ -738,6 +738,14 @@ class VoiceIO:
                     "VoiceIO: microphone appears silent",
                     "No sound is coming from the input device.",
                 )
+        elif self.recorder.preflight_stalled():
+            log.warning("Mic stream has delivered zero callbacks since open — stalled")
+            from voiceio import feedback
+            feedback.mic_alert(
+                "VoiceIO: microphone stream stalled",
+                "No audio callbacks are arriving from the mic — replug it or switch input device.",
+                hint="",
+            )
         elif not self.recorder.has_signal():
             log.warning("Mic appears silent or muted (pre-buffer is all zeros)")
 

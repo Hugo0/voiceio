@@ -254,14 +254,27 @@ class AudioRecorder:
 
     @property
     def stream_was_stalled(self) -> bool:
-        """True if the recording just finished received zero audio callbacks
-        (a stalled/dead hardware or PipeWire stream, rather than a muted mic)."""
+        """True if the recording just finished received zero audio callbacks or
+        stalled mid-recording (dead hardware/PipeWire stream, not a muted mic)."""
         return self._stream_was_stalled
 
     @property
     def has_received_callback(self) -> bool:
         """True once the currently open stream has delivered at least one callback."""
         return self._last_callback_time > 0.0
+
+    def preflight_stalled(self, grace_secs: float = 0.5) -> bool:
+        """True if an open stream has delivered zero callbacks for >= grace_secs.
+
+        Catches a wedged device inside the 5s stream_health() grace window so
+        recording start can warn immediately instead of letting the user speak
+        into a dead stream.
+        """
+        if self._parked or self._stream is None:
+            return False
+        if self._last_callback_time > 0.0 or self._opened_at <= 0.0:
+            return False
+        return (time.monotonic() - self._opened_at) >= grace_secs
 
     def has_signal(self) -> bool:
         """Check if the pre-buffer ring contains non-silence audio.
@@ -370,7 +383,11 @@ class AudioRecorder:
                 return None
             self._recording = False
             self._tap = None
-            self._stream_was_stalled = self._recording_callbacks == 0
+            heartbeat_stale = (
+                self._last_callback_time > 0.0
+                and (time.monotonic() - self._last_callback_time) > self._HEARTBEAT_TIMEOUT
+            )
+            self._stream_was_stalled = self._recording_callbacks == 0 or heartbeat_stale
 
             if not len(self._audio):
                 log.warning("No audio captured")

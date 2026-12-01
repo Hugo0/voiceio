@@ -217,6 +217,35 @@ class TestNothingCapturedWarning:
         assert "muted" not in msg
         assert notify.call_args.kwargs.get("urgent") is True
 
+    def test_warns_stream_stalled_on_mid_recording_stall(self):
+        """A recording that got an early callback and then stalled mid-take
+        (> _HEARTBEAT_TIMEOUT) must also report stalled, not muted."""
+        vio, _, _ = _make_vio()
+        vio.recorder._stream = MagicMock()
+        vio.recorder.start()
+        vio.recorder._recording_callbacks = 2
+        vio.recorder._last_callback_time = time.monotonic() - 9.0
+        vio.recorder.stop()
+        assert vio.recorder.stream_was_stalled is True
+        with patch("voiceio.feedback.notify") as notify:
+            vio._warn_if_nothing_captured("", vio._generation)
+        assert notify.called
+        msg = " ".join(notify.call_args[0]).lower()
+        assert "stalled" in msg
+        assert "muted" not in msg
+
+    def test_preflight_stalled_detects_zero_callback_open_stream(self):
+        """An open stream with zero callbacks for >= 0.5s is caught before the
+        5s stream_health() grace window expires."""
+        vio, _, _ = _make_vio()
+        vio.recorder._stream = MagicMock()
+        vio.recorder._opened_at = time.monotonic() - 1.5
+        vio.recorder._last_callback_time = 0.0
+        assert vio.recorder.preflight_stalled() is True
+
+        vio.recorder._last_callback_time = time.monotonic()
+        assert vio.recorder.preflight_stalled() is False
+
 
 # ===========================================================================
 # 1. stream_health() tests
