@@ -231,8 +231,8 @@ def prepare_dataset(
                 text = sidecar.read_text(encoding="utf-8").strip()
             else:
                 if asr is None:
-                    from faster_whisper import WhisperModel
-                    asr = WhisperModel(whisper_model, device="auto", compute_type="int8")
+                    from voiceio.core.decoders.faster_whisper.worker import load_model
+                    asr = load_model(whisper_model, device="auto", compute_type="int8")
                 segs, _ = asr.transcribe(str(p), language=language, beam_size=2)
                 text = " ".join(s.text.strip() for s in segs).strip()
             if text:
