@@ -60,16 +60,34 @@ class PiperEngine:
 
         models_dir = _models_dir()
         models_dir.mkdir(parents=True, exist_ok=True)
-        model_path = models_dir / f"{self._model_name}.onnx"
-        config_path = Path(f"{model_path}.json")
 
-        # Both files: an interrupted download leaves the .onnx without its
-        # .json, and loading that raises FileNotFoundError on every start.
-        if not (model_path.exists() and config_path.exists()):
-            log.info("TTS: downloading piper voice '%s'...", self._model_name)
-            download_voice(self._model_name, models_dir)
+        # Accept either a direct path to a custom fine-tuned .onnx file
+        # (e.g. ~/voices/custom.onnx) or a catalog/local name in tts-models/.
+        candidate = Path(self._model_name).expanduser()
+        is_explicit_path = (
+            candidate.suffix == ".onnx"
+            or "/" in self._model_name
+            or "\\" in self._model_name
+        )
+        if is_explicit_path:
+            model_path = candidate
+            config_path = Path(f"{model_path}.json")
+            if not model_path.is_file():
+                raise FileNotFoundError(f"Custom piper voice not found: {model_path}")
+            if not config_path.is_file():
+                raise FileNotFoundError(
+                    f"Missing Piper voice config sidecar: {config_path}"
+                )
+        else:
+            model_path = models_dir / f"{self._model_name}.onnx"
+            config_path = Path(f"{model_path}.json")
+            # Both files: an interrupted download leaves the .onnx without its
+            # .json, and loading that raises FileNotFoundError on every start.
+            if not (model_path.exists() and config_path.exists()):
+                log.info("TTS: downloading piper voice '%s'...", self._model_name)
+                download_voice(self._model_name, models_dir)
 
-        log.info("TTS: loading piper model '%s'...", self._model_name)
+        log.info("TTS: loading piper model '%s'...", model_path.name)
         # `download_dir` defaults to the *current working directory*, where
         # piper drops any extra runtime data it needs. A daemon's cwd is not
         # ours to write into.
