@@ -1395,21 +1395,35 @@ void main(){
     const sc = document.createElement("script");
     sc.src = "https://swarmmemo.com/embed/v1.js";
     Object.assign(sc.dataset, { room: "voiceio", page: "feedback", url: location.origin + "/#feedback", title: "voiceio feedback", target: "#swarmmemo-comments", sort: "newest" });
-    const pickNewest = () => {
+    let pickedNewest = false, loads = 0;
+    const syncEmbed = () => {
       const root = comments.shadowRoot;
       if (!root) return false;
-      const btn = [...root.querySelectorAll(".sort button")].find((b) => b.textContent.trim().toLowerCase() === "newest");
-      if (!btn) return false;
-      if (btn.getAttribute("aria-pressed") !== "true") btn.click();
-      return true;
+      if (!pickedNewest) {
+        const btn = [...root.querySelectorAll(".sort button")].find((b) => b.textContent.trim().toLowerCase() === "newest");
+        if (btn) {
+          if (btn.getAttribute("aria-pressed") !== "true") btn.click();
+          pickedNewest = true;
+        }
+      }
+      // SwarmMemo embed paginates oldest-first (cursor=start, 60/page), so
+      // clicking Newest alone only reverses the oldest 60. Load remaining
+      // pages so the actual newest comments appear at the top.
+      const more = root.querySelector("button.more");
+      if (more && !more.hidden && !more.disabled && loads < 10) {
+        loads++;
+        more.click();
+        return false;
+      }
+      const loaded = Boolean(root.querySelector("article"));
+      return pickedNewest && (loads >= 10 || (loaded && (!more || (more.hidden && !more.disabled))));
     };
     sc.addEventListener("load", () => {
-      if (pickNewest()) return;
       const watch = () => {
-        if (pickNewest()) return true;
         if (!comments.shadowRoot) return false;
-        const mo = new MutationObserver(() => { if (pickNewest()) mo.disconnect(); });
-        mo.observe(comments.shadowRoot, { childList: true, subtree: true });
+        if (syncEmbed()) return true;
+        const mo = new MutationObserver(() => { if (syncEmbed()) mo.disconnect(); });
+        mo.observe(comments.shadowRoot, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "disabled"] });
         return true;
       };
       if (!watch()) {
