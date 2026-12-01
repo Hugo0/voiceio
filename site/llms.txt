@@ -39,7 +39,7 @@ The full runbook, with every `--answers` key and a troubleshooting tree keyed on
 
 ## Comparisons
 
-- [voiceio vs other dictation tools](https://voiceio.dev/vs/): comparison table with sources, checked 2026-10-10
+- [Best voice dictation tools compared (2026)](https://voiceio.dev/vs/): side-by-side 2026 comparison table (voiceio, Voxtype, Wispr Flow, Superwhisper, Aqua Voice, Dragon, nerd-dictation, Talon, Whisper) with sources
 - [voiceio vs Voxtype](https://voiceio.dev/vs/voxtype/): two local, MIT-licensed Linux dictation tools
 - [voiceio vs Aqua Voice](https://voiceio.dev/vs/aqua-voice/): cloud app for Mac, Windows and phones vs local Linux dictation
 - [voiceio vs Wispr Flow](https://voiceio.dev/vs/wispr-flow/): Wispr Flow has no Linux app and transcribes in the cloud

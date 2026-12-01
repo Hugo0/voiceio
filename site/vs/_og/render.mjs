@@ -10,7 +10,7 @@ const require = createRequire(join(process.env.PW_DIR || here, "x.js"));
 const { chromium } = require("playwright-core");
 
 export const CARDS = {
-  "vs":                        { k: "// compare", t: "voiceio vs other dictation tools", s: "Local, open-source dictation for Linux, side by side with the alternatives." },
+  "vs":                        { k: "// compare · 2026", t: "Best dictation tools compared (2026)", s: "voiceio, Voxtype, Wispr Flow, Superwhisper, Aqua Voice & more — side by side." },
   "voxtype":                   { k: "// compare", t: "voiceio vs Voxtype", s: "Two local, open-source Linux dictation tools. Where each one fits." },
   "aqua-voice":                { k: "// compare", t: "voiceio vs Aqua Voice", s: "Cloud dictation app vs local, open-source Linux dictation." },
   "wispr-flow":                { k: "// compare", t: "voiceio vs Wispr Flow", s: "Cloud dictation app vs local, open-source Linux dictation." },
