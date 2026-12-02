@@ -17,16 +17,11 @@ _AUTOREPEAT_SECS = 0.05
 def _check_macos_accessibility() -> bool:
     """Check if the current process has macOS Accessibility permission."""
     try:
-        import subprocess
-        result = subprocess.run(
-            ["osascript", "-e",
-             'tell application "System Events" to keystroke ""'],
-            capture_output=True, timeout=5,
-        )
-        return result.returncode == 0
-    except (FileNotFoundError, subprocess.TimeoutExpired):
+        from ApplicationServices import AXIsProcessTrusted
+    except ImportError:
         # Can't verify — assume it's fine and let pynput fail later
         return True
+    return bool(AXIsProcessTrusted())
 
 
 class PynputHotkey:
