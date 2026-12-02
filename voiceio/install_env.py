@@ -124,9 +124,13 @@ def _launch_agent_program(plist: Path) -> str | None:
     """The program a launchd agent runs (ProgramArguments' first item)."""
     import plistlib
     try:
-        return plistlib.loads(plist.read_bytes())["ProgramArguments"][0]
-    except (OSError, ValueError, LookupError):
+        agent = plistlib.loads(plist.read_bytes())
+    except (OSError, ValueError):
         return None
+    args = agent.get("ProgramArguments") if isinstance(agent, dict) else None
+    if isinstance(args, list) and args and isinstance(args[0], str):
+        return args[0]
+    return None
 
 
 def _launcher_paths(launcher: Path) -> list[str]:

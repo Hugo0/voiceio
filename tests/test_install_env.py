@@ -195,6 +195,24 @@ def test_doctor_flags_a_launch_agent_whose_binary_is_gone(tmp_path, written, mon
         (f"autostart service {plist}", str(gone), "no longer exists")]
 
 
+@pytest.mark.parametrize("agent", [
+    {"ProgramArguments": 42},
+    {"ProgramArguments": [42]},
+    {"ProgramArguments": []},
+    {"ProgramArguments": "/bin/voiceio"},
+    {},
+    [1, 2],
+])
+def test_doctor_ignores_a_launch_agent_with_a_malformed_program(tmp_path, written, monkeypatch, agent):
+    import plistlib
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "cache"))
+    plist = tmp_path / "org.voiceio.daemon.plist"
+    monkeypatch.setattr(service, "LAUNCH_AGENT_PATH", plist)
+    plist.write_bytes(plistlib.dumps(agent))
+    assert install_env._launch_agent_program(plist) is None
+    assert install_env.stale_install_paths() == []
+
+
 def test_doctor_is_quiet_for_a_durable_install(tmp_path, written, monkeypatch):
     monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "cache"))
     good = tmp_path / "venv" / "bin" / "voiceio"
