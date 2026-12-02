@@ -104,6 +104,10 @@ def _cmd_uninstall() -> None:
             else:
                 print(f"Could not unload the voiceio agent; kept {_service.LAUNCH_AGENT_PATH}."
                       " Run `voiceio uninstall` again.")
+        from voiceio import macos_launcher
+        if macos_launcher.APP.exists() and not _service.LAUNCH_AGENT_PATH.exists():
+            shutil.rmtree(macos_launcher.APP, ignore_errors=True)
+            removed.append(str(macos_launcher.APP))
 
         # Remove the weekly mining timer + its oneshot unit.
         if _service.CORRECT_TIMER_PATH.exists() or _service.CORRECT_SERVICE_PATH.exists():

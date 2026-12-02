@@ -275,6 +275,37 @@ def test_wizard_installs_the_launch_agent_on_mac(monkeypatch, capsys, installed)
     assert ("launchd agent installed" if installed else "Could not install the launchd agent") in out
 
 
+def _app_missing_accessibility(monkeypatch):
+    from voiceio import macos_launcher
+    from voiceio.macos_launcher import LauncherStatus, Permission
+    monkeypatch.setattr(macos_launcher, "status", lambda: LauncherStatus(
+        permissions=[Permission("Accessibility", False), Permission("Input Monitoring", True),
+                     Permission("Microphone", None)]))
+
+
+def test_noninteractive_on_mac_waits_for_the_app_permissions(cfg_paths, monkeypatch, capsys):
+    _patch_noninteractive(monkeypatch)
+    mac = dict(_LINUX_CHECKS, is_mac=True, is_linux=False, display="darwin", pynput=True)
+    monkeypatch.setattr(noninteractive, "_check_system", lambda: mac)
+    monkeypatch.setattr("voiceio.service.install_service", lambda: True)
+    monkeypatch.setattr("voiceio.service.restart_service", lambda: pytest.fail("started"))
+    _app_missing_accessibility(monkeypatch)
+    assert noninteractive.run_setup_noninteractive({}) == 0
+    assert "step=permissions status=missing" in capsys.readouterr().out
+
+
+def test_wizard_on_mac_lists_the_app_permissions_and_does_not_start(monkeypatch, capsys):
+    from voiceio.setup import steps
+    monkeypatch.setattr("voiceio.service.install_service", lambda: True)
+    _app_missing_accessibility(monkeypatch)
+    state = steps.SetupState()
+    state.checks = {"is_windows": False, "is_mac": True, "is_linux": False}
+    steps._install_autostart(state)
+    assert state.autostart and "Accessibility" in state.app_missing
+    out = capsys.readouterr().out
+    assert "Privacy_Accessibility" in out and "voiceio service restart" in out
+
+
 def test_noninteractive_rejects_unknown_key(cfg_paths, monkeypatch, capsys):
     _patch_noninteractive(monkeypatch)
     code = noninteractive.run_setup_noninteractive({"bogus": 1})

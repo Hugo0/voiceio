@@ -104,14 +104,16 @@ WantedBy=graphical-session.target
 """
 
 
-def _launch_agent(bin_path: str) -> dict:
+def _launch_agent(launcher: str, bin_path: str) -> dict:
     """The launchd agent: the same daemon as the unit, restarted on crashes only."""
     from voiceio.config import LOG_DIR
     # stdout/stderr: the console log, and tracebacks from before logging starts
     out = str(LOG_DIR / "launchd.log")
     return {
         "Label": LAUNCH_AGENT_LABEL,
-        "ProgramArguments": [bin_path, "run"],
+        # voiceio.app runs voiceio as its child, so the daemon gets the
+        # permissions granted to the app (voiceio.macos_launcher).
+        "ProgramArguments": [launcher, bin_path, "run"],
         "RunAtLoad": True,
         # Restart only after a crash (a signal such as SIGSEGV or SIGABRT).
         # Not SuccessfulExit=false: that restarts every exit code 1, and a
@@ -430,16 +432,21 @@ def uninstall_windows_startup() -> bool:
 
 
 def install_launch_agent() -> bool:
-    """Write the launchd agent; launchd loads it at the next login."""
+    """Build voiceio.app when needed and write the launchd agent that runs
+    voiceio through it; launchd loads the agent at the next login."""
     bin_path = _find_voiceio_bin()
     if _refuse_ephemeral(bin_path):
+        return False
+    from voiceio import macos_launcher
+    launcher = macos_launcher.ensure()
+    if launcher is None:
         return False
     import plistlib
 
     from voiceio.config import LOG_DIR, private_dir
     private_dir(LOG_DIR)  # launchd opens the agent's log there but won't create it
     LAUNCH_AGENT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    LAUNCH_AGENT_PATH.write_bytes(plistlib.dumps(_launch_agent(bin_path)))
+    LAUNCH_AGENT_PATH.write_bytes(plistlib.dumps(_launch_agent(str(launcher), bin_path)))
     log.info("Installed launchd agent to %s", LAUNCH_AGENT_PATH)
     install_symlinks()  # the CLI must run the same install as the service
     return True

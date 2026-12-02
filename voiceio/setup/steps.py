@@ -52,6 +52,8 @@ class SetupState:
     backend: str = "auto"
     desktop: str = ""
     autostart: bool = False
+    # macOS: what voiceio.app still needs before the service can start
+    app_missing: str = ""
     # Optional settings (defaults unless a step changes them)
     sound_enabled: bool = True
     notify_clipboard: bool = False
@@ -110,7 +112,7 @@ def run_wizard() -> None:
     _step_llm(state)             # 6
     _step_advanced(state)        # 7
     _step_finalize(state)        # 8
-    _print_ready_panel(state.hotkey, autostart=state.autostart)
+    _print_ready_panel(state.hotkey, autostart=state.autostart and not state.app_missing)
 
 
 def _refuse_ephemeral_env() -> None:
@@ -616,7 +618,7 @@ def _step_finalize(state: SetupState) -> None:
     _setup_desktop_shortcut(state)
     _install_autostart(state)
     _verify_hotkey(state)
-    if state.autostart:
+    if state.autostart and not state.app_missing:
         _start_service()
 
 
@@ -672,12 +674,17 @@ def _install_autostart(state: SetupState) -> None:
             else:
                 sp.warn("Could not add to Startup folder")
     elif state.checks["is_mac"]:
-        with Spinner("Installing launchd agent...") as sp:
+        with Spinner("Building voiceio.app and installing the launchd agent...") as sp:
             if install_service():
                 sp.ok("launchd agent installed: voiceio starts at login")
                 state.autostart = True
             else:
                 sp.warn("Could not install the launchd agent")
+        if state.autostart:
+            from voiceio import macos_launcher
+            state.app_missing = macos_launcher.missing_text(macos_launcher.status())
+            if state.app_missing:
+                print(f"\n  {YELLOW}⚠{RESET}  " + state.app_missing.replace("\n", "\n     "))
     else:
         from voiceio.service import has_systemd
         if has_systemd():

@@ -189,10 +189,16 @@ def test_doctor_flags_a_launch_agent_whose_binary_is_gone(tmp_path, written, mon
     monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "cache"))
     plist = tmp_path / "org.voiceio.daemon.plist"
     monkeypatch.setattr(service, "LAUNCH_AGENT_PATH", plist)
+    launcher = tmp_path / "voiceio.app" / "Contents" / "MacOS" / "voiceio"
+    launcher.parent.mkdir(parents=True)
+    launcher.write_bytes(b"")
     gone = tmp_path / "old-venv" / "bin" / "voiceio"
-    plist.write_bytes(plistlib.dumps(service._launch_agent(str(gone))))
+    plist.write_bytes(plistlib.dumps(service._launch_agent(str(launcher), str(gone))))
     assert install_env.stale_install_paths() == [
         (f"autostart service {plist}", str(gone), "no longer exists")]
+
+    launcher.unlink()   # voiceio.app deleted: setup rebuilds it
+    assert [path for _, path, _ in install_env.stale_install_paths()] == [str(launcher), str(gone)]
 
 
 @pytest.mark.parametrize("agent", [
@@ -209,7 +215,7 @@ def test_doctor_ignores_a_launch_agent_with_a_malformed_program(tmp_path, writte
     plist = tmp_path / "org.voiceio.daemon.plist"
     monkeypatch.setattr(service, "LAUNCH_AGENT_PATH", plist)
     plist.write_bytes(plistlib.dumps(agent))
-    assert install_env._launch_agent_program(plist) is None
+    assert install_env.launch_agent_programs(plist) == []
     assert install_env.stale_install_paths() == []
 
 

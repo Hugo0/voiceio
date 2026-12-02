@@ -43,7 +43,11 @@ def _cmd_service(args: argparse.Namespace) -> None:
     elif action == "install":
         if install_service():
             print("Service installed and enabled. It will start on next login.")
-            if sys.platform != "win32":
+            from voiceio import macos_launcher, service
+            missing = macos_launcher.missing_text(macos_launcher.status()) if service._IS_MAC else ""
+            if missing:
+                print(f"\n{missing}")
+            elif sys.platform != "win32":
                 print("Start now: voiceio service start")
         else:
             print("Failed to install service.", file=sys.stderr)

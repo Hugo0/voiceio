@@ -223,13 +223,20 @@ def test_slow_daemon_reload_still_enables_the_service(tmp_path, monkeypatch):
 
 # ── macOS: launchd agent ─────────────────────────────────────────────────
 
+LAUNCHER = "/Users/u/Applications/voiceio.app/Contents/MacOS/voiceio"
+
+
 def _mac(monkeypatch, tmp_path):
-    """macOS with the agent's plist in tmp; returns the plist path."""
+    """macOS with the agent's plist in tmp and voiceio.app already built
+    (with every permission); returns the plist path."""
+    from voiceio import macos_launcher
     plist = tmp_path / "LaunchAgents" / f"{service.LAUNCH_AGENT_LABEL}.plist"
     monkeypatch.setattr(service, "_IS_MAC", True)
     monkeypatch.setattr(service, "LAUNCH_AGENT_PATH", plist)
     monkeypatch.setattr(service, "_find_voiceio_bin", lambda: "/opt/v/bin/voiceio")
     monkeypatch.setattr(service, "install_symlinks", lambda: [])
+    monkeypatch.setattr(macos_launcher, "ensure", lambda: Path(LAUNCHER))
+    monkeypatch.setattr(macos_launcher, "status", lambda: None)
     return plist
 
 
@@ -281,8 +288,8 @@ def test_launch_agent_runs_the_unit_command_and_restarts_after_a_crash(monkeypat
     assert service.install_service()
     agent = plistlib.loads(plist.read_bytes())
     assert agent["Label"] == service.LAUNCH_AGENT_LABEL
-    # what the systemd unit runs
-    assert agent["ProgramArguments"] == ["/opt/v/bin/voiceio", "run"]
+    # what the systemd unit runs, as a child of voiceio.app (its permissions)
+    assert agent["ProgramArguments"] == [LAUNCHER, "/opt/v/bin/voiceio", "run"]
     assert "ExecStart=/opt/v/bin/voiceio run\n" in service._service_unit("/opt/v/bin/voiceio")
     assert agent["RunAtLoad"] is True
     # a signal restarts it; exit code 1 (no permission, bad config) must not loop
