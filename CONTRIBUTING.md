@@ -63,7 +63,7 @@ voiceio/
 ├── config.py        # Config schema, TOML loading, data paths, 0600/0700 permissions
 ├── platform.py      # OS/DE/IM detection, distro-aware pkg_install(), system python lookup
 ├── health.py        # Diagnostic probes for all backends + features (`voiceio doctor`)
-├── service.py       # systemd user units + CLI symlink management
+├── service.py       # systemd user units, macOS launchd agent, CLI symlinks
 ├── feedback.py      # Sound cues (persistent output stream) + notifications
 ├── hints.py         # Contextual CLI hints (silenceable, frequency-limited)
 ├── report.py        # `doctor --report`: the scrubbed public install report and its post

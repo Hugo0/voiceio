@@ -250,6 +250,31 @@ def test_noninteractive_answers_applied(cfg_paths, monkeypatch):
     assert loaded.output.voice_input_prefix == "[v]"
 
 
+def test_noninteractive_installs_and_starts_the_launch_agent_on_mac(cfg_paths, monkeypatch, capsys):
+    _patch_noninteractive(monkeypatch)
+    mac = dict(_LINUX_CHECKS, is_mac=True, is_linux=False, display="darwin", pynput=True)
+    monkeypatch.setattr(noninteractive, "_check_system", lambda: mac)
+    calls = []
+    monkeypatch.setattr("voiceio.service.install_service", lambda: calls.append("install") or True)
+    monkeypatch.setattr("voiceio.service.restart_service", lambda: calls.append("restart") or True)
+    assert noninteractive.run_setup_noninteractive({}) == 0
+    assert calls == ["install", "restart"]
+    assert "step=service status=installed" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_wizard_installs_the_launch_agent_on_mac(monkeypatch, capsys, installed):
+    from voiceio.setup import steps
+    monkeypatch.setattr("voiceio.service.install_service", lambda: installed)
+    monkeypatch.setattr("voiceio.service.has_systemd", lambda: pytest.fail("asked for systemd"))
+    state = steps.SetupState()
+    state.checks = {"is_windows": False, "is_mac": True, "is_linux": False}
+    steps._install_autostart(state)
+    assert state.autostart is installed
+    out = capsys.readouterr().out
+    assert ("launchd agent installed" if installed else "Could not install the launchd agent") in out
+
+
 def test_noninteractive_rejects_unknown_key(cfg_paths, monkeypatch, capsys):
     _patch_noninteractive(monkeypatch)
     code = noninteractive.run_setup_noninteractive({"bogus": 1})

@@ -794,11 +794,20 @@ def _on_learning_action(key: str) -> None:
 def _schedule_state() -> str:
     from voiceio import service
     summary = service.learn_schedule_summary()
+    if summary == service.LEARN_SCHEDULE_UNSUPPORTED:
+        return summary
     return "off (voiceio learn schedule on)" if summary == "off" else f"on, {summary}"
+
+
+def _refuse_unsupported_schedule() -> None:
+    from voiceio import service
+    if service._IS_MAC:
+        raise SystemExit(f"scheduled learning is {service.LEARN_SCHEDULE_UNSUPPORTED}")
 
 
 def cmd_stop(args: argparse.Namespace) -> None:
     from voiceio import service
+    _refuse_unsupported_schedule()
     if not service.learning_now():
         print("no learning run in progress")
     elif service.stop_learning():
@@ -809,6 +818,7 @@ def cmd_stop(args: argparse.Namespace) -> None:
 
 def cmd_schedule(args: argparse.Namespace) -> None:
     from voiceio import config, service
+    _refuse_unsupported_schedule()
     if args.at or args.every:
         learn = config.load().learn
         try:   # validate before saving: the timer is generated from these

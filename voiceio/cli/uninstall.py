@@ -61,9 +61,9 @@ def _cmd_uninstall() -> None:
         except (FileNotFoundError, ValueError):
             pass
 
-        # Kill any running IBus engine process
+        # Kill any running IBus engine process (Linux only: it reads /proc)
         from voiceio.ibus import engine_pids
-        pids = engine_pids()
+        pids = engine_pids() if sys.platform == "linux" else []
         for pid in pids:
             try:
                 os.kill(pid, signal.SIGTERM)
@@ -96,8 +96,12 @@ def _cmd_uninstall() -> None:
                 pass
             removed.append(str(service_path))
 
-        # Remove the weekly mining timer + its oneshot unit.
         from voiceio import service as _service
+        if _service.LAUNCH_AGENT_PATH.exists():
+            _service.uninstall_service()   # a loaded agent outlives its plist until logout
+            removed.append(str(_service.LAUNCH_AGENT_PATH))
+
+        # Remove the weekly mining timer + its oneshot unit.
         if _service.CORRECT_TIMER_PATH.exists() or _service.CORRECT_SERVICE_PATH.exists():
             _service.uninstall_correct_timer()
             removed.append(str(_service.CORRECT_TIMER_PATH))

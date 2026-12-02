@@ -88,7 +88,16 @@ _DESKTOP_TOOLS = frozenset({
     "ydotool", "wtype", "xdotool", "xprop", "wl-copy", "wl-paste", "xclip", "xsel",
     "hyprctl", "swaymsg", "niri", "tmux",
     "busctl",   # voiceio.presence: whether the developer is at their desk
+    "launchctl",   # voiceio.service: would load agents into the developer's session
 })
+
+
+@pytest.fixture(autouse=True)
+def _systemd_service(monkeypatch):
+    """voiceio.service takes its systemd paths, as on CI, unless a test opts
+    into macOS: the service tests describe systemd and would fail on a Mac."""
+    from voiceio import service
+    monkeypatch.setattr(service, "_IS_MAC", False)
 
 
 @pytest.fixture(autouse=True)
