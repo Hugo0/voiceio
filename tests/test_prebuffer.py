@@ -4,7 +4,6 @@ from __future__ import annotations
 from unittest.mock import patch, MagicMock
 
 import numpy as np
-import pytest
 
 from voiceio.config import AudioConfig
 from voiceio.recorder import AudioRecorder, RingBuffer
