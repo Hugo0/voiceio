@@ -82,3 +82,14 @@ def test_accessibility_check_uses_ax_is_process_trusted(monkeypatch):
 def test_accessibility_check_assumes_ok_when_it_cannot_run(monkeypatch):
     monkeypatch.setitem(sys.modules, "ApplicationServices", None)   # import raises
     assert pynput_backend._check_macos_accessibility() is True
+
+
+def test_missing_accessibility_hint_says_the_service_needs_it_too(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.delenv("XDG_SESSION_TYPE", raising=False)
+    monkeypatch.setitem(sys.modules, "pynput", types.ModuleType("pynput"))
+    monkeypatch.setattr(pynput_backend, "_check_macos_accessibility", lambda: False)
+    probe = pynput_backend.PynputHotkey().probe()
+    assert not probe.ok
+    assert "background service" in probe.fix_hint
+    assert "terminal is not enough" in probe.fix_hint

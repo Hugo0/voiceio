@@ -105,7 +105,7 @@ WantedBy=graphical-session.target
 
 
 def _launch_agent(bin_path: str) -> dict:
-    """The launchd agent: the same daemon and restart policy as the unit."""
+    """The launchd agent: the same daemon as the unit, restarted on crashes only."""
     from voiceio.config import LOG_DIR
     # stdout/stderr: the console log, and tracebacks from before logging starts
     out = str(LOG_DIR / "launchd.log")
@@ -113,9 +113,11 @@ def _launch_agent(bin_path: str) -> dict:
         "Label": LAUNCH_AGENT_LABEL,
         "ProgramArguments": [bin_path, "run"],
         "RunAtLoad": True,
-        # Restart=on-failure, RestartSec=3: a crash or an error exit comes
-        # back, a clean quit stays quit.
-        "KeepAlive": {"SuccessfulExit": False},
+        # Restart only after a crash (a signal such as SIGSEGV or SIGABRT).
+        # Not SuccessfulExit=false: that restarts every exit code 1, and a
+        # missing permission or bad config exits 1 on every start (298
+        # restarts in 30 minutes). A clean quit stays quit.
+        "KeepAlive": {"Crashed": True},
         "ThrottleInterval": 3,
         # CPUWeight=400: someone waits on every decode. Without a type,
         # launchd throttles the agent's CPU and I/O.
