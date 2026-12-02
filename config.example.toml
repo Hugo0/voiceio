@@ -86,6 +86,10 @@ notify_clipboard = false
 [tray]
 enabled = false
 
+[bubble]
+enabled = true                # macOS: a pill above the Dock while you dictate, with the
+                              # words heard so far (never takes focus). No effect elsewhere
+
 [daemon]
 log_level = "INFO"
 

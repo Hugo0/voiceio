@@ -610,9 +610,11 @@ class StreamingSession:
             if text:
                 prev = self._display.text
                 self._apply_correction(text, final=final)
-                if not final and self._on_interim and self._display.text != prev:
+                # The decoded text, not what the typer kept: a keystroke typer
+                # skips revisions it cannot append, and the bubble must still move.
+                if not final and self._on_interim and text != prev:
                     try:
-                        self._on_interim(self._display.text)
+                        self._on_interim(text)
                     except Exception:
                         log.debug("on_interim callback failed", exc_info=True)
 

@@ -82,6 +82,8 @@ voiceio/
 │                    #   session.py: IBusSession (input sources, engine lifecycle)
 │                    #   install.py: launcher, component XML, IBus env, GNOME source
 ├── tray/            # Animated tray icon (AppIndicator3 / pystray fallback)
+├── bubble/          # macOS recording bubble: a pill with the words so far, drawn by an
+│                    #   AppKit helper process (_panel.py) driven over stdin like the tray
 ├── tts/             # Text-to-speech engines (piper, espeak, edge-tts) + chain
 ├── data/            # Shipped static files (udev uaccess rule)
 ├── models/          # Bundled Silero VAD (ONNX)

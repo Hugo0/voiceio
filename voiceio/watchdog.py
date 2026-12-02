@@ -6,7 +6,7 @@ import threading
 import time
 from typing import TYPE_CHECKING, Callable
 
-from voiceio import tray
+from voiceio import bubble, tray
 
 if TYPE_CHECKING:
     from voiceio import config
@@ -202,6 +202,10 @@ class Watchdog:
         if self._cfg.tray.enabled and not tray.is_alive():
             log.warning("Tray subprocess died, restarting")
             tray.restart(self._on_hotkey)
+
+        # Recording bubble helper (macOS): respawn it if it exited
+        if not bubble.is_alive():
+            bubble.restart()
 
         # Typer upkeep: only touch typer/platform while IDLE, and only through
         # the lock-guarded swap helpers (never hot-swap under a live recording).

@@ -1,0 +1,176 @@
+"""Recording bubble: a small floating pill that shows dictation is live (macOS).
+
+macOS has no tray icon and no IBus preedit, so without it nothing on screen
+says voiceio is listening until text is pasted. The pill sits above the Dock:
+a pulsing dot and the last words recognized while recording, a spinner while
+the final decode runs, nothing when idle.
+
+Public API (called from app.py and the watchdog; no-ops until start() ran):
+    bubble.start()            - spawn the helper process (macOS only)
+    bubble.show(state)        - "recording", "processing" or "idle" (hidden)
+    bubble.set_text(text)     - the words recognized so far
+    bubble.is_alive()         - False only for a helper that has exited
+    bubble.restart()          - respawn it and show what it showed
+    bubble.stop()
+
+AppKit must run on its process's main thread, and the daemon's main thread
+waits for shutdown, so the pill lives in its own process (``_panel.py``),
+driven one command per line on stdin like the Linux tray indicator:
+``recording``, ``processing``, ``idle``, ``text <words>``, ``quit``.
+
+Writes never block: the pipe is non-blocking and every line fits in PIPE_BUF,
+so a helper that stops reading loses updates instead of freezing the hotkey
+lock. The text goes to the helper only; neither side ever logs it.
+"""
+from __future__ import annotations
+
+import importlib.util
+import logging
+import os
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+log = logging.getLogger(__name__)
+
+# PIPE_BUF is 512 bytes on macOS: a line under it is written whole or not at
+# all. 200 bytes is more than the pill can show.
+_MAX_TEXT_BYTES = 200
+_MAX_RESTARTS = 3
+
+_lock = threading.Lock()
+_proc: subprocess.Popen | None = None
+_state = "idle"
+_text = ""
+_restarts = 0
+
+
+def tail(text: str) -> str:
+    """The end of ``text`` on one line, at most _MAX_TEXT_BYTES of UTF-8."""
+    line = " ".join(text.split())
+    data = line.encode()
+    if len(data) <= _MAX_TEXT_BYTES:
+        return line
+    return data[-_MAX_TEXT_BYTES:].decode(errors="ignore").lstrip()
+
+
+def _write(proc: subprocess.Popen, line: str) -> None:
+    try:
+        os.write(proc.stdin.fileno(), f"{line}\n".encode())
+    except BlockingIOError:
+        log.debug("Bubble: helper is not reading, dropped an update")
+    except (OSError, ValueError):   # the helper exited; the watchdog restarts it
+        pass
+
+
+def _drain_stderr(proc: subprocess.Popen) -> None:
+    """Log the helper's stderr (AppKit warnings, crashes) at debug. A full
+    pipe would block the helper; see tray._read_stderr."""
+    try:
+        for line in proc.stderr:
+            log.debug("bubble: %s", line.decode(errors="replace").rstrip())
+    except (OSError, ValueError):
+        pass
+
+
+def _spawn() -> subprocess.Popen:
+    proc = subprocess.Popen(
+        [sys.executable, str(Path(__file__).with_name("_panel.py"))],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
+    os.set_blocking(proc.stdin.fileno(), False)
+    threading.Thread(target=_drain_stderr, args=(proc,), daemon=True,
+                     name="bubble-stderr").start()
+    return proc
+
+
+def start() -> None:
+    """Spawn the helper. Elsewhere than macOS, or without pyobjc, do nothing."""
+    global _proc, _restarts, _state, _text
+    if sys.platform != "darwin":
+        return
+    if importlib.util.find_spec("AppKit") is None:
+        log.info("Bubble: pyobjc (AppKit) not installed, recording bubble off")
+        return
+    with _lock:
+        _proc = _spawn()
+        _restarts = 0
+        _state, _text = "idle", ""   # what a new helper shows
+    log.info("Bubble: recording bubble on (helper pid %d)", _proc.pid)
+
+
+def show(state: str) -> None:
+    """Show ``state``: recording, processing or idle (hidden). A new
+    recording starts with no text."""
+    global _state, _text
+    with _lock:
+        if state == _state:
+            return
+        if state == "recording":
+            _text = ""
+        _state = state
+        if _proc is not None:
+            if state == "recording":
+                _write(_proc, "text")
+            _write(_proc, state)
+
+
+def set_text(text: str) -> None:
+    """The words recognized so far; the pill shows their end."""
+    global _text
+    line = tail(text)
+    with _lock:
+        if line == _text:
+            return
+        _text = line
+        if _proc is not None:
+            _write(_proc, f"text {line}")
+
+
+def is_alive() -> bool:
+    """False only for a helper that was started and has exited."""
+    proc = _proc
+    return proc is None or proc.poll() is None
+
+
+def restart() -> None:
+    """Respawn a helper that exited and show what it showed. Gives up after
+    _MAX_RESTARTS: a helper that keeps dying must not cost a process a minute."""
+    global _proc, _restarts
+    with _lock:
+        if _proc is None or _proc.poll() is None:
+            return
+        code = _proc.returncode
+        if _restarts >= _MAX_RESTARTS:
+            log.warning("Bubble: helper exited %d times (last code %s), recording bubble off",
+                        _restarts + 1, code)
+            _proc = None
+            return
+        _restarts += 1
+        log.warning("Bubble: helper exited (code %s), restarting", code)
+        _proc = _spawn()
+        if _text:
+            _write(_proc, f"text {_text}")
+        if _state != "idle":
+            _write(_proc, _state)
+
+
+def stop() -> None:
+    global _proc, _state, _text
+    with _lock:
+        proc, _proc = _proc, None
+        _state, _text = "idle", ""
+    if proc is None:
+        return
+    _write(proc, "quit")
+    try:
+        proc.stdin.close()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        proc.kill()

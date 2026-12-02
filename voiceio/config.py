@@ -213,6 +213,13 @@ class TrayConfig:
 
 
 @dataclass
+class BubbleConfig:
+    # macOS: a pill above the Dock while you dictate, with the words heard so
+    # far. It never takes focus. No effect on other platforms.
+    enabled: bool = True
+
+
+@dataclass
 class DaemonConfig:
     log_level: str = "INFO"
 
@@ -377,6 +384,7 @@ class Config:
     output: OutputConfig = field(default_factory=OutputConfig)
     feedback: FeedbackConfig = field(default_factory=FeedbackConfig)
     tray: TrayConfig = field(default_factory=TrayConfig)
+    bubble: BubbleConfig = field(default_factory=BubbleConfig)
     commands: CommandsConfig = field(default_factory=CommandsConfig)
     daemon: DaemonConfig = field(default_factory=DaemonConfig)
     llm: LLMConfig = field(default_factory=LLMConfig)
@@ -459,6 +467,7 @@ def load(path: Path | None = None) -> Config:
         output=_build(OutputConfig, raw.get("output", {})),
         feedback=_build(FeedbackConfig, raw.get("feedback", {})),
         tray=_build(TrayConfig, raw.get("tray", {})),
+        bubble=_build(BubbleConfig, raw.get("bubble", {})),
         commands=_build(CommandsConfig, raw.get("commands", {})),
         daemon=_build(DaemonConfig, raw.get("daemon", {})),
         llm=_build(LLMConfig, raw.get("llm", {})),

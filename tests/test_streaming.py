@@ -674,6 +674,19 @@ class TestOnInterim:
         s._apply_correction("Hello world")
         assert s.interim_text == "Hello world"
 
+    def test_fires_with_the_decoded_text_when_the_typer_skips_it(self):
+        """A keystroke typer appends only; a revision of typed words is not
+        typed, but the bubble must still show what was heard."""
+        calls = []
+        s, tr = self._make_session(calls.append)
+        tr.transcribe.return_value = "Hello there world"
+        s._transcribe_and_apply()
+        s._recorder.get_audio_so_far.return_value = np.zeros(16000 * 4, dtype=np.float32)
+        tr.transcribe.return_value = "Hullo there world and more"
+        s._transcribe_and_apply()
+        assert s.interim_text == "Hello there world"   # the typer kept the old words
+        assert calls == ["Hello there world", "Hullo there world and more"]
+
 
 # --- incremental finalization (segment freezing) ---
 
