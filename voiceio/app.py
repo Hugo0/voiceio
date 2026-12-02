@@ -1,11 +1,13 @@
 """Main VoiceIO engine: explicit state machine with generation-based cancellation."""
 from __future__ import annotations
 
+import faulthandler
 import logging
 import os
 import signal
 import threading
 import time
+from collections.abc import Callable
 
 import numpy as np
 
@@ -46,6 +48,34 @@ class _PendingStop:
         self.rid = rid
         self.timer = threading.Timer(tail, on_due, args=(self,))
         self.timer.daemon = True
+
+
+# Cleanup at exit must end: launchd and systemd wait for the process, and
+# launchd kills a stopping agent after 20s. Each step is quick or bounded by
+# its own timeouts (3s for a helper process or an ibus call).
+_SHUTDOWN_TIMEOUT_SECS = 10.0
+
+
+def _run_bounded(steps: list[tuple[str, Callable[[], object] | None]], timeout: float) -> None:
+    """Run the named steps in order, skipping None. If they are not done after
+    ``timeout`` seconds, log the step that hangs and exit the process."""
+    current = ["start"]
+
+    def give_up() -> None:
+        log.error("Shutdown: step '%s' still running after %.0fs, exiting anyway",
+                  current[0], timeout)
+        os._exit(1)
+
+    deadline = threading.Timer(timeout, give_up)
+    deadline.daemon = True
+    deadline.start()
+    try:
+        for name, step in steps:
+            if step is not None:
+                current[0] = name
+                step()
+    finally:
+        deadline.cancel()
 
 
 class VoiceIO:
@@ -1319,6 +1349,11 @@ class VoiceIO:
         self._pid_fd.truncate(0)
         self._pid_fd.write(str(os.getpid()))
         self._pid_fd.flush()
+        # `kill -USR1 <pid>` appends every thread's Python stack to
+        # stacks.log: where a hung daemon is stuck, without stopping it.
+        if hasattr(signal, "SIGUSR1"):
+            faulthandler.register(signal.SIGUSR1, file=open(LOG_DIR / "stacks.log", "a"),
+                                  all_threads=True)
         self._publishes_state = True
         self._publish_state(self._get_sm().state)
 
@@ -1362,29 +1397,30 @@ class VoiceIO:
         except KeyboardInterrupt:
             pass
         finally:
-            self._hotkey.stop()
-            if self._socket is not None:
-                self._socket.stop()
-            if self._tts_hotkey:
-                self._tts_hotkey.stop()
-            if self._cancel_hotkey is not None:
-                self._cancel_hotkey.stop()
-            if self._tts_player:
-                self._tts_player.cancel()
-            if self._tts_engine:
-                self._tts_engine.shutdown()
-            self._idle_audio.shutdown()
-            self.recorder.close_stream()
-            # Lets a cue still playing finish: PortAudio torn down at exit
-            # under a write corrupts the heap (ABRT on stop after a dictation).
             from voiceio import feedback
-            feedback.close_cue_stream()
-            self._quiet.close()
-            self.decoder.close()
-            tray.stop()
-            bubble.stop()
-            self._ibus.shutdown()
-            self._pid_fd.close()
-            PID_PATH.unlink(missing_ok=True)
-            config.STATE_PATH.unlink(missing_ok=True)
+
+            def release_pid_file() -> None:
+                self._pid_fd.close()
+                PID_PATH.unlink(missing_ok=True)
+                config.STATE_PATH.unlink(missing_ok=True)
+
+            _run_bounded([
+                ("hotkey", self._hotkey.stop),
+                ("control socket", self._socket and self._socket.stop),
+                ("TTS hotkey", self._tts_hotkey and self._tts_hotkey.stop),
+                ("cancel hotkey", self._cancel_hotkey and self._cancel_hotkey.stop),
+                ("TTS player", self._tts_player and self._tts_player.cancel),
+                ("TTS engine", self._tts_engine and self._tts_engine.shutdown),
+                ("idle audio", self._idle_audio.shutdown),
+                ("mic", self.recorder.close_stream),
+                # Lets a cue still playing finish: PortAudio torn down at exit
+                # under a write corrupts the heap (ABRT on stop after a dictation).
+                ("cue stream", feedback.close_cue_stream),
+                ("quiet audio", self._quiet.close),
+                ("decoder", self.decoder.close),
+                ("tray", tray.stop),
+                ("bubble", bubble.stop),
+                ("IBus", self._ibus.shutdown),
+                ("pid file", release_pid_file),
+            ], _SHUTDOWN_TIMEOUT_SECS)
         log.info("voiceio stopped")
