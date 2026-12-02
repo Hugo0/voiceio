@@ -10,7 +10,7 @@ import threading
 
 from voiceio import clipboard_read
 from voiceio.backends import ProbeResult
-from voiceio.typers import paste
+from voiceio.typers import macos_keys, paste
 from voiceio.typers.base import KeystrokeTyper
 
 log = logging.getLogger(__name__)
@@ -155,10 +155,7 @@ class ClipboardTyper(KeystrokeTyper):
 
         if sys.platform == "darwin":
             subprocess.run(["pbcopy"], input=text.encode(), check=True, capture_output=True)
-            subprocess.run(
-                ["osascript", "-e", 'tell application "System Events" to keystroke "v" using command down'],
-                check=True, capture_output=True,
-            )
+            macos_keys.paste()
             return
 
         if sys.platform == "win32":
@@ -199,8 +196,4 @@ class ClipboardTyper(KeystrokeTyper):
             for _ in range(n):
                 kb.tap(Key.backspace)
         elif sys.platform == "darwin":
-            script = f'tell application "System Events" to repeat {n} times\nkey code 51\nend repeat'
-            subprocess.run(
-                ["osascript", "-e", script],
-                check=True, capture_output=True,
-            )
+            macos_keys.backspace(n)
