@@ -50,8 +50,11 @@ def _cmd_service(args: argparse.Namespace) -> None:
             sys.exit(1)
 
     elif action == "uninstall":
-        uninstall_service()
-        print("Service disabled and removed.")
+        if uninstall_service():
+            print("Service disabled and removed.")
+        else:
+            print("Failed to unload the service; it is still installed. Try again.", file=sys.stderr)
+            sys.exit(1)
 
     elif action == "start":
         if not is_installed():

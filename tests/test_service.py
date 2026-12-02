@@ -354,6 +354,92 @@ def test_launch_agent_start_stop_restart_uninstall(monkeypatch, tmp_path):
     assert not launchd.loaded and not plist.exists() and not service.is_installed()
 
 
+def _print_times_out(launchd):
+    """launchctl as `launchd` does it, except `print` never answers."""
+    import subprocess
+
+    def run(argv, **kwargs):
+        if argv[1] == "print":
+            launchd.calls.append(argv[1:])
+            raise subprocess.TimeoutExpired(argv, 3)
+        return launchd(argv, **kwargs)
+    return run
+
+
+def test_stop_is_not_confirmed_while_the_status_query_fails(monkeypatch, tmp_path):
+    _mac(monkeypatch, tmp_path)
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    ticks = iter(range(0, 1000, 10))
+    monkeypatch.setattr(service.time, "monotonic", lambda: next(ticks))
+    launchd = _FakeLaunchd(loaded=True, stopping_prints=100)   # bootout fails, stays loaded
+    monkeypatch.setattr(service.subprocess, "run", _print_times_out(launchd))
+
+    assert service._launch_agent_state() == service._STATE_UNKNOWN
+    assert not service.stop_service() and launchd.loaded
+
+
+def test_stop_retries_a_failed_status_query_until_the_agent_is_gone(monkeypatch, tmp_path):
+    import subprocess
+    _mac(monkeypatch, tmp_path)
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    launchd = _FakeLaunchd(loaded=True)
+    timeouts = iter([True, True, False])
+
+    def run(argv, **kwargs):
+        if argv[1] == "print" and next(timeouts, False):
+            raise subprocess.TimeoutExpired(argv, 3)
+        return launchd(argv, **kwargs)
+    monkeypatch.setattr(service.subprocess, "run", run)
+
+    assert service.stop_service() and not launchd.loaded
+
+
+def test_stop_succeeds_when_the_agent_is_already_absent(monkeypatch, tmp_path):
+    _mac(monkeypatch, tmp_path)
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    monkeypatch.setattr(service.subprocess, "run", _FakeLaunchd(loaded=False))
+    assert service.stop_service()
+
+
+def test_uninstall_keeps_the_plist_while_the_agent_stays_loaded(monkeypatch, tmp_path, capsys):
+    import argparse
+    from voiceio.cli import servicecmd
+    plist = _mac(monkeypatch, tmp_path)
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    ticks = iter(range(0, 1000, 10))
+    monkeypatch.setattr(service.time, "monotonic", lambda: next(ticks))
+    launchd = _FakeLaunchd(loaded=True, stopping_prints=100)
+    monkeypatch.setattr(service.subprocess, "run", launchd)
+    plist.parent.mkdir(parents=True)
+    plist.write_bytes(b"")
+
+    assert not service.uninstall_service()
+    assert plist.exists() and launchd.loaded
+
+    ticks = iter(range(0, 1000, 10))
+    with pytest.raises(SystemExit) as e:
+        servicecmd._cmd_service(argparse.Namespace(action="uninstall", now=True))
+    assert e.value.code == 1 and plist.exists()
+    assert "Service disabled and removed" not in capsys.readouterr().out
+
+
+def test_uninstall_command_does_not_list_an_agent_that_stays_loaded(monkeypatch, tmp_path, capsys):
+    from voiceio import config
+    from voiceio.cli import uninstall
+    plist = _mac(monkeypatch, tmp_path)
+    monkeypatch.setattr(config, "PID_PATH", tmp_path / "voiceio.pid")
+    plist.parent.mkdir(parents=True)
+    plist.write_bytes(b"")
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    ticks = iter(range(0, 1000, 10))
+    monkeypatch.setattr(service.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(service.subprocess, "run", _FakeLaunchd(loaded=True, stopping_prints=100))
+    monkeypatch.setattr("builtins.input", lambda prompt="": "y" if "Continue" in prompt else "n")
+    uninstall._cmd_uninstall()
+    out = capsys.readouterr().out
+    assert plist.exists() and "Could not unload" in out and f"  - {plist}\n" not in out
+
+
 def test_restart_when_idle_restarts_the_launch_agent(monkeypatch, tmp_path):
     from voiceio.cli import servicecmd
     _mac(monkeypatch, tmp_path)

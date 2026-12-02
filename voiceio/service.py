@@ -221,14 +221,18 @@ def _launch_agent_target() -> str:
     return f"{_gui_domain()}/{LAUNCH_AGENT_LABEL}"
 
 
+# `launchctl print` did not answer: the agent may still be loaded.
+_STATE_UNKNOWN = "unknown"
+
+
 def _launch_agent_state() -> str | None:
     """launchd's state of the agent ("running", "not running", ...); None
-    when it isn't loaded."""
+    when it isn't loaded, _STATE_UNKNOWN when launchctl gave no answer."""
     try:
         proc = subprocess.run(["launchctl", "print", _launch_agent_target()],
                               capture_output=True, text=True, timeout=3)
     except (FileNotFoundError, subprocess.TimeoutExpired):
-        return None
+        return _STATE_UNKNOWN
     if proc.returncode != 0:
         return None
     m = re.search(r"^\tstate = (.+)$", proc.stdout, re.MULTILINE)
@@ -238,7 +242,8 @@ def _launch_agent_state() -> str | None:
 def _bootout() -> bool:
     """Unload the agent (launchd sends the daemon SIGTERM) and wait until it
     is gone: bootout can return while the daemon is still stopping, and a
-    bootstrap fails until it has."""
+    bootstrap fails until it has. An unanswered status query is not "gone":
+    it is retried until the deadline."""
     _launchctl("bootout", _launch_agent_target())
     deadline = time.monotonic() + SYSTEMCTL_TIMEOUT
     while _launch_agent_state() is not None:
@@ -483,11 +488,12 @@ def install_service() -> bool:
 
 
 def uninstall_service() -> bool:
-    """Disable and remove autostart."""
+    """Disable and remove autostart. False when the macOS agent stays loaded."""
     if _IS_WINDOWS:
         return uninstall_windows_startup()
     if _IS_MAC:
-        _bootout()
+        if not _bootout():
+            return False   # keep the plist: removing it does not unload the agent
         LAUNCH_AGENT_PATH.unlink(missing_ok=True)
         return True
 

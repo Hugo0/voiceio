@@ -98,8 +98,12 @@ def _cmd_uninstall() -> None:
 
         from voiceio import service as _service
         if _service.LAUNCH_AGENT_PATH.exists():
-            _service.uninstall_service()   # a loaded agent outlives its plist until logout
-            removed.append(str(_service.LAUNCH_AGENT_PATH))
+            # a loaded agent outlives its plist until logout
+            if _service.uninstall_service():
+                removed.append(str(_service.LAUNCH_AGENT_PATH))
+            else:
+                print(f"Could not unload the voiceio agent; kept {_service.LAUNCH_AGENT_PATH}."
+                      " Run `voiceio uninstall` again.")
 
         # Remove the weekly mining timer + its oneshot unit.
         if _service.CORRECT_TIMER_PATH.exists() or _service.CORRECT_SERVICE_PATH.exists():
