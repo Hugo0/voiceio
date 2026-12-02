@@ -2,13 +2,14 @@
 
 macOS has no tray icon and no IBus preedit, so without it nothing on screen
 says voiceio is listening until text is pasted. The pill sits above the Dock:
-a pulsing dot and the last words recognized while recording, a spinner while
-the final decode runs, nothing when idle.
+a pulsing dot and "Listening" while recording, a spinner while the final
+decode runs, nothing when idle. With ``show_text`` it also shows the last words
+recognized while recording.
 
 Public API (called from app.py and the watchdog; no-ops until start() ran):
-    bubble.start()            - spawn the helper process (macOS only)
+    bubble.start(show_text)   - spawn the helper process (macOS only)
     bubble.show(state)        - "recording", "processing" or "idle" (hidden)
-    bubble.set_text(text)     - the words recognized so far
+    bubble.set_text(text)     - the words recognized so far (sent only with show_text)
     bubble.is_alive()         - False only for a helper that has exited
     bubble.restart()          - respawn it and show what it showed
     bubble.stop()
@@ -20,7 +21,8 @@ driven one command per line on stdin like the Linux tray indicator:
 
 Writes never block: the pipe is non-blocking and every line fits in PIPE_BUF,
 so a helper that stops reading loses updates instead of freezing the hotkey
-lock. The text goes to the helper only; neither side ever logs it.
+lock. The text goes to the helper only; neither side ever logs it. Without
+``show_text`` the daemon sends the helper no text at all.
 """
 from __future__ import annotations
 
@@ -44,6 +46,7 @@ _proc: subprocess.Popen | None = None
 _state = "idle"
 _text = ""
 _restarts = 0
+_show_text = False
 
 
 def tail(text: str) -> str:
@@ -87,9 +90,11 @@ def _spawn() -> subprocess.Popen:
     return proc
 
 
-def start() -> None:
-    """Spawn the helper. Elsewhere than macOS, or without pyobjc, do nothing."""
-    global _proc, _restarts, _state, _text
+def start(show_text: bool = False) -> None:
+    """Spawn the helper. Elsewhere than macOS, or without pyobjc, do nothing.
+    ``show_text`` sends it the recognized words too; by default it gets only
+    the state."""
+    global _proc, _restarts, _state, _text, _show_text
     if sys.platform != "darwin":
         return
     if importlib.util.find_spec("AppKit") is None:
@@ -99,6 +104,7 @@ def start() -> None:
         _proc = _spawn()
         _restarts = 0
         _state, _text = "idle", ""   # what a new helper shows
+        _show_text = show_text
     log.info("Bubble: recording bubble on (helper pid %d)", _proc.pid)
 
 
@@ -113,14 +119,17 @@ def show(state: str) -> None:
             _text = ""
         _state = state
         if _proc is not None:
-            if state == "recording":
+            if state == "recording" and _show_text:
                 _write(_proc, "text")
             _write(_proc, state)
 
 
 def set_text(text: str) -> None:
-    """The words recognized so far; the pill shows their end."""
+    """The words recognized so far; the pill shows their end. Dropped here,
+    before anything is sent, unless start() was given show_text."""
     global _text
+    if not _show_text:
+        return
     line = tail(text)
     with _lock:
         if line == _text:

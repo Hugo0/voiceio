@@ -87,8 +87,9 @@ notify_clipboard = false
 enabled = false
 
 [bubble]
-enabled = true                # macOS: a pill above the Dock while you dictate, with the
-                              # words heard so far (never takes focus). No effect elsewhere
+enabled = true                # macOS: a pill above the Dock while you dictate (never takes
+                              # focus). No effect elsewhere
+show_text = false             # also show the words heard so far; off: just "Listening"
 
 [daemon]
 log_level = "INFO"

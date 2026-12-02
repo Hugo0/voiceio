@@ -10,10 +10,11 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
-from voiceio import bubble
+from voiceio import bubble, config
 from voiceio.bubble import _panel
 
 
@@ -61,8 +62,7 @@ def _fresh_bubble():
     bubble.stop()
 
 
-@pytest.fixture
-def helpers(monkeypatch):
+def _start_with_fakes(monkeypatch, show_text: bool):
     """bubble.start() on "macOS" with fake helpers; the list grows per spawn."""
     spawned: list[FakeHelper] = []
 
@@ -73,7 +73,24 @@ def helpers(monkeypatch):
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(bubble.importlib.util, "find_spec", lambda name: object())
     monkeypatch.setattr(bubble, "_spawn", spawn)
-    bubble.start()
+    bubble.start(show_text=show_text)
+    return spawned
+
+
+@pytest.fixture
+def helpers(monkeypatch):
+    """A bubble that shows the words heard (show_text on)."""
+    spawned = _start_with_fakes(monkeypatch, show_text=True)
+    yield spawned
+    for h in spawned:
+        h.returncode = 0
+    bubble.stop()
+
+
+@pytest.fixture
+def status_helpers(monkeypatch):
+    """The default bubble: a status only, no words."""
+    spawned = _start_with_fakes(monkeypatch, show_text=False)
     yield spawned
     for h in spawned:
         h.returncode = 0
@@ -109,6 +126,44 @@ def test_what_the_daemon_writes_is_what_the_helper_reads(helpers):
     bubble.set_text("so the first\nthing is")
     commands = [_panel.parse(line) for line in helpers[0].lines()]
     assert commands == [("text", ""), ("recording", ""), ("text", "so the first thing is")]
+
+
+def test_status_only_sends_the_helper_no_text(status_helpers):
+    bubble.show("recording")
+    bubble.set_text("my secret words")
+    bubble.set_text("my secret words and more")
+    bubble.show("processing")
+    bubble.show("idle")
+    assert status_helpers[0].lines() == ["recording", "processing", "idle"]
+
+
+def test_status_only_restart_shows_the_state_without_text(status_helpers):
+    bubble.show("recording")
+    bubble.set_text("halfway through")
+    status_helpers[0].returncode = -11
+    bubble.restart()
+    assert status_helpers[1].lines() == ["recording"]
+
+
+def test_the_bubble_defaults_to_status_only():
+    assert config.BubbleConfig().show_text is False
+    assert config.BubbleConfig().enabled is True
+
+
+def test_show_text_is_read_from_the_config_file(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text("[bubble]\nshow_text = true\n")
+    assert config.load(path).bubble.show_text is True
+
+
+def test_example_config_documents_show_text():
+    example = (Path(__file__).parent.parent / "config.example.toml").read_text()
+    assert "show_text = false" in example
+
+
+def test_listening_is_the_label_while_recording_without_words():
+    assert _panel.PLACEHOLDER["recording"].startswith("Listening")
+    assert _panel.PLACEHOLDER["processing"] == "Transcribing…"
 
 
 def test_importing_never_loads_appkit():

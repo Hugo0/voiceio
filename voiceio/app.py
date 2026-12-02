@@ -1330,7 +1330,7 @@ class VoiceIO:
         if self.cfg.tray.enabled:
             tray.start(self.request_shutdown, self.on_hotkey)
         if self.cfg.bubble.enabled:
-            bubble.start()
+            bubble.start(show_text=self.cfg.bubble.show_text)
 
         self._start_hotkeys()
 

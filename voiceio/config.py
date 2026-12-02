@@ -214,9 +214,12 @@ class TrayConfig:
 
 @dataclass
 class BubbleConfig:
-    # macOS: a pill above the Dock while you dictate, with the words heard so
-    # far. It never takes focus. No effect on other platforms.
+    # macOS: a pill above the Dock while you dictate ("Listening", then
+    # "Transcribing…"). It never takes focus. No effect on other platforms.
     enabled: bool = True
+    # Also show the words heard so far. Off by default: with live typing they
+    # already appear where you dictate. When off, no text reaches the pill.
+    show_text: bool = False
 
 
 @dataclass
