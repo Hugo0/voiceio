@@ -13,6 +13,24 @@ log = logging.getLogger(__name__)
 
 _AUTOREPEAT_SECS = 0.05
 
+# pynput's macOS listener reads the keyboard layout through Text Input Sources
+# as its thread starts, and HIToolbox aborts the process when two threads do
+# that at once (the dictation, TTS and cancel keys each have a listener).
+_START_LOCK = threading.Lock()
+_READY_TIMEOUT_SECS = 5.0
+
+
+def _start_one_at_a_time(listener) -> None:
+    """Start a pynput listener only once the one before it is ready."""
+    with _START_LOCK:
+        listener.start()
+        # wait() has no timeout, and a listener whose thread failed is never ready.
+        ready = threading.Thread(target=listener.wait, daemon=True, name="pynput-ready")
+        ready.start()
+        ready.join(_READY_TIMEOUT_SECS)
+        if ready.is_alive():
+            log.warning("Pynput hotkey listener not ready after %.0fs", _READY_TIMEOUT_SECS)
+
 
 def _check_macos_accessibility() -> bool:
     """Check if the current process has macOS Accessibility permission."""
@@ -147,7 +165,7 @@ class PynputHotkey:
 
         self._cancel_pending = cancel_pending
         self._listener = keyboard.Listener(on_press=on_press, on_release=on_release_key)
-        self._listener.start()
+        _start_one_at_a_time(self._listener)
         log.info("Pynput hotkey listener started")
 
     def stop(self) -> None:

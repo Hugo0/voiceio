@@ -103,6 +103,9 @@ def test_pynput_stop_cancels_pending_autorepeat_release_timer(monkeypatch):
         def start(self):
             pass
 
+        def wait(self):
+            pass
+
         def stop(self):
             self.stopped = True
 

@@ -225,22 +225,10 @@ def test_evdev_combo_edges():
     assert combo.feed(V, 0, 1.9) is None
 
 
-@pytest.fixture
-def pynput_handlers(monkeypatch):
+def _fake_pynput(monkeypatch, listener):
     # A stand-in for pynput.keyboard: the real one needs an X display at
     # import time, which CI doesn't have.
     import types
-
-    from voiceio.hotkeys import pynput_backend
-    monkeypatch.setattr(pynput_backend, "_AUTOREPEAT_SECS", 0.02)
-    captured = {}
-
-    class FakeListener:
-        def __init__(self, on_press, on_release):
-            captured["press"], captured["release"] = on_press, on_release
-
-        def start(self):
-            pass
 
     class KeyCode:
         def __init__(self, char):
@@ -258,10 +246,30 @@ def pynput_handlers(monkeypatch):
 
     names = ("ctrl ctrl_l ctrl_r alt alt_l alt_r shift shift_l shift_r cmd cmd_l cmd_r esc").split()
     keyboard = types.SimpleNamespace(
-        Listener=FakeListener, KeyCode=KeyCode,
+        Listener=listener, KeyCode=KeyCode,
         Key=types.SimpleNamespace(**{n: KeyCode("<" + n + ">") for n in names}))
     monkeypatch.setitem(sys.modules, "pynput", types.SimpleNamespace(keyboard=keyboard))
     monkeypatch.setitem(sys.modules, "pynput.keyboard", keyboard)
+    return keyboard
+
+
+@pytest.fixture
+def pynput_handlers(monkeypatch):
+    from voiceio.hotkeys import pynput_backend
+    monkeypatch.setattr(pynput_backend, "_AUTOREPEAT_SECS", 0.02)
+    captured = {}
+
+    class FakeListener:
+        def __init__(self, on_press, on_release):
+            captured["press"], captured["release"] = on_press, on_release
+
+        def start(self):
+            pass
+
+        def wait(self):
+            pass
+
+    keyboard = _fake_pynput(monkeypatch, FakeListener)
     events = []
     pynput_backend.PynputHotkey().start(
         "ctrl+v", lambda: events.append("press"), lambda: events.append("release"))
@@ -291,6 +299,66 @@ def test_pynput_autorepeat_pairs_are_not_a_release(pynput_handlers):
     h["release"](v)
     time.sleep(0.1)
     assert events == ["press", "release"]
+
+
+def test_pynput_listeners_start_one_at_a_time(monkeypatch):
+    # macOS aborts the process when two pynput listener threads read the
+    # keyboard layout (TIS/TSM) at once; dictation, TTS and cancel keys each
+    # start a listener back to back.
+    from voiceio.hotkeys import pynput_backend
+    inside, seen = [0], []
+    count = threading.Lock()
+
+    class LayoutReadingListener:
+        def __init__(self, on_press, on_release):
+            self._ready = threading.Event()
+
+        def start(self):
+            threading.Thread(target=self._run, daemon=True).start()
+
+        def _run(self):   # what pynput's thread does before it is ready
+            with count:
+                inside[0] += 1
+                seen.append(inside[0])
+            time.sleep(0.05)
+            with count:
+                inside[0] -= 1
+            self._ready.set()
+
+        def wait(self):
+            self._ready.wait()
+
+    _fake_pynput(monkeypatch, LayoutReadingListener)
+    for combo in ("alt_r", "ctrl+alt+s", "esc"):
+        pynput_backend.PynputHotkey().start(combo, lambda: None)
+    assert seen == [1, 1, 1]
+
+
+def test_pynput_listener_never_ready_does_not_hang_start(monkeypatch):
+    # pynput's wait() has no timeout; a listener thread that fails first
+    # (no X display, no layout) never becomes ready.
+    from voiceio.hotkeys import pynput_backend
+    monkeypatch.setattr(pynput_backend, "_READY_TIMEOUT_SECS", 0.05)
+    never = threading.Event()
+
+    class FailedListener:
+        def __init__(self, on_press, on_release):
+            pass
+
+        def start(self):
+            pass
+
+        def wait(self):
+            never.wait()
+
+    _fake_pynput(monkeypatch, FailedListener)
+    t0 = time.monotonic()
+    try:
+        pynput_backend.PynputHotkey().start("alt_r", lambda: None)
+        pynput_backend.PynputHotkey().start("esc", lambda: None)
+    finally:
+        never.set()
+    assert time.monotonic() - t0 < 1.0
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Unix socket")
