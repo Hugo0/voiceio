@@ -9,7 +9,7 @@ import time
 
 import numpy as np
 
-from voiceio import config, platform as plat, tray
+from voiceio import bubble, config, platform as plat, tray
 from voiceio.audio_source import SpeechSpans, speech_of
 from voiceio.commands import CommandProcessor
 from voiceio.core.decoders.base import Bias
@@ -61,12 +61,24 @@ class VoiceIO:
         # second launch must not overwrite the running one's state.
         if not getattr(self, "_publishes_state", False):
             return
+        self._show_bubble()
         try:   # best-effort: only `service restart` reads it
             tmp = config.STATE_PATH.with_suffix(".tmp")
             tmp.write_text(value.value)
             tmp.replace(config.STATE_PATH)
         except OSError:
             pass
+
+    def _show_bubble(self) -> None:
+        """The bubble mirrors the daemon state: recording, then processing
+        while a final or batch decode runs, hidden otherwise."""
+        sm = self._get_sm()
+        if sm.state is DaemonState.RECORDING:
+            bubble.show("recording")
+        elif sm.state is DaemonState.FINALIZING or sm.has_cancellable_batch:
+            bubble.show("processing")
+        else:
+            bubble.show("idle")
 
     @property
     def _state(self) -> DaemonState:
@@ -827,6 +839,8 @@ class VoiceIO:
         # finalizer thread to exit it.
         has_streaming_session = self._streaming and self._session is not None
         gen, rid, _ = sm.stop_recording(streaming=has_streaming_session)
+        if not self._streaming and audio is not None:
+            sm.begin_batch(gen)   # before the publish: the bubble shows the decode
         self._publish_state(sm.state)
 
         if has_streaming_session:
@@ -848,7 +862,6 @@ class VoiceIO:
             log.info("Stopped recording (%.1fs)", elapsed)
             if audio is not None:
                 # _process owns deactivation (its finally block).
-                sm.begin_batch(gen)
                 self._output_thread(self._process, audio, gen, rid, self._recording_bias,
                                     speech)
             else:
@@ -1108,6 +1121,7 @@ class VoiceIO:
                         sm.classify_final_output(gen) is OutputDisposition.CANCELLED
                     )
                 sm.end_batch(gen)
+                self._show_bubble()
             if discard_audio:
                 self._discard_cancelled_audio(extra)
             # Release the IBus input source after the batch commit (or failure).
@@ -1221,12 +1235,15 @@ class VoiceIO:
         return cue_secs("start")
 
     def _on_interim_text(self, text: str) -> None:
-        """Streaming update: mirror the best-so-far text to the clipboard.
+        """Streaming update: show the best-so-far text in the bubble, and
+        mirror it to the clipboard.
 
-        Runs on the streaming worker thread (a copy is a few ms). Skipped for
-        the clipboard typer, which pastes FROM the clipboard — overwriting it
-        here could race a pending Ctrl+V and paste the full text twice.
+        Runs on the streaming worker thread (a copy is a few ms). The copy is
+        skipped for the clipboard typer, which pastes FROM the clipboard —
+        overwriting it here could race a pending Ctrl+V and paste the full
+        text twice.
         """
+        bubble.set_text(text)
         if self.cfg.output.copy_to_clipboard != "live":
             return
         if self._typers.pastes_from_clipboard:
@@ -1309,6 +1326,8 @@ class VoiceIO:
 
         if self.cfg.tray.enabled:
             tray.start(self.request_shutdown, self.on_hotkey)
+        if self.cfg.bubble.enabled:
+            bubble.start()
 
         self._start_hotkeys()
 
@@ -1360,6 +1379,7 @@ class VoiceIO:
             self._quiet.close()
             self.decoder.close()
             tray.stop()
+            bubble.stop()
             self._ibus.shutdown()
             self._pid_fd.close()
             PID_PATH.unlink(missing_ok=True)

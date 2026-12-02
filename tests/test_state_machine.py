@@ -323,7 +323,7 @@ class TestStreamingConcurrencyFixes:
 
 
 class TestWatchdogBackoffDoesNotStarveOtherChecks:
-    def test_audio_backoff_still_runs_tray_idle_typer_and_ibus_checks(self):
+    def test_audio_backoff_still_runs_tray_bubble_idle_typer_and_ibus_checks(self):
         vio = _make_vio(streaming=True)
         vio.cfg.tray.enabled = True
         vio._watchdog._stream_fail_count = 2
@@ -339,13 +339,16 @@ class TestWatchdogBackoffDoesNotStarveOtherChecks:
         vio._ibus.health_tick = MagicMock()
         vio._ibus.hijacked = MagicMock(return_value=False)
 
-        with patch("voiceio.watchdog.tray") as mock_tray:
+        with patch("voiceio.watchdog.tray") as mock_tray, \
+             patch("voiceio.watchdog.bubble") as mock_bubble:
             mock_tray.is_alive.return_value = False
+            mock_bubble.is_alive.return_value = False
             vio._watchdog.check()
 
         vio.recorder.reopen_stream.assert_not_called()
         vio._idle_audio.tick.assert_called_once()
         mock_tray.restart.assert_called_once_with(vio.on_hotkey)
+        mock_bubble.restart.assert_called_once_with()
         vio._typers.health_upkeep.assert_called_once()
         vio._ibus.health_tick.assert_called_once_with(True)
 

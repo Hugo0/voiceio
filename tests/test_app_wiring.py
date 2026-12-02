@@ -390,3 +390,61 @@ class TestStartCue:
         vio.recorder.reopen_stream = MagicMock(side_effect=OSError("gone"))
         vio.on_hotkey()
         assert events == ["cue"] and vio._state == _State.IDLE
+
+
+class TestBubbleWiring:
+    """The recording bubble mirrors the daemon state and shows interim text."""
+
+    @staticmethod
+    def _vio(streaming: bool = True):
+        decoder = FakeDecoder()
+        decoder.transcribe.return_value = "hello world"
+        vio, _, _ = _make_vio(decoder)
+        vio._streaming = streaming
+        vio._publishes_state = True   # the instance holding the PID lock
+        return vio
+
+    @staticmethod
+    def _dictate(vio, mock_bubble) -> list[str]:
+        """Start, speak, stop, and wait for the bubble to hide again."""
+        vio.on_hotkey()
+        _feed_audio(vio)
+        _allow_stop(vio)
+        vio.on_hotkey()
+        for _ in range(100):
+            shown = [c.args[0] for c in mock_bubble.show.call_args_list]
+            if len(shown) >= 3 and shown[-1] == "idle":
+                break
+            time.sleep(0.05)
+        return shown
+
+    def test_streaming_dictation(self):
+        vio = self._vio(streaming=True)
+        with patch("voiceio.app.bubble") as b:
+            assert self._dictate(vio, b) == ["recording", "processing", "idle"]
+
+    def test_batch_dictation_shows_the_decode_not_a_gap(self):
+        vio = self._vio(streaming=False)
+        with patch("voiceio.app.bubble") as b:
+            assert self._dictate(vio, b) == ["recording", "processing", "idle"]
+
+    def test_cancel_hides_it_at_once(self):
+        vio = self._vio()
+        with patch("voiceio.app.bubble") as b:
+            vio.on_hotkey()
+            vio.cancel()
+        assert [c.args[0] for c in b.show.call_args_list] == ["recording", "idle"]
+
+    def test_interim_text_reaches_it_without_clipboard_mirroring(self):
+        vio = self._vio()
+        assert vio.cfg.output.copy_to_clipboard == "off"
+        with patch("voiceio.app.bubble") as b:
+            vio._on_interim_text("hello there")
+        b.set_text.assert_called_once_with("hello there")
+
+    def test_a_second_instance_never_drives_it(self):
+        vio = self._vio()
+        vio._publishes_state = False   # lost the PID lock: not the daemon
+        with patch("voiceio.app.bubble") as b:
+            vio.on_hotkey()
+        b.show.assert_not_called()
