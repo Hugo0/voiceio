@@ -680,6 +680,12 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
 
     for epoch in range(1, cfg.epochs + 1):
         asr_model.train()
+        # BatchNorm running stats are buffers, not in `best_state`: in train mode
+        # they drift every epoch, and restoring the best epoch's LoRA weights
+        # would export them next to the last epoch's stats.
+        for m in asr_model.modules():
+            if isinstance(m, torch.nn.modules.batchnorm._BatchNorm):
+                m.eval()
         opt.zero_grad(set_to_none=True)
         running, n_batches = 0.0, 0
         et0 = time.monotonic()
