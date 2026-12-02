@@ -3,14 +3,15 @@
     export_nemo_manifests   exported voiceio dataset → NeMo JSONL manifests
     augment_waveform        multi-device acoustic simulation (home/laptop/phone)
     train                   LoRA (merged cleanly) or low-LR fine-tune of a NeMo
-                            Parakeet-TDT checkpoint on a CUDA GPU
+                            Parakeet-TDT checkpoint on a CUDA or Apple (MPS) GPU
     export_sherpa           encoder/decoder/joiner ONNX + int8 quantization +
                             tokens.txt with exact sherpa-onnx metadata, so
                             #4088 pre-tokenized BPE hotwords keep working
 
 Heavy dependencies (`torch`, `nemo_toolkit[asr]`, `onnx`, `onnxruntime`) are
 imported lazily so desktop/server installs stay lightweight. Fine-tuning
-Parakeet needs a CUDA GPU (e.g. a rented GPU or Google Colab); inference runs
+Parakeet needs a GPU: CUDA (e.g. a rented GPU or Google Colab) or an Apple
+Silicon Mac (MPS, fp32, with a plain-PyTorch TDT loss); inference runs
 on CPU via `sherpa-onnx` at the same latency as the stock model because LoRA
 weights are merged directly back into the base `nn.Linear` layers before export.
 
@@ -427,6 +428,81 @@ def export_sherpa(asr_model, out: Path, *, base_url: str = "",
 
 # ── GPU training loop ────────────────────────────────────────────────────
 
+def _train_device(torch) -> str:
+    """CUDA, then Apple's MPS, then CPU; `VOICEIO_TRAIN_DEVICE` overrides."""
+    forced = os.environ.get("VOICEIO_TRAIN_DEVICE", "").strip()
+    if forced:
+        return forced
+    if torch.cuda.is_available():
+        return "cuda"
+    if torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
+
+
+_LOG_ZERO = -1e30  # finite log(0): a real -inf turns logsumexp gradients into NaN
+
+
+def _make_tdt_loss_cls():
+    import torch
+    import torch.nn as nn
+
+    class TDTLossTorch(nn.Module):
+        """NeMo's TDT loss (per-utterance negative log-likelihood) in plain
+        PyTorch. NeMo ships it only as a numba CUDA kernel, so CPU and MPS
+        training swap this in. Same arcs, durations and logit under-normalization
+        (sigma); NeMo's omega (sometimes using the plain RNN-T loss) is left out."""
+
+        def __init__(self, blank: int, durations: list[int], sigma: float):
+            super().__init__()
+            self.blank, self.durations, self.sigma = blank, list(durations), float(sigma)
+            self.reduction = None  # NeMo's RNNTLoss sets this around each call
+
+        def forward(self, acts, labels, act_lens, label_lens):
+            # acts: [B, T, U+1, tokens + blank + durations] joint logits.
+            B, T, U1, _ = acts.shape
+            n_dur = len(self.durations)
+            tok = acts[..., :-n_dur]
+            denom = tok.logsumexp(-1)
+            dur = acts[..., -n_dur:].log_softmax(-1)
+            blank_lp = tok[..., self.blank] - denom - self.sigma
+            idx = labels[:, None, :U1 - 1, None].expand(B, T, U1 - 1, 1)
+            emit_lp = tok[:, :, :-1].gather(-1, idx).squeeze(-1) - denom[:, :, :-1] - self.sigma
+            blank_arc = blank_lp.unsqueeze(-1) + dur             # [B, T, U+1, D]
+            emit_arc = emit_lp.unsqueeze(-1) + dur[:, :, :-1]    # [B, T, U, D]
+            log_zero = acts.new_full((B, 1), _LOG_ZERO)
+            alphas: list = []
+            for t in range(T):
+                if t == 0:
+                    a = torch.cat([acts.new_zeros(B, 1), log_zero.expand(B, U1 - 1)], 1)
+                else:
+                    terms = []
+                    for i, d in enumerate(self.durations):
+                        if 0 < d <= t:
+                            prev = alphas[t - d]
+                            terms.append(prev + blank_arc[:, t - d, :, i])
+                            terms.append(torch.cat([log_zero, prev[:, :-1] + emit_arc[:, t - d, :, i]], 1))
+                    a = torch.stack(terms).logsumexp(0)
+                if 0 in self.durations:
+                    # Duration-0 emissions stay on frame t: a[u] = logaddexp(a[u], a[u-1] + c[u-1]).
+                    # A cumulative sum turns that chain into one logcumsumexp over u.
+                    c = emit_arc[:, t, :, self.durations.index(0)]
+                    s = torch.cat([acts.new_zeros(B, 1), c.cumsum(1)], 1)
+                    a = s + (a - s).logcumsumexp(1)
+                alphas.append(a)
+            alpha = torch.stack(alphas, 1)                       # [B, T, U+1]
+            b = torch.arange(B, device=acts.device)
+            ends = []
+            for i, d in enumerate(self.durations):
+                if d > 0:
+                    t_end = (act_lens - d).clamp(min=0)
+                    end = alpha[b, t_end, label_lens] + blank_arc[b, t_end, label_lens, i]
+                    ends.append(torch.where(act_lens >= d, end, torch.full_like(end, _LOG_ZERO)))
+            return -torch.stack(ends).logsumexp(0)
+
+    return TDTLossTorch
+
+
 def _load_pcm16(path: str) -> np.ndarray:
     with wave.open(path, "rb") as wf:
         pcm = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16)
@@ -470,9 +546,9 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
     from torch.utils.data import DataLoader, Dataset
 
     torch.manual_seed(cfg.seed)
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    if device != "cuda":
-        log.warning("Parakeet fine-tuning on CPU will be very slow; use a CUDA GPU")
+    device = _train_device(torch)
+    if device == "cpu":
+        log.warning("Parakeet fine-tuning on CPU will be very slow; use a CUDA or Apple GPU")
 
     train_manifest, dev_manifest, counts = export_nemo_manifests(
         folder, min_secs=cfg.min_secs, max_secs=cfg.max_secs)
@@ -486,6 +562,10 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
     else:
         asr_model = nemo_asr.models.ASRModel.from_pretrained(model_name=base_id)
     asr_model = asr_model.to(device)
+    if device != "cuda":
+        nemo_loss = asr_model.loss._loss
+        asr_model.loss._loss = _make_tdt_loss_cls()(
+            blank=nemo_loss.blank, durations=nemo_loss.durations, sigma=nemo_loss.sigma)
 
     if getattr(asr_model.joint, "fuse_loss_wer", False):
         # Cap fused sub-batch size so long 28s windows fit comfortably on 16-24 GB GPUs.
@@ -551,13 +631,15 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
         if info is not None and hasattr(info.dataset, "rng"):
             info.dataset.rng = np.random.default_rng(cfg.seed + 101 + worker_id)
 
+    # Spawned workers (macOS, Windows) cannot pickle these local classes.
+    workers = 2 if torch.multiprocessing.get_start_method() == "fork" else 0
     train_loader = DataLoader(
         _ManifestDataset(train_manifest, augment=cfg.device_augment),
-        batch_size=cfg.batch_size, shuffle=True, collate_fn=_collate, num_workers=2,
-        persistent_workers=True, worker_init_fn=_worker_init, pin_memory=(device == "cuda"))
+        batch_size=cfg.batch_size, shuffle=True, collate_fn=_collate, num_workers=workers,
+        persistent_workers=workers > 0, worker_init_fn=_worker_init, pin_memory=(device == "cuda"))
     dev_loader = DataLoader(
         _ManifestDataset(dev_manifest, augment=False),
-        batch_size=cfg.batch_size, shuffle=False, collate_fn=_collate, num_workers=2,
+        batch_size=cfg.batch_size, shuffle=False, collate_fn=_collate, num_workers=workers,
         pin_memory=(device == "cuda")) if counts["dev"] else None
 
     params = [p for _, p in trainable]
