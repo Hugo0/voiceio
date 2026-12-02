@@ -1092,6 +1092,9 @@ class VoiceIO:
                 extra["context"] = context_title
             # Trailing silence makes decoders hallucinate (see SpeechSpans).
             voiced = audio[:speech.voiced_end(0, len(audio))] if speech else audio
+            if not len(voiced):
+                log.info("No speech heard: nothing typed")
+                return
             result = self.engine.transcribe(voiced, bias=bias)
             # Superseded by a newer recording, cancelled, or a voice command
             # discarded it: do not touch the typer.

@@ -66,11 +66,13 @@ class SpeechSpans:
     A stop with a tail (audio.input_latency_ms, hotkey.release_tail_ms) keeps
     recording after the press, for audio still on its way. When none comes,
     that tail is silence, and Whisper or Parakeet given silence still write
-    something: the prompt they were conditioned on, or "Thank you for
-    watching." So only the tail is trimmed (`voiced_end`): everything before
-    the press is decoded as it always was. Audio the VAD has not judged counts
-    as speech, and a recording in which it heard no speech at all is decoded
-    whole: the VAD may be missing a quiet speaker.
+    something: the prompt they were conditioned on, "Thank you for watching."
+    or "Yeah." So the tail is trimmed (`voiced_end`): everything before the
+    press is decoded as it always was. Without a press (an immediate stop, an
+    auto-stop after 5 s of silence, a pass while recording), the tail is the
+    silence after the last speech. Audio the VAD has not judged counts as
+    speech, and a recording in which it heard no speech at all decodes to
+    nothing.
     """
 
     def __init__(self, sample_rate: int = SAMPLE_RATE, unchecked: int = 0) -> None:
@@ -107,11 +109,16 @@ class SpeechSpans:
         ending just before the press keeps its pad too). A tail with no
         speech ends the decode at the press, and a span wholly inside the
         tail with no speech decodes to nothing; a tail no longer than the
-        pad (hold mode's default release tail) is kept whole."""
+        pad (hold mode's default release tail) is kept whole. Without a
+        press, the tail starts where the last speech ends; with no speech
+        heard at all, nothing is decoded."""
+        if self._checked < end:   # unjudged audio counts as speech
+            return end
+        if not self.heard:
+            return start
         pad = int(SPEECH_TAIL_PAD_SECS * self.sample_rate)
-        press = self.press
-        if (press is None or end - press <= pad or not self.heard
-                or self._checked < end):   # unjudged audio counts as speech
+        press = self.press if self.press is not None else self._spans[-1][1]
+        if end - press <= pad:
             return end
         limit = press
         for s, e in reversed(self._spans):
