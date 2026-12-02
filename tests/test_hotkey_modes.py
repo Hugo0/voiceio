@@ -269,6 +269,9 @@ def pynput_handlers(monkeypatch):
         def wait(self):
             pass
 
+        def is_alive(self):
+            return False
+
     keyboard = _fake_pynput(monkeypatch, FakeListener)
     events = []
     pynput_backend.PynputHotkey().start(
@@ -306,50 +309,89 @@ def test_pynput_listeners_start_one_at_a_time(monkeypatch):
     # keyboard layout (TIS/TSM) at once; dictation, TTS and cancel keys each
     # start a listener back to back.
     from voiceio.hotkeys import pynput_backend
+    listener, seen = _layout_reading_listener(read_secs=0.05)
+    _fake_pynput(monkeypatch, listener)
+    backends = [pynput_backend.PynputHotkey() for _ in range(3)]
+    for backend, combo in zip(backends, ("alt_r", "ctrl+alt+s", "esc")):
+        backend.start(combo, lambda: None)
+    for backend in backends:
+        backend.stop()
+    assert seen == [1, 1, 1]
+
+
+def _layout_reading_listener(read_secs):
+    """A pynput-like listener thread that reads the layout for ``read_secs``
+    before it is ready; ``seen`` records how many were reading at each entry."""
     inside, seen = [0], []
     count = threading.Lock()
 
-    class LayoutReadingListener:
+    class LayoutReadingListener(threading.Thread):
         def __init__(self, on_press, on_release):
-            self._ready = threading.Event()
+            super().__init__(daemon=True)
+            self.became_ready = threading.Event()
+            self.halt = threading.Event()
 
-        def start(self):
-            threading.Thread(target=self._run, daemon=True).start()
-
-        def _run(self):   # what pynput's thread does before it is ready
+        def run(self):   # what pynput's thread does before it is ready
             with count:
                 inside[0] += 1
                 seen.append(inside[0])
-            time.sleep(0.05)
+            time.sleep(read_secs)
             with count:
                 inside[0] -= 1
-            self._ready.set()
+            self.became_ready.set()
+            self.halt.wait()   # a ready listener keeps running
 
         def wait(self):
-            self._ready.wait()
+            self.became_ready.wait()
 
-    _fake_pynput(monkeypatch, LayoutReadingListener)
-    for combo in ("alt_r", "ctrl+alt+s", "esc"):
-        pynput_backend.PynputHotkey().start(combo, lambda: None)
+        def stop(self):
+            self.halt.set()
+
+    return LayoutReadingListener, seen
+
+
+def test_pynput_slow_listener_start_never_overlaps_the_next(monkeypatch):
+    # A layout read longer than the caller's timeout: the caller stops
+    # waiting, but the next listener still starts only once this one is ready.
+    from voiceio.hotkeys import pynput_backend
+    monkeypatch.setattr(pynput_backend, "_READY_TIMEOUT_SECS", 0.02)
+    listener, seen = _layout_reading_listener(read_secs=0.4)
+    _fake_pynput(monkeypatch, listener)
+    backends = [pynput_backend.PynputHotkey() for _ in range(3)]
+    t0 = time.monotonic()
+    for backend, combo in zip(backends, ("alt_r", "ctrl+alt+s", "esc")):
+        backend.start(combo, lambda: None)
+    callers_waited = time.monotonic() - t0
+    try:
+        for backend in backends:
+            assert backend._listener.became_ready.wait(5)
+    finally:
+        for backend in backends:
+            backend.stop()
+    assert callers_waited < 0.35            # less than one layout read
     assert seen == [1, 1, 1]
 
 
 def test_pynput_listener_never_ready_does_not_hang_start(monkeypatch):
     # pynput's wait() has no timeout; a listener thread that fails first
-    # (no X display, no layout) never becomes ready.
+    # (no X display, no layout) ends without becoming ready.
     from voiceio.hotkeys import pynput_backend
     monkeypatch.setattr(pynput_backend, "_READY_TIMEOUT_SECS", 0.05)
     never = threading.Event()
+    starts = []
 
     class FailedListener:
         def __init__(self, on_press, on_release):
             pass
 
         def start(self):
-            pass
+            starts.append(self)
 
         def wait(self):
             never.wait()
+
+        def is_alive(self):
+            return False
 
     _fake_pynput(monkeypatch, FailedListener)
     t0 = time.monotonic()
@@ -359,6 +401,7 @@ def test_pynput_listener_never_ready_does_not_hang_start(monkeypatch):
     finally:
         never.set()
     assert time.monotonic() - t0 < 1.0
+    assert len(starts) == 2                 # an ended thread frees the next start
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Unix socket")

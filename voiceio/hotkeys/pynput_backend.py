@@ -18,18 +18,41 @@ _AUTOREPEAT_SECS = 0.05
 # that at once (the dictation, TTS and cancel keys each have a listener).
 _START_LOCK = threading.Lock()
 _READY_TIMEOUT_SECS = 5.0
+_ALIVE_POLL_SECS = 0.05
 
 
 def _start_one_at_a_time(listener) -> None:
-    """Start a pynput listener only once the one before it is ready."""
-    with _START_LOCK:
-        listener.start()
-        # wait() has no timeout, and a listener whose thread failed is never ready.
-        ready = threading.Thread(target=listener.wait, daemon=True, name="pynput-ready")
-        ready.start()
-        ready.join(_READY_TIMEOUT_SECS)
-        if ready.is_alive():
-            log.warning("Pynput hotkey listener not ready after %.0fs", _READY_TIMEOUT_SECS)
+    """Start a pynput listener only once the one before it is ready.
+
+    The lock stays held until this listener is ready or its thread has ended,
+    however long that takes, so a slow layout read never overlaps the next
+    listener's. The caller waits at most _READY_TIMEOUT_SECS; after that the
+    start goes on in the background.
+    """
+    def start() -> None:
+        with _START_LOCK:
+            listener.start()
+            _wait_ready_or_ended(listener)
+
+    starter = threading.Thread(target=start, daemon=True, name="pynput-start")
+    starter.start()
+    starter.join(_READY_TIMEOUT_SECS)
+    if starter.is_alive():
+        log.warning("Pynput hotkey listener not ready after %.0fs, still starting",
+                    _READY_TIMEOUT_SECS)
+
+
+def _wait_ready_or_ended(listener) -> None:
+    # wait() has no timeout, and a listener whose thread failed is never ready.
+    ready = threading.Event()
+
+    def wait() -> None:
+        listener.wait()
+        ready.set()
+
+    threading.Thread(target=wait, daemon=True, name="pynput-ready").start()
+    while not ready.wait(_ALIVE_POLL_SECS) and listener.is_alive():
+        pass
 
 
 def _check_macos_accessibility() -> bool:
