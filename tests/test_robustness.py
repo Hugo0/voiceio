@@ -471,10 +471,12 @@ class TestTrayIsAlive:
             from voiceio import tray
             assert tray.is_alive() is True
 
-    def test_no_backend(self):
+    def test_no_backend_has_nothing_to_restart(self):
+        # restart() only revives the indicator subprocess: a tray that never
+        # started (macOS, no backend) must not warn "died" every health check.
         with patch("voiceio.tray._backend", None):
             from voiceio import tray
-            assert tray.is_alive() is False
+            assert tray.is_alive() is True
 
 
 # ===========================================================================

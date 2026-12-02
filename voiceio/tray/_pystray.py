@@ -1,7 +1,8 @@
-"""In-process pystray backend (macOS primary, Linux fallback).
+"""In-process pystray backend (Windows, Linux fallback).
 
-Used when AppIndicator subprocess isn't available (macOS, or Linux without
-system python3-gi).
+Used when AppIndicator subprocess isn't available (Windows, or Linux without
+system python3-gi). Not on macOS: AppKit needs the main thread, and icon.run()
+runs on a daemon thread here.
 """
 from __future__ import annotations
 

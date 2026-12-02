@@ -56,3 +56,15 @@ def test_pystray_without_x_display_does_not_raise(monkeypatch):
     with patch("builtins.__import__", _import_raising(_DisplayNameError(":0"))):
         assert tray._pystray_backend() is None
         assert _pystray.start(lambda: None, Path("idle.png"), []) is False
+
+
+def test_macos_has_no_tray_yet(monkeypatch):
+    # pystray's status item traps (SIGTRAP) off the main thread, and the
+    # daemon's main thread waits for shutdown: doctor says so, start() skips.
+    monkeypatch.setattr(tray.sys, "platform", "darwin")
+    ok, reason, _ = tray.probe_availability()
+    assert not ok and "not supported on macOS" in reason
+    with patch.object(_pystray, "start") as pystray_start:
+        tray.start(lambda: None)
+    pystray_start.assert_not_called()
+    assert tray._backend is None and tray.is_alive()
