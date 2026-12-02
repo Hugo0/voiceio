@@ -61,9 +61,9 @@ def _cmd_uninstall() -> None:
         except (FileNotFoundError, ValueError):
             pass
 
-        # Kill any running IBus engine process
+        # Kill any running IBus engine process (Linux only: it reads /proc)
         from voiceio.ibus import engine_pids
-        pids = engine_pids()
+        pids = engine_pids() if sys.platform == "linux" else []
         for pid in pids:
             try:
                 os.kill(pid, signal.SIGTERM)

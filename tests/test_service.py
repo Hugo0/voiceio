@@ -235,14 +235,18 @@ def _mac(monkeypatch, tmp_path):
 
 class _FakeLaunchd:
     """launchctl over one agent: bootstrap loads it (RunAtLoad starts it),
-    bootout unloads it, print shows it. Records every command."""
+    bootout unloads it, print shows it. Records every launchctl command;
+    any other command is missing (and recorded in `other`)."""
 
     def __init__(self, loaded=False, stopping_prints=0):
-        self.loaded, self.stopping_prints, self.calls = loaded, stopping_prints, []
+        self.loaded, self.stopping_prints = loaded, stopping_prints
+        self.calls, self.other = [], []
 
     def __call__(self, argv, **kwargs):
         import subprocess
-        assert argv[0] == "launchctl", argv
+        if argv[0] != "launchctl":
+            self.other.append(argv[0])
+            raise FileNotFoundError(argv[0])
         self.calls.append(argv[1:])
         cmd, rc, out = argv[1], 0, ""
         if cmd == "bootstrap":
@@ -382,7 +386,24 @@ def test_service_cli_reports_the_launch_agent(monkeypatch, tmp_path, capsys):
     assert "running:   yes" in out and f"file:      {plist}" in out
     assert cli("stop") == "Service stopped.\n" and not launchd.loaded
     assert cli("restart") == "Service restarted.\n" and launchd.loaded
-    assert all(c[0] != "systemctl" for c in launchd.calls)
+    assert launchd.other == []
+
+
+def test_uninstall_unloads_and_removes_the_launch_agent(monkeypatch, tmp_path, capsys):
+    from voiceio import config
+    from voiceio.cli import uninstall
+    plist = _mac(monkeypatch, tmp_path)
+    monkeypatch.setattr(config, "PID_PATH", tmp_path / "voiceio.pid")  # kills no stray PID
+    plist.parent.mkdir(parents=True)
+    plist.write_bytes(b"")
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    launchd = _FakeLaunchd(loaded=True)
+    monkeypatch.setattr(service.subprocess, "run", launchd)
+    monkeypatch.setattr("builtins.input", lambda prompt="": "y" if "Continue" in prompt else "n")
+    uninstall._cmd_uninstall()
+    assert not launchd.loaded and not plist.exists()
+    assert ["bootout", service._launch_agent_target()] in launchd.calls
+    assert f"  - {plist}\n" in capsys.readouterr().out
 
 
 def test_scheduled_learning_says_it_is_not_on_macos_yet(monkeypatch, tmp_path):
