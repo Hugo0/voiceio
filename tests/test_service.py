@@ -285,7 +285,8 @@ def test_launch_agent_runs_the_unit_command_and_restarts_after_a_crash(monkeypat
     assert agent["ProgramArguments"] == ["/opt/v/bin/voiceio", "run"]
     assert "ExecStart=/opt/v/bin/voiceio run\n" in service._service_unit("/opt/v/bin/voiceio")
     assert agent["RunAtLoad"] is True
-    assert agent["KeepAlive"] == {"SuccessfulExit": False}       # Restart=on-failure
+    # a signal restarts it; exit code 1 (no permission, bad config) must not loop
+    assert agent["KeepAlive"] == {"Crashed": True}
     assert agent["ThrottleInterval"] == 3                          # RestartSec=3
     assert agent["ProcessType"] == "Interactive"                   # CPUWeight=400
     assert agent["EnvironmentVariables"] == {"PYTHONUNBUFFERED": "1"}

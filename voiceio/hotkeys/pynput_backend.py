@@ -48,7 +48,11 @@ class PynputHotkey:
             if not _check_macos_accessibility():
                 return ProbeResult(
                     ok=False, reason="macOS Accessibility permission not granted",
-                    fix_hint="System Settings → Privacy & Security → Accessibility → enable your terminal/Python",
+                    fix_hint=(
+                        "System Settings → Privacy & Security → Accessibility → enable the program "
+                        "that runs voiceio. The background service needs this itself; "
+                        "granting it to your terminal is not enough."
+                    ),
                 )
 
         return ProbeResult(ok=True)
