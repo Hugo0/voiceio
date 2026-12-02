@@ -7,12 +7,20 @@ Covers:
   #3 Watchdog typer/platform mutation goes through lock-guarded, IDLE-gated
      swap helpers.
   #8 SIGTERM runs the same shutdown path as Ctrl-C.
+  #9 Shutdown always ends: a stuck step is named in the log and the process
+     exits anyway; SIGUSR1 dumps every thread's stack to the log dir.
 """
 from __future__ import annotations
 
+import faulthandler
+import logging
+import os
+import signal
 import threading
 import time
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from voiceio.config import Config
 from voiceio.typers.base import TyperBackend
@@ -246,3 +254,75 @@ class TestSigterm:
         handlers[_signal.SIGTERM]()
         assert vio._shutdown.is_set()
         vio._ibus.shutdown.assert_called_once()  # same cleanup path
+
+
+# ── #9: shutdown always ends ─────────────────────────────────────────────
+
+@pytest.fixture
+def stopping_app(monkeypatch, tmp_path):
+    """A VoiceIO whose run() goes straight to its cleanup, touching nothing real."""
+    vio = _make_app()
+    import voiceio.config as vcfg
+    monkeypatch.setattr(vcfg, "PID_PATH", tmp_path / "pid")
+    monkeypatch.setattr(vcfg, "LOG_DIR", tmp_path / "logs")
+    monkeypatch.setattr("voiceio.pidlock.lock_pid_file", lambda fd: None)
+    monkeypatch.setattr("voiceio.platform.import_graphical_env", lambda: None)
+    monkeypatch.setattr("voiceio.platform.redetect", lambda: vio.platform)
+    monkeypatch.setattr("voiceio.app.signal.signal", lambda sig, handler: None)
+    vio._ibus = vio._typers._ibus = MagicMock()
+    vio._typers.try_upgrade = MagicMock()
+    vio.cfg.tray.enabled = False
+    vio.cfg.bubble.enabled = False
+    vio.cfg.feedback.sound_enabled = False
+    vio._hotkey = MagicMock()
+    vio._socket = None
+    vio._tts_hotkey = None
+    vio._shutdown.set()
+    yield vio
+    if hasattr(signal, "SIGUSR1"):
+        faulthandler.unregister(signal.SIGUSR1)
+
+
+class TestBoundedShutdown:
+    def test_a_stuck_step_is_named_and_the_process_exits(self, stopping_app, monkeypatch,
+                                                         caplog):
+        """launchd and systemd wait for the daemon to exit: a cleanup step that
+        never returns (the bubble helper that would not quit) must not hold it."""
+        vio = stopping_app
+        exits: list[int] = []
+        released = threading.Event()
+
+        def exit_(code: int) -> None:   # the real one ends the process here
+            exits.append(code)
+            released.set()
+
+        vio.decoder.close = lambda: released.wait(10)
+        monkeypatch.setattr("voiceio.app._SHUTDOWN_TIMEOUT_SECS", 0.2)
+        monkeypatch.setattr("voiceio.app.os._exit", exit_)
+        with caplog.at_level(logging.ERROR, logger="voiceio"):
+            vio.run()
+        assert exits == [1]
+        assert "step 'decoder' still running after 0s" in caplog.text
+
+    def test_a_clean_shutdown_runs_every_step_and_is_never_forced(self, stopping_app,
+                                                                  monkeypatch, tmp_path):
+        vio = stopping_app
+        exits: list[int] = []
+        monkeypatch.setattr("voiceio.app._SHUTDOWN_TIMEOUT_SECS", 0.2)
+        monkeypatch.setattr("voiceio.app.os._exit", exits.append)
+        vio.run()
+        time.sleep(0.4)                 # past the deadline: a live timer would fire
+        assert exits == []
+        vio._hotkey.stop.assert_called_once()
+        vio._ibus.shutdown.assert_called_once()
+        assert not (tmp_path / "pid").exists()   # the last step ran
+
+    @pytest.mark.skipif(not hasattr(signal, "SIGUSR1"), reason="no SIGUSR1 on Windows")
+    def test_sigusr1_writes_every_thread_stack_to_the_log_dir(self, stopping_app, tmp_path):
+        stopping_app.run()
+        os.kill(os.getpid(), signal.SIGUSR1)
+        stacks = tmp_path / "logs" / "stacks.log"
+        deadline = time.monotonic() + 2
+        while "test_concurrency_lockdown.py" not in stacks.read_text():
+            assert time.monotonic() < deadline, "no Python stack written"
+            time.sleep(0.05)

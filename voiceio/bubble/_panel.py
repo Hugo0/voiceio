@@ -20,6 +20,7 @@ standard library and pyobjc, and AppKit only inside functions.
 """
 from __future__ import annotations
 
+import signal
 import sys
 import threading
 
@@ -201,6 +202,12 @@ class Bubble:
 
 
 def main() -> None:
+    # Ctrl-C in the daemon's terminal reaches this process too. Its
+    # KeyboardInterrupt would go off in the next AppKit callback, the quit,
+    # where AppKit swallows it: the helper never exits and the daemon's
+    # shutdown waits for it. The daemon says when to go (quit, or EOF).
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+
     import AppKit
     from PyObjCTools import AppHelper
 

@@ -1,12 +1,14 @@
 """Recording bubble: the line protocol and the daemon side of the helper process.
 
 The helper itself (AppKit) is replaced by a pipe: these tests read the exact
-bytes the daemon writes, the way _panel.py reads them.
+bytes the daemon writes, the way _panel.py reads them. Only the last test runs
+the real helper, on macOS.
 """
 from __future__ import annotations
 
 import logging
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -264,3 +266,23 @@ def test_stop_kills_a_helper_that_does_not_quit(helpers):
     helper = helpers[0]
     bubble.stop()
     assert helper.killed
+
+
+# ── the real helper (macOS) ─────────────────────────────────────────────
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the helper is an AppKit process")
+def test_ctrl_c_in_the_terminal_does_not_keep_the_helper_alive():
+    """Ctrl-C in the daemon's terminal reaches the helper too (one process
+    group). Its KeyboardInterrupt went off in AppKit's quit callback, which
+    swallows it: the helper never quit, and the daemon's shutdown sat in
+    stop() until it killed the helper 3s later."""
+    pytest.importorskip("AppKit")
+    bubble.start()
+    proc = bubble._proc
+    time.sleep(1.5)                   # well past the helper's interpreter start
+    os.kill(proc.pid, signal.SIGINT)
+    time.sleep(0.2)
+    started = time.monotonic()
+    bubble.stop()
+    assert proc.returncode == 0, "the helper was killed, it did not quit"
+    assert time.monotonic() - started < 1.5
