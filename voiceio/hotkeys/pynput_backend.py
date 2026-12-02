@@ -15,8 +15,9 @@ _AUTOREPEAT_SECS = 0.05
 
 # pynput's macOS listener reads the keyboard layout through Text Input Sources
 # as its thread starts, and HIToolbox aborts the process when two threads do
-# that at once (the dictation, TTS and cancel keys each have a listener).
-_START_LOCK = threading.Lock()
+# that at once (the dictation, TTS and cancel keys each have a listener, and
+# macos_keys.paste() reads the layout too). Every TIS read holds this lock.
+TIS_LOCK = threading.Lock()
 _READY_TIMEOUT_SECS = 5.0
 _ALIVE_POLL_SECS = 0.05
 
@@ -30,7 +31,7 @@ def _start_one_at_a_time(listener) -> None:
     start goes on in the background.
     """
     def start() -> None:
-        with _START_LOCK:
+        with TIS_LOCK:
             listener.start()
             _wait_ready_or_ended(listener)
 

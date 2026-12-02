@@ -1,7 +1,9 @@
 """macOS key injection through Quartz, with Quartz mocked: no real key events."""
 from __future__ import annotations
 
+import contextlib
 import sys
+import threading
 import types
 from unittest.mock import MagicMock, patch
 
@@ -47,18 +49,92 @@ def quartz(monkeypatch):
     return fake
 
 
-def test_paste_is_command_v_with_only_the_command_flag(quartz):
+# What `v` is on, per (UCKeyTranslate modifier state, key code), as read from
+# the installed macOS layouts: 0 is no modifier, 1 is Command.
+QWERTY = {(0, 9): "v", (1, 9): "v"}
+DVORAK = {(0, 47): "v", (1, 47): "v", (0, 9): ".", (1, 9): "."}
+DVORAK_QWERTY_COMMAND = {(0, 47): "v", (1, 9): "v", (1, 47): "."}
+RUSSIAN = {(0, 9): "м", (1, 9): "v"}
+
+
+class FakeLayout(types.ModuleType):
+    """pynput's TIS layout reader over a fixed key table."""
+
+    def __init__(self, keys):
+        super().__init__("pynput._util.darwin")
+        self.keys = keys
+        self.reads: list[bool] = []   # was TIS_LOCK held, per layout read
+
+    @contextlib.contextmanager
+    def keycode_context(self):
+        self.reads.append(pynput_backend.TIS_LOCK.locked())
+        yield "layout"
+
+    def keycode_to_string(self, context, keycode, modifier_state=0):
+        return self.keys.get((modifier_state, keycode), "")
+
+
+@pytest.fixture
+def layout(monkeypatch):
+    def use(keys):
+        fake = FakeLayout(keys)
+        monkeypatch.setitem(sys.modules, "pynput._util.darwin", fake)
+        return fake
+    use(QWERTY)
+    return use
+
+
+def test_paste_is_command_v_with_only_the_command_flag(quartz, layout):
     macos_keys.paste()
     assert quartz.posted == [(9, True, COMMAND), (9, False, COMMAND)]
     assert set(quartz.taps) == {quartz.kCGHIDEventTap}
 
 
-def test_backspace_posts_n_presses_with_no_flags(quartz):
+@pytest.mark.parametrize(("keys", "keycode"), [
+    (DVORAK, 47),                  # Cmd+V is where QWERTY has the period
+    (DVORAK_QWERTY_COMMAND, 9),    # v moves only while Command is up
+    (RUSSIAN, 9),                  # no plain v, but Command types Latin
+    ({}, 9),                       # no layout data: the QWERTY V
+])
+def test_paste_uses_the_key_that_types_v_with_command(quartz, layout, keys, keycode):
+    layout(keys)
+    macos_keys.paste()
+    assert quartz.posted == [(keycode, True, COMMAND), (keycode, False, COMMAND)]
+
+
+def test_paste_reads_the_layout_only_while_no_listener_is_starting(quartz, layout):
+    fake = layout(DVORAK)
+    pynput_backend.TIS_LOCK.acquire()     # a listener still reading the layout
+    paster = threading.Thread(target=macos_keys.paste)
+    try:
+        paster.start()
+        paster.join(0.2)
+        assert fake.reads == [] and quartz.posted == []
+    finally:
+        pynput_backend.TIS_LOCK.release()
+    paster.join(2)
+    assert fake.reads == [True]
+    assert quartz.posted == [(47, True, COMMAND), (47, False, COMMAND)]
+
+
+def test_paste_falls_back_to_qwerty_v_while_the_layout_stays_busy(
+        monkeypatch, quartz, layout):
+    monkeypatch.setattr(macos_keys, "_LAYOUT_WAIT_SECS", 0.05)
+    fake = layout(DVORAK)
+    with pynput_backend.TIS_LOCK:
+        macos_keys.paste()
+    assert fake.reads == []
+    assert quartz.posted == [(9, True, COMMAND), (9, False, COMMAND)]
+
+
+def test_backspace_posts_n_presses_with_no_flags(quartz, layout):
+    fake = layout(DVORAK)
     macos_keys.backspace(3)
     assert quartz.posted == [(51, True, 0), (51, False, 0)] * 3
+    assert fake.reads == []               # the same key on every layout
 
 
-def test_clipboard_typer_pastes_and_deletes_without_osascript(monkeypatch, quartz):
+def test_clipboard_typer_pastes_and_deletes_without_osascript(monkeypatch, quartz, layout):
     monkeypatch.setattr(clip_mod.sys, "platform", "darwin")
     monkeypatch.setattr(clip_mod.shutil, "which", lambda name: f"/usr/bin/{name}")
     typer = ClipboardTyper()
