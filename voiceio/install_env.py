@@ -120,6 +120,15 @@ def _exec_start(unit: Path) -> str | None:
     return None
 
 
+def _launch_agent_program(plist: Path) -> str | None:
+    """The program a launchd agent runs (ProgramArguments' first item)."""
+    import plistlib
+    try:
+        return plistlib.loads(plist.read_bytes())["ProgramArguments"][0]
+    except (OSError, ValueError, LookupError):
+        return None
+
+
 def _launcher_paths(launcher: Path) -> list[str]:
     """Paths the IBus launcher bakes in: VOICEIO_PKG_ROOT, SYSTEM_PY, INSTALL_PY."""
     try:
@@ -145,6 +154,8 @@ def stale_install_paths() -> list[tuple[str, str, str]]:
                         ("learning service", service.LEARN_SERVICE_PATH)):
         if prog := _exec_start(unit):
             refs.append((f"{label} {unit}", prog))
+    if prog := _launch_agent_program(service.LAUNCH_AGENT_PATH):
+        refs.append((f"autostart service {service.LAUNCH_AGENT_PATH}", prog))
     refs += [(f"IBus launcher {ibus_install.LAUNCHER_PATH}", p)
              for p in _launcher_paths(ibus_install.LAUNCHER_PATH)]
     for name in service.SCRIPT_NAMES:

@@ -184,6 +184,17 @@ def test_doctor_flags_a_unit_whose_binary_is_gone(tmp_path, written, monkeypatch
         (f"autostart service {written['unit']}", str(gone), "no longer exists")]
 
 
+def test_doctor_flags_a_launch_agent_whose_binary_is_gone(tmp_path, written, monkeypatch):
+    import plistlib
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "cache"))
+    plist = tmp_path / "org.voiceio.daemon.plist"
+    monkeypatch.setattr(service, "LAUNCH_AGENT_PATH", plist)
+    gone = tmp_path / "old-venv" / "bin" / "voiceio"
+    plist.write_bytes(plistlib.dumps(service._launch_agent(str(gone))))
+    assert install_env.stale_install_paths() == [
+        (f"autostart service {plist}", str(gone), "no longer exists")]
+
+
 def test_doctor_is_quiet_for_a_durable_install(tmp_path, written, monkeypatch):
     monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "cache"))
     good = tmp_path / "venv" / "bin" / "voiceio"

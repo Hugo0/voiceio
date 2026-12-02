@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 import sys
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -673,7 +672,12 @@ def _install_autostart(state: SetupState) -> None:
             else:
                 sp.warn("Could not add to Startup folder")
     elif state.checks["is_mac"]:
-        pass  # macOS autostart not yet supported
+        with Spinner("Installing launchd agent...") as sp:
+            if install_service():
+                sp.ok("launchd agent installed: voiceio starts at login")
+                state.autostart = True
+            else:
+                sp.warn("Could not install the launchd agent")
     else:
         from voiceio.service import has_systemd
         if has_systemd():
@@ -709,16 +713,9 @@ def _verify_hotkey(state: SetupState) -> None:
 def _start_service() -> None:
     """Start (or restart) the service so it's immediately usable."""
     from voiceio.hotkeys.socket_backend import SOCKET_PATH
-    from voiceio.service import is_running
-    action = "restart" if is_running() else "start"
+    from voiceio.service import restart_service
     SOCKET_PATH.unlink(missing_ok=True)
-    try:
-        subprocess.run(
-            ["systemctl", "--user", action, "voiceio.service"],
-            capture_output=True, timeout=5,
-        )
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        pass
+    restart_service()
 
     with Spinner("Waiting for service to start...") as sp:
         if _wait_for_service_ready(timeout=30):
