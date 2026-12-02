@@ -38,11 +38,14 @@ class PynputTyper(KeystrokeTyper):
             return ProbeResult(ok=False, reason="pynput typing does not work on Wayland")
 
         if sys.platform == "darwin":
-            from voiceio.hotkeys.pynput_backend import _check_macos_accessibility
+            from voiceio.hotkeys.pynput_backend import (
+                MACOS_ACCESSIBILITY_HINT,
+                _check_macos_accessibility,
+            )
             if not _check_macos_accessibility():
                 return ProbeResult(
                     ok=False, reason="macOS Accessibility permission not granted",
-                    fix_hint="System Settings → Privacy & Security → Accessibility → enable your terminal/Python",
+                    fix_hint=MACOS_ACCESSIBILITY_HINT,
                 )
 
         return ProbeResult(ok=True)

@@ -56,6 +56,13 @@ def _wait_ready_or_ended(listener) -> None:
         pass
 
 
+MACOS_ACCESSIBILITY_HINT = (
+    "System Settings → Privacy & Security → Accessibility → enable the program that runs "
+    "voiceio: your terminal, or voiceio.app for the background service "
+    "('voiceio doctor' shows what the app is missing)."
+)
+
+
 def _check_macos_accessibility() -> bool:
     """Check if the current process has macOS Accessibility permission."""
     try:
@@ -90,11 +97,7 @@ class PynputHotkey:
             if not _check_macos_accessibility():
                 return ProbeResult(
                     ok=False, reason="macOS Accessibility permission not granted",
-                    fix_hint=(
-                        "System Settings → Privacy & Security → Accessibility → enable the program "
-                        "that runs voiceio. The background service needs this itself; "
-                        "granting it to your terminal is not enough."
-                    ),
+                    fix_hint=MACOS_ACCESSIBILITY_HINT,
                 )
 
         return ProbeResult(ok=True)

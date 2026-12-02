@@ -167,5 +167,5 @@ def test_missing_accessibility_hint_says_the_service_needs_it_too(monkeypatch):
     monkeypatch.setattr(pynput_backend, "_check_macos_accessibility", lambda: False)
     probe = pynput_backend.PynputHotkey().probe()
     assert not probe.ok
-    assert "background service" in probe.fix_hint
-    assert "terminal is not enough" in probe.fix_hint
+    assert "voiceio.app for the background service" in probe.fix_hint
+    assert "voiceio doctor" in probe.fix_hint
