@@ -106,6 +106,9 @@ def _join_text(a: str, b: str) -> str:
     return a + " " + b
 
 
+_SENTENCE_END = (".", "?", "!")
+
+
 def _bare(word: str) -> str:
     return re.sub(r"[^\w']", "", word).lower()
 
@@ -118,13 +121,13 @@ def _join_at_cut(left: str, right: str, across: str) -> str:
     its case. A real sentence end, or words `across` does not have, leave
     the join as decoded."""
     left, right = left.strip(), (right or "").strip()
-    if not left.endswith(".") or not right:
+    if not left.endswith(_SENTENCE_END) or not right:
         return _join_text(left, right)
     last, first = left.split()[-1], right.split()[0]
     words = across.split()
     for a, b in zip(words, words[1:]):
         if _bare(a) == _bare(last) and _bare(b) == _bare(first):
-            if not a.endswith((".", "?", "!")):
+            if not a.endswith(_SENTENCE_END):
                 left = left[:-1] + re.search(r"\W*$", a).group()
                 if b[0].islower():
                     right = right[0].lower() + right[1:]
@@ -424,7 +427,7 @@ class StreamingSession:
         """`left` + `right`, decoded on either side of sample `cut`. A decoder
         that takes no prompt decodes the audio around the cut once more, so
         the join is punctuated like one utterance (see _join_at_cut)."""
-        if (not left.endswith(".") or not right
+        if (not left.endswith(_SENTENCE_END) or not right
                 or BiasMode.PROMPT in self._decoder.capabilities.bias):
             return _join_text(left, right)
         width = int(_CUT_WINDOW_SECS * self._sample_rate)

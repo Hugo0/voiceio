@@ -1184,12 +1184,20 @@ def test_stop_decodes_tail_in_parallel_with_inflight_freeze():
     # The window has a comma there and the next word in lower case.
     ("then it will be used.", "The new image set.", "be used, the new image",
      "then it will be used, the new image set."),
+    # The same for a question or an exclamation the cut made.
+    ("So, you think that?", "Now it will work better?",
+     "you think that now it will work", "So, you think that now it will work better?"),
+    ("Wow, look at that!", "It is big.", "look at that, it is big",
+     "Wow, look at that, it is big."),
+    # A real question or exclamation stays.
+    ("Is it ready?", "Yes it is.", "Is it ready? Yes it is", "Is it ready? Yes it is."),
+    ("Wow!", "It works.", "Wow! It works.", "Wow! It works."),
     # A real sentence end stays.
     ("It works.", "Next we test it.", "It works. Next we",
      "It works. Next we test it."),
     # Words the window does not have: joined as decoded.
     ("It works.", "Next we test it.", "it worked next", "It works. Next we test it."),
-    ("Is it?", "Yes.", "is it yes", "Is it? Yes."),
+    ("Is it?", "Yes.", "is it so", "Is it? Yes."),
     ("", "Yes.", "yes", "Yes."),
     ("It works.", "", "it works", "It works."),
 ])
