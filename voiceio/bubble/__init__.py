@@ -173,4 +173,5 @@ def stop() -> None:
     try:
         proc.wait(timeout=3)
     except subprocess.TimeoutExpired:
+        log.warning("Bubble: helper did not quit within 3s, killing it")
         proc.kill()
