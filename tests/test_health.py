@@ -1,6 +1,7 @@
 """Tests for health report generation."""
 from __future__ import annotations
 
+import sys
 from unittest.mock import patch, MagicMock
 
 import pytest
@@ -10,7 +11,7 @@ from voiceio.backends import ProbeResult
 from voiceio.platform import Platform
 
 
-def test_health_report_structure():
+def test_health_report_structure(monkeypatch):
     p = Platform(os="linux", display_server="wayland", desktop="gnome",
                  has_ydotool=True, has_input_group=True)
 
@@ -20,9 +21,11 @@ def test_health_report_structure():
     def mock_typer_resolve(platform):
         return [("ydotool", MagicMock(), ProbeResult(ok=True))]
 
+    # setitem, not patch.dict: patch.dict would also unload pystray when the
+    # block ends, and its macOS backend cannot register its classes twice.
+    monkeypatch.setitem(sys.modules, "sounddevice", MagicMock())
     with patch("voiceio.health.hotkey_chain.resolve", mock_hotkey_resolve), \
-         patch("voiceio.health.typer_chain.resolve", mock_typer_resolve), \
-         patch.dict("sys.modules", {"sounddevice": MagicMock()}):
+         patch("voiceio.health.typer_chain.resolve", mock_typer_resolve):
         report = check_health(p)
 
     assert report.platform == p
@@ -31,7 +34,7 @@ def test_health_report_structure():
     assert len(report.typer_backends) == 1
 
 
-def test_health_report_format():
+def test_health_report_format(monkeypatch):
     p = Platform(os="linux", display_server="wayland", desktop="gnome")
 
     def mock_hotkey_resolve(platform):
@@ -46,9 +49,9 @@ def test_health_report_format():
             ("clipboard", MagicMock(), ProbeResult(ok=True)),
         ]
 
+    monkeypatch.setitem(sys.modules, "sounddevice", MagicMock())
     with patch("voiceio.health.hotkey_chain.resolve", mock_hotkey_resolve), \
-         patch("voiceio.health.typer_chain.resolve", mock_typer_resolve), \
-         patch.dict("sys.modules", {"sounddevice": MagicMock()}):
+         patch("voiceio.health.typer_chain.resolve", mock_typer_resolve):
         report = check_health(p)
 
     text = format_report(report)

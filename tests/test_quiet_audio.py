@@ -206,7 +206,9 @@ def test_calls_never_block_the_caller(tools):
         return desk(cmd, **kwargs)
 
     quiet = QuietAudio(pause_media=True, duck_volume=0.5, run=slow)
-    quiet.start()
+    # The duck waits out the start chime, so the stop always lands before it
+    # looks; without the delay the volume worker could win the race.
+    quiet.start(duck_after=0.5)
     quiet.stop()          # returns although the start is still running
     assert desk.calls == []
     gate.set()

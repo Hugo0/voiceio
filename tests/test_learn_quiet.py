@@ -154,16 +154,14 @@ def test_hold_marks_the_file_only_inside_the_block(monkeypatch, tmp_path):
 
 
 def _group_members(pgid):
-    """Live (non-zombie) processes in process group `pgid`, from /proc."""
-    import os
+    """Live (non-zombie) processes in process group `pgid`."""
+    import subprocess
+    out = subprocess.run(["ps", "-A", "-o", "pid=,pgid=,stat="],
+                         capture_output=True, text=True, check=True).stdout
     members = []
-    for pid in filter(str.isdigit, os.listdir("/proc")):
-        try:
-            with open(f"/proc/{pid}/stat") as f:
-                fields = f.read().rsplit(")", 1)[1].split()
-        except OSError:
-            continue
-        if int(fields[2]) == pgid and fields[0] != "Z":
+    for line in out.splitlines():
+        pid, group, stat = line.split()
+        if int(group) == pgid and not stat.startswith("Z"):
             members.append(int(pid))
     return members
 

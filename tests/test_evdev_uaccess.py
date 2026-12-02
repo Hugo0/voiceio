@@ -58,7 +58,7 @@ def _deny_all_inputs(monkeypatch, tmp_path):
     monkeypatch.setattr("builtins.open", deny)
 
 
-def test_probe_offers_uaccess_rule(monkeypatch, tmp_path):
+def test_probe_offers_uaccess_rule(fake_evdev, monkeypatch, tmp_path):
     monkeypatch.setattr("voiceio.platform.is_nixos", lambda: False)
     monkeypatch.setattr(evdev_mod, "_pynput_covers_hotkey", lambda: False)
     _deny_all_inputs(monkeypatch, tmp_path)
@@ -68,7 +68,7 @@ def test_probe_offers_uaccess_rule(monkeypatch, tmp_path):
     assert "usermod -aG input" in result.fix_hint  # documented fallback
 
 
-def test_probe_on_nixos_gives_config_hint(monkeypatch, tmp_path):
+def test_probe_on_nixos_gives_config_hint(fake_evdev, monkeypatch, tmp_path):
     monkeypatch.setattr("voiceio.platform.is_nixos", lambda: True)
     _deny_all_inputs(monkeypatch, tmp_path)
     result = evdev_mod.EvdevHotkey().probe()

@@ -3,6 +3,7 @@ optional there, and setup/doctor must not fail on it or offer the install."""
 from __future__ import annotations
 
 import argparse
+import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -25,14 +26,16 @@ def _cfg(backend="auto"):
 
 def _report(display, pynput_ok=True, backend="auto", monkeypatch=None):
     monkeypatch.setattr(config, "load", lambda *a, **k: _cfg(backend))
+    # setitem, not patch.dict: patch.dict would also unload pystray when the
+    # block ends, and its macOS backend cannot register its classes twice.
+    monkeypatch.setitem(sys.modules, "sounddevice", MagicMock())
     p = Platform(os="linux", display_server=display, desktop="kde")
     chain = ([("pynput", MagicMock(), ProbeResult(ok=pynput_ok, reason="pynput missing"))]
              if display == "x11" else [])
     chain += [("evdev", MagicMock(), _DENIED), ("socket", MagicMock(), ProbeResult(ok=True))]
     with patch("voiceio.health.hotkey_chain.resolve", lambda platform: chain), \
          patch("voiceio.health.typer_chain.resolve",
-               lambda platform: [("xdotool", MagicMock(), ProbeResult(ok=True))]), \
-         patch.dict("sys.modules", {"sounddevice": MagicMock()}):
+               lambda platform: [("xdotool", MagicMock(), ProbeResult(ok=True))]):
         return health.check_health(p)
 
 
@@ -102,7 +105,7 @@ def test_doctor_fix_still_offers_udev_install_on_wayland(monkeypatch):
     assert [a[0] for a in privileged] == ["Fix evdev"]
 
 
-def test_probe_drops_udev_fix_when_pynput_covers(monkeypatch, tmp_path):
+def test_probe_drops_udev_fix_when_pynput_covers(fake_evdev, monkeypatch, tmp_path):
     from pathlib import Path
     monkeypatch.setattr("voiceio.platform.is_nixos", lambda: False)
     monkeypatch.setattr(evdev_mod, "_pynput_covers_hotkey", lambda: True)

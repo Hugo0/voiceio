@@ -2,8 +2,14 @@
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 from pathlib import Path
+
+# macOS caps AF_UNIX paths at 104 bytes and its default temp dir is deeper than
+# that, so tests that bind a socket under tmp_path need a short temp root.
+if sys.platform == "darwin":
+    os.environ.setdefault("PYTEST_DEBUG_TEMPROOT", "/tmp")
 
 # Sandbox HOME and the XDG dirs *before* voiceio is imported: config paths are
 # resolved at import time, and a test that forgets to patch one (or a daemon
@@ -214,6 +220,14 @@ def _isolate_user_state(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "voiceio.config.POSTCORRECT_PAIRS_PATH", tmp_path / "state" / "postcorrect_pairs.jsonl",
     )
+
+
+@pytest.fixture
+def fake_evdev(monkeypatch):
+    """`import evdev` succeeds on machines where the Linux-only package isn't installed."""
+    import sys
+    from unittest.mock import MagicMock
+    monkeypatch.setitem(sys.modules, "evdev", MagicMock())
 
 
 @pytest.fixture

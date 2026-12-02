@@ -1,7 +1,12 @@
 import subprocess
 import sys
 
+import pytest
+
 from voiceio.ibus import engine_pids
+
+pytestmark = pytest.mark.skipif(
+    sys.platform != "linux", reason="engine_pids reads /proc; the IBus engine is Linux-only")
 
 
 def test_engine_pids_match_exact_argv_not_lookalikes(tmp_path):
