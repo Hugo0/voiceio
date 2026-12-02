@@ -248,3 +248,48 @@ def test_stop_press_sample_flows_from_history_to_teacher(monkeypatch, tmp_path):
     n = teacher.label_clips(found, _FakeTeacher())
     assert n == 1
     assert seen == [24000]
+
+
+class _FakeTensor:
+    """Stands in for a tensor on `device`; MPS before PyTorch 2.9 has no logcumsumexp."""
+
+    def __init__(self, device_type: str, supported: bool, log: list | None = None):
+        self.device = types.SimpleNamespace(type=device_type)
+        self.supported, self.log = supported, log if log is not None else []
+
+    def logcumsumexp(self, dim):
+        self.log.append((self.device.type, dim))
+        if not self.supported:
+            raise NotImplementedError("The operator 'aten::_logcumsumexp' is not currently implemented for the MPS device")
+        return self
+
+    def cpu(self):
+        return _FakeTensor("cpu", True, self.log)
+
+    def to(self, device):
+        return f"moved to {device.type}"
+
+
+def test_logcumsumexp_runs_on_cpu_when_mps_has_no_kernel():
+    log: list = []
+    x = _FakeTensor("mps", False, log)
+    assert parakeet._logcumsumexp(x) == "moved to mps"
+    assert log == [("mps", 1), ("cpu", 1)]
+
+
+def test_logcumsumexp_stays_on_the_device_when_supported():
+    log: list = []
+    x = _FakeTensor("mps", True, log)
+    assert parakeet._logcumsumexp(x) is x
+    assert log == [("mps", 1)]
+
+
+def test_logcumsumexp_does_not_hide_other_devices_errors():
+    with pytest.raises(NotImplementedError):
+        parakeet._logcumsumexp(_FakeTensor("cuda", False))
+
+
+@pytest.mark.parametrize("device,kind", [
+    ("cuda", "cuda"), ("cuda:0", "cuda"), ("cuda:1", "cuda"), ("mps", "mps"), ("cpu", "cpu")])
+def test_device_kind_ignores_the_index(device, kind):
+    assert parakeet._device_kind(device) == kind

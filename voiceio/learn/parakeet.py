@@ -440,6 +440,22 @@ def _train_device(torch) -> str:
     return "cpu"
 
 
+def _device_kind(device: str) -> str:
+    """The backend of a device string: "cuda" for "cuda:0"."""
+    return device.partition(":")[0]
+
+
+def _logcumsumexp(x):
+    """``x.logcumsumexp(1)``. PyTorch before 2.9 has no MPS kernel for it, so
+    run that one op on the CPU there."""
+    try:
+        return x.logcumsumexp(1)
+    except NotImplementedError:
+        if x.device.type != "mps":
+            raise
+        return x.cpu().logcumsumexp(1).to(x.device)
+
+
 _LOG_ZERO = -1e30  # finite log(0): a real -inf turns logsumexp gradients into NaN
 
 
@@ -488,7 +504,7 @@ def _make_tdt_loss_cls():
                     # A cumulative sum turns that chain into one logcumsumexp over u.
                     c = emit_arc[:, t, :, self.durations.index(0)]
                     s = torch.cat([acts.new_zeros(B, 1), c.cumsum(1)], 1)
-                    a = s + (a - s).logcumsumexp(1)
+                    a = s + _logcumsumexp(a - s)
                 alphas.append(a)
             alpha = torch.stack(alphas, 1)                       # [B, T, U+1]
             b = torch.arange(B, device=acts.device)
@@ -547,7 +563,8 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
 
     torch.manual_seed(cfg.seed)
     device = _train_device(torch)
-    if device == "cpu":
+    kind = _device_kind(device)   # backend decisions; transfers keep the full device
+    if kind == "cpu":
         log.warning("Parakeet fine-tuning on CPU will be very slow; use a CUDA or Apple GPU")
 
     train_manifest, dev_manifest, counts = export_nemo_manifests(
@@ -562,7 +579,7 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
     else:
         asr_model = nemo_asr.models.ASRModel.from_pretrained(model_name=base_id)
     asr_model = asr_model.to(device)
-    if device != "cuda":
+    if kind != "cuda":
         nemo_loss = asr_model.loss._loss
         asr_model.loss._loss = _make_tdt_loss_cls()(
             blank=nemo_loss.blank, durations=nemo_loss.durations, sigma=nemo_loss.sigma)
@@ -636,11 +653,11 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
     train_loader = DataLoader(
         _ManifestDataset(train_manifest, augment=cfg.device_augment),
         batch_size=cfg.batch_size, shuffle=True, collate_fn=_collate, num_workers=workers,
-        persistent_workers=workers > 0, worker_init_fn=_worker_init, pin_memory=(device == "cuda"))
+        persistent_workers=workers > 0, worker_init_fn=_worker_init, pin_memory=(kind == "cuda"))
     dev_loader = DataLoader(
         _ManifestDataset(dev_manifest, augment=False),
         batch_size=cfg.batch_size, shuffle=False, collate_fn=_collate, num_workers=workers,
-        pin_memory=(device == "cuda")) if counts["dev"] else None
+        pin_memory=(kind == "cuda")) if counts["dev"] else None
 
     params = [p for _, p in trainable]
     opt = torch.optim.AdamW(params, lr=cfg.lr, weight_decay=cfg.weight_decay)
@@ -655,9 +672,9 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
         return max(0.05, 0.5 * (1.0 + math.cos(math.pi * min(1.0, progress))))
 
     sched = torch.optim.lr_scheduler.LambdaLR(opt, _lr_factor)
-    use_bf16 = device == "cuda" and torch.cuda.is_bf16_supported()
+    use_bf16 = kind == "cuda" and torch.cuda.is_bf16_supported()
     amp_dtype = torch.bfloat16 if use_bf16 else torch.float16
-    scaler = torch.amp.GradScaler("cuda", enabled=(device == "cuda" and not use_bf16))
+    scaler = torch.amp.GradScaler("cuda", enabled=(kind == "cuda" and not use_bf16))
 
     def _eval_dev() -> float:
         if dev_loader is None:
@@ -666,7 +683,7 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
         losses = []
         with torch.no_grad():
             for batch in dev_loader:
-                with torch.amp.autocast(device, dtype=amp_dtype, enabled=(device == "cuda")):
+                with torch.amp.autocast(kind, dtype=amp_dtype, enabled=(kind == "cuda")):
                     loss = _tdt_step(asr_model, batch, device, train_mode=False)
                 if torch.isfinite(loss):
                     losses.append(float(loss.item()))
@@ -690,7 +707,7 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
         running, n_batches = 0.0, 0
         et0 = time.monotonic()
         for step, batch in enumerate(train_loader, 1):
-            with torch.amp.autocast(device, dtype=amp_dtype, enabled=(device == "cuda")):
+            with torch.amp.autocast(kind, dtype=amp_dtype, enabled=(kind == "cuda")):
                 loss = _tdt_step(asr_model, batch, device, train_mode=True)
                 scaled = loss / max(1, cfg.grad_accum)
             if not torch.isfinite(loss):
