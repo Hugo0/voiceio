@@ -1,7 +1,8 @@
 """Tests for transcriber subprocess protocol."""
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+import json
+from unittest.mock import MagicMock, patch, PropertyMock
 
 import pytest
 
@@ -32,7 +33,7 @@ class TestTranscriberProtocol:
         assert result is None
 
     def test_crash_recovery_flag(self):
-        from voiceio.core.decoders.faster_whisper import Transcriber
+        from voiceio.core.decoders.faster_whisper import Transcriber, MAX_RESTARTS
 
         mock_proc = MagicMock()
         mock_proc.stdout.readline.return_value = "READY\n"
@@ -100,6 +101,7 @@ class TestRestartBudgetReset:
 
     def test_healthy_period_resets_counter(self):
         from voiceio.core.decoders.faster_whisper import MAX_RESTARTS, RESTART_RESET_SECS
+        import time as _time
         t, mock_proc = self._make()
 
         # Simulate having already hit the ceiling long ago. Patch monotonic

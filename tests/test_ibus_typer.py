@@ -4,11 +4,11 @@ from __future__ import annotations
 import socket
 import sys
 import threading
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 
 import pytest
 
-from voiceio.typers.ibus import IBusTyper
+from voiceio.typers.ibus import IBusTyper, SOCKET_PATH
 
 _needs_unix = pytest.mark.skipif(
     sys.platform == "win32", reason="AF_UNIX not available on Windows",
@@ -79,8 +79,7 @@ class TestIBusTyper:
         messages, _, _ = mock_socket
         typer = IBusTyper()
         typer.type_text("")
-        import time
-        time.sleep(0.02)
+        import time; time.sleep(0.02)
         assert len(messages) == 0
 
     def test_update_preedit(self, mock_socket):

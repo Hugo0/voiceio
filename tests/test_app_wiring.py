@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 from fakes import FakeDecoder
 
 import numpy as np
+import pytest
 
 from voiceio.config import Config
 

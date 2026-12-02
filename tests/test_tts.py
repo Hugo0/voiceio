@@ -1,6 +1,7 @@
 """Tests for TTS engine chain, espeak, and player."""
 from unittest.mock import patch, MagicMock
 import io
+import struct
 import wave
 
 import numpy as np

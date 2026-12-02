@@ -1,6 +1,7 @@
 """Tests for number word to digit conversion."""
 from __future__ import annotations
 
+import pytest
 
 from voiceio.numbers import convert_numbers
 

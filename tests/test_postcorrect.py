@@ -267,6 +267,7 @@ def _read_pairs(path):
 
 
 def test_applied_correction_recorded(tmp_path, monkeypatch):
+    import voiceio.postcorrect as pcmod
     from voiceio import config as cfgmod
     pairs = tmp_path / "pairs.jsonl"
     monkeypatch.setattr(cfgmod, "POSTCORRECT_PAIRS_PATH", pairs)
@@ -309,6 +310,7 @@ def test_no_recording_when_disabled(tmp_path, monkeypatch):
 def test_hung_request_blocks_next_call_not_thread_pileup(tmp_path, monkeypatch):
     """A worker abandoned at the deadline makes the NEXT call skip the LLM."""
     import threading as _threading
+    import time as _time
     from voiceio import config as cfgmod
     monkeypatch.setattr(cfgmod, "POSTCORRECT_PAIRS_PATH", tmp_path / "pairs.jsonl")
     cfg = _cfg()

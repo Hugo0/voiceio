@@ -96,6 +96,7 @@ def test_set_value_preserves_comments_and_sections(tmp_path):
 def test_example_config_matches_defaults():
     """config.example.toml documents every option with its real default."""
     import dataclasses
+    from pathlib import Path
 
     from voiceio.config import Config, ModelConfig
     example = tomllib.loads(

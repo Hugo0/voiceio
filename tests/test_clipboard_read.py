@@ -1,6 +1,7 @@
 """Tests for clipboard_read module."""
 from unittest.mock import patch, MagicMock
 
+import pytest
 
 
 def _mock_platform(os="linux", display_server="x11", desktop="gnome"):
