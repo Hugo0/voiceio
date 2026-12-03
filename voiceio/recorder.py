@@ -107,6 +107,9 @@ class AudioRecorder:
         # Closed on purpose while idle (idle_audio.py): no stream is healthy
         # then, and the watchdog must not reopen it.
         self._parked = False
+        # An open in progress (a Bluetooth profile switch can take seconds):
+        # not a dead stream for the watchdog to reopen.
+        self._opening = False
         self._lock = threading.Lock()
         self._recording = False
         self._tap: Callable[[np.ndarray], None] | None = None
@@ -172,17 +175,19 @@ class AudioRecorder:
             self._last_callback_time = 0.0
             from voiceio import audio_devices
             with audio_devices.stream_in_use():
+                self._opening = True
                 try:
-                    stream = audio_devices.open_bounded(self._start_stream, "mic")
+                    self._stream = audio_devices.open_bounded(self._start_stream, "mic")
+                    self._opened_at = time.monotonic()
                 except Exception:
                     if audio_devices.stuck():
                         audio_devices.restart_daemon(
                             "a mic stream stop never returned, and a new mic stream "
                             "cannot open")
                     raise
-                self._stream = stream
-                self._opened_at = time.monotonic()
-                log.info("Mic open: %s", self._describe_device(stream))
+                finally:
+                    self._opening = False
+                log.info("Mic open: %s", self._describe_device(self._stream))
             log.debug("Audio stream opened (prebuffer=%.1fs)", self.prebuffer_secs)
 
     def _start_stream(self) -> sd.InputStream:
@@ -228,7 +233,7 @@ class AudioRecorder:
         4. Callback heartbeat stale         — stream "active" but no callbacks
            (device silently disconnected, PipeWire graph change, driver bug)
         """
-        if self._parked:
+        if self._parked or self._opening:
             return True, ""
         if self._stream is None:
             return False, "stream is None"

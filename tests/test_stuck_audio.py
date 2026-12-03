@@ -199,6 +199,27 @@ def test_the_watchdog_leaves_a_mic_being_parked_alone(monkeypatch, caplog):
     assert rec.is_parked and not rec.is_open and len(FakeStream.made) == 1
 
 
+def test_the_watchdog_leaves_a_mic_being_opened_alone(monkeypatch, caplog):
+    """12-03: the hotkey's open waited on CoreAudio; the watchdog read the
+    stream as None and queued a reopen behind it."""
+    monkeypatch.setattr(audio_devices, "OPEN_TIMEOUT_SECS", 5.0)
+    FakeStream.hang_start = threading.Event()
+    rec = AudioRecorder(AudioConfig())
+    opener = threading.Thread(target=rec.open_stream)
+    opener.start()
+    while not FakeStream.made:
+        time.sleep(0.01)
+
+    t0 = time.monotonic()
+    with caplog.at_level(logging.WARNING, logger="voiceio"):
+        _watchdog(rec).check()
+    assert time.monotonic() - t0 < 1                 # did not queue behind the open
+    assert "unhealthy" not in caplog.text
+    FakeStream.hang_start.set()
+    opener.join(2)
+    assert rec.is_open and len(FakeStream.made) == 1
+
+
 def test_a_reopen_queued_behind_the_idle_close_does_not_unpark_the_mic(monkeypatch):
     """The 12-02 order: the watchdog judged the stream dead, then waited for
     the lock while the park ran. Once the park is done there is nothing to
