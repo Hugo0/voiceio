@@ -503,6 +503,14 @@ def test_restart_fails_while_the_old_daemon_never_exits(monkeypatch, tmp_path):
     assert "bootstrap" not in [c[0] for c in launchd.calls]
 
 
+def test_a_stopping_daemon_is_not_waited_on_as_busy(monkeypatch):
+    from voiceio import config, pidlock
+    from voiceio.cli.servicecmd import wait_until_idle
+    monkeypatch.setattr(pidlock, "daemon_alive", lambda path: True)
+    config.STATE_PATH.write_text(config.STATE_STOPPING)
+    assert wait_until_idle(timeout=60, poll=60)
+
+
 def test_service_cli_reports_the_launch_agent(monkeypatch, tmp_path, capsys):
     import argparse
     from voiceio.cli import servicecmd

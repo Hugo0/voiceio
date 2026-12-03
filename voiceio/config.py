@@ -40,6 +40,9 @@ PID_PATH = LOG_DIR / "voiceio.pid"
 # The daemon's state (idle/recording/finalizing), so `voiceio service
 # restart` can wait for a dictation to finish instead of killing it.
 STATE_PATH = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "voiceio.state"
+# STATE_PATH while the daemon shuts down: a daemon that starts meanwhile
+# waits for the PID lock instead of quitting as "already running".
+STATE_STOPPING = "stopping"
 # Intermediate pipeline data kept for debugging/profiling and future training:
 # per-pass streaming decode traces and postcorrect before/after pairs. These
 # live in their own JSONL files (not the rotating log) so they survive.
