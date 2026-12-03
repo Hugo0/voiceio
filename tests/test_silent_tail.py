@@ -3,8 +3,7 @@ after the stop press. When nothing more was said it is silence, and given
 silence Whisper writes its context prompt back or a stock phrase ("Thank you
 for watching."), Parakeet "Yeah.". So the tail is decoded only up to its
 speech; everything before the press decodes exactly as in 1.18.18. Without a
-press (an auto-stop records 5 s of silence) the tail starts at the last
-speech, and a recording with no speech at all decodes to nothing."""
+press, or with no speech heard at all, nothing is trimmed."""
 from __future__ import annotations
 
 import sys
@@ -194,48 +193,35 @@ def test_audio_before_the_press_is_never_trimmed():
 
 
 @pytest.mark.parametrize("press", [True, False])
-def test_a_recording_the_vad_heard_no_speech_in_decodes_to_nothing(press):
-    """A tap that caught only silence: Parakeet wrote "Yeah." for it."""
+def test_a_recording_the_vad_heard_no_speech_in_is_decoded_whole(press):
+    """The VAD can miss a quiet speaker or a low-gain mic: decode it all."""
     rec, s, dec = _rig()
-    _feed(rec, _quiet(1.0), session=s)
+    _feed(rec, _quiet(1.0))
     if press:
         rec.mark_stop_press()
-    _feed(rec, _quiet(2.0), session=s)
-    text, _ = _stop(rec, s)
-    assert dec.transcribe.call_count == 0
-    assert text == "" and s.raw_final_text == ""
+    _feed(rec, _quiet(2.0))
+    _, audio = _stop(rec, s)
+    assert np.array_equal(_decoded(dec)[-1], audio)
 
 
-def test_an_auto_stop_decodes_no_silence_after_the_speech():
-    """An auto-stop records 5 s of silence and marks no press: every pass
-    stops a pad after the last speech."""
+def test_an_auto_stop_without_a_press_is_decoded_whole():
+    """An auto-stop (or a toggle stop with no tail) marks no press: the
+    silence after the last speech is not trimmed."""
     rec, s, dec = _rig(freeze_secs=0)
-    speech = _words(20, 21, 22, 23)
-    _feed(rec, speech, session=s)
-    _feed(rec, _quiet(5.0), session=s)
-    _stop(rec, s)
-    assert s.raw_final_text == "w20 w21 w22 w23"
-    assert all(STOCK not in p["text"] for p in s.trace)
-    assert max(len(a) for a in _decoded(dec)) == len(speech) + PAD
+    _feed(rec, _words(20, 21, 22, 23))
+    _feed(rec, _quiet(2.0))
+    _, audio = _stop(rec, s)
+    assert np.array_equal(_decoded(dec)[-1], audio)
 
 
-def test_silence_before_the_first_word_is_not_decoded():
-    rec, s, dec = _rig()
-    _feed(rec, _quiet(3.0), session=s)
-    assert dec.transcribe.call_count == 0
-    _feed(rec, _words(20, 21), session=s)
-    _stop(rec, s)
-    assert s.raw_final_text == "w20 w21"
-
-
-def test_withdrawn_stop_press_is_no_press():
+def test_withdrawn_stop_press_trims_nothing():
     rec, s, dec = _rig(freeze_secs=0)
     _feed(rec, _words(20))
     rec.mark_stop_press()
     rec.mark_stop_press(False)                 # a press during the tail resumed
     _feed(rec, _quiet(2.0))
-    _stop(rec, s)
-    assert len(_decoded(dec)[-1]) == len(_words(20)) + PAD
+    _, audio = _stop(rec, s)
+    assert np.array_equal(_decoded(dec)[-1], audio)
 
 
 def test_voiced_end_rules():
@@ -243,9 +229,8 @@ def test_voiced_end_rules():
     spans.mark(SR, 2 * SR, False)
     spans.mark(2 * SR, 3 * SR, True)
     spans.mark(3 * SR, 6 * SR, False)
-    assert spans.voiced_end(0, 6 * SR) == 3 * SR + PAD  # no press: a pad past the speech
-    assert spans.voiced_end(0, 3 * SR + PAD) == 3 * SR + PAD
-    assert spans.voiced_end(4 * SR, 6 * SR) == 4 * SR   # no press, no speech: nothing
+    assert spans.voiced_end(0, 6 * SR) == 6 * SR        # no press: untouched
+    assert spans.voiced_end(4 * SR, 6 * SR) == 6 * SR
     spans.press = 4 * SR
     assert spans.voiced_end(0, 6 * SR) == 4 * SR        # silent tail: cut at the press
     assert spans.voiced_end(0, 4 * SR + PAD) == 4 * SR + PAD   # tail <= pad: whole
@@ -257,7 +242,9 @@ def test_voiced_end_rules():
     assert spans.voiced_end(0, 6 * SR) == 3 * SR + PAD
     silent = SpeechSpans(SR, unchecked=SR)
     silent.mark(SR, 3 * SR, False)
-    assert silent.voiced_end(0, 3 * SR) == 0            # heard nothing: decode nothing
+    assert silent.voiced_end(0, 3 * SR) == 3 * SR       # heard nothing: whole
+    silent.press = SR
+    assert silent.voiced_end(0, 3 * SR) == 3 * SR       # ...press or not
 
 
 # ── unchanged from 1.18.18 without a long tail ───────────────────────────
@@ -285,12 +272,11 @@ def _assert_identical(runs):
 
 
 def test_toggle_without_latency_decodes_byte_identical():
-    """input_latency_ms = 0: the stop is immediate, no press is marked. A
-    stop within the pad of the last word decodes as it always did."""
+    """input_latency_ms = 0: the stop is immediate, no press is marked."""
     def script(rec, s):
         _feed(rec, _words(*TEN), session=s)
         _feed(rec, _quiet(1.0), session=s)       # a pause freeze...
-        _feed(rec, np.concatenate([_words(40, 41), _quiet(0.3)]), session=s)
+        _feed(rec, np.concatenate([_words(40, 41), _quiet(0.5)]), session=s)
     _assert_identical(_decodes_with_and_without_spans(script))
 
 
@@ -407,12 +393,13 @@ def test_batch_decode_is_trimmed():
     assert len(vio.engine.transcribe.call_args.args[0]) == SR + PAD
 
 
-def test_batch_types_nothing_when_the_vad_heard_no_speech():
+def test_batch_decodes_whole_when_the_vad_heard_no_speech():
     from test_cancel import _make_app
     vio = _make_app()
     vio._retention_extra = lambda audio: {}
+    vio.engine.transcribe.return_value = MagicMock(text="", abort=False)
     spans = SpeechSpans(SR)
     spans.mark(0, 3 * SR, False)
+    spans.press = SR
     vio._process(np.zeros(3 * SR, np.float32), vio._generation, speech=spans)
-    vio.engine.transcribe.assert_not_called()
-    vio._typers.type_with_fallback.assert_not_called()
+    assert len(vio.engine.transcribe.call_args.args[0]) == 3 * SR

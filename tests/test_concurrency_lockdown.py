@@ -304,6 +304,25 @@ class TestBoundedShutdown:
         assert exits == [1]
         assert "step 'decoder' still running after 0s" in caplog.text
 
+    def test_a_stuck_step_still_restores_ibus_and_the_pid_file(self, stopping_app, monkeypatch,
+                                                               tmp_path):
+        """The IBus restore comes last: a hung step before it must not leave
+        the input source on the voiceio engine."""
+        vio = stopping_app
+        exits: list[int] = []
+        released = threading.Event()
+
+        def exit_(code: int) -> None:   # the real one ends the process here
+            exits.append((code, vio._ibus.shutdown.called, (tmp_path / "pid").exists()))
+            released.set()
+
+        vio.decoder.close = lambda: released.wait(10)
+        monkeypatch.setattr("voiceio.app._SHUTDOWN_TIMEOUT_SECS", 0.2)
+        monkeypatch.setattr("voiceio.app.os._exit", exit_)
+        vio.run()
+        assert exits == [(1, True, False)]   # restored before the exit
+        vio._ibus.shutdown.assert_called_once()
+
     def test_a_clean_shutdown_runs_every_step_and_is_never_forced(self, stopping_app,
                                                                   monkeypatch, tmp_path):
         vio = stopping_app

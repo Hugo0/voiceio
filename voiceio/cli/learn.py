@@ -246,6 +246,16 @@ def _retrain_base(learn_cfg) -> str | None:
     return meta.get("base") or meta["base_id"]
 
 
+def _train_accelerator() -> bool:
+    """CUDA (an NVIDIA GPU) or Apple MPS (Apple silicon), asked of the OS:
+    voiceio's own Python need not have torch."""
+    import platform
+    import sys
+
+    from voiceio.platform import nvidia_gpu_present
+    return nvidia_gpu_present() or (sys.platform == "darwin" and platform.machine() == "arm64")
+
+
 def _training_python() -> str:
     """The interpreter that fine-tunes Parakeet (`[learn] python`)."""
     import sys
@@ -705,6 +715,12 @@ def _maintain(args: argparse.Namespace, learn_cfg) -> None:
         # Labels still pay off (evals, a later switch back); nightly training
         # of a model dictation doesn't use would only burn the CPU.
         print(f"labeled; not retraining — {_whisper_unused()}. `voiceio learn train` trains anyway.")
+        return
+    from voiceio.learn import parakeet
+    if parakeet.is_parakeet_base(base) and not _cfg().learn.python and not _train_accelerator():
+        # A CPU fine-tune of a 600M model would hold the machine for hours.
+        print(f"labeled; not retraining {base}: no CUDA GPU or Apple MPS here. Set [learn] python "
+              "to fine-tune anyway; `voiceio learn train` trains now.")
         return
     missing, hint = _missing_train_deps(base)
     if missing:

@@ -16,8 +16,9 @@ from typing import TYPE_CHECKING, Callable
 import numpy as np
 
 from voiceio.audio_source import SpeechSpans, speech_of
-from voiceio.core.decoders.base import Bias, BiasMode
+from voiceio.core.decoders.base import Bias
 from voiceio.core.decoders.base import transcribe_timeout
+from voiceio.core.decoders.catalog import runtime_of
 from voiceio.privacy import describe_transcript
 from voiceio.display import TypedText
 
@@ -424,11 +425,14 @@ class StreamingSession:
         return self._bias.with_context(context)
 
     def _join(self, audio: np.ndarray, cut: int, left: str, right: str, final: bool) -> str:
-        """`left` + `right`, decoded on either side of sample `cut`. A decoder
-        that takes no prompt decodes the audio around the cut once more, so
-        the join is punctuated like one utterance (see _join_at_cut)."""
+        """`left` + `right`, decoded on either side of sample `cut`. A sherpa
+        decoder (Parakeet), which takes no prompt, decodes the audio around
+        the cut once more, so the join is punctuated like one utterance (see
+        _join_at_cut). Whisper continues from the frozen text it is prompted
+        with, distil-* models included."""
+        name = getattr(self._decoder, "name", "")
         if (not left.endswith(_SENTENCE_END) or not right
-                or BiasMode.PROMPT in self._decoder.capabilities.bias):
+                or not isinstance(name, str) or runtime_of(name) != "sherpa-onnx"):
             return _join_text(left, right)
         width = int(_CUT_WINDOW_SECS * self._sample_rate)
         window = self._voiced(audio, max(0, cut - width), cut + width, final)

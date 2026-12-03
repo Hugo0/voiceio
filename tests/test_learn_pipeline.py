@@ -484,6 +484,7 @@ def _parakeet_maintain(monkeypatch, missing=()) -> tuple[dict, object]:
                         or SimpleNamespace(wer=0.1, term_recall=0.5, repetitions=0, per_clip=[]))
     monkeypatch.setattr(evaluate, "promotion_verdict", lambda c, b: (True, "table"))
     monkeypatch.setattr(cli, "cmd_promote", lambda a: got.update(promoted=a.run))
+    monkeypatch.setattr(cli, "_train_accelerator", lambda: True)
     return got, run
 
 
@@ -531,6 +532,27 @@ def test_maintain_without_parakeet_packages_labels_and_says_where_to_get_them(mo
     python = os.path.expanduser("~/venvs/nemo/bin/python")
     assert got["labeled"] and got["python"] == python and got["evals"] == []
     assert out.count("needs torch, nemo") == 1 and "[learn] python" in out and python in out
+
+
+@pytest.mark.parametrize("python", ["", "~/venvs/nemo/bin/python"])
+def test_maintain_without_a_gpu_retrains_parakeet_only_with_learn_python(monkeypatch, capsys, python):
+    """No CUDA and no MPS: a CPU fine-tune would hold the machine for hours,
+    so maintain only labels unless [learn] python was set on purpose."""
+    import argparse
+
+    from voiceio.cli import learn as cli
+    got, run = _parakeet_maintain(monkeypatch)
+    monkeypatch.setattr(cli, "_train_accelerator", lambda: False)
+    if python:
+        config.set_value("learn", "python", python)
+    cli.cmd_maintain(argparse.Namespace(min_new=3, base=None, epochs=None))
+    out = capsys.readouterr().out
+    assert got["labeled"]
+    if python:
+        assert got["base"] == "parakeet-tdt-0.6b-v2"
+    else:
+        assert "base" not in got and got["evals"] == []
+        assert out.count("no CUDA GPU or Apple MPS") == 1
 
 
 def _learn_config(**values) -> None:

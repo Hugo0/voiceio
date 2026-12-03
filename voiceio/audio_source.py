@@ -69,10 +69,10 @@ class SpeechSpans:
     something: the prompt they were conditioned on, "Thank you for watching."
     or "Yeah." So the tail is trimmed (`voiced_end`): everything before the
     press is decoded as it always was. Without a press (an immediate stop, an
-    auto-stop after 5 s of silence, a pass while recording), the tail is the
-    silence after the last speech. Audio the VAD has not judged counts as
-    speech, and a recording in which it heard no speech at all decodes to
-    nothing.
+    auto-stop, a pass while recording) nothing is trimmed. Audio the VAD has
+    not judged counts as speech, and a recording in which it heard no speech
+    at all is decoded whole: the VAD can miss a quiet speaker or a low-gain
+    mic.
     """
 
     def __init__(self, sample_rate: int = SAMPLE_RATE, unchecked: int = 0) -> None:
@@ -110,15 +110,11 @@ class SpeechSpans:
         speech ends the decode at the press, and a span wholly inside the
         tail with no speech decodes to nothing; a tail no longer than the
         pad (hold mode's default release tail) is kept whole. Without a
-        press, the tail starts where the last speech ends; with no speech
-        heard at all, nothing is decoded."""
-        if self._checked < end:   # unjudged audio counts as speech
-            return end
-        if not self.heard:
-            return start
+        press, or with no speech heard at all, [start, end) is kept whole."""
         pad = int(SPEECH_TAIL_PAD_SECS * self.sample_rate)
-        press = self.press if self.press is not None else self._spans[-1][1]
-        if end - press <= pad:
+        press = self.press
+        if (press is None or end - press <= pad or not self.heard
+                or self._checked < end):   # unjudged audio counts as speech
             return end
         limit = press
         for s, e in reversed(self._spans):

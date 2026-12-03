@@ -1237,6 +1237,7 @@ def test_pause_freeze_of_a_promptless_decoder_keeps_the_sentence(pause, joined):
 
     from voiceio.core.decoders.base import BiasMode, Capabilities
     dec = FakeDecoder()
+    dec.name = "sherpa:parakeet-tdt-0.6b-v2"
     dec.capabilities = Capabilities(bias=BiasMode.HOTWORDS | BiasMode.UNBOUNDED)
     dec.transcribe.side_effect = _parakeet_like
     rec, s, _ = _rig(decoder=dec)
@@ -1258,5 +1259,20 @@ def test_a_decoder_with_a_prompt_joins_as_decoded():
     session._frozen_raw = "I'm writing as."
     audio = np.zeros(16000, np.float32)
     assert session._join(audio, 8000, session._frozen_raw, "I speak.", True) \
+        == "I'm writing as. I speak."
+    dec.transcribe.assert_not_called()
+
+
+def test_a_whisper_decoder_without_a_prompt_joins_as_decoded():
+    """distil-* Whisper models have no PROMPT capability, but they are not
+    Parakeet: no window decode."""
+    from voiceio.core.decoders.base import BiasMode, Capabilities
+    from voiceio.streaming import StreamingSession
+    dec = FakeDecoder()
+    dec.name = "distil-large-v3"
+    dec.capabilities = Capabilities(bias=BiasMode.HOTWORDS)
+    session = StreamingSession(dec, MagicMock(spec=TyperBackend), MagicMock())
+    audio = np.zeros(16000, np.float32)
+    assert session._join(audio, 8000, "I'm writing as.", "I speak.", True) \
         == "I'm writing as. I speak."
     dec.transcribe.assert_not_called()

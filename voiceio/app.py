@@ -56,24 +56,49 @@ class _PendingStop:
 _SHUTDOWN_TIMEOUT_SECS = 10.0
 
 
-def _run_bounded(steps: list[tuple[str, Callable[[], object] | None]], timeout: float) -> None:
-    """Run the named steps in order, skipping None. If they are not done after
-    ``timeout`` seconds, log the step that hangs and exit the process."""
+def _run_bounded(steps: list[tuple[str, Callable[[], object] | None]], timeout: float,
+                 always: list[tuple[str, Callable[[], object] | None]] = ()) -> None:
+    """Run the named steps in order, then `always`, skipping None. If they are
+    not done after ``timeout`` seconds, log the step that hangs, run the
+    `always` steps not started yet (restoring the input source must not wait
+    behind a hung step), and exit the process."""
+    lock = threading.Lock()
     current = ["start"]
+    started: set[str] = set()
+    gave_up, exited = threading.Event(), threading.Event()
 
     def give_up() -> None:
-        log.error("Shutdown: step '%s' still running after %.0fs, exiting anyway",
-                  current[0], timeout)
-        os._exit(1)
+        with lock:
+            gave_up.set()
+            log.error("Shutdown: step '%s' still running after %.0fs, exiting anyway",
+                      current[0], timeout)
+            pending = [(n, f) for n, f in always if f is not None and n not in started]
+        for name, step in pending:
+            try:
+                step()
+            except Exception:  # noqa: BLE001 — exiting anyway
+                log.exception("Shutdown: step '%s' failed", name)
+        try:
+            os._exit(1)
+        finally:
+            exited.set()   # reached only when _exit is stubbed (tests)
 
     deadline = threading.Timer(timeout, give_up)
     deadline.daemon = True
     deadline.start()
     try:
-        for name, step in steps:
-            if step is not None:
-                current[0] = name
-                step()
+        for name, step in [*steps, *always]:
+            if step is None:
+                continue
+            with lock:
+                claimed = not gave_up.is_set()
+                if claimed:
+                    current[0] = name
+                    started.add(name)
+            if not claimed:   # give_up runs the rest, then exits
+                exited.wait()
+                return
+            step()
     finally:
         deadline.cancel()
 
@@ -1420,7 +1445,10 @@ class VoiceIO:
                 ("decoder", self.decoder.close),
                 ("tray", tray.stop),
                 ("bubble", bubble.stop),
+            ], _SHUTDOWN_TIMEOUT_SECS, always=[
+                # Run even when a step above hangs: a missed IBus restore
+                # leaves the input source on the voiceio engine.
                 ("IBus", self._ibus.shutdown),
                 ("pid file", release_pid_file),
-            ], _SHUTDOWN_TIMEOUT_SECS)
+            ])
         log.info("voiceio stopped")

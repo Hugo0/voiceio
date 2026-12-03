@@ -121,34 +121,28 @@ def test_speech_spans_voiced_end_property_invariants():
             # Boundedness
             assert start <= ve <= end
 
-            # Exact oracle check against the specification. Without a press
-            # the tail starts where the last speech ends.
-            press = spans.press if spans.press is not None else max(
-                (e for _s, e in raw_spans), default=0)
-            if spans._checked < end:
-                assert ve == end
-            elif not spans.heard:
-                assert ve == start                      # no speech: decode nothing
-            elif end - press <= pad:
+            # Exact oracle check against the specification
+            if (spans.press is None or not spans.heard
+                    or spans._checked < end or end - spans.press <= pad):
                 assert ve == end
             else:
                 # Never cuts audio before the stop press
-                if start <= press <= end:
-                    assert ve >= press
+                if start <= spans.press <= end:
+                    assert ve >= spans.press
                 # Compute oracle limit from recorded speech spans
                 speech_before_end = [e for s, e in raw_spans if s < end]
                 if not speech_before_end:
-                    expected = max(start, min(end, press))
+                    expected = max(start, min(end, spans.press))
                 else:
                     last_e = max(speech_before_end)
-                    if last_e > start or start < press:
-                        expected = max(start, min(end, max(press, min(last_e, end) + pad)))
+                    if last_e > start or start < spans.press:
+                        expected = max(start, min(end, max(spans.press, min(last_e, end) + pad)))
                     else:
                         expected = start  # span wholly inside silent tail
                 assert ve == expected
                 if ve < end:
                     trimmed_hits += 1
-                if start >= press and ve == start and end > start:
+                if start >= spans.press and ve == start and end > start:
                     silent_tail_zero_hits += 1
 
         # Deep-copy isolation: mutate original's spans (including adjacent merge) & press
