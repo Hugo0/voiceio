@@ -98,3 +98,43 @@ def test_fast_check_costs_two_calls_while_away():
     bus = _bus({"Mutter": "t 3600000\n", "IsInhibited": "b false\n"})
     assert not presence.check(AWAY, SessionProbe(bus)).here
     assert len(bus.calls) == 2
+
+
+# ── macOS ───────────────────────────────────────────────────────────────
+
+IOREG = """\
++-o IOHIDSystem  <class IOHIDSystem, id 0x1000008da, registered, matched, active, busy 0>
+    {
+      "IOClass" = "IOHIDSystem"
+      "HIDIdleTime" = 61771362833
+    }
+"""
+
+
+def test_mac_probe_reads_hid_idle_time_and_the_quartz_lock():
+    unlocked = {"kCGSSessionOnConsoleKey": True}          # the key is absent while unlocked
+    probe = presence.MacSessionProbe(ioreg=lambda: IOREG, session=lambda: unlocked)
+    assert probe.idle_seconds() == pytest.approx(61.771362833)
+    assert not probe.screen_locked() and not probe.idle_inhibited()
+    locked = presence.MacSessionProbe(ioreg=lambda: IOREG,
+                                      session=lambda: {"CGSSessionScreenIsLocked": True})
+    assert locked.screen_locked()
+    # ioreg failed, no window server session: nothing to go on
+    blind = presence.MacSessionProbe(ioreg=lambda: None, session=lambda: None)
+    assert blind.idle_seconds() is None and not blind.screen_locked()
+    assert blind.seat_session() is None
+
+
+@pytest.mark.parametrize("ioreg, session, here, why", [
+    (IOREG, {}, True, "last input 62 s ago"),
+    (IOREG.replace("61771362833", "900000000000"), {}, False, "away 15 min"),
+    (IOREG, {"CGSSessionScreenIsLocked": True}, False, "screen locked"),
+    (None, {"CGSSessionScreenIsLocked": True}, True, "can't tell"),   # no idle time: in use
+])
+def test_mac_presence_decision(monkeypatch, ioreg, session, here, why):
+    monkeypatch.setattr(presence, "_IS_MAC", True)
+    monkeypatch.setattr(presence, "_ioreg_hid", lambda: ioreg)
+    monkeypatch.setattr(presence, "_quartz_session", lambda: session)
+    monkeypatch.setattr(presence, "SessionProbe", lambda: pytest.fail("asked D-Bus on a Mac"))
+    p = presence.check(AWAY)
+    assert p.here is here and why in p.why

@@ -22,6 +22,26 @@ def test_on_battery_needs_a_mains_supply_that_is_offline(tmp_path):
     assert not power.on_battery(tmp_path)
 
 
+@pytest.mark.parametrize("out, battery", [
+    ("Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t95%; AC attached; not charging", False),
+    ("Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t80%; discharging", True),
+    ("Now drawing from 'UPS Power'\n", True),
+    (None, False), ("", False),                  # pmset failed: like a machine with no supplies
+])
+def test_on_battery_on_macos_asks_pmset(monkeypatch, out, battery):
+    monkeypatch.setattr(power, "_IS_MAC", True)
+    monkeypatch.setattr(power, "_pmset_batt", lambda: out)
+    assert power.on_battery() is battery
+
+
+def test_keep_warm_auto_follows_the_mac_battery(monkeypatch):
+    """[audio] keep_warm = "auto" closes the mic on battery: on a Mac too."""
+    from voiceio import idle_audio
+    monkeypatch.setattr(power, "_IS_MAC", True)
+    monkeypatch.setattr(power, "_pmset_batt", lambda: "Now drawing from 'Battery Power'\n")
+    assert idle_audio.describe("auto", 5).endswith("(on battery now)")
+
+
 def test_busy_reason_is_load_per_cpu_then_battery(monkeypatch):
     monkeypatch.setattr(quiet.os, "cpu_count", lambda: 8)
     monkeypatch.setattr(quiet, "on_battery", lambda: False)

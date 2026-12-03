@@ -40,8 +40,9 @@ voiceio/
 ├── audio_source.py  # Where streaming gets samples (microphone, socket, file)
 ├── recorder.py      # Microphone capture with 1s pre-buffer ring (desktop extra)
 ├── idle_audio.py    # When mic + chime streams stay open between dictations ([audio] keep_warm)
-├── power.py         # on_battery() from sysfs (idle audio policy, nightly learning)
-├── presence.py      # Is someone at the computer? Mutter/KDE idle time, lock, logind (learning)
+├── power.py         # on_battery() from sysfs or pmset (idle audio policy, nightly learning)
+├── presence.py      # Is someone at the computer? Mutter/KDE idle time, lock, logind;
+│                    #   macOS: HID idle time (ioreg), Quartz lock (learning)
 ├── vad.py           # Voice Activity Detection (Silero ONNX / RMS fallback)
 ├── vocabulary.py    # vocabulary.txt, ranked to fit the hotword token budget
 ├── context_terms.py # On-screen vocabulary: terms from window title + selection, per dictation

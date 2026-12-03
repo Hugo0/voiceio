@@ -87,7 +87,8 @@ def _quiet_desktop(monkeypatch):
 _DESKTOP_TOOLS = frozenset({
     "ydotool", "wtype", "xdotool", "xprop", "wl-copy", "wl-paste", "xclip", "xsel",
     "hyprctl", "swaymsg", "niri", "tmux",
-    "busctl",   # voiceio.presence: whether the developer is at their desk
+    "busctl", "ioreg",   # voiceio.presence: whether the developer is at their desk
+    "pmset",   # voiceio.power: on a laptop on battery, the idle audio policy would vary
     "launchctl",   # voiceio.service: would load agents into the developer's session
     # voiceio.macos_launcher: would build and register voiceio.app; open: doctor
     # --fix opens System Settings
