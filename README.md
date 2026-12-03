@@ -107,6 +107,7 @@ I write voiceio with AI coding assistants, mostly Claude Code. I decide what goe
 ## Credits
 
 - Speech recognition: [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and [CTranslate2](https://github.com/OpenNMT/CTranslate2), with OpenAI's [Whisper](https://github.com/openai/whisper) models; [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) with NVIDIA's [Parakeet-TDT](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2). The in-browser demo runs [Moonshine](https://github.com/usefulsensors/moonshine) through [transformers.js](https://github.com/huggingface/transformers.js).
+- Contributors: [abalinda](https://github.com/abalinda) made voiceio run on macOS (launchd autostart, the recording bubble, Parakeet fine-tuning on Apple Silicon), with fixes to sentence breaks, filler removal and shutdown on every platform.
 - Ideas borrowed with thanks: modifier release, paste keys and media pausing from [Voxtype](https://github.com/peteonrails/voxtype); the landing page's look from Romario Kavin's [KOLlateral](https://github.com/RomarioKavin1/kollateral).
 
 ## License
