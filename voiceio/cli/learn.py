@@ -103,7 +103,8 @@ def register(sub: argparse._SubParsersAction) -> None:
                          "back, resume later; the scheduled run uses this")
     mt.set_defaults(func=cmd_maintain)
 
-    sc = lsub.add_parser("schedule", help="Run `maintain` on a schedule (systemd timer)")
+    sc = lsub.add_parser("schedule", help="Run `maintain` on a schedule (systemd timer, "
+                         "launchd agent on macOS)")
     sc.add_argument("state", nargs="?", choices=("on", "off"), help="omit to show")
     sc.add_argument("--at", help="time of day, e.g. 02:00 (saved as [learn] at; default 03:30)")
     sc.add_argument("--every", choices=("day", "week"),
@@ -794,31 +795,21 @@ def _on_learning_action(key: str) -> None:
 def _schedule_state() -> str:
     from voiceio import service
     summary = service.learn_schedule_summary()
-    if summary == service.LEARN_SCHEDULE_UNSUPPORTED:
-        return summary
     return "off (voiceio learn schedule on)" if summary == "off" else f"on, {summary}"
-
-
-def _refuse_unsupported_schedule() -> None:
-    from voiceio import service
-    if service._IS_MAC:
-        raise SystemExit(f"scheduled learning is {service.LEARN_SCHEDULE_UNSUPPORTED}")
 
 
 def cmd_stop(args: argparse.Namespace) -> None:
     from voiceio import service
-    _refuse_unsupported_schedule()
     if not service.learning_now():
         print("no learning run in progress")
     elif service.stop_learning():
         print("stopped; it runs again at the next scheduled time")
     else:
-        raise SystemExit("could not stop voiceio-learn.service")
+        raise SystemExit("could not stop the learning run")
 
 
 def cmd_schedule(args: argparse.Namespace) -> None:
     from voiceio import config, service
-    _refuse_unsupported_schedule()
     if args.at or args.every:
         learn = config.load().learn
         try:   # validate before saving: the timer is generated from these
@@ -842,7 +833,8 @@ def cmd_schedule(args: argparse.Namespace) -> None:
             print(f"note: until {', '.join(missing)} are installed it only labels new clips;\n"
                   f"      to also retrain: {train.TRAIN_HINT}")
         if not service.install_learn_timer(auto_promote=args.auto_promote):
-            raise SystemExit("could not enable the timer (needs systemd --user)")
+            raise SystemExit("could not load the launchd agent" if service._IS_MAC
+                             else "could not enable the timer (needs systemd --user)")
         learn = config.load().learn
         print(f"on, {service.learn_schedule_summary()}: once you've been away from the computer "
               f"{learn.away_minutes:g} min (or locked the screen), on mains power and with load "
@@ -854,7 +846,8 @@ def cmd_schedule(args: argparse.Namespace) -> None:
                  "(undo: voiceio learn rollback)." if args.auto_promote else
                  "tells you if the result is better. It never switches models by itself."))
     elif args.state == "off":
-        service.uninstall_learn_timer()
+        if not service.uninstall_learn_timer():
+            raise SystemExit("could not unload the learning agent; run this again")
         print("off")
     else:
         print(_schedule_state())

@@ -214,6 +214,51 @@ def test_stop_ends_the_whole_process_group_at_once():
             proc.wait()
 
 
+def test_sigterm_to_the_watcher_stops_the_work_too(monkeypatch, tmp_path):
+    """launchd signals only the job's own process (`learn stop`, logout): the
+    work, in a process group of its own, must not outlive the watcher."""
+    import os
+    import signal
+    import sys
+    procs = []
+
+    def spawn(argv, env):
+        procs.append(quiet._spawn(argv, env))
+        return procs[-1]
+
+    def sleep(secs):
+        if _group_members(procs[0].pid):          # working: now launchd stops the job
+            os.kill(os.getpid(), signal.SIGTERM)
+    monkeypatch.setattr(quiet, "wait_until_quiet", lambda *a, **k: True)
+    monkeypatch.setattr(quiet, "stop_reason", lambda away: None)
+    before = signal.getsignal(signal.SIGTERM)
+    try:
+        with pytest.raises(KeyboardInterrupt):    # lastrun records it as "stopped"
+            quiet.run_while_away([sys.executable, "-c", "import time; time.sleep(60)"],
+                                 max_load=1, away_minutes=1, wait_hours=1, threads=1,
+                                 hold_file=tmp_path / "hold", spawn=spawn, sleep=sleep,
+                                 say=print)
+        assert procs[0].poll() is not None
+        assert _wait_for(lambda: not _group_members(procs[0].pid)), "work outlived the watcher"
+        assert signal.getsignal(signal.SIGTERM) == before
+    finally:
+        for proc in procs:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+
+
+def test_a_mac_stays_awake_while_the_work_runs(monkeypatch):
+    """macOS idle-sleeps on mains power too; caffeinate -i holds it awake for
+    the work's lifetime (same process group, so stopping the work ends it)."""
+    import sys
+    monkeypatch.setattr(quiet, "_IS_MAC", True)
+    argv = quiet.worker_argv()
+    assert argv[:3] == ["caffeinate", "-i", sys.executable]
+    monkeypatch.setattr(quiet, "_IS_MAC", False)
+    assert quiet.worker_argv()[0] == sys.executable
+
+
 def test_threads_default_to_half_the_cpus(monkeypatch):
     monkeypatch.setattr(quiet.os, "cpu_count", lambda: 16)
     assert quiet.worker_threads(0) == 8 and quiet.worker_threads(5) == 5

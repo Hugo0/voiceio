@@ -39,6 +39,7 @@ WORKER_ENV = "VOICEIO_LEARN_WORKER"
 RESUMED_ENV = "VOICEIO_LEARN_RESUMED"
 # Path of a file the child holds while it must not be cut off (switching models).
 HOLD_ENV = "VOICEIO_LEARN_HOLD"
+_IS_MAC = sys.platform == "darwin"
 
 
 def busy_reason(max_load: float, away_after: float | None = None) -> str | None:
@@ -90,8 +91,13 @@ def worker_threads(threads: int) -> int:
 
 def worker_argv() -> list[str]:
     """This same command, for the child. orig_argv keeps "-m voiceio": re-
-    running __main__.py as a script would put voiceio/ first on sys.path."""
-    return [sys.executable, *sys.orig_argv[1:]]
+    running __main__.py as a script would put voiceio/ first on sys.path.
+
+    On macOS it runs under `caffeinate -i`: a Mac idle-sleeps on mains power
+    too (pmset "sleep"), which would freeze the work for as long as you're
+    away. The assertion lasts while the work runs; the display still sleeps."""
+    argv = [sys.executable, *sys.orig_argv[1:]]
+    return ["caffeinate", "-i", *argv] if _IS_MAC else argv
 
 
 def _spawn(argv: list[str], env: dict[str, str]) -> subprocess.Popen:
@@ -134,27 +140,37 @@ def run_while_away(argv: list[str], *, max_load: float, away_minutes: float,
     env = {**os.environ, WORKER_ENV: "1", HOLD_ENV: str(hold_file),
            "OMP_NUM_THREADS": n, "MKL_NUM_THREADS": n}
     resumed = False
-    while True:
-        if not wait_until_quiet(max_load, wait_hours, away_after=away_after, poll=wait_poll,
-                                sleep=sleep, clock=clock, say=say):
-            return 0
-        hold_file.unlink(missing_ok=True)
-        proc = spawn(argv, {**env, RESUMED_ENV: "1"} if resumed else env)
-        reason = None
-        while proc.poll() is None:
-            sleep(poll)
-            if hold_file.exists():  # switching models: seconds, and must not be torn
-                continue
-            reason = stop_reason(away_after)
-            if reason is not None and proc.poll() is None:
-                stop(proc)
-                break
-        else:
+    proc = None
+    # SIGTERM (`learn stop`, logout, `systemctl stop`) ends the watch through
+    # the finally below, which stops the work: launchd signals only the job's
+    # own process, and the work's process group would outlive it.
+    previous = signal.signal(signal.SIGTERM, signal.default_int_handler)
+    try:
+        while True:
+            if not wait_until_quiet(max_load, wait_hours, away_after=away_after,
+                                    poll=wait_poll, sleep=sleep, clock=clock, say=say):
+                return 0
             hold_file.unlink(missing_ok=True)
-            return proc.returncode
-        say(f"paused: {reason}; it resumes where it stopped once you've been away "
-            f"{away_minutes:g} min")
-        resumed = True
+            proc = spawn(argv, {**env, RESUMED_ENV: "1"} if resumed else env)
+            reason = None
+            while proc.poll() is None:
+                sleep(poll)
+                if hold_file.exists():  # switching models: seconds, and must not be torn
+                    continue
+                reason = stop_reason(away_after)
+                if reason is not None and proc.poll() is None:
+                    stop(proc)
+                    break
+            else:
+                hold_file.unlink(missing_ok=True)
+                return proc.returncode
+            say(f"paused: {reason}; it resumes where it stopped once you've been away "
+                f"{away_minutes:g} min")
+            resumed = True
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+        if proc is not None and proc.poll() is None:
+            stop(proc)
 
 
 @contextlib.contextmanager

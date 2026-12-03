@@ -121,8 +121,9 @@ def _exec_start(unit: Path) -> str | None:
 
 
 def launch_agent_programs(plist: Path) -> list[str]:
-    """A launchd agent's ProgramArguments: voiceio.app's launcher, then the
-    voiceio it runs. Empty when the plist is unreadable or malformed."""
+    """A launchd agent's ProgramArguments (the daemon's: voiceio.app's
+    launcher, then the voiceio it runs). Empty when the plist is unreadable
+    or malformed."""
     import plistlib
     try:
         agent = plistlib.loads(plist.read_bytes())
@@ -159,8 +160,9 @@ def stale_install_paths() -> list[tuple[str, str, str]]:
                         ("learning service", service.LEARN_SERVICE_PATH)):
         if prog := _exec_start(unit):
             refs.append((f"{label} {unit}", prog))
-    refs += [(f"autostart service {service.LAUNCH_AGENT_PATH}", prog)
-             for prog in launch_agent_programs(service.LAUNCH_AGENT_PATH)]
+    for label, plist in (("autostart service", service.LAUNCH_AGENT_PATH),
+                         ("learning service", service.LEARN_AGENT_PATH)):
+        refs += [(f"{label} {plist}", prog) for prog in launch_agent_programs(plist)]
     refs += [(f"IBus launcher {ibus_install.LAUNCHER_PATH}", p)
              for p in _launcher_paths(ibus_install.LAUNCHER_PATH)]
     for name in service.SCRIPT_NAMES:

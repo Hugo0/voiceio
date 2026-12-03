@@ -140,8 +140,8 @@ def _learning(cutoff: float, out: dict, unavailable: dict) -> None:
     out["clips_labelled_7d"] = sum(1 for lab in labels.values() if lab.ts >= cutoff)
     out["learn_scheduled"] = out["learn_ran_7d"] = out["learn_last_run"] = None
     out["learn_last_result"] = None
-    systemd = service.has_systemd()
-    if systemd:
+    scheduler = service.can_schedule_learning()   # systemd, or launchd on macOS
+    if scheduler:
         out["learn_scheduled"] = service.learn_timer_enabled()
     else:
         unavailable["learn_scheduled"] = "no systemd"
@@ -150,9 +150,9 @@ def _learning(cutoff: float, out: dict, unavailable: dict) -> None:
     rec = lastrun.read()
     if rec is not None:
         when, result = float(rec["started"]), rec["outcome"]
-        if result == "running" and not (systemd and service.learning_now()):
+        if result == "running" and not (scheduler and service.learning_now()):
             result = "unfinished"   # killed before it could record an outcome
-    elif systemd:
+    elif scheduler:
         when, result = service.learn_last_run()
     else:
         for key in ("learn_ran_7d", "learn_last_run", "learn_last_result"):

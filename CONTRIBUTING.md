@@ -64,7 +64,7 @@ voiceio/
 ├── config.py        # Config schema, TOML loading, data paths, 0600/0700 permissions
 ├── platform.py      # OS/DE/IM detection, distro-aware pkg_install(), system python lookup
 ├── health.py        # Diagnostic probes for all backends + features (`voiceio doctor`)
-├── service.py       # systemd user units, macOS launchd agent, CLI symlinks
+├── service.py       # systemd user units, macOS launchd agents (daemon, learning), CLI symlinks
 ├── macos_launcher.py # voiceio.app: builds the launcher the launchd agent runs; its permissions
 ├── feedback.py      # Sound cues (persistent output stream) + notifications
 ├── hints.py         # Contextual CLI hints (silenceable, frequency-limited)
@@ -242,7 +242,7 @@ streaming MBS for Nemotron (true streaming + unlimited hotwords, PR #3895).
 - **Sound** uses persistent `sounddevice.OutputStream`. WAV files padded with ~100ms silence.
 - **Tray on non-Ubuntu** needs AppIndicator3 packages + GNOME Shell extension.
 - **PyPI** package is `python-voiceio`, CLI is `voiceio`. Use `config.PYPI_NAME`.
-- **macOS permissions** (Accessibility, Input Monitoring, Microphone) belong to the process responsible for the caller: from a terminal, the terminal. The launchd agent runs voiceio as a child of `~/Applications/voiceio.app` (`voiceio/macos_launcher.py`), so the daemon uses the app's grants, not those of uv's Python. A grant is pinned to the app's cdhash: change `data/macos_launcher.c` or its Info.plist only when needed, because users must grant everything again.
+- **macOS permissions** (Accessibility, Input Monitoring, Microphone) belong to the process responsible for the caller: from a terminal, the terminal. The launchd agent runs voiceio as a child of `~/Applications/voiceio.app` (`voiceio/macos_launcher.py`), so the daemon uses the app's grants, not those of uv's Python. A grant is pinned to the app's cdhash: change `data/macos_launcher.c` or its Info.plist only when needed, because users must grant everything again. Scheduled learning (`org.voiceio.learn`) runs voiceio directly: it reads files under `~/.local`, the HID idle time and the Quartz session, and none of them needs a permission.
 
 ## Releasing
 

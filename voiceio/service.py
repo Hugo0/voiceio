@@ -36,7 +36,6 @@ LEARN_SERVICE_NAME = "voiceio-learn.service"
 LEARN_TIMER_NAME = "voiceio-learn.timer"
 LEARN_SERVICE_PATH = SERVICE_DIR / LEARN_SERVICE_NAME
 LEARN_TIMER_PATH = SERVICE_DIR / LEARN_TIMER_NAME
-LEARN_SCHEDULE_UNSUPPORTED = "not supported on macOS yet"
 
 # Pre-1.0 weekly cloud mining timer — only referenced to remove it
 CORRECT_SERVICE_NAME = "voiceio-correct.service"
@@ -46,6 +45,9 @@ CORRECT_TIMER_PATH = SERVICE_DIR / CORRECT_TIMER_NAME
 
 LAUNCH_AGENT_LABEL = "org.voiceio.daemon"
 LAUNCH_AGENT_PATH = Path.home() / "Library" / "LaunchAgents" / f"{LAUNCH_AGENT_LABEL}.plist"
+# Scheduled learning on macOS: the systemd timer and service as one agent.
+LEARN_AGENT_LABEL = "org.voiceio.learn"
+LEARN_AGENT_PATH = LAUNCH_AGENT_PATH.with_name(f"{LEARN_AGENT_LABEL}.plist")
 
 
 def has_systemd() -> bool:
@@ -133,14 +135,27 @@ def _launch_agent(launcher: str, bin_path: str) -> dict:
 LEARN_EVERY = {"day": "*-*-*", "week": "Sun *-*-*"}
 
 
-def learn_calendar(at: str, every: str) -> str:
-    """systemd OnCalendar for `[learn] at` / `every`; ValueError when invalid."""
+def _learn_time(at: str, every: str) -> tuple[int, int]:
+    """(hour, minute) of `[learn] at`; ValueError when `at` or `every` is invalid."""
     if every not in LEARN_EVERY:
         raise ValueError(f"every must be one of {', '.join(LEARN_EVERY)}, not {every!r}")
     m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", at.strip())
     if not m:
         raise ValueError(f"at must be a time like 03:30, not {at!r}")
-    return f"{LEARN_EVERY[every]} {int(m[1]):02d}:{m[2]}"
+    return int(m[1]), int(m[2])
+
+
+def learn_calendar(at: str, every: str) -> str:
+    """systemd OnCalendar for `[learn] at` / `every`; ValueError when invalid."""
+    hour, minute = _learn_time(at, every)
+    return f"{LEARN_EVERY[every]} {hour:02d}:{minute:02d}"
+
+
+def learn_calendar_interval(at: str, every: str) -> dict[str, int]:
+    """launchd StartCalendarInterval for `[learn] at` / `every` (Weekday 0 is
+    Sunday; a missing key is a wildcard); ValueError when invalid."""
+    hour, minute = _learn_time(at, every)
+    return {"Hour": hour, "Minute": minute, **({"Weekday": 0} if every == "week" else {})}
 
 
 def _learn_units(bin_path: str, auto_promote: bool = False,
@@ -192,6 +207,36 @@ WantedBy=timers.target
     return service, timer
 
 
+def _learn_agent(bin_path: str, auto_promote: bool, interval: dict[str, int]) -> dict:
+    """The launchd agent for scheduled learning: `_learn_units` in one plist.
+    It runs voiceio directly, not through voiceio.app: learning reads files
+    under ~/.local, the HID idle time and the Quartz session, and none of
+    them needs a privacy permission."""
+    from voiceio.config import LOG_DIR
+    out = str(LOG_DIR / "learn.log")
+    return {
+        "Label": LEARN_AGENT_LABEL,
+        "ProgramArguments": [bin_path, "learn", "maintain", "--when-idle",
+                             *(["--auto-promote"] if auto_promote else [])],
+        # launchd.plist(5): a time that passed while the Mac slept runs when
+        # it wakes (several are coalesced into one); that run, too, waits
+        # until you're away. One missed while it was off or logged out does not.
+        "StartCalendarInterval": interval,
+        # Not "Background": that is darwin-background (efficiency cores,
+        # throttled I/O): under `taskpolicy -b` a matmul ran 27x slower on an
+        # M4 Pro. Without a type, launchd starts it at priority 20 (utility),
+        # below apps' 31. The run works only while you're away, so a throttle
+        # buys nothing; nice and low-priority I/O are the second line, as in
+        # the systemd unit.
+        "ProcessType": "Interactive",
+        "Nice": 19,
+        "LowPriorityIO": True,
+        "EnvironmentVariables": {"PYTHONUNBUFFERED": "1"},
+        "StandardOutPath": out,
+        "StandardErrorPath": out,
+    }
+
+
 # systemd --user can take well over 5s to answer on a busy or freshly booted
 # session (a Mint report: daemon-reload timed out and setup never enabled the
 # service).
@@ -219,19 +264,19 @@ def _gui_domain() -> str:
     return f"gui/{os.getuid()}"
 
 
-def _launch_agent_target() -> str:
-    return f"{_gui_domain()}/{LAUNCH_AGENT_LABEL}"
+def _launch_agent_target(label: str = LAUNCH_AGENT_LABEL) -> str:
+    return f"{_gui_domain()}/{label}"
 
 
 # `launchctl print` did not answer: the agent may still be loaded.
 _STATE_UNKNOWN = "unknown"
 
 
-def _launch_agent_state() -> str | None:
+def _launch_agent_state(label: str = LAUNCH_AGENT_LABEL) -> str | None:
     """launchd's state of the agent ("running", "not running", ...); None
     when it isn't loaded, _STATE_UNKNOWN when launchctl gave no answer."""
     try:
-        proc = subprocess.run(["launchctl", "print", _launch_agent_target()],
+        proc = subprocess.run(["launchctl", "print", _launch_agent_target(label)],
                               capture_output=True, text=True, timeout=3)
     except (FileNotFoundError, subprocess.TimeoutExpired):
         return _STATE_UNKNOWN
@@ -241,30 +286,51 @@ def _launch_agent_state() -> str | None:
     return m[1] if m else ""
 
 
-def _bootout() -> bool:
-    """Unload the agent (launchd sends the daemon SIGTERM) and wait until it
-    is gone: bootout can return while the daemon is still stopping, and a
+def _bootout(label: str = LAUNCH_AGENT_LABEL) -> bool:
+    """Unload the agent (launchd sends its process SIGTERM) and wait until it
+    is gone: bootout can return while the process is still stopping, and a
     bootstrap fails until it has. An unanswered status query is not "gone":
     it is retried until the deadline."""
-    _launchctl("bootout", _launch_agent_target())
+    _launchctl("bootout", _launch_agent_target(label))
     deadline = time.monotonic() + SYSTEMCTL_TIMEOUT
-    while _launch_agent_state() is not None:
+    while _launch_agent_state(label) is not None:
         if time.monotonic() > deadline:
             return False
         time.sleep(0.2)
     return True
 
 
+def can_schedule_learning() -> bool:
+    """launchd on macOS, a systemd user manager on Linux."""
+    return _IS_MAC or (not _IS_WINDOWS and has_systemd())
+
+
+def _install_learn_agent(bin_path: str, auto_promote: bool, interval: dict[str, int]) -> bool:
+    import plistlib
+
+    from voiceio.config import LOG_DIR, private_dir
+    private_dir(LOG_DIR)  # launchd opens the agent's log there but won't create it
+    LEARN_AGENT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    LEARN_AGENT_PATH.write_bytes(plistlib.dumps(_learn_agent(bin_path, auto_promote, interval)))
+    # A loaded agent keeps the plist it was loaded with. Reloading it stops a
+    # run in progress; that run's work resumes at the next one.
+    return (_bootout(LEARN_AGENT_LABEL)
+            and _launchctl("bootstrap", _gui_domain(), str(LEARN_AGENT_PATH)))
+
+
 def install_learn_timer(auto_promote: bool = False) -> bool:
     """Run `voiceio learn maintain` on the `[learn]` schedule. True when the
-    timer is enabled."""
-    if _IS_WINDOWS or not has_systemd():
+    timer (macOS: the launchd agent) is enabled."""
+    if not can_schedule_learning():
         return False
     from voiceio import config
     learn = config.load().learn
     bin_path = _find_voiceio_bin()
     if _refuse_ephemeral(bin_path):
         return False
+    if _IS_MAC:
+        return _install_learn_agent(bin_path, auto_promote,
+                                    learn_calendar_interval(learn.at, learn.every))
     service, timer = _learn_units(bin_path, auto_promote,
                                   learn_calendar(learn.at, learn.every))
     SERVICE_DIR.mkdir(parents=True, exist_ok=True)
@@ -283,23 +349,44 @@ def refresh_learn_timer() -> bool:
     return install_learn_timer(auto_promote=learn_timer_auto_promotes())
 
 
-def uninstall_learn_timer() -> None:
+def learn_schedule_file() -> Path:
+    """The file that turns scheduled learning on: the timer, or the agent."""
+    return LEARN_AGENT_PATH if _IS_MAC else LEARN_TIMER_PATH
+
+
+def uninstall_learn_timer() -> bool:
+    """Turn scheduled learning off, stopping a run in progress. False when
+    the macOS agent stays loaded (its plist is kept, as for the daemon's)."""
+    if _IS_MAC:
+        if not _bootout(LEARN_AGENT_LABEL):
+            return False
+        LEARN_AGENT_PATH.unlink(missing_ok=True)
+        return True
     _systemctl("disable", "--now", LEARN_TIMER_NAME)
     for p in (LEARN_TIMER_PATH, LEARN_SERVICE_PATH):
         p.unlink(missing_ok=True)
     _systemctl("daemon-reload")
+    return True
 
 
 def learn_timer_enabled() -> bool:
+    if _IS_MAC:
+        return LEARN_AGENT_PATH.exists() and _launch_agent_state(LEARN_AGENT_LABEL) is not None
     return LEARN_TIMER_PATH.exists() and _systemctl("is-enabled", "--quiet", LEARN_TIMER_NAME)
 
 
 def learning_now() -> bool:
+    if _IS_MAC:
+        return _launch_agent_state(LEARN_AGENT_LABEL) == "running"
     return _systemctl("is-active", "--quiet", LEARN_SERVICE_NAME)
 
 
 def stop_learning() -> bool:
-    """Stop a scheduled learning run, training included (its whole cgroup)."""
+    """Stop a scheduled learning run, training included: systemd stops the
+    unit's whole cgroup; launchd signals the run, which stops its work
+    (voiceio.learn.quiet). It runs again at the next scheduled time."""
+    if _IS_MAC:
+        return _launchctl("kill", "SIGTERM", _launch_agent_target(LEARN_AGENT_LABEL))
     return _systemctl("stop", LEARN_SERVICE_NAME)
 
 
@@ -345,7 +432,12 @@ def learn_last_run() -> tuple[float | None, str]:
     systemd before 259 ignores --timestamp=unix for LastTriggerUSec (it only
     applied it to *Timestamp properties) and prints the local-time form;
     before 250 it rejects the flag outright. Both forms are parsed, and the
-    flag is dropped when systemctl refuses it."""
+    flag is dropped when systemctl refuses it.
+
+    launchd keeps no time of a job's last start: on macOS this is always
+    (None, ""), and the run's own record (voiceio.learn.lastrun) answers."""
+    if _IS_MAC:
+        return None, ""
     stamp = _show(LEARN_TIMER_NAME, "LastTriggerUSec", "--timestamp=unix")
     if not stamp:
         stamp = _show(LEARN_TIMER_NAME, "LastTriggerUSec") or ""
@@ -357,9 +449,7 @@ def learn_last_run() -> tuple[float | None, str]:
 
 
 def learn_schedule_summary() -> str:
-    """'off', LEARN_SCHEDULE_UNSUPPORTED, or e.g. 'daily at 03:30 (auto-promote)'."""
-    if _IS_MAC:
-        return LEARN_SCHEDULE_UNSUPPORTED
+    """'off', or e.g. 'daily at 03:30 (auto-promote)'."""
     if not learn_timer_enabled():
         return "off"
     from voiceio import config
@@ -370,7 +460,7 @@ def learn_schedule_summary() -> str:
 
 def learn_timer_auto_promotes() -> bool:
     try:
-        return "--auto-promote" in LEARN_SERVICE_PATH.read_text()
+        return "--auto-promote" in (LEARN_AGENT_PATH if _IS_MAC else LEARN_SERVICE_PATH).read_text()
     except OSError:
         return False
 

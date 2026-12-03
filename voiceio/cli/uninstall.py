@@ -113,9 +113,13 @@ def _cmd_uninstall() -> None:
         if _service.CORRECT_TIMER_PATH.exists() or _service.CORRECT_SERVICE_PATH.exists():
             _service.uninstall_correct_timer()
             removed.append(str(_service.CORRECT_TIMER_PATH))
-        if _service.LEARN_TIMER_PATH.exists():
-            _service.uninstall_learn_timer()
-            removed.append(str(_service.LEARN_TIMER_PATH))
+        learn_file = _service.learn_schedule_file()
+        if learn_file.exists():
+            if _service.uninstall_learn_timer():
+                removed.append(str(learn_file))
+            else:
+                print(f"Could not unload the learning agent; kept {learn_file}."
+                      " Run `voiceio uninstall` again.")
 
         # 2. Remove IBus component and launcher
         ibus_component = home / ".local" / "share" / "ibus" / "component" / "voiceio.xml"
