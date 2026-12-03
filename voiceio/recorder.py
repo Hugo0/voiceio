@@ -170,22 +170,37 @@ class AudioRecorder:
                 return
             # A heartbeat left over from before a close would read as a stale stream.
             self._last_callback_time = 0.0
-            from voiceio.audio_devices import stream_in_use
-            with stream_in_use():
-                # device=None is PortAudio's default input, a name is matched
-                # against its device list: both resolved here, at every open.
-                stream = sd.InputStream(
-                    samplerate=self.sample_rate,
-                    channels=1,
-                    dtype="float32",
-                    device=self.device,
-                    callback=self._callback,
-                )
+            from voiceio import audio_devices
+            with audio_devices.stream_in_use():
+                try:
+                    stream = audio_devices.open_bounded(self._start_stream, "mic")
+                except Exception:
+                    if audio_devices.stuck():
+                        audio_devices.restart_daemon(
+                            "a mic stream stop never returned, and a new mic stream "
+                            "cannot open")
+                    raise
                 self._stream = stream
-                stream.start()
                 self._opened_at = time.monotonic()
                 log.info("Mic open: %s", self._describe_device(stream))
             log.debug("Audio stream opened (prebuffer=%.1fs)", self.prebuffer_secs)
+
+    def _start_stream(self) -> sd.InputStream:
+        # device=None is PortAudio's default input, a name is matched
+        # against its device list: both resolved here, at every open.
+        stream = sd.InputStream(
+            samplerate=self.sample_rate,
+            channels=1,
+            dtype="float32",
+            device=self.device,
+            callback=self._callback,
+        )
+        try:
+            stream.start()
+        except Exception:
+            stream.close()
+            raise
+        return stream
 
     def _describe_device(self, stream: object) -> str:
         """Which device an open stream captures from, for the log."""
@@ -304,19 +319,29 @@ class AudioRecorder:
 
     def _reopen(self) -> None:
         with self._stream_lock:
-            from voiceio.audio_devices import refresh
-            refresh(close=self.close_stream)
+            from voiceio import audio_devices
+            if audio_devices.stuck():
+                # The stream opened after the abandoned one is failing too, and
+                # PortAudio cannot be re-initialised under the stuck call.
+                audio_devices.restart_daemon(
+                    "the mic stream needs a reopen while an earlier stop is stuck")
+            audio_devices.refresh(close=self.close_stream)
             self._last_callback_time = 0.0
             self.open_stream()
             self._reopen_gen += 1
 
     def close_stream(self) -> None:
-        """Stop the always-on audio stream."""
+        """Stop the always-on audio stream. A stop that does not return in
+        audio_devices.CLOSE_TIMEOUT_SECS is abandoned: this never holds the
+        stream lock (or the caller's daemon lock) longer than that."""
         with self._stream_lock:
-            if self._stream is not None:
-                self._stream.stop()
-                self._stream.close()
-                self._stream = None
+            stream, self._stream = self._stream, None
+            if stream is None:
+                return
+            from voiceio import audio_devices
+            try:
+                audio_devices.stop_and_close(stream, "mic")
+            finally:
                 self._opened_at = 0.0
                 self._ring.clear()
 
