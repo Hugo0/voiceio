@@ -152,7 +152,8 @@ def test_never_timer_closes_without_the_watchdog(streams, monkeypatch):
     pol.ensure_open()
     pol.touch()
     deadline = time.monotonic() + 3
-    while not rec.is_parked and time.monotonic() < deadline:
+    # Parked is set before the mic and cue closes finish: wait for all three.
+    while not _closed(rec) and time.monotonic() < deadline:
         time.sleep(0.02)
     assert _closed(rec)
 
