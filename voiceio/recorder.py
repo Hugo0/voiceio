@@ -195,6 +195,8 @@ class AudioRecorder:
             device=self.device,
             callback=self._callback,
         )
+        from voiceio import portaudio_mac
+        portaudio_mac.detach(stream)
         try:
             stream.start()
         except Exception:

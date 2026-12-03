@@ -28,6 +28,9 @@ caller waits a bounded time. A stop or close past its bound is abandoned to
 its thread (``stuck()``); the next stream opens fresh. If the audio stack
 stays stuck (an open hangs, fails, or a second stop hangs), ``restart_daemon``
 aborts the process so that the service manager starts a new one.
+``portaudio_mac.detach()`` now removes that listener from each stream, which
+removes this deadlock (PortAudio #1174); the bounds stay for other PortAudio
+builds and other hangs.
 
 Imports sounddevice lazily (the base install is headless).
 """

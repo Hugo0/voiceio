@@ -57,6 +57,8 @@ def open_output_stream(
                 samplerate=samplerate, channels=channels, dtype=dtype,
                 device=device, latency=latency,
             )
+            from voiceio import portaudio_mac
+            portaudio_mac.detach(stream)
             label = device or "default"
             log.info("Audio output stream open (device=%s, sr=%d, latency=%.0f ms)",
                      label, samplerate, stream.latency * 1000)
