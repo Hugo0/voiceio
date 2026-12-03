@@ -349,6 +349,17 @@ class TestBoundedShutdown:
             assert time.monotonic() < deadline, "no Python stack written"
             time.sleep(0.05)
 
+    def test_a_stuck_audio_stop_exits_without_sounddevices_atexit(self, stopping_app,
+                                                                   monkeypatch):
+        """Its Pa_Terminate would wait on the abandoned stream forever."""
+        from voiceio import audio_devices
+        monkeypatch.setattr(audio_devices, "_stuck", 1)
+        exits: list[int] = []
+        monkeypatch.setattr("voiceio.app.os._exit", exits.append)
+        stopping_app.run()
+        assert exits == [0]
+        stopping_app._ibus.shutdown.assert_called_once()   # the cleanup ran first
+
 
 # ── #10: a daemon that starts while the old one stops ───────────────────
 
