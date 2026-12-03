@@ -311,6 +311,10 @@ class AudioRecorder:
         index, rather than the device list from daemon start."""
         gen = self._reopen_gen
         with self._stream_lock:
+            if self._parked:
+                # The idle policy closed it after the caller saw it unhealthy.
+                log.debug("Audio stream parked meanwhile, not reopening it")
+                return
             if self._reopen_gen != gen and self._stream is not None:
                 log.debug("Audio stream already reopened by another caller")
                 return
@@ -351,8 +355,10 @@ class AudioRecorder:
         with self._stream_lock:
             if self._recording:
                 raise RuntimeError("cannot park the mic while recording")
-            self.close_stream()
+            # Parked before the close: the watchdog reads this without the
+            # lock, and a stream being closed is not a dead stream to reopen.
             self._parked = True
+            self.close_stream()
 
     @property
     def is_parked(self) -> bool:
