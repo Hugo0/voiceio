@@ -120,6 +120,21 @@ def _exec_start(unit: Path) -> str | None:
     return None
 
 
+def launch_agent_programs(plist: Path) -> list[str]:
+    """A launchd agent's ProgramArguments (the daemon's: voiceio.app's
+    launcher, then the voiceio it runs). Empty when the plist is unreadable
+    or malformed."""
+    import plistlib
+    try:
+        agent = plistlib.loads(plist.read_bytes())
+    except (OSError, ValueError):
+        return []
+    args = agent.get("ProgramArguments") if isinstance(agent, dict) else None
+    if isinstance(args, list) and args and all(isinstance(a, str) for a in args):
+        return args
+    return []
+
+
 def _launcher_paths(launcher: Path) -> list[str]:
     """Paths the IBus launcher bakes in: VOICEIO_PKG_ROOT, SYSTEM_PY, INSTALL_PY."""
     try:
@@ -145,6 +160,9 @@ def stale_install_paths() -> list[tuple[str, str, str]]:
                         ("learning service", service.LEARN_SERVICE_PATH)):
         if prog := _exec_start(unit):
             refs.append((f"{label} {unit}", prog))
+    for label, plist in (("autostart service", service.LAUNCH_AGENT_PATH),
+                         ("learning service", service.LEARN_AGENT_PATH)):
+        refs += [(f"{label} {plist}", prog) for prog in launch_agent_programs(plist)]
     refs += [(f"IBus launcher {ibus_install.LAUNCHER_PATH}", p)
              for p in _launcher_paths(ibus_install.LAUNCHER_PATH)]
     for name in service.SCRIPT_NAMES:

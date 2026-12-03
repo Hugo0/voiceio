@@ -2,8 +2,14 @@
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 from pathlib import Path
+
+# macOS caps AF_UNIX paths at 104 bytes and its default temp dir is deeper than
+# that, so tests that bind a socket under tmp_path need a short temp root.
+if sys.platform == "darwin":
+    os.environ.setdefault("PYTEST_DEBUG_TEMPROOT", "/tmp")
 
 # Sandbox HOME and the XDG dirs *before* voiceio is imported: config paths are
 # resolved at import time, and a test that forgets to patch one (or a daemon
@@ -81,8 +87,21 @@ def _quiet_desktop(monkeypatch):
 _DESKTOP_TOOLS = frozenset({
     "ydotool", "wtype", "xdotool", "xprop", "wl-copy", "wl-paste", "xclip", "xsel",
     "hyprctl", "swaymsg", "niri", "tmux",
-    "busctl",   # voiceio.presence: whether the developer is at their desk
+    "busctl", "ioreg",   # voiceio.presence: whether the developer is at their desk
+    "pmset",   # voiceio.power: on a laptop on battery, the idle audio policy would vary
+    "launchctl",   # voiceio.service: would load agents into the developer's session
+    # voiceio.macos_launcher: would build and register voiceio.app; open: doctor
+    # --fix opens System Settings
+    "xcode-select", "xcrun", "clang", "codesign", "lsregister", "open",
 })
+
+
+@pytest.fixture(autouse=True)
+def _systemd_service(monkeypatch):
+    """voiceio.service takes its systemd paths, as on CI, unless a test opts
+    into macOS: the service tests describe systemd and would fail on a Mac."""
+    from voiceio import service
+    monkeypatch.setattr(service, "_IS_MAC", False)
 
 
 @pytest.fixture(autouse=True)
@@ -214,6 +233,14 @@ def _isolate_user_state(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "voiceio.config.POSTCORRECT_PAIRS_PATH", tmp_path / "state" / "postcorrect_pairs.jsonl",
     )
+
+
+@pytest.fixture
+def fake_evdev(monkeypatch):
+    """`import evdev` succeeds on machines where the Linux-only package isn't installed."""
+    import sys
+    from unittest.mock import MagicMock
+    monkeypatch.setitem(sys.modules, "evdev", MagicMock())
 
 
 @pytest.fixture

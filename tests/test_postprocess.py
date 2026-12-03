@@ -76,6 +76,15 @@ class TestStripDisfluencies:
         assert strip_disfluencies("the scope of this? Um. I want") == "the scope of this? I want"
         assert strip_disfluencies("Um. I want it") == "I want it"
 
+    def test_back_to_back_filler_sentences_leave_no_stray_stop(self):
+        # "Mm-hmm. Mm-hmm." once left "." (the first filler ate the stop the
+        # second one needed).
+        assert strip_disfluencies("Mm-hmm. Mm-hmm.") == ""
+        assert strip_disfluencies("Um. Uh. Mm-hmm!") == ""
+        assert strip_disfluencies("Mm-hmm. Mm-hmm. Hello.") == "Hello."
+        assert strip_disfluencies("It works. Mm-hmm. Mm-hmm. Next.") == "It works. Next."
+        assert strip_disfluencies("Is it? Um! Yes.") == "Is it? Yes."
+
     def test_word_after_a_sentence_opening_filler_is_capitalized(self):
         # Else "those. so I" reads as a false stop and cleanup makes it a comma.
         assert strip_disfluencies("most of those. Um so I") == "most of those. So I"

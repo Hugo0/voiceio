@@ -8,7 +8,8 @@ Public API (called from app.py):
 Backend selection:
     Linux: spawns _indicator.py under a system python3 (distro GTK3 +
            AppIndicator3, zero pip deps on Ubuntu/Fedora/Arch).
-    macOS: in-process pystray (PyObjC is preinstalled).
+    Windows, or Linux without AppIndicator3: in-process pystray.
+    macOS: none yet (see _MACOS_UNSUPPORTED).
 """
 from __future__ import annotations
 
@@ -28,6 +29,10 @@ _theme_dir: Path | None = None
 _backend: str | None = None  # "indicator" | "pystray" | None
 _icon_names: list[str] = []  # frame order matters: idle, rec, proc (see _start_indicator)
 _stdout_thread: threading.Thread | None = None
+
+# AppKit status items must be created and updated on the main thread (macOS
+# traps otherwise), and the daemon's main thread waits for shutdown.
+_MACOS_UNSUPPORTED = "not supported on macOS yet (AppKit needs the main thread)"
 
 
 _APPINDICATOR_PROBE = (
@@ -71,12 +76,7 @@ def probe_availability() -> tuple[bool, str, str]:
             hint,
         )
     elif sys.platform == "darwin":
-        try:
-            import pystray  # noqa: F401
-            return True, "pystray available", ""
-        except ImportError:
-            from voiceio.platform import DESKTOP_EXTRA_INSTALL
-            return False, "pystray not installed", DESKTOP_EXTRA_INSTALL
+        return False, _MACOS_UNSUPPORTED, ""
     elif sys.platform == "win32":
         try:
             import pystray  # noqa: F401
@@ -201,6 +201,10 @@ def start(
     """Start the tray icon using the best available backend."""
     global _proc, _theme_dir, _backend, _stdout_thread, _icon_names
 
+    if sys.platform == "darwin":
+        log.warning("Tray: %s, tray icon disabled", _MACOS_UNSUPPORTED)
+        return
+
     from voiceio.tray._icons import render_to_dir, ANIM_INTERVAL_MS
 
     _theme_dir, icon_names = render_to_dir()
@@ -292,8 +296,9 @@ def is_alive() -> bool:
     """Check if the tray subprocess is still running (indicator backend only)."""
     if _backend == "indicator":
         return _proc is not None and _proc.poll() is None
-    # pystray runs in-process, assume alive if backend is set
-    return _backend is not None
+    # pystray runs in-process; a tray that never started (macOS, no backend)
+    # has nothing for restart() to bring back.
+    return True
 
 
 def restart(toggle_callback: Callable[[], None] | None = None) -> bool:

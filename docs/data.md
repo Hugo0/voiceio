@@ -18,6 +18,7 @@ Everything voiceio keeps is in three directories (they follow `XDG_CONFIG_HOME`,
 | `recordings/*.wav` | The audio of each utterance, for `voiceio learn` — **opt-in** | `[data] retain_audio` (default off), `max_audio_mb` (default 4096), `min_free_gb` (default 5) |
 | `streaming_trace.jsonl`, `postcorrect_pairs.jsonl` | Per-pass decode text and timings, LLM before/after pairs — **opt-in**, for debugging | `[data] capture_intermediates` (default off); each capped at 64 MB |
 | `voiceio.log`, `worker.log`, `ibus-engine-stderr.log` | Logs | `voiceio.log` rotates at 2 MB × 3 |
+| `stacks.log` | The Python stack of every daemon thread (file, line, function; never text) each time the daemon gets `kill -USR1 <pid>`: where a hung daemon is stuck | Grows only when asked; delete freely |
 | `ping.json` | When the anonymous weekly count was last sent (only with `[telemetry] ping = true`) | One timestamp |
 | **`~/.local/share/voiceio/learn/`** | *Personalization corpus* (only exists once you run `voiceio learn`) | Never pruned; delete freely |
 | `labels.jsonl` | Reference transcripts from the teacher model or your review | — |

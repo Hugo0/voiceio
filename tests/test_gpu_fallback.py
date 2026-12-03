@@ -53,12 +53,11 @@ def test_doctor_names_missing_cuda_libs(monkeypatch):
     monkeypatch.setattr("voiceio.config.load", lambda: cfg)
     monkeypatch.setitem(sys.modules, "ctranslate2",
                         SimpleNamespace(get_cuda_device_count=lambda: 1))
-    real = __import__("ctypes").CDLL
 
     def cdll(name, *a, **k):
         if name == "libcublas.so.12":
             raise OSError(name)
-        return real("libc.so.6")
+        return SimpleNamespace()
     monkeypatch.setattr("ctypes.CDLL", cdll)
     msg = health._gpu_libs_warning()
     assert "libcublas.so.12" in msg and "libcudnn" not in msg and 'model.device = "cpu"' in msg

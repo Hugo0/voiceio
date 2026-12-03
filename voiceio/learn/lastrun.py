@@ -52,6 +52,14 @@ def _label_count() -> int:
         return 0
 
 
+def _scheduled() -> bool:
+    """Started by the learning timer (systemd sets INVOCATION_ID) or the
+    launchd agent (launchd sets XPC_SERVICE_NAME to the job's label)."""
+    from voiceio.service import LEARN_AGENT_LABEL
+    return (bool(os.environ.get("INVOCATION_ID"))
+            or os.environ.get("XPC_SERVICE_NAME") == LEARN_AGENT_LABEL)
+
+
 def mark_retrained() -> None:
     """Called by the run (or its --when-idle worker) once it trained a model."""
     rec = read()
@@ -65,7 +73,7 @@ def recording() -> Iterator[None]:
     label store, so a worker stopped and resumed still counts all of them."""
     before = _label_count()
     _write({"started": time.time(), "ended": None, "outcome": "running",
-            "scheduled": bool(os.environ.get("INVOCATION_ID"))})
+            "scheduled": _scheduled()})
     outcome: str | None = "failed"
     try:
         yield

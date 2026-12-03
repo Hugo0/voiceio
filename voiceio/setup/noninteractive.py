@@ -213,18 +213,20 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
     # ── Autostart service ───────────────────────────────────────────────
     autostart = False
     if answers.get("install_service", True) and system_error is None:
-        from voiceio.service import has_systemd, install_service
-        if checks["is_windows"]:
-            autostart = install_service()
-        elif checks["is_linux"] and has_systemd():
+        from voiceio.service import has_systemd, install_service, restart_service
+        if checks["is_windows"] or checks["is_mac"] or has_systemd():
             autostart = install_service()
         _progress("service", status="installed" if autostart else "skipped")
-        if autostart and checks["is_linux"]:
-            try:
-                subprocess.run(["systemctl", "--user", "restart", "voiceio.service"],
-                               capture_output=True, timeout=5)
-            except (FileNotFoundError, subprocess.TimeoutExpired):
-                pass
+        app_ok = True   # macOS: voiceio.app has what the service needs to start
+        if autostart and checks["is_mac"]:
+            from voiceio import macos_launcher
+            st = macos_launcher.status()
+            app_ok = st is None or st.ok
+            if not app_ok:
+                _progress("permissions", status="missing", app=repr(str(macos_launcher.APP)),
+                          missing=repr(", ".join(p.name for p in st.missing) or st.problem))
+        if autostart and not checks["is_windows"] and app_ok:
+            restart_service()
 
     if system_error is not None:
         reason, code = system_error

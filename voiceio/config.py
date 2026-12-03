@@ -213,6 +213,16 @@ class TrayConfig:
 
 
 @dataclass
+class BubbleConfig:
+    # macOS: a pill above the Dock while you dictate ("Listening", then
+    # "Transcribing…"). It never takes focus. No effect on other platforms.
+    enabled: bool = True
+    # Also show the words heard so far. Off by default: with live typing they
+    # already appear where you dictate. When off, no text reaches the pill.
+    show_text: bool = False
+
+
+@dataclass
 class DaemonConfig:
     log_level: str = "INFO"
 
@@ -352,13 +362,18 @@ class LearnConfig:
     # CPU threads for labeling and training; 0 = half the logical CPUs.
     threads: int = 0
     # What a scheduled run trains (`voiceio learn maintain`'s flags override):
-    # the Whisper size or Hugging Face checkpoint to fine-tune, e.g. "medium.en";
+    # the Whisper size or Hugging Face checkpoint to fine-tune, e.g. "medium.en"
+    # (while Parakeet dictates, it retrains that Parakeet model instead);
     # the model that labels new clips (empty: large-v3-turbo); epochs per run;
     # and how many new labeled clips it waits for before retraining.
     base: str = "small"
     teacher: str = ""
     epochs: int = 4
     min_new: int = 50
+    # The Python that fine-tunes Parakeet: one with torch, nemo_toolkit[asr],
+    # onnx and onnxruntime, kept out of the dictation install (NeMo adds
+    # gigabytes and pins numpy). Empty: voiceio's own interpreter.
+    python: str = ""
 
 
 @dataclass
@@ -377,6 +392,7 @@ class Config:
     output: OutputConfig = field(default_factory=OutputConfig)
     feedback: FeedbackConfig = field(default_factory=FeedbackConfig)
     tray: TrayConfig = field(default_factory=TrayConfig)
+    bubble: BubbleConfig = field(default_factory=BubbleConfig)
     commands: CommandsConfig = field(default_factory=CommandsConfig)
     daemon: DaemonConfig = field(default_factory=DaemonConfig)
     llm: LLMConfig = field(default_factory=LLMConfig)
@@ -459,6 +475,7 @@ def load(path: Path | None = None) -> Config:
         output=_build(OutputConfig, raw.get("output", {})),
         feedback=_build(FeedbackConfig, raw.get("feedback", {})),
         tray=_build(TrayConfig, raw.get("tray", {})),
+        bubble=_build(BubbleConfig, raw.get("bubble", {})),
         commands=_build(CommandsConfig, raw.get("commands", {})),
         daemon=_build(DaemonConfig, raw.get("daemon", {})),
         llm=_build(LLMConfig, raw.get("llm", {})),

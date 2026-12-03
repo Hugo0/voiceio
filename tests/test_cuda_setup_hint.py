@@ -13,12 +13,11 @@ from voiceio.setup import steps
 def _gpu(monkeypatch, count: int, missing: set[str]):
     monkeypatch.setitem(sys.modules, "ctranslate2",
                         SimpleNamespace(get_cuda_device_count=lambda: count))
-    real = __import__("ctypes").CDLL
 
     def cdll(name, *a, **k):
         if name in missing:
             raise OSError(name)
-        return real("libc.so.6")
+        return SimpleNamespace()
     monkeypatch.setattr("ctypes.CDLL", cdll)
 
 
@@ -92,12 +91,11 @@ def test_setup_gpu_ok(capsys):
 
 def _os_gpu(monkeypatch, present: bool, libcuda: bool):
     monkeypatch.setattr(plat, "nvidia_gpu_present", lambda: present)
-    real = __import__("ctypes").CDLL
 
     def cdll(name, *a, **k):
         if name == "libcuda.so.1" and not libcuda:
             raise OSError(name)
-        return real("libc.so.6")
+        return SimpleNamespace()
     monkeypatch.setattr("ctypes.CDLL", cdll)
 
 

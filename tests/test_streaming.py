@@ -674,6 +674,19 @@ class TestOnInterim:
         s._apply_correction("Hello world")
         assert s.interim_text == "Hello world"
 
+    def test_fires_with_the_decoded_text_when_the_typer_skips_it(self):
+        """A keystroke typer appends only; a revision of typed words is not
+        typed, but the bubble must still show what was heard."""
+        calls = []
+        s, tr = self._make_session(calls.append)
+        tr.transcribe.return_value = "Hello there world"
+        s._transcribe_and_apply()
+        s._recorder.get_audio_so_far.return_value = np.zeros(16000 * 4, dtype=np.float32)
+        tr.transcribe.return_value = "Hullo there world and more"
+        s._transcribe_and_apply()
+        assert s.interim_text == "Hello there world"   # the typer kept the old words
+        assert calls == ["Hello there world", "Hullo there world and more"]
+
 
 # --- incremental finalization (segment freezing) ---
 
@@ -1160,3 +1173,90 @@ def test_stop_decodes_tail_in_parallel_with_inflight_freeze():
     stopper.join(5)
     assert ("result", "frozen part tail part") in calls
 
+
+
+# ── a freeze cut is not a sentence end ───────────────────────────────────
+
+@pytest.mark.parametrize("left, right, across, joined", [
+    # The reported dictation: the pause cut after "as" made a sentence end.
+    ("Here it is. I'm writing as.", "I speak.", "I'm writing as I speak.",
+     "Here it is. I'm writing as I speak."),
+    # The window has a comma there and the next word in lower case.
+    ("then it will be used.", "The new image set.", "be used, the new image",
+     "then it will be used, the new image set."),
+    # The same for a question or an exclamation the cut made.
+    ("So, you think that?", "Now it will work better?",
+     "you think that now it will work", "So, you think that now it will work better?"),
+    ("Wow, look at that!", "It is big.", "look at that, it is big",
+     "Wow, look at that, it is big."),
+    # A real question or exclamation stays.
+    ("Is it ready?", "Yes it is.", "Is it ready? Yes it is", "Is it ready? Yes it is."),
+    ("Wow!", "It works.", "Wow! It works.", "Wow! It works."),
+    # A real sentence end stays.
+    ("It works.", "Next we test it.", "It works. Next we",
+     "It works. Next we test it."),
+    # Words the window does not have: joined as decoded.
+    ("It works.", "Next we test it.", "it worked next", "It works. Next we test it."),
+    ("Is it?", "Yes.", "is it so", "Is it? Yes."),
+    ("", "Yes.", "yes", "Yes."),
+    ("It works.", "", "it works", "It works."),
+])
+def test_join_at_cut(left, right, across, joined):
+    from voiceio.streaming import _join_at_cut
+    assert _join_at_cut(left, right, across) == joined
+
+
+def _parakeet_like(audio, final=False, context=None) -> str:
+    """Reads 0.5 s words back like Parakeet: no prompt, a capital and a period
+    at each sentence, which ends at a second of quiet or at the end of the
+    audio, a cut included."""
+    from test_silent_tail import BLOCK
+    text, last_loud, prev = "", None, None
+    for i in range(0, len(audio), BLOCK):
+        v = float(np.mean(audio[i:i + BLOCK]))
+        if abs(v) <= 0.05:
+            continue
+        word = f"w{round(v * 100)}"
+        gap = None if last_loud is None else i // BLOCK - last_loud
+        if gap is None:
+            text = word.capitalize()
+        elif gap > 10:
+            text += ". " + word.capitalize()
+        elif word != prev or gap > 1:
+            text += " " + word
+        last_loud, prev = i // BLOCK, word
+    return text + "." if text else ""
+
+
+@pytest.mark.parametrize("pause, joined", [
+    (0.8, "W20 w21 w22 w23 w24 w25 w26 w27 w28 w29 w40 w41."),
+    (1.5, "W20 w21 w22 w23 w24 w25 w26 w27 w28 w29. W40 w41."),
+])
+def test_pause_freeze_of_a_promptless_decoder_keeps_the_sentence(pause, joined):
+    from test_silent_tail import TEN, _feed, _quiet, _rig, _stop, _words
+
+    from voiceio.core.decoders.base import BiasMode, Capabilities
+    dec = FakeDecoder()
+    dec.capabilities = Capabilities(bias=BiasMode.HOTWORDS | BiasMode.UNBOUNDED)
+    dec.transcribe.side_effect = _parakeet_like
+    rec, s, _ = _rig(decoder=dec)
+    _feed(rec, _words(*TEN), session=s)
+    _feed(rec, _quiet(pause), session=s)
+    assert s._frozen_samples                         # the pause froze the sentence
+    _feed(rec, np.concatenate([_words(40, 41), _quiet(0.3)]), session=s)
+    _stop(rec, s)
+    assert s.raw_final_text == joined
+
+
+def test_a_decoder_with_a_prompt_joins_as_decoded():
+    """Whisper continues the sentence from the frozen text it is prompted
+    with: no window decode."""
+    from voiceio.streaming import StreamingSession
+    dec = FakeDecoder()
+    dec.transcribe.return_value = "I speak."
+    session = StreamingSession(dec, MagicMock(spec=TyperBackend), MagicMock())
+    session._frozen_raw = "I'm writing as."
+    audio = np.zeros(16000, np.float32)
+    assert session._join(audio, 8000, session._frozen_raw, "I speak.", True) \
+        == "I'm writing as. I speak."
+    dec.transcribe.assert_not_called()

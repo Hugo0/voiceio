@@ -7,6 +7,7 @@ when the user stops. What reaches the screen, and how, is display.TypedText.
 from __future__ import annotations
 
 import logging
+import re
 import subprocess
 import threading
 import time
@@ -15,7 +16,7 @@ from typing import TYPE_CHECKING, Callable
 import numpy as np
 
 from voiceio.audio_source import SpeechSpans, speech_of
-from voiceio.core.decoders.base import Bias
+from voiceio.core.decoders.base import Bias, BiasMode
 from voiceio.core.decoders.base import transcribe_timeout
 from voiceio.privacy import describe_transcript
 from voiceio.display import TypedText
@@ -57,6 +58,11 @@ _PAUSE_FREEZE_MIN_SECS = 4.0
 _PAUSE_CUT_BACKOFF_SECS = 0.3
 # Whisper conditions on ~224 prompt tokens; more frozen context is wasted.
 _FREEZE_CONTEXT_CHARS = 400
+# A decoder with no text prompt (Parakeet) decodes each frozen piece as a
+# whole utterance and ends it with a period: "I'm writing as. I speak." The
+# audio this far on either side of a cut, decoded in one piece, shows whether
+# a sentence really ends there.
+_CUT_WINDOW_SECS = 3.0
 
 
 def _rms(samples: np.ndarray) -> float:
@@ -98,6 +104,35 @@ def _join_text(a: str, b: str) -> str:
     if not b:
         return a
     return a + " " + b
+
+
+_SENTENCE_END = (".", "?", "!")
+
+
+def _bare(word: str) -> str:
+    return re.sub(r"[^\w']", "", word).lower()
+
+
+def _join_at_cut(left: str, right: str, across: str) -> str:
+    """Join two pieces decoded on either side of a cut, punctuated the way
+    `across` (the audio around the cut, decoded in one piece) punctuates
+    the two words that meet there: a period the cut put after the left word
+    is dropped, or becomes the comma `across` has, and the right word takes
+    its case. A real sentence end, or words `across` does not have, leave
+    the join as decoded."""
+    left, right = left.strip(), (right or "").strip()
+    if not left.endswith(_SENTENCE_END) or not right:
+        return _join_text(left, right)
+    last, first = left.split()[-1], right.split()[0]
+    words = across.split()
+    for a, b in zip(words, words[1:]):
+        if _bare(a) == _bare(last) and _bare(b) == _bare(first):
+            if not a.endswith(_SENTENCE_END):
+                left = left[:-1] + re.search(r"\W*$", a).group()
+                if b[0].islower():
+                    right = right[0].lower() + right[1:]
+            break
+    return _join_text(left, right)
 
 
 _TYPER_FAIL_THRESHOLD = 3  # consecutive failures before signalling re-probe
@@ -388,6 +423,22 @@ class StreamingSession:
         context = self._frozen_raw[-_FREEZE_CONTEXT_CHARS:] if self._frozen_raw else None
         return self._bias.with_context(context)
 
+    def _join(self, audio: np.ndarray, cut: int, left: str, right: str, final: bool) -> str:
+        """`left` + `right`, decoded on either side of sample `cut`. A decoder
+        that takes no prompt decodes the audio around the cut once more, so
+        the join is punctuated like one utterance (see _join_at_cut)."""
+        if (not left.endswith(_SENTENCE_END) or not right
+                or BiasMode.PROMPT in self._decoder.capabilities.bias):
+            return _join_text(left, right)
+        width = int(_CUT_WINDOW_SECS * self._sample_rate)
+        window = self._voiced(audio, max(0, cut - width), cut + width, final)
+        try:
+            across = self._decoder.decode(window, final=True, bias=self._bias).text
+        except Exception:  # noqa: BLE001 — the pieces still join as decoded
+            log.debug("Decode across a freeze cut failed", exc_info=True)
+            return _join_text(left, right)
+        return _join_at_cut(left, right, across)
+
     def _pause_cut(self, tail_len: int) -> int | None:
         """Tail offset to freeze at: the latest reported speech pause, once
         the speech before it is long enough to decode on its own."""
@@ -426,8 +477,8 @@ class StreamingSession:
                 log.exception("Freeze decode failed (boundary unchanged)")
                 return
             chunk_text, segments = result.text, result.segments
+        self._frozen_raw = self._join(audio, start, self._frozen_raw, chunk_text, final=False)
         t_decode = time.monotonic() - t0
-        self._frozen_raw = _join_text(self._frozen_raw, chunk_text)
         self._frozen_samples += len(chunk)
         self._frozen_segments.extend(segments)
         self._last_decode_end = len(audio)
@@ -545,7 +596,10 @@ class StreamingSession:
             "text": tail_text,
         })
 
-        raw = _join_text(self._frozen_raw, tail_text)
+        if final:
+            raw = self._join(audio, self._frozen_samples, self._frozen_raw, tail_text, final)
+        else:
+            raw = _join_text(self._frozen_raw, tail_text)
 
         # A slow interim decode can complete AFTER the user pressed stop
         # (observed: 29s under CPU contention). Applying it would overwrite
@@ -610,9 +664,11 @@ class StreamingSession:
             if text:
                 prev = self._display.text
                 self._apply_correction(text, final=final)
-                if not final and self._on_interim and self._display.text != prev:
+                # The decoded text, not what the typer kept: a keystroke typer
+                # skips revisions it cannot append, and the bubble must still move.
+                if not final and self._on_interim and text != prev:
                     try:
-                        self._on_interim(self._display.text)
+                        self._on_interim(text)
                     except Exception:
                         log.debug("on_interim callback failed", exc_info=True)
 

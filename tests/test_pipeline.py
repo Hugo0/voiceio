@@ -65,3 +65,12 @@ def test_from_config_builds_stack_in_order():
 def test_prefix_strip_roundtrip():
     p = Prefix("[voice]")
     assert p.strip(p("hello", StageContext(final=True)).text) == "hello"
+
+
+def test_a_dictation_of_only_fillers_types_nothing_not_the_prefix():
+    cfg = Config()
+    cfg.output.remove_disfluencies = True
+    cfg.output.voice_input_prefix = "[voice]"
+    pipe = Pipeline.from_config(cfg, commands=CommandProcessor())
+    for text in ("Mm-hmm.", "Mm-hmm. Mm-hmm.", "Um. Uh. Mm-hmm!"):
+        assert pipe(text, final=True).text == "", text

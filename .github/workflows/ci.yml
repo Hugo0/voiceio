@@ -31,6 +31,22 @@ jobs:
       - name: Run tests
         run: python -m pytest tests/ -x -q
 
+  test-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install package
+        run: pip install -e ".[desktop,server,dev]"
+
+      - name: Run tests
+        run: python -m pytest tests/ -x -q
+
   headless:
     # A server install must work with no audio/input/display stack at all.
     runs-on: ubuntu-latest

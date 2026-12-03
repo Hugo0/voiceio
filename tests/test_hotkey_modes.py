@@ -225,22 +225,10 @@ def test_evdev_combo_edges():
     assert combo.feed(V, 0, 1.9) is None
 
 
-@pytest.fixture
-def pynput_handlers(monkeypatch):
+def _fake_pynput(monkeypatch, listener):
     # A stand-in for pynput.keyboard: the real one needs an X display at
     # import time, which CI doesn't have.
     import types
-
-    from voiceio.hotkeys import pynput_backend
-    monkeypatch.setattr(pynput_backend, "_AUTOREPEAT_SECS", 0.02)
-    captured = {}
-
-    class FakeListener:
-        def __init__(self, on_press, on_release):
-            captured["press"], captured["release"] = on_press, on_release
-
-        def start(self):
-            pass
 
     class KeyCode:
         def __init__(self, char):
@@ -258,10 +246,33 @@ def pynput_handlers(monkeypatch):
 
     names = ("ctrl ctrl_l ctrl_r alt alt_l alt_r shift shift_l shift_r cmd cmd_l cmd_r esc").split()
     keyboard = types.SimpleNamespace(
-        Listener=FakeListener, KeyCode=KeyCode,
+        Listener=listener, KeyCode=KeyCode,
         Key=types.SimpleNamespace(**{n: KeyCode("<" + n + ">") for n in names}))
     monkeypatch.setitem(sys.modules, "pynput", types.SimpleNamespace(keyboard=keyboard))
     monkeypatch.setitem(sys.modules, "pynput.keyboard", keyboard)
+    return keyboard
+
+
+@pytest.fixture
+def pynput_handlers(monkeypatch):
+    from voiceio.hotkeys import pynput_backend
+    monkeypatch.setattr(pynput_backend, "_AUTOREPEAT_SECS", 0.02)
+    captured = {}
+
+    class FakeListener:
+        def __init__(self, on_press, on_release):
+            captured["press"], captured["release"] = on_press, on_release
+
+        def start(self):
+            pass
+
+        def wait(self):
+            pass
+
+        def is_alive(self):
+            return False
+
+    keyboard = _fake_pynput(monkeypatch, FakeListener)
     events = []
     pynput_backend.PynputHotkey().start(
         "ctrl+v", lambda: events.append("press"), lambda: events.append("release"))
@@ -291,6 +302,106 @@ def test_pynput_autorepeat_pairs_are_not_a_release(pynput_handlers):
     h["release"](v)
     time.sleep(0.1)
     assert events == ["press", "release"]
+
+
+def test_pynput_listeners_start_one_at_a_time(monkeypatch):
+    # macOS aborts the process when two pynput listener threads read the
+    # keyboard layout (TIS/TSM) at once; dictation, TTS and cancel keys each
+    # start a listener back to back.
+    from voiceio.hotkeys import pynput_backend
+    listener, seen = _layout_reading_listener(read_secs=0.05)
+    _fake_pynput(monkeypatch, listener)
+    backends = [pynput_backend.PynputHotkey() for _ in range(3)]
+    for backend, combo in zip(backends, ("alt_r", "ctrl+alt+s", "esc")):
+        backend.start(combo, lambda: None)
+    for backend in backends:
+        backend.stop()
+    assert seen == [1, 1, 1]
+
+
+def _layout_reading_listener(read_secs):
+    """A pynput-like listener thread that reads the layout for ``read_secs``
+    before it is ready; ``seen`` records how many were reading at each entry."""
+    inside, seen = [0], []
+    count = threading.Lock()
+
+    class LayoutReadingListener(threading.Thread):
+        def __init__(self, on_press, on_release):
+            super().__init__(daemon=True)
+            self.became_ready = threading.Event()
+            self.halt = threading.Event()
+
+        def run(self):   # what pynput's thread does before it is ready
+            with count:
+                inside[0] += 1
+                seen.append(inside[0])
+            time.sleep(read_secs)
+            with count:
+                inside[0] -= 1
+            self.became_ready.set()
+            self.halt.wait()   # a ready listener keeps running
+
+        def wait(self):
+            self.became_ready.wait()
+
+        def stop(self):
+            self.halt.set()
+
+    return LayoutReadingListener, seen
+
+
+def test_pynput_slow_listener_start_never_overlaps_the_next(monkeypatch):
+    # A layout read longer than the caller's timeout: the caller stops
+    # waiting, but the next listener still starts only once this one is ready.
+    from voiceio.hotkeys import pynput_backend
+    monkeypatch.setattr(pynput_backend, "_READY_TIMEOUT_SECS", 0.02)
+    listener, seen = _layout_reading_listener(read_secs=0.4)
+    _fake_pynput(monkeypatch, listener)
+    backends = [pynput_backend.PynputHotkey() for _ in range(3)]
+    t0 = time.monotonic()
+    for backend, combo in zip(backends, ("alt_r", "ctrl+alt+s", "esc")):
+        backend.start(combo, lambda: None)
+    callers_waited = time.monotonic() - t0
+    try:
+        for backend in backends:
+            assert backend._listener.became_ready.wait(5)
+    finally:
+        for backend in backends:
+            backend.stop()
+    assert callers_waited < 0.35            # less than one layout read
+    assert seen == [1, 1, 1]
+
+
+def test_pynput_listener_never_ready_does_not_hang_start(monkeypatch):
+    # pynput's wait() has no timeout; a listener thread that fails first
+    # (no X display, no layout) ends without becoming ready.
+    from voiceio.hotkeys import pynput_backend
+    monkeypatch.setattr(pynput_backend, "_READY_TIMEOUT_SECS", 0.05)
+    never = threading.Event()
+    starts = []
+
+    class FailedListener:
+        def __init__(self, on_press, on_release):
+            pass
+
+        def start(self):
+            starts.append(self)
+
+        def wait(self):
+            never.wait()
+
+        def is_alive(self):
+            return False
+
+    _fake_pynput(monkeypatch, FailedListener)
+    t0 = time.monotonic()
+    try:
+        pynput_backend.PynputHotkey().start("alt_r", lambda: None)
+        pynput_backend.PynputHotkey().start("esc", lambda: None)
+    finally:
+        never.set()
+    assert time.monotonic() - t0 < 1.0
+    assert len(starts) == 2                 # an ended thread frees the next start
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Unix socket")

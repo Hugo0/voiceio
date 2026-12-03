@@ -1,4 +1,4 @@
-"""`voiceio service` — the systemd user unit."""
+"""`voiceio service` — the systemd user unit or launchd agent."""
 from __future__ import annotations
 
 import argparse
@@ -6,7 +6,7 @@ import sys
 
 
 def register(sub: argparse._SubParsersAction) -> None:
-    p = sub.add_parser("service", help="Autostart service (systemd user unit)")
+    p = sub.add_parser("service", help="Autostart service (systemd user unit or launchd agent)")
     p.add_argument("action", nargs="?", default="status",
                    choices=["install", "uninstall", "start", "stop", "restart",
                             "status", "logs"])
@@ -18,10 +18,11 @@ def register(sub: argparse._SubParsersAction) -> None:
 
 
 def _cmd_service(args: argparse.Namespace) -> None:
-    """Manage the autostart service (systemd on Linux, Startup folder on Windows)."""
+    """Manage the autostart service (systemd on Linux, launchd on macOS,
+    Startup folder on Windows)."""
     from voiceio.service import (
         install_service, uninstall_service, is_installed, is_running,
-        start_service, SERVICE_PATH,
+        start_service, stop_service, restart_service, service_file,
     )
     import subprocess
 
@@ -34,7 +35,7 @@ def _cmd_service(args: argparse.Namespace) -> None:
         if installed:
             print(f"Service running:   {'yes' if running else 'no'}")
             if sys.platform != "win32":
-                print(f"Service file:      {SERVICE_PATH}")
+                print(f"Service file:      {service_file()}")
         else:
             print("Run 'voiceio service install' to set up autostart.")
         sys.exit(0 if installed else 1)
@@ -42,15 +43,22 @@ def _cmd_service(args: argparse.Namespace) -> None:
     elif action == "install":
         if install_service():
             print("Service installed and enabled. It will start on next login.")
-            if sys.platform != "win32":
-                print("Start now: systemctl --user start voiceio")
+            from voiceio import macos_launcher, service
+            missing = macos_launcher.missing_text(macos_launcher.status()) if service._IS_MAC else ""
+            if missing:
+                print(f"\n{missing}")
+            elif sys.platform != "win32":
+                print("Start now: voiceio service start")
         else:
             print("Failed to install service.", file=sys.stderr)
             sys.exit(1)
 
     elif action == "uninstall":
-        uninstall_service()
-        print("Service disabled and removed.")
+        if uninstall_service():
+            print("Service disabled and removed.")
+        else:
+            print("Failed to unload the service; it is still installed. Try again.", file=sys.stderr)
+            sys.exit(1)
 
     elif action == "start":
         if not is_installed():
@@ -65,11 +73,9 @@ def _cmd_service(args: argparse.Namespace) -> None:
     elif action in ("stop", "restart"):
         if not getattr(args, "now", False):
             wait_until_idle()
-        try:
-            subprocess.run(["systemctl", "--user", action, "voiceio.service"],
-                           capture_output=True, timeout=10, check=True)
+        if stop_service() if action == "stop" else restart_service():
             print(f"Service {'stopped' if action == 'stop' else 'restarted'}.")
-        except (FileNotFoundError, subprocess.TimeoutExpired, subprocess.CalledProcessError):
+        else:
             print(f"Failed to {action} the service.", file=sys.stderr)
             sys.exit(1)
 

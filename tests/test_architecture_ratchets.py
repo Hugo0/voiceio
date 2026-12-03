@@ -165,7 +165,9 @@ def test_headless_modules_never_import_desktop_deps_at_module_load():
     importable on headless servers without desktop-only libraries — checking
     all module-level statements including if/try blocks (excluding function
     bodies and TYPE_CHECKING blocks)."""
-    desktop_only = {"sounddevice", "evdev", "pynput", "pystray", "PIL", "gi"}
+    desktop_only = {"sounddevice", "evdev", "pynput", "pystray", "PIL", "gi",
+                    # pyobjc (macOS): AppKit, Quartz and friends
+                    "AppKit", "Foundation", "Quartz", "objc", "PyObjCTools"}
     sources = _parsed_sources()
     headless_rels = [
         rel for rel in sources

@@ -30,7 +30,11 @@ _FILLER_RE = re.compile(
 )
 # A filler that is a sentence of its own ("them. Um. So", Parakeet's habit):
 # it goes with its full stop, or "them.. So" is left behind.
-_FILLER_SENTENCE_RE = re.compile(rf"(^|[.?!])[^\S\n]*{_FILLER}[^\S\n]*[.?!](?=\s|$)[^\S\n]*")
+# A run of them ("Mm-hmm. Mm-hmm.") goes whole. The sentence end before the run
+# is looked behind, not consumed, so the next filler still has one to follow.
+_FILLER_SENTENCE_RE = re.compile(
+    rf"(?:^|(?<=[.?!]))[^\S\n]*(?:{_FILLER}[^\S\n]*[.?!](?=\s|$)[^\S\n]*)+"
+)
 # A word (2+ letters, not part of a dotted name or an ellipsis) ending in "."
 # and followed by a lowercase word: a segment boundary, not a sentence end.
 _SEGMENT_STOP_RE = re.compile(r"(?<![.\w])([A-Za-zÀ-ɏ]{2,})\.(\s+)(?=[a-zà-ÿ])")
@@ -62,7 +66,7 @@ def strip_disfluencies(text: str) -> str:
     """
     if not text:
         return text
-    text = _FILLER_SENTENCE_RE.sub(lambda m: m.group(1) + (" " if m.group(1) else ""), text)
+    text = _FILLER_SENTENCE_RE.sub(lambda m: " " if m.start() else "", text)
     text = _FILLER_RE.sub(_drop_filler, text)
     text = _dedup_adjacent_sentences(text)
     # Repair the debris the deletions leave, without crossing newlines (so

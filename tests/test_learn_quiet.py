@@ -22,6 +22,26 @@ def test_on_battery_needs_a_mains_supply_that_is_offline(tmp_path):
     assert not power.on_battery(tmp_path)
 
 
+@pytest.mark.parametrize("out, battery", [
+    ("Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t95%; AC attached; not charging", False),
+    ("Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t80%; discharging", True),
+    ("Now drawing from 'UPS Power'\n", True),
+    (None, False), ("", False),                  # pmset failed: like a machine with no supplies
+])
+def test_on_battery_on_macos_asks_pmset(monkeypatch, out, battery):
+    monkeypatch.setattr(power, "_IS_MAC", True)
+    monkeypatch.setattr(power, "_pmset_batt", lambda: out)
+    assert power.on_battery() is battery
+
+
+def test_keep_warm_auto_follows_the_mac_battery(monkeypatch):
+    """[audio] keep_warm = "auto" closes the mic on battery: on a Mac too."""
+    from voiceio import idle_audio
+    monkeypatch.setattr(power, "_IS_MAC", True)
+    monkeypatch.setattr(power, "_pmset_batt", lambda: "Now drawing from 'Battery Power'\n")
+    assert idle_audio.describe("auto", 5).endswith("(on battery now)")
+
+
 def test_busy_reason_is_load_per_cpu_then_battery(monkeypatch):
     monkeypatch.setattr(quiet.os, "cpu_count", lambda: 8)
     monkeypatch.setattr(quiet, "on_battery", lambda: False)
@@ -154,16 +174,14 @@ def test_hold_marks_the_file_only_inside_the_block(monkeypatch, tmp_path):
 
 
 def _group_members(pgid):
-    """Live (non-zombie) processes in process group `pgid`, from /proc."""
-    import os
+    """Live (non-zombie) processes in process group `pgid`."""
+    import subprocess
+    out = subprocess.run(["ps", "-A", "-o", "pid=,pgid=,stat="],
+                         capture_output=True, text=True, check=True).stdout
     members = []
-    for pid in filter(str.isdigit, os.listdir("/proc")):
-        try:
-            with open(f"/proc/{pid}/stat") as f:
-                fields = f.read().rsplit(")", 1)[1].split()
-        except OSError:
-            continue
-        if int(fields[2]) == pgid and fields[0] != "Z":
+    for line in out.splitlines():
+        pid, group, stat = line.split()
+        if int(group) == pgid and not stat.startswith("Z"):
             members.append(int(pid))
     return members
 
@@ -194,6 +212,51 @@ def test_stop_ends_the_whole_process_group_at_once():
         if proc.poll() is None:
             os.killpg(proc.pid, signal.SIGKILL)
             proc.wait()
+
+
+def test_sigterm_to_the_watcher_stops_the_work_too(monkeypatch, tmp_path):
+    """launchd signals only the job's own process (`learn stop`, logout): the
+    work, in a process group of its own, must not outlive the watcher."""
+    import os
+    import signal
+    import sys
+    procs = []
+
+    def spawn(argv, env):
+        procs.append(quiet._spawn(argv, env))
+        return procs[-1]
+
+    def sleep(secs):
+        if _group_members(procs[0].pid):          # working: now launchd stops the job
+            os.kill(os.getpid(), signal.SIGTERM)
+    monkeypatch.setattr(quiet, "wait_until_quiet", lambda *a, **k: True)
+    monkeypatch.setattr(quiet, "stop_reason", lambda away: None)
+    before = signal.getsignal(signal.SIGTERM)
+    try:
+        with pytest.raises(KeyboardInterrupt):    # lastrun records it as "stopped"
+            quiet.run_while_away([sys.executable, "-c", "import time; time.sleep(60)"],
+                                 max_load=1, away_minutes=1, wait_hours=1, threads=1,
+                                 hold_file=tmp_path / "hold", spawn=spawn, sleep=sleep,
+                                 say=print)
+        assert procs[0].poll() is not None
+        assert _wait_for(lambda: not _group_members(procs[0].pid)), "work outlived the watcher"
+        assert signal.getsignal(signal.SIGTERM) == before
+    finally:
+        for proc in procs:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+
+
+def test_a_mac_stays_awake_while_the_work_runs(monkeypatch):
+    """macOS idle-sleeps on mains power too; caffeinate -i holds it awake for
+    the work's lifetime (same process group, so stopping the work ends it)."""
+    import sys
+    monkeypatch.setattr(quiet, "_IS_MAC", True)
+    argv = quiet.worker_argv()
+    assert argv[:3] == ["caffeinate", "-i", sys.executable]
+    monkeypatch.setattr(quiet, "_IS_MAC", False)
+    assert quiet.worker_argv()[0] == sys.executable
 
 
 def test_threads_default_to_half_the_cpus(monkeypatch):

@@ -61,9 +61,9 @@ def _cmd_uninstall() -> None:
         except (FileNotFoundError, ValueError):
             pass
 
-        # Kill any running IBus engine process
+        # Kill any running IBus engine process (Linux only: it reads /proc)
         from voiceio.ibus import engine_pids
-        pids = engine_pids()
+        pids = engine_pids() if sys.platform == "linux" else []
         for pid in pids:
             try:
                 os.kill(pid, signal.SIGTERM)
@@ -96,14 +96,30 @@ def _cmd_uninstall() -> None:
                 pass
             removed.append(str(service_path))
 
-        # Remove the weekly mining timer + its oneshot unit.
         from voiceio import service as _service
+        if _service.LAUNCH_AGENT_PATH.exists():
+            # a loaded agent outlives its plist until logout
+            if _service.uninstall_service():
+                removed.append(str(_service.LAUNCH_AGENT_PATH))
+            else:
+                print(f"Could not unload the voiceio agent; kept {_service.LAUNCH_AGENT_PATH}."
+                      " Run `voiceio uninstall` again.")
+        from voiceio import macos_launcher
+        if macos_launcher.APP.exists() and not _service.LAUNCH_AGENT_PATH.exists():
+            shutil.rmtree(macos_launcher.APP, ignore_errors=True)
+            removed.append(str(macos_launcher.APP))
+
+        # Remove the weekly mining timer + its oneshot unit.
         if _service.CORRECT_TIMER_PATH.exists() or _service.CORRECT_SERVICE_PATH.exists():
             _service.uninstall_correct_timer()
             removed.append(str(_service.CORRECT_TIMER_PATH))
-        if _service.LEARN_TIMER_PATH.exists():
-            _service.uninstall_learn_timer()
-            removed.append(str(_service.LEARN_TIMER_PATH))
+        learn_file = _service.learn_schedule_file()
+        if learn_file.exists():
+            if _service.uninstall_learn_timer():
+                removed.append(str(learn_file))
+            else:
+                print(f"Could not unload the learning agent; kept {learn_file}."
+                      " Run `voiceio uninstall` again.")
 
         # 2. Remove IBus component and launcher
         ibus_component = home / ".local" / "share" / "ibus" / "component" / "voiceio.xml"

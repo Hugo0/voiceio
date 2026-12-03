@@ -118,12 +118,16 @@ def _cmd_doctor(args: argparse.Namespace) -> None:
 
     fixable = [b for b in report.hotkey_backends + report.typer_backends
                if not b.ok and b.fix_cmd]
+    app = report.macos_app
+    app_fixable = app is not None and (app.rebuild or bool(app.missing))
 
     if not args.fix:
-        if fixable or missing_deps:
+        if fixable or missing_deps or app_fixable:
             names = ", ".join(b.name for b in fixable)
             if missing_deps:
                 names = (names + ", " if names else "") + "system packages"
+            if app_fixable:
+                names = (names + ", " if names else "") + "voiceio.app"
             print(f"\nRun 'voiceio doctor --fix' to auto-fix: {names}")
         if perm_issues:
             print("Run 'voiceio doctor --fix' to tighten file permissions.")
@@ -178,6 +182,9 @@ def _cmd_doctor(args: argparse.Namespace) -> None:
 
     if stale_paths and not install_env.running_ephemeral():
         fixed_any = _rewrite_stale_paths(stale_paths) or fixed_any
+
+    if app_fixable:
+        fixed_any = _fix_macos_app(app) or fixed_any
 
     # CLI symlinks
     if not report.cli_in_path:
@@ -288,6 +295,27 @@ def _rewrite_stale_paths(stale: list[tuple[str, str, str]]) -> bool:
         print("  Done." if ok else "  Failed: run 'voiceio setup' again.")
         fixed = fixed or ok
     return fixed
+
+
+def _fix_macos_app(app) -> bool:
+    """Rebuild voiceio.app and its agent, or open the System Settings pane
+    of the first permission it is missing: only the user can grant it."""
+    import subprocess
+
+    from voiceio import service
+    if app.rebuild:
+        print("  Fixing voiceio.app: building it and pointing the service at it")
+        ok = service.install_service()
+        print("  Done." if ok else "  Failed: run 'voiceio service install'.")
+        return ok
+    p = app.missing[0]
+    print(f"  Opening System Settings → Privacy & Security → {p.name}: turn voiceio on, "
+          "then run 'voiceio service restart'.")
+    try:
+        subprocess.run(["open", p.pane], timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"  Failed: {e} — run: open '{p.pane}'")
+    return False
 
 
 def _offer_report(args: argparse.Namespace, healthy: bool) -> bool:

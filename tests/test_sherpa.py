@@ -440,12 +440,14 @@ def test_learn_says_fine_tunes_are_unused_while_parakeet_decodes(monkeypatch):
 
 
 def test_maintain_labels_but_does_not_train_for_an_unused_whisper(monkeypatch, capsys):
+    """A decoder maintain can't retrain (whisper.cpp): a Whisper fine-tune would
+    go unused. (While Parakeet dictates, maintain retrains Parakeet.)"""
     import argparse
 
     from voiceio.cli import learn
     from voiceio.config import LearnConfig
     monkeypatch.setattr(learn, "_cfg", lambda: types.SimpleNamespace(
-        model=ModelConfig(name=catalog.PARAKEET)))
+        model=ModelConfig(name="whispercpp:/models/ggml-small.bin")))
     labeled = []
     monkeypatch.setattr(learn, "cmd_label", lambda a: labeled.append(a))
     monkeypatch.setattr(learn, "_announce_learning", lambda n: None)

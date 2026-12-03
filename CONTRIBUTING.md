@@ -40,8 +40,9 @@ voiceio/
 ├── audio_source.py  # Where streaming gets samples (microphone, socket, file)
 ├── recorder.py      # Microphone capture with 1s pre-buffer ring (desktop extra)
 ├── idle_audio.py    # When mic + chime streams stay open between dictations ([audio] keep_warm)
-├── power.py         # on_battery() from sysfs (idle audio policy, nightly learning)
-├── presence.py      # Is someone at the computer? Mutter/KDE idle time, lock, logind (learning)
+├── power.py         # on_battery() from sysfs or pmset (idle audio policy, nightly learning)
+├── presence.py      # Is someone at the computer? Mutter/KDE idle time, lock, logind;
+│                    #   macOS: HID idle time (ioreg), Quartz lock (learning)
 ├── vad.py           # Voice Activity Detection (Silero ONNX / RMS fallback)
 ├── vocabulary.py    # vocabulary.txt, ranked to fit the hotword token budget
 ├── context_terms.py # On-screen vocabulary: terms from window title + selection, per dictation
@@ -63,7 +64,8 @@ voiceio/
 ├── config.py        # Config schema, TOML loading, data paths, 0600/0700 permissions
 ├── platform.py      # OS/DE/IM detection, distro-aware pkg_install(), system python lookup
 ├── health.py        # Diagnostic probes for all backends + features (`voiceio doctor`)
-├── service.py       # systemd user units + CLI symlink management
+├── service.py       # systemd user units, macOS launchd agents (daemon, learning), CLI symlinks
+├── macos_launcher.py # voiceio.app: builds the launcher the launchd agent runs; its permissions
 ├── feedback.py      # Sound cues (persistent output stream) + notifications
 ├── hints.py         # Contextual CLI hints (silenceable, frequency-limited)
 ├── report.py        # `doctor --report`: the scrubbed public install report and its post
@@ -82,8 +84,10 @@ voiceio/
 │                    #   session.py: IBusSession (input sources, engine lifecycle)
 │                    #   install.py: launcher, component XML, IBus env, GNOME source
 ├── tray/            # Animated tray icon (AppIndicator3 / pystray fallback)
+├── bubble/          # macOS recording bubble: a pill with the words so far, drawn by an
+│                    #   AppKit helper process (_panel.py) driven over stdin like the tray
 ├── tts/             # Text-to-speech engines (piper, espeak, edge-tts) + chain
-├── data/            # Shipped static files (udev uaccess rule)
+├── data/            # Shipped static files (udev uaccess rule, macOS launcher source)
 ├── models/          # Bundled Silero VAD (ONNX)
 └── sounds/          # WAV audio cues
 ```
@@ -107,7 +111,7 @@ NixOS module, Home Manager module).
 
 **Streaming** — IBus path uses preedit (underlined preview) + commit. Fallback path uses word-level append with char-level diff on final.
 
-**Incremental finalization** — during recording, the un-frozen audio tail is cut, beam-decoded and frozen, so interim and stop-time passes only decode the remaining tail. Two cuts: at every speech pause the recorder's VAD reports (≥`audio.silence_duration` of non-speech) once ≥4s of tail precede it, and, for speech with no such pause, once the tail exceeds `output.streaming_freeze_secs` (default 8s), at the quietest interior 300ms window (searched relative to the tail's own RMS — mic-gain independent). Pause cuts keep the stop-time tail to the last phrase or so, and land in real silence rather than a between-words dip. Long dictations finalize in O(tail) instead of O(recording) (~10x faster stop for multi-minute notes). Frozen text conditions the tail decode via per-call `context` prompt. A stop with a tail (`release_tail_ms`, `input_latency_ms`) marks the press position (`recorder.mark_stop_press`); audio after it is decoded only up to 400ms past the last speech the recorder's VAD heard (`audio_source.SpeechSpans`), because given only silence Whisper echoes that prompt or writes "Thank you for watching.". Audio before the press, tails no longer than the pad, and recordings the VAD heard no speech in are decoded exactly as before. Freeze passes never touch the display; decode failures never advance the boundary. With two decode lanes, interims run on the draft lane and freezes/finals on the final lane; if a freeze is still decoding at stop, the tail after its cut decodes in parallel on the draft lane. Every Whisper decode pays for a full 30s window, so the stop-time wait is about one decode: what it covers and what it has to wait behind are the levers.
+**Incremental finalization** — during recording, the un-frozen audio tail is cut, beam-decoded and frozen, so interim and stop-time passes only decode the remaining tail. Two cuts: at every speech pause the recorder's VAD reports (≥`audio.silence_duration` of non-speech) once ≥4s of tail precede it, and, for speech with no such pause, once the tail exceeds `output.streaming_freeze_secs` (default 8s), at the quietest interior 300ms window (searched relative to the tail's own RMS — mic-gain independent). Pause cuts keep the stop-time tail to the last phrase or so, and land in real silence rather than a between-words dip. Long dictations finalize in O(tail) instead of O(recording) (~10x faster stop for multi-minute notes). Frozen text conditions the tail decode via per-call `context` prompt. A stop with a tail (`release_tail_ms`, `input_latency_ms`) marks the press position (`recorder.mark_stop_press`); without a press (an immediate stop, an auto-stop, a pass while recording) the tail starts where the last speech ends. Audio in the tail is decoded only up to 400ms past the last speech the recorder's VAD heard (`audio_source.SpeechSpans`), because given only silence Whisper echoes that prompt or writes "Thank you for watching.", and Parakeet writes "Yeah.". A recording the VAD heard no speech in decodes to nothing. Audio before a press and tails no longer than the pad are decoded exactly as before. Freeze passes never touch the display; decode failures never advance the boundary. With two decode lanes, interims run on the draft lane and freezes/finals on the final lane; if a freeze is still decoding at stop, the tail after its cut decodes in parallel on the draft lane. Every Whisper decode pays for a full 30s window, so the stop-time wait is about one decode: what it covers and what it has to wait behind are the levers.
 
 **Post-processing pipeline** — `core.pipeline.Pipeline` is the single pipeline, built with `Pipeline.from_config(..., profile=...)`. Stages return text plus *effects*; side effects (writing flags, "scratch that") apply only on the final pass. Used by streaming, batch and server alike.
 
@@ -223,8 +227,12 @@ of the spike and are enforced in `voiceio/core/decoders/sherpa.py`:
 - Parakeet writes cased, punctuated text, spells numbers out (numbers.py
   converts) and writes fillers as sentences of their own (`them. Um. So`):
   `strip_disfluencies` handles that.
-- `voiceio learn` still only fine-tunes Whisper: while Parakeet dictates,
-  `learn maintain` labels but doesn't retrain, and doctor/learn say so.
+- While Parakeet dictates, `learn maintain` retrains that Parakeet model (from
+  the stock checkpoint, on a CUDA or Apple GPU) instead of `[learn] base`.
+  NeMo stays out of the dictation install: training runs as
+  `voiceio/learn/parakeet.py` (no voiceio imports) in `[learn] python`, an
+  environment with torch, `nemo_toolkit[asr]`, onnx and onnxruntime. Without
+  those packages it labels only and says what to install.
 
 **What would change it again:** a Whisper fine-tune that beats Parakeet on
 WER *and* recall by a margin worth ~2x the stop latency, or upstream
@@ -238,6 +246,7 @@ streaming MBS for Nemotron (true streaming + unlimited hotwords, PR #3895).
 - **Sound** uses persistent `sounddevice.OutputStream`. WAV files padded with ~100ms silence.
 - **Tray on non-Ubuntu** needs AppIndicator3 packages + GNOME Shell extension.
 - **PyPI** package is `python-voiceio`, CLI is `voiceio`. Use `config.PYPI_NAME`.
+- **macOS permissions** (Accessibility, Input Monitoring, Microphone) belong to the process responsible for the caller: from a terminal, the terminal. The launchd agent runs voiceio as a child of `~/Applications/voiceio.app` (`voiceio/macos_launcher.py`), so the daemon uses the app's grants, not those of uv's Python. A grant is pinned to the app's cdhash: change `data/macos_launcher.c` or its Info.plist only when needed, because users must grant everything again. Scheduled learning (`org.voiceio.learn`) runs voiceio directly: it reads files under `~/.local`, the HID idle time and the Quartz session, and none of them needs a permission.
 
 ## Releasing
 

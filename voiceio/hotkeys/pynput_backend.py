@@ -13,20 +13,64 @@ log = logging.getLogger(__name__)
 
 _AUTOREPEAT_SECS = 0.05
 
+# pynput's macOS listener reads the keyboard layout through Text Input Sources
+# as its thread starts, and HIToolbox aborts the process when two threads do
+# that at once (the dictation, TTS and cancel keys each have a listener, and
+# macos_keys.paste() reads the layout too). Every TIS read holds this lock.
+TIS_LOCK = threading.Lock()
+_READY_TIMEOUT_SECS = 5.0
+_ALIVE_POLL_SECS = 0.05
+
+
+def _start_one_at_a_time(listener) -> None:
+    """Start a pynput listener only once the one before it is ready.
+
+    The lock stays held until this listener is ready or its thread has ended,
+    however long that takes, so a slow layout read never overlaps the next
+    listener's. The caller waits at most _READY_TIMEOUT_SECS; after that the
+    start goes on in the background.
+    """
+    def start() -> None:
+        with TIS_LOCK:
+            listener.start()
+            _wait_ready_or_ended(listener)
+
+    starter = threading.Thread(target=start, daemon=True, name="pynput-start")
+    starter.start()
+    starter.join(_READY_TIMEOUT_SECS)
+    if starter.is_alive():
+        log.warning("Pynput hotkey listener not ready after %.0fs, still starting",
+                    _READY_TIMEOUT_SECS)
+
+
+def _wait_ready_or_ended(listener) -> None:
+    # wait() has no timeout, and a listener whose thread failed is never ready.
+    ready = threading.Event()
+
+    def wait() -> None:
+        listener.wait()
+        ready.set()
+
+    threading.Thread(target=wait, daemon=True, name="pynput-ready").start()
+    while not ready.wait(_ALIVE_POLL_SECS) and listener.is_alive():
+        pass
+
+
+MACOS_ACCESSIBILITY_HINT = (
+    "System Settings → Privacy & Security → Accessibility → enable the program that runs "
+    "voiceio: your terminal, or voiceio.app for the background service "
+    "('voiceio doctor' shows what the app is missing)."
+)
+
 
 def _check_macos_accessibility() -> bool:
     """Check if the current process has macOS Accessibility permission."""
     try:
-        import subprocess
-        result = subprocess.run(
-            ["osascript", "-e",
-             'tell application "System Events" to keystroke ""'],
-            capture_output=True, timeout=5,
-        )
-        return result.returncode == 0
-    except (FileNotFoundError, subprocess.TimeoutExpired):
+        from ApplicationServices import AXIsProcessTrusted
+    except ImportError:
         # Can't verify — assume it's fine and let pynput fail later
         return True
+    return bool(AXIsProcessTrusted())
 
 
 class PynputHotkey:
@@ -53,7 +97,7 @@ class PynputHotkey:
             if not _check_macos_accessibility():
                 return ProbeResult(
                     ok=False, reason="macOS Accessibility permission not granted",
-                    fix_hint="System Settings → Privacy & Security → Accessibility → enable your terminal/Python",
+                    fix_hint=MACOS_ACCESSIBILITY_HINT,
                 )
 
         return ProbeResult(ok=True)
@@ -152,7 +196,7 @@ class PynputHotkey:
 
         self._cancel_pending = cancel_pending
         self._listener = keyboard.Listener(on_press=on_press, on_release=on_release_key)
-        self._listener.start()
+        _start_one_at_a_time(self._listener)
         log.info("Pynput hotkey listener started")
 
     def stop(self) -> None:

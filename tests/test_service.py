@@ -1,6 +1,8 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 from voiceio import service
 
 
@@ -217,3 +219,399 @@ def test_slow_daemon_reload_still_enables_the_service(tmp_path, monkeypatch):
     assert ran == ["daemon-reload", "disable", "enable"]
     enable_fails = "enable"
     assert not service.install_service()
+
+
+# ── macOS: launchd agent ─────────────────────────────────────────────────
+
+LAUNCHER = "/Users/u/Applications/voiceio.app/Contents/MacOS/voiceio"
+
+
+def _mac(monkeypatch, tmp_path):
+    """macOS with the agent's plist in tmp and voiceio.app already built
+    (with every permission); returns the plist path."""
+    from voiceio import macos_launcher
+    plist = tmp_path / "LaunchAgents" / f"{service.LAUNCH_AGENT_LABEL}.plist"
+    monkeypatch.setattr(service, "_IS_MAC", True)
+    monkeypatch.setattr(service, "LAUNCH_AGENT_PATH", plist)
+    monkeypatch.setattr(service, "_find_voiceio_bin", lambda: "/opt/v/bin/voiceio")
+    monkeypatch.setattr(service, "install_symlinks", lambda: [])
+    monkeypatch.setattr(macos_launcher, "ensure", lambda: Path(LAUNCHER))
+    monkeypatch.setattr(macos_launcher, "status", lambda: None)
+    return plist
+
+
+class _FakeLaunchd:
+    """launchctl over one agent: bootstrap loads it (RunAtLoad starts it),
+    bootout unloads it, print shows it. Records every launchctl command;
+    any other command is missing (and recorded in `other`)."""
+
+    def __init__(self, loaded=False, stopping_prints=0):
+        self.loaded, self.stopping_prints = loaded, stopping_prints
+        self.calls, self.other = [], []
+
+    def __call__(self, argv, **kwargs):
+        import subprocess
+        if argv[0] != "launchctl":
+            self.other.append(argv[0])
+            raise FileNotFoundError(argv[0])
+        self.calls.append(argv[1:])
+        cmd, rc, out = argv[1], 0, ""
+        if cmd == "bootstrap":
+            rc = 5 if self.loaded else 0
+            self.loaded = True
+        elif cmd == "bootout":
+            if self.stopping_prints:   # still stopping: unloads a little later
+                rc = 36
+            else:
+                self.loaded = False
+        elif cmd == "print":
+            if self.stopping_prints:
+                self.stopping_prints -= 1
+                self.loaded = self.stopping_prints > 0
+            if self.loaded:
+                out = (f"gui/501/{service.LAUNCH_AGENT_LABEL} = {{\n\tactive count = 1\n"
+                       "\tstate = running\n\n\tendpoints = {\n\t\tstate = active\n\t}\n}\n")
+            else:
+                rc = 113
+        elif cmd == "kickstart":
+            rc = 0 if self.loaded else 113
+        return subprocess.CompletedProcess(argv, rc, stdout=out if kwargs.get("text") else b"")
+
+
+def test_launch_agent_runs_the_unit_command_and_restarts_after_a_crash(monkeypatch, tmp_path):
+    import plistlib
+
+    from voiceio import config
+    plist = _mac(monkeypatch, tmp_path)
+    monkeypatch.setattr(service.subprocess, "run", lambda *a, **k: pytest.fail("ran a command"))
+
+    assert service.install_service()
+    agent = plistlib.loads(plist.read_bytes())
+    assert agent["Label"] == service.LAUNCH_AGENT_LABEL
+    # what the systemd unit runs, as a child of voiceio.app (its permissions)
+    assert agent["ProgramArguments"] == [LAUNCHER, "/opt/v/bin/voiceio", "run"]
+    assert "ExecStart=/opt/v/bin/voiceio run\n" in service._service_unit("/opt/v/bin/voiceio")
+    assert agent["RunAtLoad"] is True
+    # a signal restarts it; exit code 1 (no permission, bad config) must not loop
+    assert agent["KeepAlive"] == {"Crashed": True}
+    assert agent["ThrottleInterval"] == 3                          # RestartSec=3
+    assert agent["ProcessType"] == "Interactive"                   # CPUWeight=400
+    assert agent["EnvironmentVariables"] == {"PYTHONUNBUFFERED": "1"}
+    log = config.LOG_DIR / "launchd.log"
+    assert agent["StandardOutPath"] == agent["StandardErrorPath"] == str(log)
+    assert config.LOG_DIR.is_dir()      # launchd won't create it
+    assert service.is_installed() and service.service_file() == plist
+
+
+def test_launch_agent_refuses_an_ephemeral_install(monkeypatch, tmp_path):
+    plist = _mac(monkeypatch, tmp_path)
+    monkeypatch.setattr(service, "_refuse_ephemeral", lambda bin_path: True)
+    assert not service.install_service()
+    assert not plist.exists() and not service.is_installed()
+
+
+def test_launch_agent_state_comes_from_launchctl_print(monkeypatch, tmp_path):
+    import os
+    _mac(monkeypatch, tmp_path)
+    launchd = _FakeLaunchd()
+    monkeypatch.setattr(service.subprocess, "run", launchd)
+
+    assert service._launch_agent_state() is None and not service.is_running()
+    launchd.loaded = True
+    assert service._launch_agent_state() == "running" and service.is_running()
+    assert launchd.calls[-1] == ["print", f"gui/{os.getuid()}/{service.LAUNCH_AGENT_LABEL}"]
+
+    def not_running(argv, **kwargs):
+        import subprocess
+        return subprocess.CompletedProcess(argv, 0, stdout="x = {\n\tstate = not running\n}\n")
+    monkeypatch.setattr(service.subprocess, "run", not_running)
+    assert service._launch_agent_state() == "not running" and not service.is_running()
+
+
+def test_launch_agent_start_stop_restart_uninstall(monkeypatch, tmp_path):
+    import os
+    plist = _mac(monkeypatch, tmp_path)
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    launchd = _FakeLaunchd()
+    monkeypatch.setattr(service.subprocess, "run", launchd)
+    domain = f"gui/{os.getuid()}"
+    target = f"{domain}/{service.LAUNCH_AGENT_LABEL}"
+    assert service.install_service()
+
+    assert service.start_service() and launchd.loaded
+    assert launchd.calls == [["bootstrap", domain, str(plist)]]
+    launchd.calls.clear()
+    assert service.start_service()                  # already loaded: kickstart
+    assert launchd.calls == [["bootstrap", domain, str(plist)], ["kickstart", target]]
+
+    launchd.calls.clear()
+    assert service.restart_service() and launchd.loaded
+    # reloaded from the plist, so a rewritten one takes effect
+    assert launchd.calls == [["bootout", target], ["print", target],
+                             ["bootstrap", domain, str(plist)]]
+
+    launchd.calls.clear()
+    launchd.stopping_prints = 3       # bootout returns before the daemon is gone
+    assert service.stop_service() and not launchd.loaded
+    assert launchd.calls[0] == ["bootout", target]
+    assert [c[0] for c in launchd.calls[1:]] == ["print"] * 3
+
+    launchd.loaded = True
+    assert service.uninstall_service()
+    assert not launchd.loaded and not plist.exists() and not service.is_installed()
+
+
+def _print_times_out(launchd):
+    """launchctl as `launchd` does it, except `print` never answers."""
+    import subprocess
+
+    def run(argv, **kwargs):
+        if argv[1] == "print":
+            launchd.calls.append(argv[1:])
+            raise subprocess.TimeoutExpired(argv, 3)
+        return launchd(argv, **kwargs)
+    return run
+
+
+def test_stop_is_not_confirmed_while_the_status_query_fails(monkeypatch, tmp_path):
+    _mac(monkeypatch, tmp_path)
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    ticks = iter(range(0, 1000, 10))
+    monkeypatch.setattr(service.time, "monotonic", lambda: next(ticks))
+    launchd = _FakeLaunchd(loaded=True, stopping_prints=100)   # bootout fails, stays loaded
+    monkeypatch.setattr(service.subprocess, "run", _print_times_out(launchd))
+
+    assert service._launch_agent_state() == service._STATE_UNKNOWN
+    assert not service.stop_service() and launchd.loaded
+
+
+def test_stop_retries_a_failed_status_query_until_the_agent_is_gone(monkeypatch, tmp_path):
+    import subprocess
+    _mac(monkeypatch, tmp_path)
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    launchd = _FakeLaunchd(loaded=True)
+    timeouts = iter([True, True, False])
+
+    def run(argv, **kwargs):
+        if argv[1] == "print" and next(timeouts, False):
+            raise subprocess.TimeoutExpired(argv, 3)
+        return launchd(argv, **kwargs)
+    monkeypatch.setattr(service.subprocess, "run", run)
+
+    assert service.stop_service() and not launchd.loaded
+
+
+def test_stop_succeeds_when_the_agent_is_already_absent(monkeypatch, tmp_path):
+    _mac(monkeypatch, tmp_path)
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    monkeypatch.setattr(service.subprocess, "run", _FakeLaunchd(loaded=False))
+    assert service.stop_service()
+
+
+def test_uninstall_keeps_the_plist_while_the_agent_stays_loaded(monkeypatch, tmp_path, capsys):
+    import argparse
+    from voiceio.cli import servicecmd
+    plist = _mac(monkeypatch, tmp_path)
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    ticks = iter(range(0, 1000, 10))
+    monkeypatch.setattr(service.time, "monotonic", lambda: next(ticks))
+    launchd = _FakeLaunchd(loaded=True, stopping_prints=100)
+    monkeypatch.setattr(service.subprocess, "run", launchd)
+    plist.parent.mkdir(parents=True)
+    plist.write_bytes(b"")
+
+    assert not service.uninstall_service()
+    assert plist.exists() and launchd.loaded
+
+    ticks = iter(range(0, 1000, 10))
+    with pytest.raises(SystemExit) as e:
+        servicecmd._cmd_service(argparse.Namespace(action="uninstall", now=True))
+    assert e.value.code == 1 and plist.exists()
+    assert "Service disabled and removed" not in capsys.readouterr().out
+
+
+def test_uninstall_command_does_not_list_an_agent_that_stays_loaded(monkeypatch, tmp_path, capsys):
+    from voiceio import config
+    from voiceio.cli import uninstall
+    plist = _mac(monkeypatch, tmp_path)
+    monkeypatch.setattr(config, "PID_PATH", tmp_path / "voiceio.pid")
+    plist.parent.mkdir(parents=True)
+    plist.write_bytes(b"")
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    ticks = iter(range(0, 1000, 10))
+    monkeypatch.setattr(service.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(service.subprocess, "run", _FakeLaunchd(loaded=True, stopping_prints=100))
+    monkeypatch.setattr("builtins.input", lambda prompt="": "y" if "Continue" in prompt else "n")
+    uninstall._cmd_uninstall()
+    out = capsys.readouterr().out
+    assert plist.exists() and "Could not unload" in out and f"  - {plist}\n" not in out
+
+
+def test_restart_when_idle_restarts_the_launch_agent(monkeypatch, tmp_path):
+    from voiceio.cli import servicecmd
+    _mac(monkeypatch, tmp_path)
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    monkeypatch.setattr(servicecmd, "wait_until_idle", lambda: True)
+    launchd = _FakeLaunchd(loaded=True)
+    monkeypatch.setattr(service.subprocess, "run", launchd)
+    assert service.restart_when_idle()
+    assert [c[0] for c in launchd.calls] == ["bootout", "print", "bootstrap"]
+
+
+def test_service_cli_reports_the_launch_agent(monkeypatch, tmp_path, capsys):
+    import argparse
+    from voiceio.cli import servicecmd
+    plist = _mac(monkeypatch, tmp_path)
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    launchd = _FakeLaunchd()
+    monkeypatch.setattr(service.subprocess, "run", launchd)
+
+    def cli(action: str) -> str:
+        try:
+            servicecmd._cmd_service(argparse.Namespace(action=action, now=True))
+        except SystemExit as e:
+            assert e.code == 0, capsys.readouterr()
+        return capsys.readouterr().out
+
+    assert cli("install") == ("Service installed and enabled. It will start on next login.\n"
+                              "Start now: voiceio service start\n")
+    assert cli("start") == "Service started.\n"
+    out = cli("status")
+    assert "running:   yes" in out and f"file:      {plist}" in out
+    assert cli("stop") == "Service stopped.\n" and not launchd.loaded
+    assert cli("restart") == "Service restarted.\n" and launchd.loaded
+    assert launchd.other == []
+
+
+def test_uninstall_unloads_and_removes_the_launch_agent(monkeypatch, tmp_path, capsys):
+    from voiceio import config
+    from voiceio.cli import uninstall
+    plist = _mac(monkeypatch, tmp_path)
+    monkeypatch.setattr(config, "PID_PATH", tmp_path / "voiceio.pid")  # kills no stray PID
+    plist.parent.mkdir(parents=True)
+    plist.write_bytes(b"")
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    launchd = _FakeLaunchd(loaded=True)
+    monkeypatch.setattr(service.subprocess, "run", launchd)
+    monkeypatch.setattr("builtins.input", lambda prompt="": "y" if "Continue" in prompt else "n")
+    uninstall._cmd_uninstall()
+    assert not launchd.loaded and not plist.exists()
+    assert ["bootout", service._launch_agent_target()] in launchd.calls
+    assert f"  - {plist}\n" in capsys.readouterr().out
+
+
+def _mac_learning(monkeypatch, tmp_path):
+    """_mac with the learning agent's plist in tmp too, and no waiting;
+    returns (plist, the fake launchd, the job's launchctl target)."""
+    import os
+    _mac(monkeypatch, tmp_path)
+    plist = tmp_path / "LaunchAgents" / f"{service.LEARN_AGENT_LABEL}.plist"
+    monkeypatch.setattr(service, "LEARN_AGENT_PATH", plist)
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    launchd = _FakeLaunchd()
+    monkeypatch.setattr(service.subprocess, "run", launchd)
+    return plist, launchd, f"gui/{os.getuid()}/{service.LEARN_AGENT_LABEL}"
+
+
+def test_mac_learning_agent_runs_maintain_on_the_learn_calendar(monkeypatch, tmp_path):
+    import os
+    import plistlib
+
+    from voiceio import config
+    plist, launchd, target = _mac_learning(monkeypatch, tmp_path)
+    config.set_value("learn", "at", "02:00")
+
+    assert service.install_learn_timer()
+    agent = plistlib.loads(plist.read_bytes())
+    assert agent["Label"] == "org.voiceio.learn"
+    # the unit's ExecStart, run directly: learning needs no voiceio.app permission
+    assert agent["ProgramArguments"] == ["/opt/v/bin/voiceio", "learn", "maintain", "--when-idle"]
+    assert agent["StartCalendarInterval"] == {"Hour": 2, "Minute": 0, "Weekday": 0}  # Sunday
+    # Nice=19 and idle I/O as in the unit; no darwin-background throttle
+    assert (agent["ProcessType"], agent["Nice"], agent["LowPriorityIO"]) == ("Interactive", 19, True)
+    log = config.LOG_DIR / "learn.log"
+    assert agent["StandardOutPath"] == agent["StandardErrorPath"] == str(log)
+    assert config.LOG_DIR.is_dir()      # launchd won't create it
+    assert "RunAtLoad" not in agent and "KeepAlive" not in agent
+    assert launchd.calls[0] == ["bootout", target]
+    assert launchd.calls[-1] == ["bootstrap", f"gui/{os.getuid()}", str(plist)]
+    assert service.learn_timer_enabled() and service.learn_schedule_file() == plist
+    assert service.learn_schedule_summary() == "weekly on Sunday at 02:00"
+
+    # Rescheduled daily with auto-promote: reloaded, so launchd sees the new plist.
+    config.set_value("learn", "every", "day")
+    launchd.calls.clear()
+    assert service.refresh_learn_timer()                 # keeps auto-promote off
+    assert not service.learn_timer_auto_promotes()
+    assert service.install_learn_timer(auto_promote=True)
+    agent = plistlib.loads(plist.read_bytes())
+    assert agent["StartCalendarInterval"] == {"Hour": 2, "Minute": 0}       # every day
+    assert agent["ProgramArguments"][-1] == "--auto-promote"
+    assert ["bootout", target] in launchd.calls and launchd.loaded
+    assert service.learn_schedule_summary() == "daily at 02:00 (auto-promote)"
+
+
+def test_mac_learning_status_stop_and_off(monkeypatch, tmp_path):
+    plist, launchd, target = _mac_learning(monkeypatch, tmp_path)
+    assert not service.learn_timer_enabled() and not service.learning_now()
+    assert service.learn_schedule_summary() == "off"
+    assert service.install_learn_timer()
+    assert service.learning_now()            # the fake prints "state = running"
+    launchd.calls.clear()
+    assert service.stop_learning()
+    assert launchd.calls == [["kill", "SIGTERM", target]]   # the run stops its own work
+    # launchd keeps no start time: the run's own record answers (voiceio.learn.lastrun)
+    assert service.learn_last_run() == (None, "")
+
+    launchd.stopping_prints = 100        # bootout never confirmed: keep the plist
+    ticks = iter(range(0, 1000, 10))
+    monkeypatch.setattr(service.time, "monotonic", lambda: next(ticks))
+    assert not service.uninstall_learn_timer() and plist.exists()
+    launchd.stopping_prints = 0
+    assert service.uninstall_learn_timer()
+    assert not plist.exists() and not launchd.loaded and not service.learn_timer_enabled()
+
+
+def test_mac_learn_schedule_and_stop_commands(monkeypatch, tmp_path, capsys):
+    import argparse
+
+    from voiceio import config
+    from voiceio.cli import learn as cli
+    from voiceio.health import _accuracy_tips, _learning_status
+    plist, launchd, target = _mac_learning(monkeypatch, tmp_path)
+    cfg = config.Config()
+    cfg.data.retain_audio = True
+    assert any("learn schedule on" in t for t in _accuracy_tips(_learning_status(cfg)))
+
+    cli.cmd_schedule(argparse.Namespace(state="on", at="02:00", every="week", auto_promote=False))
+    assert "on, weekly on Sunday at 02:00" in capsys.readouterr().out
+    assert config.load().learn.at == "02:00" and plist.exists()
+    assert cli._schedule_state() == "on, weekly on Sunday at 02:00"
+    assert _learning_status(cfg)["Scheduled learning"] == "weekly on Sunday at 02:00"
+
+    cli.cmd_stop(argparse.Namespace())
+    assert "stopped" in capsys.readouterr().out and ["kill", "SIGTERM", target] in launchd.calls
+    cli.cmd_schedule(argparse.Namespace(state="off", at=None, every=None, auto_promote=False))
+    assert capsys.readouterr().out == "off\n" and not plist.exists()
+    cli.cmd_stop(argparse.Namespace())
+    assert "no learning run in progress" in capsys.readouterr().out
+
+
+def test_mac_uninstall_removes_the_learning_agent(monkeypatch, tmp_path, capsys):
+    from voiceio.cli import uninstall
+    plist, launchd, target = _mac_learning(monkeypatch, tmp_path)
+    assert service.install_learn_timer()
+    monkeypatch.setattr("builtins.input", lambda prompt="": "y" if "Continue" in prompt else "n")
+    uninstall._cmd_uninstall()
+    assert not plist.exists() and ["bootout", target] in launchd.calls
+    assert f"  - {plist}\n" in capsys.readouterr().out
+
+
+def test_doctor_flags_a_learning_agent_whose_voiceio_is_gone(monkeypatch, tmp_path):
+    from voiceio import install_env
+    plist, launchd, target = _mac_learning(monkeypatch, tmp_path)
+    monkeypatch.setattr(service, "_find_voiceio_bin", lambda: str(tmp_path / "gone" / "voiceio"))
+    assert service.install_learn_timer()
+    stale = install_env.stale_install_paths()
+    assert (f"learning service {plist}", str(tmp_path / "gone" / "voiceio"),
+            "no longer exists") in stale

@@ -266,3 +266,29 @@ def test_report_record_without_systemd(monkeypatch, tmp_path):
     out = summary.build(NOW, config.Config(), log_paths=[tmp_path / "missing.log"])
     assert out["learn_scheduled"] is None and out["unavailable"]["learn_scheduled"]
     assert out["learn_ran_7d"] is True and out["learn_last_result"] == "skipped"
+
+
+def test_a_run_started_by_the_launchd_agent_counts_as_scheduled(monkeypatch):
+    from voiceio.learn import lastrun
+    monkeypatch.delenv("INVOCATION_ID", raising=False)
+    monkeypatch.setenv("XPC_SERVICE_NAME", "org.voiceio.learn")    # launchd sets the label
+    assert lastrun._scheduled()
+    monkeypatch.setenv("XPC_SERVICE_NAME", "0")                    # a terminal
+    assert not lastrun._scheduled()
+    monkeypatch.setenv("INVOCATION_ID", "abc")                     # the systemd unit
+    assert lastrun._scheduled()
+
+
+def test_report_on_macos_asks_launchd(monkeypatch, tmp_path):
+    """No systemd on a Mac: the agent says whether learning is on and running."""
+    from voiceio.learn import lastrun
+    monkeypatch.setattr(service, "_IS_MAC", True)
+    monkeypatch.setattr(service, "has_systemd", lambda: pytest.fail("asked systemd on a Mac"))
+    monkeypatch.setattr(service, "learn_timer_enabled", lambda: True)
+    monkeypatch.setattr(service, "learning_now", lambda: True)
+    lastrun.path().parent.mkdir(parents=True, exist_ok=True)
+    lastrun.path().write_text(json.dumps({"started": NOW - DAY, "ended": None,
+                                          "outcome": "running", "scheduled": True}))
+    out = summary.build(NOW, config.Config(), log_paths=[tmp_path / "missing.log"])
+    assert out["learn_scheduled"] is True and out["learn_last_result"] == "running"
+    assert "learn_scheduled" not in out["unavailable"]

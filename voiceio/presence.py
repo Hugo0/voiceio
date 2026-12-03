@@ -21,6 +21,18 @@ systemd):
      without an idle monitor (it is computed from tty activity on a
      console). No local session at all means nobody is at the screen.
 
+On macOS (MacSessionProbe), neither needing a privacy permission:
+
+  1. HIDIdleTime of IOKit's IOHIDSystem, read with ioreg: nanoseconds since
+     the last keyboard, mouse or trackpad event.
+  2. CGSSessionScreenIsLocked in the Quartz session dictionary
+     (CGSessionCopyCurrentDictionary).
+
+macOS has no idle inhibitor to read: keep-awake tools (Amphetamine,
+caffeinate) hold the same display-sleep assertion as a video, for hours, so
+learning would wait all day. A video there counts as away once the idle
+time passes; the first touch of a key still stops the work.
+
 When none of this can be read the answer is "in use": a machine that can't
 tell is treated as busy, never as free.
 """
@@ -30,12 +42,14 @@ import logging
 import re
 import shutil
 import subprocess
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
 log = logging.getLogger(__name__)
 
+_IS_MAC = sys.platform == "darwin"
 _TIMEOUT = 3
 # No input for this long is away even when an app keeps the session awake:
 # past a film's length, the inhibitor is a long-running job, not a viewer.
@@ -133,14 +147,57 @@ class SessionProbe:
                            locked=props[2] == "true")
 
 
+def _ioreg_hid() -> str | None:
+    """ioreg's IOHIDSystem entry (it holds HIDIdleTime); None when it failed."""
+    try:
+        done = subprocess.run(["ioreg", "-r", "-c", "IOHIDSystem", "-d", "1", "-k", "HIDIdleTime"],
+                              capture_output=True, text=True, timeout=_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log.debug("ioreg failed: %s", e)
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def _quartz_session():
+    """The login session's Quartz dictionary; None without pyobjc or a session."""
+    try:
+        import Quartz
+    except ImportError:
+        return None
+    return Quartz.CGSessionCopyCurrentDictionary()
+
+
+class MacSessionProbe:
+    """The real Mac: SessionProbe's questions, answered by IOKit and Quartz."""
+
+    def __init__(self, ioreg: Callable[[], str | None] | None = None,
+                 session: Callable[[], object] | None = None):
+        self._ioreg, self._session = ioreg or _ioreg_hid, session or _quartz_session
+
+    def idle_seconds(self) -> float | None:
+        m = re.search(r'"HIDIdleTime" = (\d+)', self._ioreg() or "")
+        return int(m[1]) / 1e9 if m else None
+
+    def screen_locked(self) -> bool:
+        # The key is there only while the screen is locked.
+        session = self._session()
+        return bool(session and session.get("CGSSessionScreenIsLocked"))
+
+    def idle_inhibited(self) -> bool:
+        return False
+
+    def seat_session(self) -> SeatSession | None:
+        return None   # no logind: without the HID idle time, nothing can tell
+
+
 def _minutes(secs: float) -> str:
     return f"{secs:.0f} s" if secs < 90 else f"{secs / 60:.0f} min"
 
 
-def check(away_after: float, probe: SessionProbe | None = None) -> Presence:
+def check(away_after: float, probe: SessionProbe | MacSessionProbe | None = None) -> Presence:
     """Is the user here? Away means no input for `away_after` seconds (and
     nothing keeping the session awake), or a locked screen."""
-    probe = probe or SessionProbe()
+    probe = probe or (MacSessionProbe() if _IS_MAC else SessionProbe())
     idle = probe.idle_seconds()
     if idle is not None:
         if idle < away_after:
@@ -153,7 +210,7 @@ def check(away_after: float, probe: SessionProbe | None = None) -> Presence:
     session = probe.seat_session()
     if session is None:
         return Presence(True, "can't tell whether anyone is at the computer "
-                              "(no idle monitor or logind answered)")
+                              "(no idle time or session state could be read)")
     if not session.exists:
         return Presence(False, "nobody is logged in at the screen")
     if session.locked or probe.screen_locked():

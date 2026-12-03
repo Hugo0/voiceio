@@ -3,14 +3,15 @@
     export_nemo_manifests   exported voiceio dataset → NeMo JSONL manifests
     augment_waveform        multi-device acoustic simulation (home/laptop/phone)
     train                   LoRA (merged cleanly) or low-LR fine-tune of a NeMo
-                            Parakeet-TDT checkpoint on a CUDA GPU
+                            Parakeet-TDT checkpoint on a CUDA or Apple (MPS) GPU
     export_sherpa           encoder/decoder/joiner ONNX + int8 quantization +
                             tokens.txt with exact sherpa-onnx metadata, so
                             #4088 pre-tokenized BPE hotwords keep working
 
 Heavy dependencies (`torch`, `nemo_toolkit[asr]`, `onnx`, `onnxruntime`) are
 imported lazily so desktop/server installs stay lightweight. Fine-tuning
-Parakeet needs a CUDA GPU (e.g. a rented GPU or Google Colab); inference runs
+Parakeet needs a GPU: CUDA (e.g. a rented GPU or Google Colab) or an Apple
+Silicon Mac (MPS, fp32, with a plain-PyTorch TDT loss); inference runs
 on CPU via `sherpa-onnx` at the same latency as the stock model because LoRA
 weights are merged directly back into the base `nn.Linear` layers before export.
 
@@ -25,6 +26,8 @@ import logging
 import math
 import os
 import shutil
+import subprocess
+import sys
 import time
 import wave
 from dataclasses import dataclass
@@ -87,10 +90,21 @@ def is_sherpa_model_dir(path: Path) -> bool:
     return all(any(path.glob(f"{stem}*.onnx")) for stem in ("encoder", "decoder", "joiner"))
 
 
-def missing_parakeet_deps() -> list[str]:
-    """Packages needed to fine-tune and export Parakeet (GPU box)."""
-    return [m for m in ("torch", "nemo", "onnx", "onnxruntime")
-            if importlib.util.find_spec(m) is None]
+_DEPS = ("torch", "nemo", "onnx", "onnxruntime")
+
+
+def missing_parakeet_deps(python: str | None = None) -> list[str]:
+    """Packages needed to fine-tune and export Parakeet that `python` (default:
+    this interpreter) can't import. An interpreter that doesn't run has none."""
+    if python is None or python == sys.executable:
+        return [m for m in _DEPS if importlib.util.find_spec(m) is None]
+    probe = "import importlib.util as u, sys; print(*[m for m in sys.argv[1:] if u.find_spec(m) is None])"
+    try:
+        done = subprocess.run([python, "-I", "-c", probe, *_DEPS],
+                              capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return list(_DEPS)
+    return done.stdout.split() if done.returncode == 0 else list(_DEPS)
 
 
 def require_parakeet_deps() -> None:
@@ -427,6 +441,111 @@ def export_sherpa(asr_model, out: Path, *, base_url: str = "",
 
 # ── GPU training loop ────────────────────────────────────────────────────
 
+def _train_device(torch) -> str:
+    """CUDA, then Apple's MPS, then CPU; `VOICEIO_TRAIN_DEVICE` overrides."""
+    forced = os.environ.get("VOICEIO_TRAIN_DEVICE", "").strip()
+    if forced:
+        return forced
+    if torch.cuda.is_available():
+        return "cuda"
+    if torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
+
+
+def _device_kind(device: str) -> str:
+    """The backend of a device string: "cuda" for "cuda:0"."""
+    return device.partition(":")[0]
+
+
+# Measured on a 48 GB M4 Pro: batch 4 peaks near 26 GB of unified memory,
+# so the default 16 would swap the Mac.
+MPS_MAX_BATCH = 4
+
+
+def _fit_batch(cfg: ParakeetTrainConfig, kind: str) -> ParakeetTrainConfig:
+    """`cfg` with a batch an Apple GPU holds and the same effective batch:
+    fewer clips per step, more steps per update."""
+    if kind != "mps" or cfg.batch_size <= MPS_MAX_BATCH:
+        return cfg
+    steps = math.ceil(cfg.batch_size / MPS_MAX_BATCH)
+    return dataclasses.replace(cfg, batch_size=MPS_MAX_BATCH, grad_accum=cfg.grad_accum * steps)
+
+
+def _logcumsumexp(x):
+    """``x.logcumsumexp(1)``. PyTorch before 2.9 has no MPS kernel for it, so
+    run that one op on the CPU there."""
+    try:
+        return x.logcumsumexp(1)
+    except NotImplementedError:
+        if x.device.type != "mps":
+            raise
+        return x.cpu().logcumsumexp(1).to(x.device)
+
+
+_LOG_ZERO = -1e30  # finite log(0): a real -inf turns logsumexp gradients into NaN
+
+
+def _make_tdt_loss_cls():
+    import torch
+    import torch.nn as nn
+
+    class TDTLossTorch(nn.Module):
+        """NeMo's TDT loss (per-utterance negative log-likelihood) in plain
+        PyTorch. NeMo ships it only as a numba CUDA kernel, so CPU and MPS
+        training swap this in. Same arcs, durations and logit under-normalization
+        (sigma); NeMo's omega (sometimes using the plain RNN-T loss) is left out."""
+
+        def __init__(self, blank: int, durations: list[int], sigma: float):
+            super().__init__()
+            self.blank, self.durations, self.sigma = blank, list(durations), float(sigma)
+            self.reduction = None  # NeMo's RNNTLoss sets this around each call
+
+        def forward(self, acts, labels, act_lens, label_lens):
+            # acts: [B, T, U+1, tokens + blank + durations] joint logits.
+            B, T, U1, _ = acts.shape
+            n_dur = len(self.durations)
+            tok = acts[..., :-n_dur]
+            denom = tok.logsumexp(-1)
+            dur = acts[..., -n_dur:].log_softmax(-1)
+            blank_lp = tok[..., self.blank] - denom - self.sigma
+            idx = labels[:, None, :U1 - 1, None].expand(B, T, U1 - 1, 1)
+            emit_lp = tok[:, :, :-1].gather(-1, idx).squeeze(-1) - denom[:, :, :-1] - self.sigma
+            blank_arc = blank_lp.unsqueeze(-1) + dur             # [B, T, U+1, D]
+            emit_arc = emit_lp.unsqueeze(-1) + dur[:, :, :-1]    # [B, T, U, D]
+            log_zero = acts.new_full((B, 1), _LOG_ZERO)
+            alphas: list = []
+            for t in range(T):
+                if t == 0:
+                    a = torch.cat([acts.new_zeros(B, 1), log_zero.expand(B, U1 - 1)], 1)
+                else:
+                    terms = []
+                    for i, d in enumerate(self.durations):
+                        if 0 < d <= t:
+                            prev = alphas[t - d]
+                            terms.append(prev + blank_arc[:, t - d, :, i])
+                            terms.append(torch.cat([log_zero, prev[:, :-1] + emit_arc[:, t - d, :, i]], 1))
+                    a = torch.stack(terms).logsumexp(0)
+                if 0 in self.durations:
+                    # Duration-0 emissions stay on frame t: a[u] = logaddexp(a[u], a[u-1] + c[u-1]).
+                    # A cumulative sum turns that chain into one logcumsumexp over u.
+                    c = emit_arc[:, t, :, self.durations.index(0)]
+                    s = torch.cat([acts.new_zeros(B, 1), c.cumsum(1)], 1)
+                    a = s + _logcumsumexp(a - s)
+                alphas.append(a)
+            alpha = torch.stack(alphas, 1)                       # [B, T, U+1]
+            b = torch.arange(B, device=acts.device)
+            ends = []
+            for i, d in enumerate(self.durations):
+                if d > 0:
+                    t_end = (act_lens - d).clamp(min=0)
+                    end = alpha[b, t_end, label_lens] + blank_arc[b, t_end, label_lens, i]
+                    ends.append(torch.where(act_lens >= d, end, torch.full_like(end, _LOG_ZERO)))
+            return -torch.stack(ends).logsumexp(0)
+
+    return TDTLossTorch
+
+
 def _load_pcm16(path: str) -> np.ndarray:
     with wave.open(path, "rb") as wf:
         pcm = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16)
@@ -470,9 +589,14 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
     from torch.utils.data import DataLoader, Dataset
 
     torch.manual_seed(cfg.seed)
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    if device != "cuda":
-        log.warning("Parakeet fine-tuning on CPU will be very slow; use a CUDA GPU")
+    device = _train_device(torch)
+    kind = _device_kind(device)   # backend decisions; transfers keep the full device
+    if kind == "cpu":
+        log.warning("Parakeet fine-tuning on CPU will be very slow; use a CUDA or Apple GPU")
+    if (fitted := _fit_batch(cfg, kind)) is not cfg:
+        print(f"batch {fitted.batch_size} x {fitted.grad_accum} steps per update on {device} "
+              f"(the same as {cfg.batch_size} x {cfg.grad_accum})", flush=True)
+        cfg = fitted
 
     train_manifest, dev_manifest, counts = export_nemo_manifests(
         folder, min_secs=cfg.min_secs, max_secs=cfg.max_secs)
@@ -486,6 +610,10 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
     else:
         asr_model = nemo_asr.models.ASRModel.from_pretrained(model_name=base_id)
     asr_model = asr_model.to(device)
+    if kind != "cuda":
+        nemo_loss = asr_model.loss._loss
+        asr_model.loss._loss = _make_tdt_loss_cls()(
+            blank=nemo_loss.blank, durations=nemo_loss.durations, sigma=nemo_loss.sigma)
 
     if getattr(asr_model.joint, "fuse_loss_wer", False):
         # Cap fused sub-batch size so long 28s windows fit comfortably on 16-24 GB GPUs.
@@ -551,14 +679,16 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
         if info is not None and hasattr(info.dataset, "rng"):
             info.dataset.rng = np.random.default_rng(cfg.seed + 101 + worker_id)
 
+    # Spawned workers (macOS, Windows) cannot pickle these local classes.
+    workers = 2 if torch.multiprocessing.get_start_method() == "fork" else 0
     train_loader = DataLoader(
         _ManifestDataset(train_manifest, augment=cfg.device_augment),
-        batch_size=cfg.batch_size, shuffle=True, collate_fn=_collate, num_workers=2,
-        persistent_workers=True, worker_init_fn=_worker_init, pin_memory=(device == "cuda"))
+        batch_size=cfg.batch_size, shuffle=True, collate_fn=_collate, num_workers=workers,
+        persistent_workers=workers > 0, worker_init_fn=_worker_init, pin_memory=(kind == "cuda"))
     dev_loader = DataLoader(
         _ManifestDataset(dev_manifest, augment=False),
-        batch_size=cfg.batch_size, shuffle=False, collate_fn=_collate, num_workers=2,
-        pin_memory=(device == "cuda")) if counts["dev"] else None
+        batch_size=cfg.batch_size, shuffle=False, collate_fn=_collate, num_workers=workers,
+        pin_memory=(kind == "cuda")) if counts["dev"] else None
 
     params = [p for _, p in trainable]
     opt = torch.optim.AdamW(params, lr=cfg.lr, weight_decay=cfg.weight_decay)
@@ -573,9 +703,9 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
         return max(0.05, 0.5 * (1.0 + math.cos(math.pi * min(1.0, progress))))
 
     sched = torch.optim.lr_scheduler.LambdaLR(opt, _lr_factor)
-    use_bf16 = device == "cuda" and torch.cuda.is_bf16_supported()
+    use_bf16 = kind == "cuda" and torch.cuda.is_bf16_supported()
     amp_dtype = torch.bfloat16 if use_bf16 else torch.float16
-    scaler = torch.amp.GradScaler("cuda", enabled=(device == "cuda" and not use_bf16))
+    scaler = torch.amp.GradScaler("cuda", enabled=(kind == "cuda" and not use_bf16))
 
     def _eval_dev() -> float:
         if dev_loader is None:
@@ -584,7 +714,7 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
         losses = []
         with torch.no_grad():
             for batch in dev_loader:
-                with torch.amp.autocast(device, dtype=amp_dtype, enabled=(device == "cuda")):
+                with torch.amp.autocast(kind, dtype=amp_dtype, enabled=(kind == "cuda")):
                     loss = _tdt_step(asr_model, batch, device, train_mode=False)
                 if torch.isfinite(loss):
                     losses.append(float(loss.item()))
@@ -598,11 +728,17 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
 
     for epoch in range(1, cfg.epochs + 1):
         asr_model.train()
+        # BatchNorm running stats are buffers, not in `best_state`: in train mode
+        # they drift every epoch, and restoring the best epoch's LoRA weights
+        # would export them next to the last epoch's stats.
+        for m in asr_model.modules():
+            if isinstance(m, torch.nn.modules.batchnorm._BatchNorm):
+                m.eval()
         opt.zero_grad(set_to_none=True)
         running, n_batches = 0.0, 0
         et0 = time.monotonic()
         for step, batch in enumerate(train_loader, 1):
-            with torch.amp.autocast(device, dtype=amp_dtype, enabled=(device == "cuda")):
+            with torch.amp.autocast(kind, dtype=amp_dtype, enabled=(kind == "cuda")):
                 loss = _tdt_step(asr_model, batch, device, train_mode=True)
                 scaled = loss / max(1, cfg.grad_accum)
             if not torch.isfinite(loss):
@@ -666,6 +802,17 @@ rsync -a gpu:voiceio-run/train.json {run}/train.json
 # 4. benchmark & promote on your machine
 voiceio learn eval --model sherpa:{run}/sherpa
 voiceio learn promote {run.name}"""
+
+
+def train_command(python: str, folder: Path, out: Path, cfg: ParakeetTrainConfig) -> list[str]:
+    """`train(folder, out, cfg)` as a command for `python`, which needs the
+    training packages but not voiceio: this file imports nothing from voiceio
+    and runs as a script. -I keeps its directory (voiceio/learn) off sys.path."""
+    return [python, "-I", "-u", __file__, str(folder), str(out), "--base", cfg.base,
+            "--epochs", str(cfg.epochs), "--lr", str(cfg.lr), "--batch-size", str(cfg.batch_size),
+            "--grad-accum", str(cfg.grad_accum), "--lora-r", str(cfg.lora_r),
+            *([] if cfg.device_augment else ["--no-device-augment"]),
+            *([] if cfg.quantize else ["--no-quantize"])]
 
 
 def main(argv: list[str] | None = None) -> None:

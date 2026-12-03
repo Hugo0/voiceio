@@ -1,6 +1,7 @@
 """Service installation and management.
 
 Linux: systemd user service.
+macOS: launchd agent in ~/Library/LaunchAgents.
 Windows: Startup folder .bat shortcut.
 """
 from __future__ import annotations
@@ -11,11 +12,13 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 log = logging.getLogger(__name__)
 
 _IS_WINDOWS = sys.platform == "win32"
+_IS_MAC = sys.platform == "darwin"
 
 LOCAL_BIN = Path.home() / ".local" / "bin"
 # `voiceio-toggle` stays for 1.x: GNOME shortcuts created before 1.0 call it.
@@ -39,6 +42,12 @@ CORRECT_SERVICE_NAME = "voiceio-correct.service"
 CORRECT_TIMER_NAME = "voiceio-correct.timer"
 CORRECT_SERVICE_PATH = SERVICE_DIR / CORRECT_SERVICE_NAME
 CORRECT_TIMER_PATH = SERVICE_DIR / CORRECT_TIMER_NAME
+
+LAUNCH_AGENT_LABEL = "org.voiceio.daemon"
+LAUNCH_AGENT_PATH = Path.home() / "Library" / "LaunchAgents" / f"{LAUNCH_AGENT_LABEL}.plist"
+# Scheduled learning on macOS: the systemd timer and service as one agent.
+LEARN_AGENT_LABEL = "org.voiceio.learn"
+LEARN_AGENT_PATH = LAUNCH_AGENT_PATH.with_name(f"{LEARN_AGENT_LABEL}.plist")
 
 
 def has_systemd() -> bool:
@@ -97,17 +106,56 @@ WantedBy=graphical-session.target
 """
 
 
+def _launch_agent(launcher: str, bin_path: str) -> dict:
+    """The launchd agent: the same daemon as the unit, restarted on crashes only."""
+    from voiceio.config import LOG_DIR
+    # stdout/stderr: the console log, and tracebacks from before logging starts
+    out = str(LOG_DIR / "launchd.log")
+    return {
+        "Label": LAUNCH_AGENT_LABEL,
+        # voiceio.app runs voiceio as its child, so the daemon gets the
+        # permissions granted to the app (voiceio.macos_launcher).
+        "ProgramArguments": [launcher, bin_path, "run"],
+        "RunAtLoad": True,
+        # Restart only after a crash (a signal such as SIGSEGV or SIGABRT).
+        # Not SuccessfulExit=false: that restarts every exit code 1, and a
+        # missing permission or bad config exits 1 on every start (298
+        # restarts in 30 minutes). A clean quit stays quit.
+        "KeepAlive": {"Crashed": True},
+        "ThrottleInterval": 3,
+        # CPUWeight=400: someone waits on every decode. Without a type,
+        # launchd throttles the agent's CPU and I/O.
+        "ProcessType": "Interactive",
+        "EnvironmentVariables": {"PYTHONUNBUFFERED": "1"},
+        "StandardOutPath": out,
+        "StandardErrorPath": out,
+    }
+
+
 LEARN_EVERY = {"day": "*-*-*", "week": "Sun *-*-*"}
 
 
-def learn_calendar(at: str, every: str) -> str:
-    """systemd OnCalendar for `[learn] at` / `every`; ValueError when invalid."""
+def _learn_time(at: str, every: str) -> tuple[int, int]:
+    """(hour, minute) of `[learn] at`; ValueError when `at` or `every` is invalid."""
     if every not in LEARN_EVERY:
         raise ValueError(f"every must be one of {', '.join(LEARN_EVERY)}, not {every!r}")
     m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", at.strip())
     if not m:
         raise ValueError(f"at must be a time like 03:30, not {at!r}")
-    return f"{LEARN_EVERY[every]} {int(m[1]):02d}:{m[2]}"
+    return int(m[1]), int(m[2])
+
+
+def learn_calendar(at: str, every: str) -> str:
+    """systemd OnCalendar for `[learn] at` / `every`; ValueError when invalid."""
+    hour, minute = _learn_time(at, every)
+    return f"{LEARN_EVERY[every]} {hour:02d}:{minute:02d}"
+
+
+def learn_calendar_interval(at: str, every: str) -> dict[str, int]:
+    """launchd StartCalendarInterval for `[learn] at` / `every` (Weekday 0 is
+    Sunday; a missing key is a wildcard); ValueError when invalid."""
+    hour, minute = _learn_time(at, every)
+    return {"Hour": hour, "Minute": minute, **({"Weekday": 0} if every == "week" else {})}
 
 
 def _learn_units(bin_path: str, auto_promote: bool = False,
@@ -159,6 +207,36 @@ WantedBy=timers.target
     return service, timer
 
 
+def _learn_agent(bin_path: str, auto_promote: bool, interval: dict[str, int]) -> dict:
+    """The launchd agent for scheduled learning: `_learn_units` in one plist.
+    It runs voiceio directly, not through voiceio.app: learning reads files
+    under ~/.local, the HID idle time and the Quartz session, and none of
+    them needs a privacy permission."""
+    from voiceio.config import LOG_DIR
+    out = str(LOG_DIR / "learn.log")
+    return {
+        "Label": LEARN_AGENT_LABEL,
+        "ProgramArguments": [bin_path, "learn", "maintain", "--when-idle",
+                             *(["--auto-promote"] if auto_promote else [])],
+        # launchd.plist(5): a time that passed while the Mac slept runs when
+        # it wakes (several are coalesced into one); that run, too, waits
+        # until you're away. One missed while it was off or logged out does not.
+        "StartCalendarInterval": interval,
+        # Not "Background": that is darwin-background (efficiency cores,
+        # throttled I/O): under `taskpolicy -b` a matmul ran 27x slower on an
+        # M4 Pro. Without a type, launchd starts it at priority 20 (utility),
+        # below apps' 31. The run works only while you're away, so a throttle
+        # buys nothing; nice and low-priority I/O are the second line, as in
+        # the systemd unit.
+        "ProcessType": "Interactive",
+        "Nice": 19,
+        "LowPriorityIO": True,
+        "EnvironmentVariables": {"PYTHONUNBUFFERED": "1"},
+        "StandardOutPath": out,
+        "StandardErrorPath": out,
+    }
+
+
 # systemd --user can take well over 5s to answer on a busy or freshly booted
 # session (a Mint report: daemon-reload timed out and setup never enabled the
 # service).
@@ -173,16 +251,86 @@ def _systemctl(*args: str) -> bool:
         return False
 
 
+def _launchctl(*args: str) -> bool:
+    try:
+        return subprocess.run(["launchctl", *args], capture_output=True,
+                              timeout=SYSTEMCTL_TIMEOUT).returncode == 0
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return False
+
+
+def _gui_domain() -> str:
+    """The login session's launchd domain: ~/Library/LaunchAgents load there."""
+    return f"gui/{os.getuid()}"
+
+
+def _launch_agent_target(label: str = LAUNCH_AGENT_LABEL) -> str:
+    return f"{_gui_domain()}/{label}"
+
+
+# `launchctl print` did not answer: the agent may still be loaded.
+_STATE_UNKNOWN = "unknown"
+
+
+def _launch_agent_state(label: str = LAUNCH_AGENT_LABEL) -> str | None:
+    """launchd's state of the agent ("running", "not running", ...); None
+    when it isn't loaded, _STATE_UNKNOWN when launchctl gave no answer."""
+    try:
+        proc = subprocess.run(["launchctl", "print", _launch_agent_target(label)],
+                              capture_output=True, text=True, timeout=3)
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return _STATE_UNKNOWN
+    if proc.returncode != 0:
+        return None
+    m = re.search(r"^\tstate = (.+)$", proc.stdout, re.MULTILINE)
+    return m[1] if m else ""
+
+
+def _bootout(label: str = LAUNCH_AGENT_LABEL) -> bool:
+    """Unload the agent (launchd sends its process SIGTERM) and wait until it
+    is gone: bootout can return while the process is still stopping, and a
+    bootstrap fails until it has. An unanswered status query is not "gone":
+    it is retried until the deadline."""
+    _launchctl("bootout", _launch_agent_target(label))
+    deadline = time.monotonic() + SYSTEMCTL_TIMEOUT
+    while _launch_agent_state(label) is not None:
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.2)
+    return True
+
+
+def can_schedule_learning() -> bool:
+    """launchd on macOS, a systemd user manager on Linux."""
+    return _IS_MAC or (not _IS_WINDOWS and has_systemd())
+
+
+def _install_learn_agent(bin_path: str, auto_promote: bool, interval: dict[str, int]) -> bool:
+    import plistlib
+
+    from voiceio.config import LOG_DIR, private_dir
+    private_dir(LOG_DIR)  # launchd opens the agent's log there but won't create it
+    LEARN_AGENT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    LEARN_AGENT_PATH.write_bytes(plistlib.dumps(_learn_agent(bin_path, auto_promote, interval)))
+    # A loaded agent keeps the plist it was loaded with. Reloading it stops a
+    # run in progress; that run's work resumes at the next one.
+    return (_bootout(LEARN_AGENT_LABEL)
+            and _launchctl("bootstrap", _gui_domain(), str(LEARN_AGENT_PATH)))
+
+
 def install_learn_timer(auto_promote: bool = False) -> bool:
     """Run `voiceio learn maintain` on the `[learn]` schedule. True when the
-    timer is enabled."""
-    if _IS_WINDOWS or not has_systemd():
+    timer (macOS: the launchd agent) is enabled."""
+    if not can_schedule_learning():
         return False
     from voiceio import config
     learn = config.load().learn
     bin_path = _find_voiceio_bin()
     if _refuse_ephemeral(bin_path):
         return False
+    if _IS_MAC:
+        return _install_learn_agent(bin_path, auto_promote,
+                                    learn_calendar_interval(learn.at, learn.every))
     service, timer = _learn_units(bin_path, auto_promote,
                                   learn_calendar(learn.at, learn.every))
     SERVICE_DIR.mkdir(parents=True, exist_ok=True)
@@ -201,23 +349,44 @@ def refresh_learn_timer() -> bool:
     return install_learn_timer(auto_promote=learn_timer_auto_promotes())
 
 
-def uninstall_learn_timer() -> None:
+def learn_schedule_file() -> Path:
+    """The file that turns scheduled learning on: the timer, or the agent."""
+    return LEARN_AGENT_PATH if _IS_MAC else LEARN_TIMER_PATH
+
+
+def uninstall_learn_timer() -> bool:
+    """Turn scheduled learning off, stopping a run in progress. False when
+    the macOS agent stays loaded (its plist is kept, as for the daemon's)."""
+    if _IS_MAC:
+        if not _bootout(LEARN_AGENT_LABEL):
+            return False
+        LEARN_AGENT_PATH.unlink(missing_ok=True)
+        return True
     _systemctl("disable", "--now", LEARN_TIMER_NAME)
     for p in (LEARN_TIMER_PATH, LEARN_SERVICE_PATH):
         p.unlink(missing_ok=True)
     _systemctl("daemon-reload")
+    return True
 
 
 def learn_timer_enabled() -> bool:
+    if _IS_MAC:
+        return LEARN_AGENT_PATH.exists() and _launch_agent_state(LEARN_AGENT_LABEL) is not None
     return LEARN_TIMER_PATH.exists() and _systemctl("is-enabled", "--quiet", LEARN_TIMER_NAME)
 
 
 def learning_now() -> bool:
+    if _IS_MAC:
+        return _launch_agent_state(LEARN_AGENT_LABEL) == "running"
     return _systemctl("is-active", "--quiet", LEARN_SERVICE_NAME)
 
 
 def stop_learning() -> bool:
-    """Stop a scheduled learning run, training included (its whole cgroup)."""
+    """Stop a scheduled learning run, training included: systemd stops the
+    unit's whole cgroup; launchd signals the run, which stops its work
+    (voiceio.learn.quiet). It runs again at the next scheduled time."""
+    if _IS_MAC:
+        return _launchctl("kill", "SIGTERM", _launch_agent_target(LEARN_AGENT_LABEL))
     return _systemctl("stop", LEARN_SERVICE_NAME)
 
 
@@ -263,7 +432,12 @@ def learn_last_run() -> tuple[float | None, str]:
     systemd before 259 ignores --timestamp=unix for LastTriggerUSec (it only
     applied it to *Timestamp properties) and prints the local-time form;
     before 250 it rejects the flag outright. Both forms are parsed, and the
-    flag is dropped when systemctl refuses it."""
+    flag is dropped when systemctl refuses it.
+
+    launchd keeps no time of a job's last start: on macOS this is always
+    (None, ""), and the run's own record (voiceio.learn.lastrun) answers."""
+    if _IS_MAC:
+        return None, ""
     stamp = _show(LEARN_TIMER_NAME, "LastTriggerUSec", "--timestamp=unix")
     if not stamp:
         stamp = _show(LEARN_TIMER_NAME, "LastTriggerUSec") or ""
@@ -286,7 +460,7 @@ def learn_schedule_summary() -> str:
 
 def learn_timer_auto_promotes() -> bool:
     try:
-        return "--auto-promote" in LEARN_SERVICE_PATH.read_text()
+        return "--auto-promote" in (LEARN_AGENT_PATH if _IS_MAC else LEARN_SERVICE_PATH).read_text()
     except OSError:
         return False
 
@@ -295,7 +469,7 @@ def restart_when_idle() -> bool:
     """Restart the daemon once no dictation is in progress. False when it
     stayed busy (never cut a dictation off) or the restart failed."""
     from voiceio.cli.servicecmd import wait_until_idle
-    return wait_until_idle() and _systemctl("restart", SERVICE_NAME)
+    return wait_until_idle() and restart_service()
 
 
 def uninstall_correct_timer() -> None:
@@ -347,13 +521,37 @@ def uninstall_windows_startup() -> bool:
         return False
 
 
+def install_launch_agent() -> bool:
+    """Build voiceio.app when needed and write the launchd agent that runs
+    voiceio through it; launchd loads the agent at the next login."""
+    bin_path = _find_voiceio_bin()
+    if _refuse_ephemeral(bin_path):
+        return False
+    from voiceio import macos_launcher
+    launcher = macos_launcher.ensure()
+    if launcher is None:
+        return False
+    import plistlib
+
+    from voiceio.config import LOG_DIR, private_dir
+    private_dir(LOG_DIR)  # launchd opens the agent's log there but won't create it
+    LAUNCH_AGENT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    LAUNCH_AGENT_PATH.write_bytes(plistlib.dumps(_launch_agent(str(launcher), bin_path)))
+    log.info("Installed launchd agent to %s", LAUNCH_AGENT_PATH)
+    install_symlinks()  # the CLI must run the same install as the service
+    return True
+
+
 def install_service() -> bool:
-    """Install autostart (systemd on Linux, Startup folder on Windows).
+    """Install autostart (systemd on Linux, launchd on macOS, Startup folder
+    on Windows).
 
     Returns True if installed successfully.
     """
     if _IS_WINDOWS:
         return install_windows_startup()
+    if _IS_MAC:
+        return install_launch_agent()
 
     if not has_systemd():
         log.warning("systemctl not found: cannot install service")
@@ -387,9 +585,14 @@ def install_service() -> bool:
 
 
 def uninstall_service() -> bool:
-    """Disable and remove autostart."""
+    """Disable and remove autostart. False when the macOS agent stays loaded."""
     if _IS_WINDOWS:
         return uninstall_windows_startup()
+    if _IS_MAC:
+        if not _bootout():
+            return False   # keep the plist: removing it does not unload the agent
+        LAUNCH_AGENT_PATH.unlink(missing_ok=True)
+        return True
 
     try:
         subprocess.run(
@@ -420,11 +623,16 @@ def uninstall_service() -> bool:
     return True
 
 
+def service_file() -> Path:
+    """The file that starts voiceio at login."""
+    if _IS_WINDOWS:
+        return _windows_startup_bat()
+    return LAUNCH_AGENT_PATH if _IS_MAC else SERVICE_PATH
+
+
 def is_installed() -> bool:
     """Check if autostart is installed."""
-    if _IS_WINDOWS:
-        return _windows_startup_bat().exists()
-    return SERVICE_PATH.exists()
+    return service_file().exists()
 
 
 def is_running() -> bool:
@@ -442,6 +650,8 @@ def is_running() -> bool:
             return str(pid) in result.stdout
         except (FileNotFoundError, ValueError, subprocess.TimeoutExpired):
             return False
+    if _IS_MAC:
+        return _launch_agent_state() == "running"
     try:
         result = subprocess.run(
             ["systemctl", "--user", "is-active", SERVICE_NAME],
@@ -453,7 +663,12 @@ def is_running() -> bool:
 
 
 def start_service() -> bool:
-    """Start the voiceio systemd user service."""
+    """Start the voiceio service."""
+    if _IS_MAC:
+        # bootstrap loads the agent and RunAtLoad starts it; a loaded one
+        # refuses a second bootstrap, so kickstart it instead.
+        return (_launchctl("bootstrap", _gui_domain(), str(LAUNCH_AGENT_PATH))
+                or _launchctl("kickstart", _launch_agent_target()))
     try:
         result = subprocess.run(
             ["systemctl", "--user", "start", SERVICE_NAME],
@@ -462,6 +677,22 @@ def start_service() -> bool:
         return result.returncode == 0
     except (FileNotFoundError, subprocess.TimeoutExpired):
         return False
+
+
+def stop_service() -> bool:
+    """Stop the voiceio service; it starts again at the next login."""
+    if _IS_MAC:
+        return _bootout()
+    return _systemctl("stop", SERVICE_NAME)
+
+
+def restart_service() -> bool:
+    """Restart the voiceio service, or start it when it is stopped."""
+    if _IS_MAC:
+        # Not `kickstart -k`: a loaded agent keeps the plist it was loaded
+        # with, and a restart must pick up a rewritten one.
+        return _bootout() and start_service()
+    return _systemctl("restart", SERVICE_NAME)
 
 
 def _is_pipx_install() -> bool:

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from voiceio import platform as plat
 from voiceio.hotkeys import chain as hotkey_chain
+from voiceio.macos_launcher import LauncherStatus
 from voiceio.typers import chain as typer_chain
 
 log = logging.getLogger(__name__)
@@ -53,12 +54,16 @@ class HealthReport:
     warnings: list[str] = field(default_factory=list)
     # Where Whisper decodes: "cuda", or "cpu (why)". "" for other backends.
     whisper_device: str = ""
+    # macOS: the permissions of voiceio.app, which the launchd agent runs
+    # voiceio from. None when the agent is not installed.
+    macos_app: LauncherStatus | None = None
 
     @property
     def all_ok(self) -> bool:
         has_hotkey = any(b.ok for b in self.hotkey_backends)
         has_typer = any(b.ok for b in self.typer_backends)
-        return has_hotkey and has_typer and self.audio_ok
+        app_ok = self.macos_app is None or self.macos_app.ok
+        return has_hotkey and has_typer and self.audio_ok and app_ok
 
 
 def check_health(p: plat.Platform | None = None) -> HealthReport:
@@ -111,6 +116,10 @@ def check_health(p: plat.Platform | None = None) -> HealthReport:
     if ibus_backends and ibus_backends[0].ok:
         report.ibus_checks = _check_ibus()
 
+    if report.platform.is_mac:
+        from voiceio import macos_launcher
+        report.macos_app = macos_launcher.status()
+
     # Platform-specific warnings
     active_hotkey = next((b.name for b in report.hotkey_backends if b.ok), None)
     if active_hotkey == "pynput":
@@ -119,7 +128,7 @@ def check_health(p: plat.Platform | None = None) -> HealthReport:
                 "Windows antivirus software may block pynput keyboard hooks. "
                 "If hotkeys stop working, add voiceio to your antivirus exclusions."
             )
-        elif report.platform.is_mac:
+        elif report.platform.is_mac and report.macos_app is None:
             report.warnings.append(
                 "macOS requires Accessibility permission for pynput. "
                 "Grant it in System Settings → Privacy & Security → Accessibility."
@@ -514,6 +523,27 @@ def _accuracy_tips(accuracy: dict[str, str]) -> list[str]:
     return tips
 
 
+def _macos_app_lines(st: LauncherStatus) -> list[str]:
+    """voiceio.app's permissions: the service has these, not the terminal's."""
+    from voiceio.macos_launcher import STALE_GRANT_HINT, grant_steps
+    lines = [_section("macOS permissions (voiceio.app, used by the service)")]
+    if st.problem:
+        lines.append(_check_line("voiceio.app", False, st.problem))
+        if st.rebuild:
+            lines.append(f"    {DIM}→ voiceio service install{RESET}")
+        return lines
+    for p in st.permissions:
+        if p.granted is None:
+            lines.append(_check_line(p.name, False, "not asked yet", warn=True))
+        else:
+            lines.append(_check_line(p.name, p.granted, "" if p.granted else "not granted"))
+        if not p.granted:
+            lines += [f"    {DIM}→ {step}{RESET}" for step in grant_steps(p)]
+    if st.missing:
+        lines.append(f"  {DIM}{STALE_GRANT_HINT}{RESET}")
+    return lines
+
+
 def format_report(report: HealthReport) -> str:
     """Format a health report as a human-readable string."""
     from voiceio.setup.ui import LOGO_DOCTOR
@@ -558,6 +588,9 @@ def format_report(report: HealthReport) -> str:
         fallback = "warnings" in report.whisper_device  # a GPU it can't use
         lines.append(_check_line("Whisper decodes on", not fallback,
                                  report.whisper_device, warn=fallback))
+
+    if report.macos_app is not None:
+        lines += _macos_app_lines(report.macos_app)
 
     # IBus pipeline
     if report.ibus_checks is not None:

@@ -103,7 +103,8 @@ def register(sub: argparse._SubParsersAction) -> None:
                          "back, resume later; the scheduled run uses this")
     mt.set_defaults(func=cmd_maintain)
 
-    sc = lsub.add_parser("schedule", help="Run `maintain` on a schedule (systemd timer)")
+    sc = lsub.add_parser("schedule", help="Run `maintain` on a schedule (systemd timer, "
+                         "launchd agent on macOS)")
     sc.add_argument("state", nargs="?", choices=("on", "off"), help="omit to show")
     sc.add_argument("--at", help="time of day, e.g. 02:00 (saved as [learn] at; default 03:30)")
     sc.add_argument("--every", choices=("day", "week"),
@@ -223,10 +224,44 @@ def _whisper_unused() -> str:
     if is_whisper(active):
         return ""
     if is_parakeet(active):
-        return (f"dictation decodes with {active}: nightly CPU training only runs Whisper; "
-                "fine-tune Parakeet on a GPU with `voiceio learn train --base parakeet-tdt-0.6b-v2 --remote`")
+        return (f"dictation decodes with {active}: a Whisper fine-tune isn't used; "
+                "`voiceio learn maintain` retrains the Parakeet model instead")
     return (f"dictation decodes with {active}, not Whisper: a Whisper fine-tune "
             "isn't used unless you switch back (voiceio learn promote RUN)")
+
+
+def _retrain_base(learn_cfg) -> str | None:
+    """What `maintain` fine-tunes: the stock Parakeet model dictation uses (a
+    fine-tune's train.json names it: every retrain starts from the stock
+    model, as Whisper's does), else `[learn] base` while Whisper dictates.
+    None when dictation uses neither."""
+    from voiceio.core.decoders.catalog import info, is_parakeet
+    active = _cfg().model.name
+    if not is_parakeet(active):
+        return None if _whisper_unused() else learn_cfg.base
+    if info(active) is not None:
+        return active
+    meta = json.loads((Path(active.removeprefix("sherpa:")).expanduser().parent
+                       / "train.json").read_text(encoding="utf-8"))
+    return meta.get("base") or meta["base_id"]
+
+
+def _training_python() -> str:
+    """The interpreter that fine-tunes Parakeet (`[learn] python`)."""
+    import sys
+    return os.path.expanduser(_cfg().learn.python) or sys.executable
+
+
+def _missing_train_deps(base: str) -> tuple[list[str], str]:
+    """(packages fine-tuning `base` lacks, how to install them)."""
+    from voiceio.learn import parakeet, train
+    if parakeet.is_parakeet_base(base):
+        python = _training_python()
+        return parakeet.missing_parakeet_deps(python), (
+            f"install them in an environment of their own ({parakeet.PARAKEET_HINT}) and point "
+            f"[learn] python at it: voiceio config set learn.python /path/to/venv/bin/python "
+            f"(now {python})")
+    return train.missing_train_deps(), train.TRAIN_HINT
 
 
 def _vocabulary() -> list[str]:
@@ -568,17 +603,21 @@ def _train(ds: Path, *, base: str = "small", epochs: int = 4, synthetic_share: f
         if remote:
             print("\n" + parakeet.remote_recipe(folder, run, base))
             return None
-        try:
-            parakeet.require_parakeet_deps()
-        except RuntimeError as e:
-            raise SystemExit(
-                f"{e}\n(or export for a GPU box with: voiceio learn train --base {base} --remote)"
-            ) from None
+        missing, hint = _missing_train_deps(base)
+        if missing:
+            raise SystemExit(f"Parakeet fine-tuning needs {', '.join(missing)}: {hint}\n"
+                             f"(or export for a GPU box with: voiceio learn train --base {base} --remote)")
         r_val = 0 if full else (parakeet.ParakeetTrainConfig.lora_r if lora_r is None else lora_r)
         lr_val = 1e-5 if r_val == 0 else parakeet.ParakeetTrainConfig.lr
-        parakeet.train(folder, run, parakeet.ParakeetTrainConfig(
+        cfg = parakeet.ParakeetTrainConfig(
             base=base, epochs=epochs, lr=lr_val, lora_r=r_val, lora_alpha=max(r_val * 2, 16),
-            device_augment=device_augment))
+            device_augment=device_augment)
+        # Its own process, in the training interpreter: the dictation install
+        # needs no NeMo, and the GPU memory is free again before the evals.
+        import subprocess
+        code = subprocess.run(parakeet.train_command(_training_python(), folder, run, cfg)).returncode
+        if code:
+            raise RuntimeError(f"Parakeet training exited with {code}")
         return run
     if remote:
         print("\n" + train.remote_recipe(folder, run, base))
@@ -657,19 +696,21 @@ def _maintain_recorded(args: argparse.Namespace) -> None:
 
 
 def _maintain(args: argparse.Namespace, learn_cfg) -> None:
-    from voiceio.learn import evaluate, quiet, train
+    from voiceio.learn import evaluate, quiet
     if not os.environ.get(quiet.RESUMED_ENV):
         _announce_learning(learn_cfg.min_new)
     cmd_label(argparse.Namespace(teacher=learn_cfg.teacher or None, limit=None, relabel=False))
-    if unused := _whisper_unused():
+    base = _retrain_base(learn_cfg)
+    if base is None:
         # Labels still pay off (evals, a later switch back); nightly training
         # of a model dictation doesn't use would only burn the CPU.
-        print(f"labeled; not retraining — {unused}. `voiceio learn train` trains anyway.")
+        print(f"labeled; not retraining — {_whisper_unused()}. `voiceio learn train` trains anyway.")
         return
-    if missing := train.missing_train_deps():
-        # Labeling alone is worth it; retraining waits for the extra. Exit 0:
-        # a nightly timer must not fail every night over an optional install.
-        print(f"labeled; fine-tuning needs {', '.join(missing)}: {train.TRAIN_HINT}")
+    missing, hint = _missing_train_deps(base)
+    if missing:
+        # Labeling alone is worth it; retraining waits for the packages. Exit
+        # 0: a nightly timer must not fail every night over an optional install.
+        print(f"labeled; fine-tuning {base} needs {', '.join(missing)}: {hint}")
         return
     ds = _pending_dataset()
     if ds is not None:
@@ -690,8 +731,7 @@ def _maintain(args: argparse.Namespace, learn_cfg) -> None:
     # spend its time again on evals it finished before it was stopped.
     beam = _cfg().model.beam_size
     current = evaluate.latest(_cfg().model.name, ds.name, beam=beam) or _scores(_run_eval(None, ds))
-    run = _finished_run(ds, learn_cfg.base) or _train(ds, base=learn_cfg.base,
-                                                      epochs=learn_cfg.epochs)
+    run = _finished_run(ds, base) or _train(ds, base=base, epochs=learn_cfg.epochs)
     from voiceio.learn import lastrun
     lastrun.mark_retrained()
     model = _run_spec(run) or str(run / "ct2")
@@ -804,7 +844,7 @@ def cmd_stop(args: argparse.Namespace) -> None:
     elif service.stop_learning():
         print("stopped; it runs again at the next scheduled time")
     else:
-        raise SystemExit("could not stop voiceio-learn.service")
+        raise SystemExit("could not stop the learning run")
 
 
 def cmd_schedule(args: argparse.Namespace) -> None:
@@ -823,16 +863,19 @@ def cmd_schedule(args: argparse.Namespace) -> None:
             print(f"on, {service.learn_schedule_summary()}")
             return
     if args.state == "on":
-        min_new = _maintain_settings().min_new
+        learn_cfg = _maintain_settings()
+        min_new = learn_cfg.min_new
         if not config.load().data.retain_audio:
             print("note: [data] retain_audio is off, so there is nothing new to learn from;\n"
                   "      turn it on with: voiceio config set data.retain_audio true")
-        from voiceio.learn import train
-        if missing := train.missing_train_deps():
+        base = _retrain_base(learn_cfg)
+        missing, hint = _missing_train_deps(base) if base else ([], "")
+        if missing:
             print(f"note: until {', '.join(missing)} are installed it only labels new clips;\n"
-                  f"      to also retrain: {train.TRAIN_HINT}")
+                  f"      to also retrain: {hint}")
         if not service.install_learn_timer(auto_promote=args.auto_promote):
-            raise SystemExit("could not enable the timer (needs systemd --user)")
+            raise SystemExit("could not load the launchd agent" if service._IS_MAC
+                             else "could not enable the timer (needs systemd --user)")
         learn = config.load().learn
         print(f"on, {service.learn_schedule_summary()}: once you've been away from the computer "
               f"{learn.away_minutes:g} min (or locked the screen), on mains power and with load "
@@ -844,7 +887,8 @@ def cmd_schedule(args: argparse.Namespace) -> None:
                  "(undo: voiceio learn rollback)." if args.auto_promote else
                  "tells you if the result is better. It never switches models by itself."))
     elif args.state == "off":
-        service.uninstall_learn_timer()
+        if not service.uninstall_learn_timer():
+            raise SystemExit("could not unload the learning agent; run this again")
         print("off")
     else:
         print(_schedule_state())
