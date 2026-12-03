@@ -146,7 +146,10 @@ def restart_daemon(why: str) -> NoReturn:
     on the stuck stream. A recording in progress stays in the crash spool."""
     log.critical("Audio stack stuck (%s): aborting so that the service restarts voiceio",
                  why)
-    faulthandler.dump_traceback(all_threads=True)   # to stderr: the service log
+    try:
+        faulthandler.dump_traceback(all_threads=True)   # to stderr: the service log
+    except Exception:   # noqa: BLE001 — no stderr file (pythonw): abort anyway
+        pass
     os.abort()
 
 
