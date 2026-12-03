@@ -26,6 +26,8 @@ import logging
 import math
 import os
 import shutil
+import subprocess
+import sys
 import time
 import wave
 from dataclasses import dataclass
@@ -88,10 +90,21 @@ def is_sherpa_model_dir(path: Path) -> bool:
     return all(any(path.glob(f"{stem}*.onnx")) for stem in ("encoder", "decoder", "joiner"))
 
 
-def missing_parakeet_deps() -> list[str]:
-    """Packages needed to fine-tune and export Parakeet (GPU box)."""
-    return [m for m in ("torch", "nemo", "onnx", "onnxruntime")
-            if importlib.util.find_spec(m) is None]
+_DEPS = ("torch", "nemo", "onnx", "onnxruntime")
+
+
+def missing_parakeet_deps(python: str | None = None) -> list[str]:
+    """Packages needed to fine-tune and export Parakeet that `python` (default:
+    this interpreter) can't import. An interpreter that doesn't run has none."""
+    if python is None or python == sys.executable:
+        return [m for m in _DEPS if importlib.util.find_spec(m) is None]
+    probe = "import importlib.util as u, sys; print(*[m for m in sys.argv[1:] if u.find_spec(m) is None])"
+    try:
+        done = subprocess.run([python, "-I", "-c", probe, *_DEPS],
+                              capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return list(_DEPS)
+    return done.stdout.split() if done.returncode == 0 else list(_DEPS)
 
 
 def require_parakeet_deps() -> None:
@@ -445,6 +458,20 @@ def _device_kind(device: str) -> str:
     return device.partition(":")[0]
 
 
+# Measured on a 48 GB M4 Pro: batch 4 peaks near 26 GB of unified memory,
+# so the default 16 would swap the Mac.
+MPS_MAX_BATCH = 4
+
+
+def _fit_batch(cfg: ParakeetTrainConfig, kind: str) -> ParakeetTrainConfig:
+    """`cfg` with a batch an Apple GPU holds and the same effective batch:
+    fewer clips per step, more steps per update."""
+    if kind != "mps" or cfg.batch_size <= MPS_MAX_BATCH:
+        return cfg
+    steps = math.ceil(cfg.batch_size / MPS_MAX_BATCH)
+    return dataclasses.replace(cfg, batch_size=MPS_MAX_BATCH, grad_accum=cfg.grad_accum * steps)
+
+
 def _logcumsumexp(x):
     """``x.logcumsumexp(1)``. PyTorch before 2.9 has no MPS kernel for it, so
     run that one op on the CPU there."""
@@ -566,6 +593,10 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
     kind = _device_kind(device)   # backend decisions; transfers keep the full device
     if kind == "cpu":
         log.warning("Parakeet fine-tuning on CPU will be very slow; use a CUDA or Apple GPU")
+    if (fitted := _fit_batch(cfg, kind)) is not cfg:
+        print(f"batch {fitted.batch_size} x {fitted.grad_accum} steps per update on {device} "
+              f"(the same as {cfg.batch_size} x {cfg.grad_accum})", flush=True)
+        cfg = fitted
 
     train_manifest, dev_manifest, counts = export_nemo_manifests(
         folder, min_secs=cfg.min_secs, max_secs=cfg.max_secs)
@@ -771,6 +802,17 @@ rsync -a gpu:voiceio-run/train.json {run}/train.json
 # 4. benchmark & promote on your machine
 voiceio learn eval --model sherpa:{run}/sherpa
 voiceio learn promote {run.name}"""
+
+
+def train_command(python: str, folder: Path, out: Path, cfg: ParakeetTrainConfig) -> list[str]:
+    """`train(folder, out, cfg)` as a command for `python`, which needs the
+    training packages but not voiceio: this file imports nothing from voiceio
+    and runs as a script. -I keeps its directory (voiceio/learn) off sys.path."""
+    return [python, "-I", "-u", __file__, str(folder), str(out), "--base", cfg.base,
+            "--epochs", str(cfg.epochs), "--lr", str(cfg.lr), "--batch-size", str(cfg.batch_size),
+            "--grad-accum", str(cfg.grad_accum), "--lora-r", str(cfg.lora_r),
+            *([] if cfg.device_augment else ["--no-device-augment"]),
+            *([] if cfg.quantize else ["--no-quantize"])]
 
 
 def main(argv: list[str] | None = None) -> None:

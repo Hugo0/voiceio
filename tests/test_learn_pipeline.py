@@ -453,6 +453,86 @@ def _maintain_calls(monkeypatch, min_new_clips: int = 3) -> dict:
     return got
 
 
+def _parakeet_maintain(monkeypatch, missing=()) -> tuple[dict, object]:
+    """Run-ready maintain while Parakeet dictates, labeling, training and eval
+    faked; returns (what they got, the run training writes)."""
+    from types import SimpleNamespace
+
+    from voiceio.cli import learn as cli
+    from voiceio.learn import parakeet
+    for i in range(3):
+        _clip(f"{i}.wav", 3, "x")
+        store.add_label(f"{i}.wav", [Segment(0, 3, "hello there")], "teacher:fake")
+    config.set_value("model", "name", "parakeet-tdt-0.6b-v2")
+    run = store.learn_dir() / "models" / "v0001-parakeet-tdt-0.6b-v2-20261206-0215"
+    got: dict = {"evals": []}
+
+    def fake_train(ds, **k):
+        got.update(k)
+        (run / "sherpa").mkdir(parents=True)
+        for name in ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"):
+            (run / "sherpa" / name).write_text("x")
+        (run / "train.json").write_text(json.dumps({"base": k["base"]}))
+        return run
+    monkeypatch.setattr(cli, "cmd_label", lambda a: got.update(labeled=True))
+    monkeypatch.setattr(cli, "_announce_learning", lambda min_new: None)
+    monkeypatch.setattr(train, "missing_train_deps", lambda: pytest.fail("asked for Whisper's"))
+    monkeypatch.setattr(parakeet, "missing_parakeet_deps",
+                        lambda python=None: got.update(python=python) or list(missing))
+    monkeypatch.setattr(cli, "_train", fake_train)
+    monkeypatch.setattr(cli, "_run_eval", lambda model, ds: got["evals"].append(model)
+                        or SimpleNamespace(wer=0.1, term_recall=0.5, repetitions=0, per_clip=[]))
+    monkeypatch.setattr(evaluate, "promotion_verdict", lambda c, b: (True, "table"))
+    monkeypatch.setattr(cli, "cmd_promote", lambda a: got.update(promoted=a.run))
+    return got, run
+
+
+def test_maintain_retrains_the_parakeet_model_dictation_uses(monkeypatch):
+    """Parakeet dictating used to mean label only. Now it retrains like
+    Whisper: min_new, eval on the held-out clips, promote only a winner."""
+    import argparse
+    import sys
+
+    from voiceio.cli import learn as cli
+    got, run = _parakeet_maintain(monkeypatch)
+    cli.cmd_maintain(argparse.Namespace(min_new=3, base=None, epochs=None, auto_promote=True))
+    assert got["base"] == "parakeet-tdt-0.6b-v2" and got["epochs"] == 4   # not [learn] base
+    assert got["python"] == sys.executable          # no [learn] python: voiceio's own
+    assert got["evals"] == [None, f"sherpa:{run}/sherpa"]   # the active model, then the run
+    assert got["promoted"] == run.name
+
+
+def test_maintain_retrains_a_parakeet_fine_tune_from_the_stock_model(monkeypatch):
+    import argparse
+
+    from voiceio.cli import learn as cli
+    got, run = _parakeet_maintain(monkeypatch)
+    older = store.learn_dir() / "models" / "v0000-parakeet-tdt-0.6b-v2-20261129-0215"
+    (older / "sherpa").mkdir(parents=True)
+    (older / "train.json").write_text(json.dumps({"base": "parakeet-tdt-0.6b-v2",
+                                                  "base_id": "nvidia/parakeet-tdt-0.6b-v2"}))
+    config.set_value("model", "name", f"sherpa:{older}/sherpa")
+    cli.cmd_maintain(argparse.Namespace(min_new=3, base=None, epochs=None))
+    assert got["base"] == "parakeet-tdt-0.6b-v2"
+    assert got["evals"] == [None, f"sherpa:{run}/sherpa"]
+    assert "promoted" not in got                    # no --auto-promote: it only says so
+
+
+def test_maintain_without_parakeet_packages_labels_and_says_where_to_get_them(monkeypatch, capsys):
+    import argparse
+    import os
+
+    from voiceio.cli import learn as cli
+    got, run = _parakeet_maintain(monkeypatch, missing=["torch", "nemo"])
+    config.set_value("learn", "python", "~/venvs/nemo/bin/python")
+    monkeypatch.setattr(store, "build_dataset", lambda: pytest.fail("must not build"))
+    cli.cmd_maintain(argparse.Namespace(min_new=3, base=None, epochs=None))
+    out = capsys.readouterr().out
+    python = os.path.expanduser("~/venvs/nemo/bin/python")
+    assert got["labeled"] and got["python"] == python and got["evals"] == []
+    assert out.count("needs torch, nemo") == 1 and "[learn] python" in out and python in out
+
+
 def _learn_config(**values) -> None:
     for key, value in values.items():
         config.set_value("learn", key, value)

@@ -362,13 +362,18 @@ class LearnConfig:
     # CPU threads for labeling and training; 0 = half the logical CPUs.
     threads: int = 0
     # What a scheduled run trains (`voiceio learn maintain`'s flags override):
-    # the Whisper size or Hugging Face checkpoint to fine-tune, e.g. "medium.en";
+    # the Whisper size or Hugging Face checkpoint to fine-tune, e.g. "medium.en"
+    # (while Parakeet dictates, it retrains that Parakeet model instead);
     # the model that labels new clips (empty: large-v3-turbo); epochs per run;
     # and how many new labeled clips it waits for before retraining.
     base: str = "small"
     teacher: str = ""
     epochs: int = 4
     min_new: int = 50
+    # The Python that fine-tunes Parakeet: one with torch, nemo_toolkit[asr],
+    # onnx and onnxruntime, kept out of the dictation install (NeMo adds
+    # gigabytes and pins numpy). Empty: voiceio's own interpreter.
+    python: str = ""
 
 
 @dataclass

@@ -160,10 +160,12 @@ away_minutes = 10.0           # work only after this long with no input (or a lo
 max_load = 0.25               # only start when 1-min load per CPU is at most this, on mains power...
 wait_hours = 3.0              # ...waiting up to this long each time, else try again next time
 threads = 0                   # CPU threads for labeling and training; 0 = half the logical CPUs
-base = "small"                # model to fine-tune: Whisper size (e.g. "medium.en") or HF checkpoint
+base = "small"                # model to fine-tune: Whisper size (e.g. "medium.en") or HF checkpoint;
+                              # while Parakeet dictates, maintain retrains that Parakeet instead
 teacher = ""                  # model that labels new clips; empty = large-v3-turbo
 epochs = 4                    # training epochs per run
 min_new = 50                  # new labeled clips needed before retraining
+python = ""                   # Python with torch + nemo_toolkit[asr] + onnx to fine-tune Parakeet; empty = voiceio's
 
 [telemetry]
 # ping = false                # one anonymous count a week to voiceio.dev (version, distro, desktop,

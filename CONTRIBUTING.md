@@ -227,8 +227,12 @@ of the spike and are enforced in `voiceio/core/decoders/sherpa.py`:
 - Parakeet writes cased, punctuated text, spells numbers out (numbers.py
   converts) and writes fillers as sentences of their own (`them. Um. So`):
   `strip_disfluencies` handles that.
-- `voiceio learn` still only fine-tunes Whisper: while Parakeet dictates,
-  `learn maintain` labels but doesn't retrain, and doctor/learn say so.
+- While Parakeet dictates, `learn maintain` retrains that Parakeet model (from
+  the stock checkpoint, on a CUDA or Apple GPU) instead of `[learn] base`.
+  NeMo stays out of the dictation install: training runs as
+  `voiceio/learn/parakeet.py` (no voiceio imports) in `[learn] python`, an
+  environment with torch, `nemo_toolkit[asr]`, onnx and onnxruntime. Without
+  those packages it labels only and says what to install.
 
 **What would change it again:** a Whisper fine-tune that beats Parakeet on
 WER *and* recall by a margin worth ~2x the stop latency, or upstream

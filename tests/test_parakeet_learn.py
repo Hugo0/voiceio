@@ -293,3 +293,88 @@ def test_logcumsumexp_does_not_hide_other_devices_errors():
     ("cuda", "cuda"), ("cuda:0", "cuda"), ("cuda:1", "cuda"), ("mps", "mps"), ("cpu", "cpu")])
 def test_device_kind_ignores_the_index(device, kind):
     assert parakeet._device_kind(device) == kind
+
+
+# ── training in another interpreter ([learn] python) ────────────────────
+
+def test_the_trainer_runs_in_an_interpreter_without_voiceio():
+    """[learn] python may have only torch and NeMo: parakeet.py imports
+    nothing from voiceio and runs as an isolated script."""
+    import ast
+    import subprocess
+    import sys
+    tree = ast.parse(Path(parakeet.__file__).read_text(encoding="utf-8"))
+    imported = [a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names]
+    imported += [n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)]
+    assert not [m for m in imported if m.split(".")[0] == "voiceio"]
+    done = subprocess.run([sys.executable, "-I", parakeet.__file__, "--help"],
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0 and "--lora-r" in done.stdout
+
+
+def test_train_command_gives_the_script_the_same_config(monkeypatch, tmp_path):
+    cfg = parakeet.ParakeetTrainConfig(base="parakeet-tdt-0.6b-v2", epochs=3, lr=1e-5, lora_r=0,
+                                       lora_alpha=16, device_augment=False)
+    argv = parakeet.train_command("/venvs/nemo/bin/python", tmp_path / "x", tmp_path / "run", cfg)
+    assert argv[:4] == ["/venvs/nemo/bin/python", "-I", "-u", parakeet.__file__]
+    got = {}
+    monkeypatch.setattr(parakeet, "train", lambda folder, out, c: got.update(f=folder, o=out, c=c)
+                        or out / "sherpa")
+    parakeet.main(argv[4:])
+    assert (got["f"], got["o"], got["c"]) == (tmp_path / "x", tmp_path / "run", cfg)
+
+
+def _fake_python(tmp_path: Path, *, missing: str = "", code: int = 0) -> Path:
+    """An interpreter stand-in: answers the package probe (`-I -c`) with
+    `missing`; otherwise records its arguments and exits with `code`."""
+    exe = tmp_path / "bin" / "python"
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    exe.write_text(f'#!/bin/sh\nif [ "$2" = -c ]; then echo "{missing}"; exit 0; fi\n'
+                   f'echo "$@" > "{tmp_path}/argv"\nexit {code}\n')
+    exe.chmod(0o755)
+    return exe
+
+
+def test_missing_parakeet_deps_asks_the_training_python(tmp_path):
+    import sys
+    assert parakeet.missing_parakeet_deps(str(_fake_python(tmp_path))) == []
+    assert parakeet.missing_parakeet_deps(str(_fake_python(tmp_path, missing="nemo"))) == ["nemo"]
+    assert parakeet.missing_parakeet_deps(str(tmp_path / "nope")) == list(parakeet._DEPS)
+    assert parakeet.missing_parakeet_deps(sys.executable) == parakeet.missing_parakeet_deps()
+
+
+def test_learn_train_runs_parakeet_in_the_training_python(monkeypatch, tmp_path):
+    from voiceio.cli import learn as cli
+    from voiceio.learn import store
+    monkeypatch.setattr(store, "learn_dir", lambda: tmp_path / "learn")
+    ds = tmp_path / "learn" / "datasets" / "v0001"
+    ds.mkdir(parents=True)
+    monkeypatch.setattr(store, "read_split", lambda ds, split: [])
+    monkeypatch.setattr(train, "export", lambda ds, folder, **k: {"train": 1})
+    monkeypatch.setattr(cli, "_live_hotwords", lambda: "")
+    config.set_value("learn", "python", str(_fake_python(tmp_path)))
+
+    run = cli._train(ds, base="parakeet-tdt-0.6b-v2", epochs=2)
+    argv = (tmp_path / "argv").read_text().split()
+    assert argv[:2] == ["-I", "-u"] and argv[2] == parakeet.__file__
+    assert argv[3:5] == [str(tmp_path / "learn" / "exports" / "v0001"), str(run)]
+    assert argv[argv.index("--epochs") + 1] == "2"
+
+    config.set_value("learn", "python", str(_fake_python(tmp_path, code=3)))
+    with pytest.raises(RuntimeError, match="exited with 3"):
+        cli._train(ds, base="parakeet-tdt-0.6b-v2", epochs=2)
+    config.set_value("learn", "python", str(_fake_python(tmp_path, missing="torch nemo")))
+    with pytest.raises(SystemExit, match="needs torch, nemo: install them .* \\[learn\\] python"):
+        cli._train(ds, base="parakeet-tdt-0.6b-v2", epochs=2)
+
+
+@pytest.mark.parametrize("kind, batch, accum, want", [
+    ("mps", 16, 2, (4, 8)),        # 26 GB at batch 4 on a 48 GB Mac: 16 would swap
+    ("mps", 6, 1, (4, 2)),
+    ("mps", 4, 2, (4, 2)),
+    ("cuda", 16, 2, (16, 2)),
+    ("cpu", 16, 2, (16, 2)),
+])
+def test_an_apple_gpu_trains_in_smaller_steps_of_the_same_batch(kind, batch, accum, want):
+    cfg = parakeet._fit_batch(parakeet.ParakeetTrainConfig(batch_size=batch, grad_accum=accum), kind)
+    assert (cfg.batch_size, cfg.grad_accum) == want
