@@ -107,6 +107,9 @@ class AudioRecorder:
         # Closed on purpose while idle (idle_audio.py): no stream is healthy
         # then, and the watchdog must not reopen it.
         self._parked = False
+        # An open in progress (a Bluetooth profile switch can take seconds):
+        # not a dead stream for the watchdog to reopen.
+        self._opening = False
         self._lock = threading.Lock()
         self._recording = False
         self._tap: Callable[[np.ndarray], None] | None = None
@@ -170,22 +173,41 @@ class AudioRecorder:
                 return
             # A heartbeat left over from before a close would read as a stale stream.
             self._last_callback_time = 0.0
-            from voiceio.audio_devices import stream_in_use
-            with stream_in_use():
-                # device=None is PortAudio's default input, a name is matched
-                # against its device list: both resolved here, at every open.
-                stream = sd.InputStream(
-                    samplerate=self.sample_rate,
-                    channels=1,
-                    dtype="float32",
-                    device=self.device,
-                    callback=self._callback,
-                )
-                self._stream = stream
-                stream.start()
-                self._opened_at = time.monotonic()
-                log.info("Mic open: %s", self._describe_device(stream))
+            from voiceio import audio_devices
+            with audio_devices.stream_in_use():
+                self._opening = True
+                try:
+                    self._stream = audio_devices.open_bounded(self._start_stream, "mic")
+                    self._opened_at = time.monotonic()
+                except Exception:
+                    if audio_devices.stuck():
+                        audio_devices.restart_daemon(
+                            "a mic stream stop never returned, and a new mic stream "
+                            "cannot open")
+                    raise
+                finally:
+                    self._opening = False
+                log.info("Mic open: %s", self._describe_device(self._stream))
             log.debug("Audio stream opened (prebuffer=%.1fs)", self.prebuffer_secs)
+
+    def _start_stream(self) -> sd.InputStream:
+        # device=None is PortAudio's default input, a name is matched
+        # against its device list: both resolved here, at every open.
+        stream = sd.InputStream(
+            samplerate=self.sample_rate,
+            channels=1,
+            dtype="float32",
+            device=self.device,
+            callback=self._callback,
+        )
+        from voiceio import portaudio_mac
+        portaudio_mac.detach(stream)
+        try:
+            stream.start()
+        except Exception:
+            stream.close()
+            raise
+        return stream
 
     def _describe_device(self, stream: object) -> str:
         """Which device an open stream captures from, for the log."""
@@ -211,7 +233,7 @@ class AudioRecorder:
         4. Callback heartbeat stale         — stream "active" but no callbacks
            (device silently disconnected, PipeWire graph change, driver bug)
         """
-        if self._parked:
+        if self._parked or self._opening:
             return True, ""
         if self._stream is None:
             return False, "stream is None"
@@ -296,6 +318,10 @@ class AudioRecorder:
         index, rather than the device list from daemon start."""
         gen = self._reopen_gen
         with self._stream_lock:
+            if self._parked:
+                # The idle policy closed it after the caller saw it unhealthy.
+                log.debug("Audio stream parked meanwhile, not reopening it")
+                return
             if self._reopen_gen != gen and self._stream is not None:
                 log.debug("Audio stream already reopened by another caller")
                 return
@@ -304,19 +330,29 @@ class AudioRecorder:
 
     def _reopen(self) -> None:
         with self._stream_lock:
-            from voiceio.audio_devices import refresh
-            refresh(close=self.close_stream)
+            from voiceio import audio_devices
+            if audio_devices.stuck():
+                # The stream opened after the abandoned one is failing too, and
+                # PortAudio cannot be re-initialised under the stuck call.
+                audio_devices.restart_daemon(
+                    "the mic stream needs a reopen while an earlier stop is stuck")
+            audio_devices.refresh(close=self.close_stream)
             self._last_callback_time = 0.0
             self.open_stream()
             self._reopen_gen += 1
 
     def close_stream(self) -> None:
-        """Stop the always-on audio stream."""
+        """Stop the always-on audio stream. A stop that does not return in
+        audio_devices.CLOSE_TIMEOUT_SECS is abandoned: this never holds the
+        stream lock (or the caller's daemon lock) longer than that."""
         with self._stream_lock:
-            if self._stream is not None:
-                self._stream.stop()
-                self._stream.close()
-                self._stream = None
+            stream, self._stream = self._stream, None
+            if stream is None:
+                return
+            from voiceio import audio_devices
+            try:
+                audio_devices.stop_and_close(stream, "mic")
+            finally:
                 self._opened_at = 0.0
                 self._ring.clear()
 
@@ -326,8 +362,10 @@ class AudioRecorder:
         with self._stream_lock:
             if self._recording:
                 raise RuntimeError("cannot park the mic while recording")
-            self.close_stream()
+            # Parked before the close: the watchdog reads this without the
+            # lock, and a stream being closed is not a dead stream to reopen.
             self._parked = True
+            self.close_stream()
 
     @property
     def is_parked(self) -> bool:

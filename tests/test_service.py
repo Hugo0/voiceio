@@ -243,14 +243,20 @@ def _mac(monkeypatch, tmp_path):
 class _FakeLaunchd:
     """launchctl over one agent: bootstrap loads it (RunAtLoad starts it),
     bootout unloads it, print shows it. Records every launchctl command;
-    any other command is missing (and recorded in `other`)."""
+    any other command but `pgrep -P` is missing (and recorded in `other`).
+    `procs`: the agent's process (print shows its pid) and its children."""
 
-    def __init__(self, loaded=False, stopping_prints=0):
+    def __init__(self, loaded=False, stopping_prints=0, procs=()):
         self.loaded, self.stopping_prints = loaded, stopping_prints
+        self.procs = list(procs)
         self.calls, self.other = [], []
 
     def __call__(self, argv, **kwargs):
         import subprocess
+        if argv[:2] == ["pgrep", "-P"] and self.procs and argv[2] == str(self.procs[0]):
+            self.calls.append(argv)
+            return subprocess.CompletedProcess(
+                argv, 0, stdout="".join(f"{p}\n" for p in self.procs[1:]))
         if argv[0] != "launchctl":
             self.other.append(argv[0])
             raise FileNotFoundError(argv[0])
@@ -269,8 +275,10 @@ class _FakeLaunchd:
                 self.stopping_prints -= 1
                 self.loaded = self.stopping_prints > 0
             if self.loaded:
+                pid = f"\tpid = {self.procs[0]}\n" if self.procs else ""
                 out = (f"gui/501/{service.LAUNCH_AGENT_LABEL} = {{\n\tactive count = 1\n"
-                       "\tstate = running\n\n\tendpoints = {\n\t\tstate = active\n\t}\n}\n")
+                       f"\tstate = running\n{pid}\n\tendpoints = {{\n\t\tstate = active\n"
+                       "\t}\n}\n")
             else:
                 rc = 113
         elif cmd == "kickstart":
@@ -347,14 +355,14 @@ def test_launch_agent_start_stop_restart_uninstall(monkeypatch, tmp_path):
     launchd.calls.clear()
     assert service.restart_service() and launchd.loaded
     # reloaded from the plist, so a rewritten one takes effect
-    assert launchd.calls == [["bootout", target], ["print", target],
+    assert launchd.calls == [["print", target], ["bootout", target], ["print", target],
                              ["bootstrap", domain, str(plist)]]
 
     launchd.calls.clear()
     launchd.stopping_prints = 3       # bootout returns before the daemon is gone
     assert service.stop_service() and not launchd.loaded
-    assert launchd.calls[0] == ["bootout", target]
-    assert [c[0] for c in launchd.calls[1:]] == ["print"] * 3
+    assert launchd.calls[:2] == [["print", target], ["bootout", target]]
+    assert [c[0] for c in launchd.calls[2:]] == ["print"] * 2
 
     launchd.loaded = True
     assert service.uninstall_service()
@@ -455,7 +463,52 @@ def test_restart_when_idle_restarts_the_launch_agent(monkeypatch, tmp_path):
     launchd = _FakeLaunchd(loaded=True)
     monkeypatch.setattr(service.subprocess, "run", launchd)
     assert service.restart_when_idle()
-    assert [c[0] for c in launchd.calls] == ["bootout", "print", "bootstrap"]
+    assert [c[0] for c in launchd.calls] == ["print", "bootout", "print", "bootstrap"]
+
+
+def test_restart_waits_for_the_launcher_and_its_child_to_exit(monkeypatch, tmp_path):
+    """12-03: launchd dropped the agent while voiceio.app's child still shut
+    down (10 s); the restart bootstrapped at once, the new daemon found the PID
+    lock held and quit, and no daemon was left."""
+    _mac(monkeypatch, tmp_path)
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    launchd = _FakeLaunchd(loaded=True, procs=[4242, 4243])   # launcher, voiceio
+    monkeypatch.setattr(service.subprocess, "run", launchd)
+    survives = {4242: 3, 4243: 2}       # polls each one outlives the agent
+
+    def alive(pid: int) -> bool:
+        survives[pid] -= 1
+        launchd.calls.append(["alive", pid, survives[pid] >= 0])
+        return survives[pid] >= 0
+    monkeypatch.setattr(service, "_alive", alive)
+
+    assert service.restart_service()
+    names = [c[0] for c in launchd.calls]
+    assert names[:3] == ["print", "pgrep", "bootout"]   # pids taken before the SIGTERM
+    boot = names.index("bootstrap")
+    polls = [c for c in launchd.calls[:boot] if c[0] == "alive"]
+    assert polls[-2:] == [["alive", 4242, False], ["alive", 4243, False]]
+    assert "alive" not in names[boot:]
+
+
+def test_restart_fails_while_the_old_daemon_never_exits(monkeypatch, tmp_path):
+    _mac(monkeypatch, tmp_path)
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    ticks = iter(range(0, 1000, 5))
+    monkeypatch.setattr(service.time, "monotonic", lambda: next(ticks))
+    launchd = _FakeLaunchd(loaded=True, procs=[4242, 4243])
+    monkeypatch.setattr(service.subprocess, "run", launchd)
+    monkeypatch.setattr(service, "_alive", lambda pid: True)
+    assert not service.restart_service()                 # "Failed to restart"
+    assert "bootstrap" not in [c[0] for c in launchd.calls]
+
+
+def test_a_stopping_daemon_is_not_waited_on_as_busy(monkeypatch):
+    from voiceio import config, pidlock
+    from voiceio.cli.servicecmd import wait_until_idle
+    monkeypatch.setattr(pidlock, "daemon_alive", lambda path: True)
+    config.STATE_PATH.write_text(config.STATE_STOPPING)
+    assert wait_until_idle(timeout=60, poll=60)
 
 
 def test_service_cli_reports_the_launch_agent(monkeypatch, tmp_path, capsys):
@@ -533,7 +586,7 @@ def test_mac_learning_agent_runs_maintain_on_the_learn_calendar(monkeypatch, tmp
     assert agent["StandardOutPath"] == agent["StandardErrorPath"] == str(log)
     assert config.LOG_DIR.is_dir()      # launchd won't create it
     assert "RunAtLoad" not in agent and "KeepAlive" not in agent
-    assert launchd.calls[0] == ["bootout", target]
+    assert launchd.calls[:2] == [["print", target], ["bootout", target]]
     assert launchd.calls[-1] == ["bootstrap", f"gui/{os.getuid()}", str(plist)]
     assert service.learn_timer_enabled() and service.learn_schedule_file() == plist
     assert service.learn_schedule_summary() == "weekly on Sunday at 02:00"

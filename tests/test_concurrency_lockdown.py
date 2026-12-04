@@ -9,6 +9,8 @@ Covers:
   #8 SIGTERM runs the same shutdown path as Ctrl-C.
   #9 Shutdown always ends: a stuck step is named in the log and the process
      exits anyway; SIGUSR1 dumps every thread's stack to the log dir.
+ #10 A daemon that starts while the old one stops waits for its PID lock
+     instead of quitting as "already running" (12-03).
 """
 from __future__ import annotations
 
@@ -16,6 +18,7 @@ import faulthandler
 import logging
 import os
 import signal
+import sys
 import threading
 import time
 from unittest.mock import MagicMock, patch
@@ -345,3 +348,94 @@ class TestBoundedShutdown:
         while "test_concurrency_lockdown.py" not in stacks.read_text():
             assert time.monotonic() < deadline, "no Python stack written"
             time.sleep(0.05)
+
+    def test_a_stuck_audio_stop_exits_without_sounddevices_atexit(self, stopping_app,
+                                                                   monkeypatch):
+        """Its Pa_Terminate would wait on the abandoned stream forever."""
+        from voiceio import audio_devices
+        monkeypatch.setattr(audio_devices, "_stuck", 1)
+        exits: list[int] = []
+        monkeypatch.setattr("voiceio.app.os._exit", exits.append)
+        stopping_app.run()
+        assert exits == [0]
+        stopping_app._ibus.shutdown.assert_called_once()   # the cleanup ran first
+
+
+# ── #10: a daemon that starts while the old one stops ───────────────────
+
+@pytest.fixture
+def pid_holder(monkeypatch, tmp_path):
+    """The old daemon: holds the PID lock on its own open file."""
+    import fcntl
+
+    from voiceio import config
+    monkeypatch.setattr(config, "PID_PATH", tmp_path / "pid")
+    fd = open(tmp_path / "pid", "a")
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    yield fd
+    fd.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the PID lock is flock")
+class TestStartWhileStopping:
+    def test_a_start_waits_for_a_stopping_daemon(self, pid_holder, tmp_path):
+        from voiceio import config
+        vio = _make_app()
+        config.STATE_PATH.write_text(config.STATE_STOPPING)
+        locked: list[bool] = []
+        starter = threading.Thread(target=lambda: locked.append(vio._lock_pid_file()))
+        starter.start()
+        starter.join(0.5)
+        assert starter.is_alive()               # waits instead of quitting
+        (tmp_path / "pid").unlink()             # the old daemon's release, in order
+        pid_holder.close()
+        starter.join(2)
+        assert locked == [True]
+        assert os.fstat(vio._pid_fd.fileno()).st_ino == (tmp_path / "pid").stat().st_ino
+        vio._pid_fd.close()
+
+    def test_a_running_daemon_is_not_waited_for(self, pid_holder):
+        from voiceio import config
+        vio = _make_app()
+        config.STATE_PATH.write_text("idle")
+        t0 = time.monotonic()
+        assert vio._lock_pid_file() is False
+        assert time.monotonic() - t0 < 0.2
+
+    def test_a_daemon_stuck_stopping_is_waited_for_only_so_long(self, pid_holder,
+                                                                monkeypatch, caplog):
+        from voiceio import config
+        vio = _make_app()
+        config.STATE_PATH.write_text(config.STATE_STOPPING)
+        monkeypatch.setattr("voiceio.app._PID_LOCK_WAIT_SECS", 0.3)
+        with caplog.at_level(logging.ERROR, logger="voiceio"):
+            assert vio._lock_pid_file() is False
+        assert "still stopping after 0s" in caplog.text
+
+    def test_shutdown_says_stopping_until_the_lock_is_free(self, stopping_app, tmp_path):
+        from voiceio import config
+        from voiceio.app import _State
+        vio = stopping_app
+        seen: list[str] = []
+
+        def hotkey_stop() -> None:
+            vio._publish_state(_State.IDLE)     # a finalizer that ends meanwhile
+            seen.append(config.STATE_PATH.read_text())
+        vio._hotkey.stop = hotkey_stop
+        vio.run()
+        assert seen == [config.STATE_STOPPING]
+        assert not config.STATE_PATH.exists() and not (tmp_path / "pid").exists()
+
+    def test_the_new_daemons_state_survives_the_old_ones_exit(self, stopping_app):
+        """The new daemon can take the lock between the old one's unlock and
+        its state file cleanup: the old one must not delete the new state."""
+        from voiceio import config
+        vio = stopping_app
+        real_close = vio._ibus.shutdown
+
+        def new_daemon_starts() -> None:
+            real_close()
+            config.STATE_PATH.write_text("idle")   # published by the new daemon
+        vio._ibus.shutdown = new_daemon_starts
+        vio.run()
+        assert config.STATE_PATH.read_text() == "idle"

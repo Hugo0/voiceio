@@ -99,7 +99,7 @@ def wait_until_idle(timeout: float = 300.0, poll: float = 0.25,
     restart is how that is recovered."""
     import time
 
-    from voiceio.config import PID_PATH, STATE_PATH
+    from voiceio.config import PID_PATH, STATE_PATH, STATE_STOPPING
     from voiceio.pidlock import daemon_alive
     start, told = time.monotonic(), False
     seen, since = None, start
@@ -111,7 +111,7 @@ def wait_until_idle(timeout: float = 300.0, poll: float = 0.25,
                 state = STATE_PATH.read_text().strip()
             except OSError:
                 return True      # pre-1.1 daemon: nothing to wait for
-            if state in ("idle", "error"):
+            if state in ("idle", "error", STATE_STOPPING):
                 return True
             now = time.monotonic()
             if state != seen:

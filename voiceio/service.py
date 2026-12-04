@@ -272,13 +272,20 @@ def _launch_agent_target(label: str = LAUNCH_AGENT_LABEL) -> str:
 _STATE_UNKNOWN = "unknown"
 
 
+def _launch_agent_print(label: str) -> subprocess.CompletedProcess | None:
+    """`launchctl print` of the agent; None when launchctl gave no answer."""
+    try:
+        return subprocess.run(["launchctl", "print", _launch_agent_target(label)],
+                              capture_output=True, text=True, timeout=3)
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return None
+
+
 def _launch_agent_state(label: str = LAUNCH_AGENT_LABEL) -> str | None:
     """launchd's state of the agent ("running", "not running", ...); None
     when it isn't loaded, _STATE_UNKNOWN when launchctl gave no answer."""
-    try:
-        proc = subprocess.run(["launchctl", "print", _launch_agent_target(label)],
-                              capture_output=True, text=True, timeout=3)
-    except (FileNotFoundError, subprocess.TimeoutExpired):
+    proc = _launch_agent_print(label)
+    if proc is None:
         return _STATE_UNKNOWN
     if proc.returncode != 0:
         return None
@@ -286,14 +293,43 @@ def _launch_agent_state(label: str = LAUNCH_AGENT_LABEL) -> str | None:
     return m[1] if m else ""
 
 
+def _launch_agent_pids(label: str) -> list[int]:
+    """The agent's running process and its children: for the daemon,
+    voiceio.app's launcher and voiceio itself."""
+    proc = _launch_agent_print(label)
+    m = proc and proc.returncode == 0 and re.search(r"^\tpid = (\d+)$", proc.stdout,
+                                                    re.MULTILINE)
+    if not m:
+        return []
+    try:
+        children = subprocess.run(["pgrep", "-P", m[1]], capture_output=True, text=True,
+                                  timeout=3).stdout.split()
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        children = []
+    return [int(m[1]), *map(int, children)]
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
 def _bootout(label: str = LAUNCH_AGENT_LABEL) -> bool:
     """Unload the agent (launchd sends its process SIGTERM) and wait until it
     is gone: bootout can return while the process is still stopping, and a
     bootstrap fails until it has. An unanswered status query is not "gone":
-    it is retried until the deadline."""
+    it is retried until the deadline. Gone includes its processes: launchd
+    can drop the agent while voiceio.app's child still shuts down, and a
+    daemon started then finds the PID lock held and quits (12-03)."""
+    pids = _launch_agent_pids(label)
     _launchctl("bootout", _launch_agent_target(label))
     deadline = time.monotonic() + SYSTEMCTL_TIMEOUT
-    while _launch_agent_state(label) is not None:
+    while _launch_agent_state(label) is not None or any(map(_alive, pids)):
         if time.monotonic() > deadline:
             return False
         time.sleep(0.2)

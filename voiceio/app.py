@@ -54,6 +54,25 @@ class _PendingStop:
 # launchd kills a stopping agent after 20s. Each step is quick or bounded by
 # its own timeouts (3s for a helper process or an ibus call).
 _SHUTDOWN_TIMEOUT_SECS = 10.0
+# A stopping daemon holds the PID lock for up to its bounded shutdown, and
+# launchd kills a stopping agent after 20s.
+_PID_LOCK_WAIT_SECS = 30.0
+
+
+def _write_state_file(text: str) -> None:
+    try:   # best-effort: only `service restart` and a starting daemon read it
+        tmp = config.STATE_PATH.with_suffix(".tmp")
+        tmp.write_text(text)
+        tmp.replace(config.STATE_PATH)
+    except OSError:
+        pass
+
+
+def _read_state_file() -> str:
+    try:
+        return config.STATE_PATH.read_text().strip()
+    except OSError:
+        return ""
 
 
 def _run_bounded(steps: list[tuple[str, Callable[[], object] | None]], timeout: float,
@@ -117,12 +136,7 @@ class VoiceIO:
         if not getattr(self, "_publishes_state", False):
             return
         self._show_bubble()
-        try:   # best-effort: only `service restart` reads it
-            tmp = config.STATE_PATH.with_suffix(".tmp")
-            tmp.write_text(value.value)
-            tmp.replace(config.STATE_PATH)
-        except OSError:
-            pass
+        _write_state_file(value.value)
 
     def _show_bubble(self) -> None:
         """The bubble mirrors the daemon state: recording, then processing
@@ -1362,12 +1376,7 @@ class VoiceIO:
         self._typers.redetect_at_start()
 
         private_dir(LOG_DIR)
-        self._pid_fd = open(PID_PATH, "a")   # not "w": the running daemon's PID stays
-        try:
-            from voiceio.pidlock import lock_pid_file
-            lock_pid_file(self._pid_fd)
-        except (BlockingIOError, OSError):
-            self._pid_fd.close()
+        if not self._lock_pid_file():
             log.error("Another voiceio instance is already running")
             print("voiceio is already running. Stop it first: voiceio service stop")
             return
@@ -1422,12 +1431,18 @@ class VoiceIO:
         except KeyboardInterrupt:
             pass
         finally:
-            from voiceio import feedback
+            from voiceio import audio_devices, feedback
+            # From here a daemon that starts waits for this one to exit.
+            self._publishes_state = False
+            _write_state_file(config.STATE_STOPPING)
 
             def release_pid_file() -> None:
-                self._pid_fd.close()
+                # Unlinked while still locked: a daemon starting meanwhile
+                # locks a new file, never this one, which is about to go.
                 PID_PATH.unlink(missing_ok=True)
-                config.STATE_PATH.unlink(missing_ok=True)
+                self._pid_fd.close()
+                if _read_state_file() == config.STATE_STOPPING:
+                    config.STATE_PATH.unlink(missing_ok=True)
 
             _run_bounded([
                 ("hotkey", self._hotkey.stop),
@@ -1451,4 +1466,38 @@ class VoiceIO:
                 ("IBus", self._ibus.shutdown),
                 ("pid file", release_pid_file),
             ])
+            if audio_devices.stuck():
+                # sounddevice's atexit Pa_Terminate would wait on the stuck stream.
+                log.info("voiceio stopped (an abandoned audio stream stop is still stuck)")
+                os._exit(0)
         log.info("voiceio stopped")
+
+    def _lock_pid_file(self) -> bool:
+        """Take the PID lock into self._pid_fd. A daemon that is stopping holds
+        it until it exits: wait for that one (up to _PID_LOCK_WAIT_SECS), not
+        quit and leave no daemon at all (12-03, `service restart`). Any other
+        holder is a running daemon: False at once."""
+        from voiceio.config import PID_PATH
+        from voiceio.pidlock import lock_pid_file
+        deadline = time.monotonic() + _PID_LOCK_WAIT_SECS
+        waiting = False
+        while True:
+            # Opened anew each try: a stopping daemon unlinks its file.
+            fd = open(PID_PATH, "a")   # not "w": the running daemon's PID stays
+            try:
+                lock_pid_file(fd)
+            except (BlockingIOError, OSError):
+                fd.close()
+            else:
+                self._pid_fd = fd
+                return True
+            if _read_state_file() != config.STATE_STOPPING:
+                return False
+            if time.monotonic() > deadline:
+                log.error("The previous voiceio instance is still stopping after %.0fs",
+                          _PID_LOCK_WAIT_SECS)
+                return False
+            if not waiting:
+                log.info("Waiting for the previous voiceio instance to stop")
+                waiting = True
+            time.sleep(0.2)

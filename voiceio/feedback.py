@@ -57,6 +57,8 @@ def open_output_stream(
                 samplerate=samplerate, channels=channels, dtype=dtype,
                 device=device, latency=latency,
             )
+            from voiceio import portaudio_mac
+            portaudio_mac.detach(stream)
             label = device or "default"
             log.info("Audio output stream open (device=%s, sr=%d, latency=%.0f ms)",
                      label, samplerate, stream.latency * 1000)
@@ -89,25 +91,29 @@ def _load_sounds() -> None:
 def open_cue_stream() -> bool:
     """Open and start the cue stream unless it is open. True when open."""
     global _stream
-    from voiceio.audio_devices import stream_in_use
+    from voiceio import audio_devices
     # Gate first, then the lock: audio_devices.refresh() takes the lock (to
     # close this stream) while it holds the gate.
-    with stream_in_use(), _stream_lock:
+    with audio_devices.stream_in_use(), _stream_lock:
         if _stream is not None:
             return True
         _load_sounds()
-        stream = open_output_stream(samplerate=44100, latency=CUE_LATENCY_SECS)
-        if stream is None:
-            log.warning("Sound output unavailable — no working audio device found")
-            return False
-        try:
-            stream.start()
-        except Exception:
-            log.warning("Could not start the cue stream", exc_info=True)
-            stream.close()
-            return False
-        _stream = stream
-        return True
+        _stream = audio_devices.open_bounded(_start_cue_stream, "cue")
+        return _stream is not None
+
+
+def _start_cue_stream() -> sd.OutputStream | None:
+    stream = open_output_stream(samplerate=44100, latency=CUE_LATENCY_SECS)
+    if stream is None:
+        log.warning("Sound output unavailable — no working audio device found")
+        return None
+    try:
+        stream.start()
+    except Exception:
+        log.warning("Could not start the cue stream", exc_info=True)
+        stream.close()
+        return None
+    return stream
 
 
 def close_cue_stream() -> bool:
@@ -115,13 +121,13 @@ def close_cue_stream() -> bool:
     playing finishes first: the lock waits for its write, and stop() drains
     the buffer. True when a stream was open."""
     global _stream
+    from voiceio import audio_devices
     with _stream_lock:
         stream, _stream = _stream, None
         if stream is None:
             return False
         try:
-            stream.stop()
-            stream.close()
+            audio_devices.stop_and_close(stream, "cue")
         except Exception:
             log.debug("Closing the cue stream failed", exc_info=True)
     log.debug("Cue stream closed")
