@@ -4,6 +4,7 @@
 [![PyPI](https://img.shields.io/pypi/v/python-voiceio)](https://pypi.org/project/python-voiceio/)
 [![Python](https://img.shields.io/pypi/pyversions/python-voiceio)](https://pypi.org/project/python-voiceio/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![macOS ready](https://img.shields.io/badge/macOS-ready-brightgreen?logo=apple)](#macos)
 
 **Voice dictation for Linux that learns you.** Local, private, open source, and it fine-tunes itself on your own voice.
 
@@ -49,6 +50,16 @@ voiceio setup
 ```
 
 To upgrade, download the newer `.deb` from the [latest release](https://github.com/Hugo0/voiceio/releases/latest) and run `sudo apt install ./voiceio_*.deb` again (there is no apt repository, so `apt upgrade` won't find it). Run `voiceio` itself as your user, never with `sudo`: `voiceio doctor --fix` asks for your password when it needs to.
+
+<a id="macos"></a>**On macOS** (Apple Silicon; PortAudio comes with the Python package, nothing to compile):
+
+```bash
+brew install pipx
+pipx install 'python-voiceio[desktop]'
+voiceio setup        # model, hotkey, start at login
+```
+
+Grant `~/Applications/voiceio.app` Microphone, Accessibility and Input Monitoring in System Settings once; `voiceio doctor` checks each one and opens the right pane.
 
 Then press your hotkey, speak, and press it again (or hold it while you speak). `voiceio doctor` shows what works, `voiceio doctor --fix` repairs what it can, and `voiceio doctor --report` shares an anonymous install report on the [feedback board](https://voiceio.dev/#feedback) (it shows you the text and asks first). Doctor offers one when a check fails, and so does the tray's "Report a problem...". A report names the last error only by its type and `file:line`, never its message. NixOS, other extras and installing from source: [docs/linux.md](docs/linux.md). Agent runbook: [INSTALL.md](INSTALL.md).
 
