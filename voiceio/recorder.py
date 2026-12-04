@@ -180,7 +180,9 @@ class AudioRecorder:
                     self._stream = audio_devices.open_bounded(self._start_stream, "mic")
                     self._opened_at = time.monotonic()
                 except Exception:
-                    if audio_devices.stuck():
+                    # A stop stuck only briefly is a slow device: raise, and
+                    # the watchdog retries.
+                    if audio_devices.wedged():
                         audio_devices.restart_daemon(
                             "a mic stream stop never returned, and a new mic stream "
                             "cannot open")
@@ -331,9 +333,11 @@ class AudioRecorder:
     def _reopen(self) -> None:
         with self._stream_lock:
             from voiceio import audio_devices
-            if audio_devices.stuck():
+            if audio_devices.wedged():
                 # The stream opened after the abandoned one is failing too, and
-                # PortAudio cannot be re-initialised under the stuck call.
+                # PortAudio cannot be re-initialised under the stuck call. A
+                # stop stuck only briefly (a vanished device) does not count:
+                # the refresh below skips the re-init and the open is fresh.
                 audio_devices.restart_daemon(
                     "the mic stream needs a reopen while an earlier stop is stuck")
             audio_devices.refresh(close=self.close_stream)

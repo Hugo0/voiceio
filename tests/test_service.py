@@ -221,6 +221,27 @@ def test_slow_daemon_reload_still_enables_the_service(tmp_path, monkeypatch):
     assert not service.install_service()
 
 
+def test_a_daemon_that_wedges_at_every_start_stops_being_restarted():
+    """audio_devices.restart_daemon exits nonzero; Restart=on-failure starts
+    it again, at most 5 times in 5 minutes (StartLimit* belong in [Unit])."""
+    unit = service._service_unit("/opt/v/bin/voiceio")
+    head, body = unit.split("[Service]")
+    assert "StartLimitIntervalSec=300\n" in head and "StartLimitBurst=5\n" in head
+    assert "Restart=on-failure\n" in body and "StartLimit" not in body
+
+
+def test_start_and_restart_clear_a_start_limit_hit(monkeypatch):
+    import subprocess
+    ran = []
+
+    def run(cmd, **kw):
+        ran.append(cmd[2])
+        return subprocess.CompletedProcess(cmd, 0)
+    monkeypatch.setattr(service.subprocess, "run", run)
+    assert service.start_service() and service.restart_service()
+    assert ran == ["reset-failed", "start", "reset-failed", "restart"]
+
+
 # ── macOS: launchd agent ─────────────────────────────────────────────────
 
 LAUNCHER = "/Users/u/Applications/voiceio.app/Contents/MacOS/voiceio"

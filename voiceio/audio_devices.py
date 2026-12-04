@@ -25,9 +25,11 @@ PortAudio's IsRunning listener. The close held the daemon's state lock, so
 every hotkey press blocked behind it. The mic and cue streams therefore open
 (``open_bounded``) and close (``stop_and_close``) on a helper thread, and the
 caller waits a bounded time. A stop or close past its bound is abandoned to
-its thread (``stuck()``); the next stream opens fresh. If the audio stack
-stays stuck (an open hangs, fails, or a second stop hangs), ``restart_daemon``
-aborts the process so that the service manager starts a new one.
+its thread (``stuck()``); the next stream opens fresh. A stop can also just be
+slow (a USB or Bluetooth device that vanished), so the stack counts as wedged
+(``wedged()``) only once a stop has been stuck for WEDGED_AFTER_SECS. Then, or
+when an open hangs, ``restart_daemon`` ends the process so that the service
+manager starts a new one.
 ``portaudio_mac.detach()`` now removes that listener from each stream, which
 removes this deadlock (PortAudio #1174); the bounds stay for other PortAudio
 builds and other hangs.
@@ -39,6 +41,7 @@ from __future__ import annotations
 import faulthandler
 import logging
 import os
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -55,13 +58,29 @@ REFRESH_MIN_INTERVAL_SECS = 30.0
 CLOSE_TIMEOUT_SECS = 3.0
 # An open can wait for a Bluetooth headset to switch its profile.
 OPEN_TIMEOUT_SECS = 10.0
+# A stop stuck this long is not a slow device: the audio stack is wedged.
+WEDGED_AFTER_SECS = 30.0
+# restart_daemon's cleanup (IBus input source, pid file) gets at most this.
+BEFORE_RESTART_TIMEOUT_SECS = 2.0
+# restart_daemon's exit status where it does not abort: EX_SOFTWARE. Nonzero,
+# so systemd's Restart=on-failure starts a new daemon, without a core dump.
+RESTART_EXIT_CODE = 70
 
 _cond = threading.Condition()
 _refreshing = False
 _users = 0
 _last_refresh = float("-inf")
-# Abandoned stops/closes that have not returned yet (under _cond).
-_stuck = 0
+# When each abandoned stop/close that has not returned yet began (under _cond).
+_stuck: list[float] = []
+_clock: Callable[[], float] = time.monotonic
+# Cleanup restart_daemon runs first (set_before_restart).
+_before_restart: Callable[[], object] | None = None
+# The daemon is shutting down: restart_daemon raises instead (shutting_down).
+_shutting_down = False
+
+
+class AudioStackWedged(RuntimeError):
+    """restart_daemon() during shutdown: the shutdown finishes, then exits."""
 
 T = TypeVar("T")
 
@@ -70,7 +89,28 @@ def stuck() -> bool:
     """A stream stop or close was abandoned and has not returned: the audio
     stack may be wedged, and a PortAudio re-init would free the stream that
     call still uses."""
-    return _stuck > 0
+    return bool(_stuck)
+
+
+def wedged() -> bool:
+    """A stop has been stuck for WEDGED_AFTER_SECS or more: not a slow device
+    but a wedged audio stack, which only a new process recovers from."""
+    with _cond:
+        return bool(_stuck) and _clock() - min(_stuck) >= WEDGED_AFTER_SECS
+
+
+def set_before_restart(fn: Callable[[], object] | None) -> None:
+    """Run ``fn`` before restart_daemon() ends the process: best-effort, at
+    most BEFORE_RESTART_TIMEOUT_SECS, its errors logged."""
+    global _before_restart
+    _before_restart = fn
+
+
+def shutting_down() -> None:
+    """From now on restart_daemon() raises AudioStackWedged: the shutdown
+    already ends the process, and must still run its last steps."""
+    global _shutting_down
+    _shutting_down = True
 
 
 def stop_and_close(stream, what: str) -> bool:
@@ -78,15 +118,13 @@ def stop_and_close(stream, what: str) -> bool:
 
     True when done; raises what stop() or close() raised. False when PortAudio
     is still inside the call: the stream is abandoned to the helper thread. A
-    second abandoned stream while the first is still stuck means the audio
-    stack stays wedged: restart_daemon()."""
-    global _stuck
+    second abandoned stream while an earlier one is wedged(): restart_daemon()."""
     done = threading.Event()
     abandoned = False
     errors: list[Exception] = []
+    began = _clock()
 
     def run() -> None:
-        global _stuck
         try:
             stream.stop()
             stream.close()
@@ -95,7 +133,7 @@ def stop_and_close(stream, what: str) -> bool:
         with _cond:
             done.set()
             if abandoned:
-                _stuck -= 1
+                _stuck.remove(began)
                 log.warning("The abandoned %s stream stop returned after all", what)
 
     threading.Thread(target=run, daemon=True, name=f"{what}-close").start()
@@ -103,12 +141,12 @@ def stop_and_close(stream, what: str) -> bool:
         with _cond:
             abandoned = not done.is_set()
             if abandoned:
-                _stuck += 1
-            count = _stuck
+                _stuck.append(began)
+            count = len(_stuck)
         if abandoned:
             log.error("The %s stream stop has not returned after %.0fs (audio stack "
                       "deadlock?): stream abandoned", what, CLOSE_TIMEOUT_SECS)
-            if count > 1:
+            if count > 1 and wedged():
                 restart_daemon(f"{count} stream stops never returned")
             return False
     if errors:
@@ -142,18 +180,54 @@ def open_bounded(open_stream: Callable[[], T], what: str) -> T:
 
 
 def restart_daemon(why: str) -> NoReturn:
-    """Abort (SIGABRT), so the service manager starts a fresh daemon with a
-    fresh audio stack. launchd's KeepAlive {Crashed: true} restarts only after
-    a signal; systemd's Restart=on-failure after a signal or an exit code. A
-    normal exit would also run sounddevice's atexit Pa_Terminate, which waits
-    on the stuck stream. A recording in progress stays in the crash spool."""
-    log.critical("Audio stack stuck (%s): aborting so that the service restarts voiceio",
+    """End the process so that the service manager starts a fresh daemon with
+    a fresh audio stack, after the set_before_restart() cleanup. A recording
+    in progress stays in the crash spool.
+
+    Linux: os._exit(RESTART_EXIT_CODE), which systemd's Restart=on-failure
+    restarts. macOS: os.abort(), because launchd's KeepAlive {Crashed: true}
+    restarts only after a signal. Neither runs sounddevice's atexit
+    Pa_Terminate, which would wait on the stuck stream.
+
+    During shutdown (shutting_down()) it raises AudioStackWedged instead: the
+    shutdown exits anyway and still runs its last steps."""
+    if _shutting_down:
+        log.error("Audio stack stuck during shutdown (%s)", why)
+        raise AudioStackWedged(why)
+    log.critical("Audio stack stuck (%s): exiting so that the service restarts voiceio",
                  why)
     try:
         faulthandler.dump_traceback(all_threads=True)   # to stderr: the service log
-    except Exception:   # noqa: BLE001 — no stderr file (pythonw): abort anyway
+    except Exception:   # noqa: BLE001 — no stderr file (pythonw): exit anyway
         pass
-    os.abort()
+    _run_before_restart()
+    if sys.platform == "darwin":
+        os.abort()
+    os._exit(RESTART_EXIT_CODE)
+
+
+def _run_before_restart() -> None:
+    """The before-restart hook on a helper thread, waited for at most
+    BEFORE_RESTART_TIMEOUT_SECS; never raises."""
+    fn = _before_restart
+    if fn is None:
+        return
+
+    def run() -> None:
+        try:
+            fn()
+        except Exception:  # noqa: BLE001 — exiting anyway
+            log.exception("Cleanup before the restart failed")
+
+    try:
+        t = threading.Thread(target=run, daemon=True, name="before-restart")
+        t.start()
+        t.join(BEFORE_RESTART_TIMEOUT_SECS)
+        if t.is_alive():
+            log.error("Cleanup before the restart has not returned after %.0fs",
+                      BEFORE_RESTART_TIMEOUT_SECS)
+    except Exception:  # noqa: BLE001 — exiting anyway
+        pass
 
 
 @contextmanager

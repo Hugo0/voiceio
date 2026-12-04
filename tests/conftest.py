@@ -137,6 +137,9 @@ def _no_real_audio(monkeypatch, tmp_path):
     from voiceio import audio_devices
     monkeypatch.setattr(audio_devices, "_reinitialize", lambda: None)
     monkeypatch.setattr(audio_devices, "_last_refresh", float("-inf"))
+    # A daemon's run() registers its cleanup and marks its shutdown here.
+    monkeypatch.setattr(audio_devices, "_before_restart", None)
+    monkeypatch.setattr(audio_devices, "_shutting_down", False)
     try:
         import sounddevice as sd
     except Exception:  # not installed, or PortAudioError: no sound server

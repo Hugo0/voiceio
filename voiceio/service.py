@@ -86,6 +86,11 @@ Description=VoiceIO - voice-to-text input
 Documentation=https://github.com/Hugo0/voiceio
 After=graphical-session.target
 PartOf=graphical-session.target
+# A daemon whose audio stack wedges at every start (it exits to be restarted)
+# stops after 5 starts in 5 minutes instead of looping. `voiceio service
+# start` / `restart` reset the count.
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -705,6 +710,7 @@ def start_service() -> bool:
         # refuses a second bootstrap, so kickstart it instead.
         return (_launchctl("bootstrap", _gui_domain(), str(LAUNCH_AGENT_PATH))
                 or _launchctl("kickstart", _launch_agent_target()))
+    _systemctl("reset-failed", SERVICE_NAME)   # a start limit hit refuses a start
     try:
         result = subprocess.run(
             ["systemctl", "--user", "start", SERVICE_NAME],
@@ -728,6 +734,7 @@ def restart_service() -> bool:
         # Not `kickstart -k`: a loaded agent keeps the plist it was loaded
         # with, and a restart must pick up a rewritten one.
         return _bootout() and start_service()
+    _systemctl("reset-failed", SERVICE_NAME)   # a start limit hit refuses a restart
     return _systemctl("restart", SERVICE_NAME)
 
 

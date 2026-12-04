@@ -77,10 +77,11 @@ def _read_state_file() -> str:
 
 def _run_bounded(steps: list[tuple[str, Callable[[], object] | None]], timeout: float,
                  always: list[tuple[str, Callable[[], object] | None]] = ()) -> None:
-    """Run the named steps in order, then `always`, skipping None. If they are
-    not done after ``timeout`` seconds, log the step that hangs, run the
-    `always` steps not started yet (restoring the input source must not wait
-    behind a hung step), and exit the process."""
+    """Run the named steps in order, then `always`, skipping None. A step that
+    raises is logged and the next one runs. If they are not done after
+    ``timeout`` seconds, log the step that hangs, run the `always` steps not
+    started yet (restoring the input source must not wait behind a hung
+    step), and exit the process."""
     lock = threading.Lock()
     current = ["start"]
     started: set[str] = set()
@@ -117,7 +118,10 @@ def _run_bounded(steps: list[tuple[str, Callable[[], object] | None]], timeout: 
             if not claimed:   # give_up runs the rest, then exits
                 exited.wait()
                 return
-            step()
+            try:
+                step()
+            except Exception:  # noqa: BLE001 — the steps after it still run
+                log.exception("Shutdown: step '%s' failed", name)
     finally:
         deadline.cancel()
 
@@ -364,6 +368,7 @@ class VoiceIO:
             lock=self._hotkey_lock,
             can_close=self._audio_idle,
         )
+        self._pid_release_lock = threading.Lock()
         # IBus engine process + input-source claim (only while recording).
         from voiceio.ibus.session import IBusSession
         self._ibus = IBusSession(
@@ -1371,7 +1376,7 @@ class VoiceIO:
             self._cancel_hotkey.start(self.cfg.hotkey.cancel_key, self.cancel)
 
     def run(self) -> None:
-        from voiceio.config import PID_PATH, LOG_DIR, private_dir
+        from voiceio.config import LOG_DIR, private_dir
 
         self._typers.redetect_at_start()
 
@@ -1383,6 +1388,10 @@ class VoiceIO:
         self._pid_fd.truncate(0)
         self._pid_fd.write(str(os.getpid()))
         self._pid_fd.flush()
+        from voiceio import audio_devices
+        # A wedged audio stack ends the process (audio_devices.restart_daemon):
+        # first the same cleanup the shutdown always runs.
+        audio_devices.set_before_restart(self._before_restart)
         # `kill -USR1 <pid>` appends every thread's Python stack to
         # stacks.log: where a hung daemon is stuck, without stopping it.
         if hasattr(signal, "SIGUSR1"):
@@ -1432,17 +1441,12 @@ class VoiceIO:
             pass
         finally:
             from voiceio import audio_devices, feedback
+            # A stop stuck during shutdown must not end the process before the
+            # `always` steps: restart_daemon raises instead, and the step fails.
+            audio_devices.shutting_down()
             # From here a daemon that starts waits for this one to exit.
             self._publishes_state = False
             _write_state_file(config.STATE_STOPPING)
-
-            def release_pid_file() -> None:
-                # Unlinked while still locked: a daemon starting meanwhile
-                # locks a new file, never this one, which is about to go.
-                PID_PATH.unlink(missing_ok=True)
-                self._pid_fd.close()
-                if _read_state_file() == config.STATE_STOPPING:
-                    config.STATE_PATH.unlink(missing_ok=True)
 
             _run_bounded([
                 ("hotkey", self._hotkey.stop),
@@ -1464,13 +1468,33 @@ class VoiceIO:
                 # Run even when a step above hangs: a missed IBus restore
                 # leaves the input source on the voiceio engine.
                 ("IBus", self._ibus.shutdown),
-                ("pid file", release_pid_file),
+                ("pid file", self._release_pid_file),
             ])
             if audio_devices.stuck():
                 # sounddevice's atexit Pa_Terminate would wait on the stuck stream.
                 log.info("voiceio stopped (an abandoned audio stream stop is still stuck)")
                 os._exit(0)
         log.info("voiceio stopped")
+
+    def _release_pid_file(self) -> None:
+        """Remove the PID file, once: run again, it would delete the file of
+        a daemon started since."""
+        from voiceio.config import PID_PATH
+        with self._pid_release_lock:
+            if self._pid_fd.closed:
+                return
+            # Unlinked while still locked: a daemon starting meanwhile locks
+            # a new file, never this one, which is about to go.
+            PID_PATH.unlink(missing_ok=True)
+            self._pid_fd.close()
+        if _read_state_file() == config.STATE_STOPPING:
+            config.STATE_PATH.unlink(missing_ok=True)
+
+    def _before_restart(self) -> None:
+        """What the shutdown's `always` steps do, before restart_daemon ends
+        the process: the PID file (instant), then the IBus input source."""
+        self._release_pid_file()
+        self._ibus.shutdown()
 
     def _lock_pid_file(self) -> bool:
         """Take the PID lock into self._pid_fd. A daemon that is stopping holds

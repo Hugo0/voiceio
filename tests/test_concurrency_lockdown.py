@@ -353,7 +353,7 @@ class TestBoundedShutdown:
                                                                    monkeypatch):
         """Its Pa_Terminate would wait on the abandoned stream forever."""
         from voiceio import audio_devices
-        monkeypatch.setattr(audio_devices, "_stuck", 1)
+        monkeypatch.setattr(audio_devices, "_stuck", [0.0])
         exits: list[int] = []
         monkeypatch.setattr("voiceio.app.os._exit", exits.append)
         stopping_app.run()

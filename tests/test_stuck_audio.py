@@ -17,6 +17,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from test_concurrency_lockdown import stopping_app  # noqa: F401 — a fixture
+
 from voiceio import audio_devices, feedback
 from voiceio.config import AudioConfig, Config
 from voiceio.idle_audio import IdleAudio
@@ -26,8 +28,12 @@ from voiceio.watchdog import Watchdog
 BOUND = 0.2   # CLOSE_TIMEOUT_SECS and OPEN_TIMEOUT_SECS here
 
 
-class Aborted(Exception):
-    """os.abort() in these tests; the real one ends the process."""
+class Restarted(Exception):
+    """os._exit() or os.abort() in these tests; the real ones end the process."""
+
+    def __init__(self, how):
+        super().__init__(how)
+        self.how = how
 
 
 class FakeStream:
@@ -66,7 +72,9 @@ class FakeStream:
 
 @pytest.fixture(autouse=True)
 def coreaudio(monkeypatch):
-    """Fake streams, short bounds, and an os.abort() that raises Aborted."""
+    """Fake streams, short bounds, os._exit() and os.abort() that raise
+    Restarted, and audio_devices' clock: the returned [now], which only the
+    test moves."""
     FakeStream.made, FakeStream.hang_start, FakeStream.fail_open = [], None, False
     fake = SimpleNamespace(InputStream=FakeStream, OutputStream=FakeStream)
     monkeypatch.setattr("voiceio.recorder.sd", fake)
@@ -74,12 +82,19 @@ def coreaudio(monkeypatch):
     monkeypatch.setattr(feedback, "_stream", None)
     monkeypatch.setattr(audio_devices, "CLOSE_TIMEOUT_SECS", BOUND)
     monkeypatch.setattr(audio_devices, "OPEN_TIMEOUT_SECS", BOUND)
-    monkeypatch.setattr(audio_devices, "_stuck", 0)
+    monkeypatch.setattr(audio_devices, "_stuck", [])
+    now = [1000.0]
+    monkeypatch.setattr(audio_devices, "_clock", lambda: now[0])
+    monkeypatch.setattr(audio_devices, "sys", SimpleNamespace(platform="linux"))
 
     def abort():
-        raise Aborted
+        raise Restarted("abort")
+
+    def exit_(code):
+        raise Restarted(code)
     monkeypatch.setattr(os, "abort", abort)
-    yield
+    monkeypatch.setattr(os, "_exit", exit_)
+    yield now
     # Let every stuck helper thread return, and its count with it.
     if FakeStream.hang_start is not None:
         FakeStream.hang_start.set()
@@ -87,7 +102,7 @@ def coreaudio(monkeypatch):
         if stream.hang is not None:
             stream.hang.set()
     deadline = time.monotonic() + 2
-    while audio_devices._stuck > 0 and time.monotonic() < deadline:
+    while audio_devices._stuck and time.monotonic() < deadline:
         time.sleep(0.01)
 
 
@@ -255,15 +270,30 @@ def test_no_portaudio_reinit_under_a_stuck_stop(monkeypatch):
     assert audio_devices.refresh() is False and reinits == []
 
 
-def test_a_mic_that_cannot_open_after_a_stuck_stop_restarts_the_daemon(caplog):
+def test_a_mic_that_cannot_open_after_a_stuck_stop_restarts_the_daemon(coreaudio, caplog):
     rec = AudioRecorder(AudioConfig())
     rec.open_stream()
     _hang(rec._stream)
     rec.park()
+    coreaudio[0] += audio_devices.WEDGED_AFTER_SECS   # the stop is wedged by now
     FakeStream.fail_open = True
-    with caplog.at_level(logging.CRITICAL), pytest.raises(Aborted):
+    with caplog.at_level(logging.CRITICAL), pytest.raises(Restarted):
         rec.open_stream()                            # the next hotkey
     assert "Audio stack stuck" in caplog.text
+
+
+def test_an_open_failure_after_a_stop_stuck_briefly_is_an_ordinary_error(coreaudio):
+    """A vanished USB or Bluetooth device can make a stop slow, not wedged:
+    the watchdog retries the open with backoff."""
+    rec = AudioRecorder(AudioConfig())
+    rec.open_stream()
+    _hang(rec._stream)
+    rec.park()
+    coreaudio[0] += audio_devices.WEDGED_AFTER_SECS - 1
+    FakeStream.fail_open = True
+    with pytest.raises(RuntimeError, match="internal error"):
+        rec.open_stream()
+    assert audio_devices.stuck() and not audio_devices.wedged()
 
 
 def test_an_open_failure_without_a_stuck_stop_is_an_ordinary_error():
@@ -276,28 +306,177 @@ def test_an_open_failure_without_a_stuck_stop_is_an_ordinary_error():
 def test_an_open_that_never_returns_restarts_the_daemon():
     FakeStream.hang_start = threading.Event()
     rec = AudioRecorder(AudioConfig())
-    with pytest.raises(Aborted):
+    with pytest.raises(Restarted):
         rec.open_stream()
 
 
-def test_a_reopen_while_a_stop_is_stuck_restarts_the_daemon():
+def test_a_reopen_while_a_stop_is_wedged_restarts_the_daemon(coreaudio):
     rec = AudioRecorder(AudioConfig())
     rec.open_stream()
     _hang(rec._stream)
     rec.park()
     rec.open_stream()                                # fresh stream after the stuck one
     fresh = rec._stream
-    with pytest.raises(Aborted):
+    coreaudio[0] += audio_devices.WEDGED_AFTER_SECS
+    with pytest.raises(Restarted):
         rec.reopen_stream()                          # it is failing as well
     assert not fresh.stopping.is_set()               # no second stop into the wedge
 
 
-def test_a_second_stuck_stop_restarts_the_daemon():
+def test_a_reopen_after_a_slow_stop_opens_a_fresh_stream(coreaudio):
+    """A stop just past CLOSE_TIMEOUT_SECS (a vanished device on PipeWire)
+    is not a wedge: the reopen goes ahead."""
     rec = AudioRecorder(AudioConfig())
     rec.open_stream()
     _hang(rec._stream)
     rec.park()
     rec.open_stream()
+    fresh = rec._stream
+    coreaudio[0] += audio_devices.WEDGED_AFTER_SECS - 1
+    rec.reopen_stream()
+    assert fresh.stopping.is_set() and fresh.closed  # closed as a reopen does
+    assert rec.is_open and rec._stream not in (fresh, FakeStream.made[0])
+    assert len(FakeStream.made) == 3
+
+
+def test_a_second_stuck_stop_while_one_is_wedged_restarts_the_daemon(coreaudio):
+    rec = AudioRecorder(AudioConfig())
+    rec.open_stream()
     _hang(rec._stream)
-    with pytest.raises(Aborted):
+    rec.park()
+    coreaudio[0] += audio_devices.WEDGED_AFTER_SECS
+    rec.open_stream()
+    _hang(rec._stream)
+    with pytest.raises(Restarted):
         rec.park()
+
+
+def test_a_second_slow_stop_is_abandoned_too(coreaudio):
+    rec = AudioRecorder(AudioConfig())
+    rec.open_stream()
+    _hang(rec._stream)
+    rec.park()
+    coreaudio[0] += 5
+    rec.open_stream()
+    _hang(rec._stream)
+    rec.park()                                       # no restart
+    assert len(audio_devices._stuck) == 2 and not audio_devices.wedged()
+    coreaudio[0] += audio_devices.WEDGED_AFTER_SECS - 5
+    assert audio_devices.wedged()                    # the first one's age counts
+
+
+def test_wedged_follows_the_oldest_stop_still_stuck(coreaudio):
+    rec = AudioRecorder(AudioConfig())
+    rec.open_stream()
+    first = _hang(rec._stream)
+    rec.park()
+    coreaudio[0] += 20
+    rec.open_stream()
+    _hang(rec._stream)
+    rec.park()
+    first.hang.set()                                 # the old one returns after all
+    deadline = time.monotonic() + 2
+    while len(audio_devices._stuck) > 1:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    coreaudio[0] += audio_devices.WEDGED_AFTER_SECS - 1
+    assert not audio_devices.wedged()                # the second is 29 s old
+    coreaudio[0] += 1
+    assert audio_devices.wedged()
+
+
+# ── How restart_daemon ends the process ─────────────────────────────────
+
+def test_on_linux_the_restart_is_a_nonzero_exit_not_an_abort():
+    """systemd's Restart=on-failure restarts it, with no core dump per cycle."""
+    with pytest.raises(Restarted) as e:
+        audio_devices.restart_daemon("test")
+    assert e.value.how == audio_devices.RESTART_EXIT_CODE != 0
+
+
+def test_on_macos_the_restart_is_an_abort(monkeypatch):
+    """launchd's KeepAlive {Crashed: true} restarts only after a signal."""
+    monkeypatch.setattr(audio_devices, "sys", SimpleNamespace(platform="darwin"))
+    with pytest.raises(Restarted) as e:
+        audio_devices.restart_daemon("test")
+    assert e.value.how == "abort"
+
+
+def test_the_cleanup_runs_before_the_restart():
+    order = []
+    audio_devices.set_before_restart(lambda: order.append("cleanup"))
+    with pytest.raises(Restarted):
+        try:
+            audio_devices.restart_daemon("test")
+        finally:
+            order.append("exit")
+    assert order == ["cleanup", "exit"]
+
+
+def test_a_failing_cleanup_does_not_stop_the_restart(caplog):
+    def fail():
+        raise OSError("gsettings is gone")
+    audio_devices.set_before_restart(fail)
+    with caplog.at_level(logging.ERROR), pytest.raises(Restarted):
+        audio_devices.restart_daemon("test")
+    assert "Cleanup before the restart failed" in caplog.text
+
+
+def test_a_hung_cleanup_does_not_stop_the_restart(monkeypatch):
+    monkeypatch.setattr(audio_devices, "BEFORE_RESTART_TIMEOUT_SECS", BOUND)
+    never = threading.Event()
+    audio_devices.set_before_restart(never.wait)
+    t0 = time.monotonic()
+    with pytest.raises(Restarted):
+        audio_devices.restart_daemon("test")
+    assert time.monotonic() - t0 < BOUND + 1
+    never.set()
+
+
+# ── The daemon's cleanup before a restart, and during its shutdown ──────
+
+def test_the_daemon_registers_its_cleanup(stopping_app, tmp_path):  # noqa: F811
+    from voiceio import config
+    vio = stopping_app
+    vio.run()
+    assert audio_devices._before_restart == vio._before_restart
+    # Run after the shutdown released it: a new daemon's PID file stays.
+    (tmp_path / "pid").write_text("4242")
+    vio._ibus.shutdown.reset_mock()
+    audio_devices._before_restart()
+    assert (tmp_path / "pid").read_text() == "4242"
+    vio._ibus.shutdown.assert_called_once()          # a no-op once restored
+    assert config.PID_PATH == tmp_path / "pid"
+
+
+def test_the_cleanup_releases_the_pid_file_and_restores_ibus(stopping_app, tmp_path):  # noqa: F811
+    vio = stopping_app
+    vio._pid_fd = open(tmp_path / "pid", "a")
+    vio._before_restart()
+    assert not (tmp_path / "pid").exists() and vio._pid_fd.closed
+    vio._ibus.shutdown.assert_called_once()
+
+
+def test_a_wedged_stop_during_shutdown_still_restores_ibus_and_the_pid_file(
+        stopping_app, coreaudio, monkeypatch, tmp_path, caplog):  # noqa: F811
+    """A second stuck stop inside the shutdown must not end the process
+    before its `always` steps."""
+    vio = stopping_app
+    exits: list = []
+    monkeypatch.setattr("voiceio.app.os._exit", exits.append)
+
+    wedge = coreaudio[0] - audio_devices.WEDGED_AFTER_SECS   # an earlier stop
+
+    def hotkey_stop() -> None:                       # the first shutdown step
+        vio.recorder._stream = None                  # the fixture's MagicMock
+        vio.recorder.open_stream()
+        _hang(vio.recorder._stream)
+        audio_devices._stuck.append(wedge)
+    vio._hotkey.stop = hotkey_stop
+    with caplog.at_level(logging.ERROR, logger="voiceio"):
+        vio.run()
+    audio_devices._stuck.remove(wedge)
+    assert "Audio stack stuck during shutdown" in caplog.text
+    vio._ibus.shutdown.assert_called_once()
+    assert not (tmp_path / "pid").exists()
+    assert exits == [0]                              # still stuck: no atexit
