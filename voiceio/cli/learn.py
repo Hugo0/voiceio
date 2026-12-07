@@ -88,6 +88,11 @@ def register(sub: argparse._SubParsersAction) -> None:
                    help="also adapt the encoder to your voice/mic (slow on CPU; default on GPU)")
     t.add_argument("--remote", action="store_true",
                    help="only export, and print the commands for a GPU box")
+    t.add_argument("--colab", action="store_true",
+                   help="run full GPU LoRA fine-tuning on Google Colab via `colab` CLI "
+                        "(downloads the adapter and wipes/stops the VM automatically)")
+    t.add_argument("--colab-gpu", default="T4", choices=("T4", "L4", "A100", "H100"),
+                   help="Colab GPU type when using --colab (default: T4)")
     t.set_defaults(func=cmd_train)
 
     mt = lsub.add_parser("maintain", help="Label new clips; retrain and compare once enough piled up")
@@ -554,6 +559,8 @@ def cmd_train(args: argparse.Namespace) -> None:
     try:
         run = _train(ds, base=base, epochs=epochs, synthetic_share=args.synthetic_share,
                      full=args.full, remote=args.remote,
+                     colab=getattr(args, "colab", False),
+                     colab_gpu=getattr(args, "colab_gpu", "T4"),
                      lora_r=getattr(args, "lora_r", None),
                      device_augment=not getattr(args, "no_device_augment", False))
     except RuntimeError as e:
@@ -592,8 +599,8 @@ def _finished_run(ds: Path, base: str) -> Path | None:
 
 
 def _train(ds: Path, *, base: str = "small", epochs: int = 4, synthetic_share: float = 0.3,
-           full: bool = False, remote: bool = False, lora_r: int | None = None,
-           device_augment: bool = True) -> Path | None:
+           full: bool = False, remote: bool = False, colab: bool = False, colab_gpu: str = "T4",
+           lora_r: int | None = None, device_augment: bool = True) -> Path | None:
     """Export `ds` and fine-tune on it; returns the run dir (None for --remote).
     An interrupted run of the same dataset and base carries on where it was."""
     from voiceio.learn import augment, cohere, parakeet, train
@@ -633,17 +640,24 @@ def _train(ds: Path, *, base: str = "small", epochs: int = 4, synthetic_share: f
             raise RuntimeError(f"Parakeet training exited with {code}")
         return run
     if is_coh:
-        train.require_train_deps()
-        r_val = cohere.CohereTrainConfig.lora_r if lora_r is None else lora_r
+        if remote:
+            print("\n" + cohere.remote_recipe(folder, run, base))
+            return None
+        r_val = (64 if colab else cohere.CohereTrainConfig.lora_r) if lora_r is None else lora_r
         cfg = cohere.CohereTrainConfig(
             base=base,
             epochs=epochs,
             lora_r=r_val,
             lora_alpha=max(r_val * 2, 16),
             language=_train_language(),
-            decoder_only=False if full else None,
+            decoder_only=False if (full or colab) else None,
+            device_augment=device_augment,
             threads=_cfg().learn.threads,
         )
+        if colab:
+            from voiceio.learn.colab import train_on_colab
+            return train_on_colab(folder, run, cfg, gpu=colab_gpu)
+        train.require_train_deps()
         cohere.train(folder, run, cfg)
         return run
     if remote:

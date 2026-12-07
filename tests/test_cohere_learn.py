@@ -67,3 +67,28 @@ def test_run_model_spec_recognizes_cohere_run(tmp_path: Path):
 
     (cohere_dir / "adapter_config.json").write_text("{}", encoding="utf-8")
     assert train.run_model_spec(run_dir, strict=True) == f"cohere:{cohere_dir}"
+
+
+def test_augment_waveform_and_remote_recipe(tmp_path: Path):
+    rng = np.random.default_rng(42)
+    wav = np.sin(np.linspace(0, 100, 16000, dtype=np.float32)) * 0.3
+    for _ in range(6):
+        out = cohere.augment_waveform(wav, rng)
+        assert out.shape == wav.shape
+        assert out.dtype == np.float32
+        assert np.all(out >= -1.0) and np.all(out <= 1.0)
+
+    recipe = cohere.remote_recipe(tmp_path / "v0008", tmp_path / "run-001")
+    assert "transformers>=5.27.0" in recipe
+    assert "voiceio learn promote run-001" in recipe
+    assert "cohere-transcribe-2.0-nano" in recipe
+
+
+def test_colab_remote_script_wipes_personal_data():
+    from voiceio.learn.colab import _remote_train_script
+    cfg = cohere.CohereTrainConfig(base="cohere-transcribe-2.0-nano", epochs=4, lora_r=64, lora_alpha=128)
+    script = _remote_train_script(cfg)
+    assert "transformers>=5.27.0" in script
+    assert "--lora-r 64" in script
+    assert "finally:" in script
+    assert 'shutil.rmtree("/content/voiceio_ds", ignore_errors=True)' in script

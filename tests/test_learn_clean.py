@@ -35,7 +35,7 @@ def test_clean_dry_run_then_apply():
     assert len(config.HISTORY_PATH.read_text().splitlines()) == 4  # dry run
 
     reports = {r.path.name: r for r in clean(apply=True)}
-    assert [json.loads(l)["text"] for l in config.HISTORY_PATH.read_text().splitlines()] \
+    assert [json.loads(line)["text"] for line in config.HISTORY_PATH.read_text().splitlines()] \
         == ["Hello", "ship the Kalshi bot", "so I am testing out this software"]
     assert reports[config.TRACES_PATH.name].removed == 1
     assert reports["postcorrect_pairs.jsonl"].removed == 11

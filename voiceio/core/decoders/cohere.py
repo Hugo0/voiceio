@@ -131,12 +131,16 @@ class CohereDecoder:
     ):
         self._source = model_source
         self.name = label or model_source
-        self._language = language if language in SUPPORTED_LANGUAGES else "en"
-        if language and language != "auto" and language not in SUPPORTED_LANGUAGES:
+        if not language or language == "auto":
+            self._language: str | None = None
+        elif language in SUPPORTED_LANGUAGES:
+            self._language = language
+        else:
             log.warning(
                 "Cohere Transcribe does not support language %r; falling back to 'en'",
                 language,
             )
+            self._language = "en"
         self._transcript_mode = transcript_mode if transcript_mode in ("clean", "verbatim") else DEFAULT_TRANSCRIPT_MODE
         self._device_pref = device
         self._compute_type = compute_type

@@ -6,129 +6,113 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![macOS ready](https://img.shields.io/badge/macOS-ready-brightgreen?logo=apple)](#macos)
 
-**Voice dictation for Linux that learns you.** Local, private, open source, and it fine-tunes itself on your own voice.
+**Fast, private, local voice dictation for Linux & macOS — that fine-tunes itself on your voice.**
 
 [![voiceio: dictation that learns you](https://voiceio.dev/og.png)](https://voiceio.dev)
 
-**[Try it in your browser at voiceio.dev](https://voiceio.dev)**: no install, the model runs in the tab.
+**[Try it in your browser at voiceio.dev](https://voiceio.dev)** — no install, runs locally in the tab.
 
-- **Types anywhere.** Press your hotkey, speak, and the words stream into the focused app with a live underlined preview (IBus), on Wayland and X11: GNOME, KDE, Hyprland, sway, i3.
-- **Runs on your machine.** NVIDIA Parakeet (text lands ~0.7 s after you stop talking, with every name you use as a hotword), **Cohere Transcribe 2.0 Nano** (14 languages, built-in disfluency removal, ~20× realtime locally on CPU, Apache 2.0), or Whisper decodes your speech locally. No account, no server, no telemetry unless you opt in to one anonymous weekly count; logs never contain your words.
-- **Learns your words.** Keep your recordings (opt-in, on your disk) and voiceio fine-tunes its model on them while the machine is idle. It switches only when the new model wins on clips it never trained on. On the author's voice: 12.1% → 4.9% word errors after one night on a laptop CPU.
+- **Types into any app.** Press your hotkey, speak, and text streams live into your editor, terminal, or browser (IBus underlined preview on Linux Wayland/X11; native launcher + recording bubble on macOS).
+- **State-of-the-art local models.** Choose between:
+  - **Cohere Transcribe 2.0 Nano** (`456M`, Apache 2.0) — 14 languages, built-in disfluency cleanup (`clean` mode), **~20× realtime on CPU** (native `bfloat16`), plus Apple Silicon MPS & CUDA.
+  - **NVIDIA Parakeet-TDT** (`sherpa-onnx` int8) — ~0.7 s stop-to-text latency with **unlimited proper-noun hotwords** (English v2 + 24 European languages v3).
+  - **Whisper** (`faster-whisper`) — universal fallback and `whisper.cpp` GPU server support.
+- **Learns your voice & jargon.** Opt in to keep recordings on your own disk, and `voiceio learn` fine-tunes a personal LoRA on your speech (local CPU or GPU) and only switches when it beats your current model on held-out clips.
+- **Private by default.** No account, no cloud, no audio uploads; logs never contain your words.
+
+---
 
 ## Install
 
-**With a coding agent.** Paste this into Claude Code, Codex or any agent with a shell:
+### With a coding agent
+Paste into Claude Code, Codex, or any agent with a shell:
 
 ```text
-Install voiceio on this machine following https://voiceio.dev/llms.txt. Ask me which hotkey I want and whether to keep my recordings on this computer so voiceio can learn my voice. Finish with voiceio doctor and fix whatever it reports.
+Install voiceio on this machine following https://voiceio.dev/llms.txt. Ask me which hotkey and model I want (Cohere Transcribe 2.0 Nano or Parakeet-TDT) and whether to keep recordings locally to learn my voice. Finish with voiceio doctor.
 ```
 
-**By hand:**
-
-```bash
-sudo apt install pipx build-essential python3-dev portaudio19-dev ibus gir1.2-ibus-1.0 python3-gi   # Debian/Ubuntu
-sudo dnf install pipx gcc gcc-c++ make python3-devel portaudio-devel ibus ibus-libs python3-gobject   # Fedora
-sudo pacman -S python-pipx base-devel portaudio ibus python-gobject                                   # Arch
-sudo emerge --ask media-libs/portaudio app-i18n/ibus dev-python/pygobject                             # Gentoo
-
-pipx install 'python-voiceio[desktop]'      # or: uv tool install 'python-voiceio[desktop]'
-voiceio setup        # model, hotkey, autostart
-```
-
-Fedora 45 and later ship Python 3.15, which onnxruntime has no wheels for yet: also `sudo dnf install python3.14 python3.14-devel`, then install with `pipx install --python python3.14 'python-voiceio[desktop]'`.
-
-`uvx` is fine for a quick try, but run `voiceio setup` from a `pipx` or `uv tool` install: uvx runs from uv's cache, which uv deletes on `uv cache clean`, and the autostart service would point there.
-
-**Or as a Debian/Ubuntu package** (new; bundles everything, nothing to compile):
-
-```bash
-# Debian / Ubuntu: download voiceio_*.deb from the latest release, then
-sudo apt install ./voiceio_*.deb
-
-voiceio setup
-```
-
-To upgrade, download the newer `.deb` from the [latest release](https://github.com/Hugo0/voiceio/releases/latest) and run `sudo apt install ./voiceio_*.deb` again (there is no apt repository, so `apt upgrade` won't find it). Run `voiceio` itself as your user, never with `sudo`: `voiceio doctor --fix` asks for your password when it needs to.
-
-<a id="macos"></a>**On macOS** (Apple Silicon; PortAudio comes with the Python package, nothing to compile):
+### <a id="macos"></a>macOS (Apple Silicon)
 
 ```bash
 brew install pipx
-pipx install 'python-voiceio[desktop]'
-voiceio setup        # model, hotkey, start at login
+pipx install 'python-voiceio[desktop,cohere]'   # or [desktop,sherpa] for Parakeet
+voiceio setup
+voiceio models use cohere-transcribe-2.0-nano   # optional: switch to Cohere 2.0 Nano
 ```
 
-Grant `~/Applications/voiceio.app` Microphone, Accessibility and Input Monitoring in System Settings once; `voiceio doctor` checks each one and opens the right pane.
+Grant `~/Applications/voiceio.app` Microphone, Accessibility, and Input Monitoring in System Settings once (`voiceio doctor` checks each and opens the right pane).
 
-**To use Cohere Transcribe 2.0 Nano** (Linux or macOS, 14 languages, ~20× realtime locally on CPU):
+### Linux (Wayland & X11)
 
 ```bash
-pipx install 'python-voiceio[desktop,cohere]'   # or: pipx inject python-voiceio 'python-voiceio[cohere]'
-voiceio models use cohere-transcribe-2.0-nano
-voiceio service restart
+# 1. System packages
+sudo apt install pipx build-essential python3-dev portaudio19-dev ibus gir1.2-ibus-1.0 python3-gi   # Debian / Ubuntu
+sudo dnf install pipx gcc gcc-c++ make python3-devel portaudio-devel ibus ibus-libs python3-gobject   # Fedora
+sudo pacman -S python-pipx base-devel portaudio ibus python-gobject                                   # Arch
+
+# 2. Install voiceio (add ,cohere for Cohere Transcribe 2.0 Nano or ,sherpa for Parakeet)
+pipx install 'python-voiceio[desktop,cohere]'   # or: uv tool install 'python-voiceio[desktop,cohere]'
+voiceio setup
 ```
 
-Then press your hotkey, speak, and press it again (or hold it while you speak). `voiceio doctor` shows what works, `voiceio doctor --fix` repairs what it can, and `voiceio doctor --report` shares an anonymous install report on the [feedback board](https://voiceio.dev/#feedback) (it shows you the text and asks first). Doctor offers one when a check fails, and so does the tray's "Report a problem...". A report names the last error only by its type and `file:line`, never its message. NixOS, other extras and installing from source: [docs/linux.md](docs/linux.md). Agent runbook: [INSTALL.md](INSTALL.md).
+- **Debian / Ubuntu `.deb`:** download `voiceio_*.deb` from the [latest release](https://github.com/Hugo0/voiceio/releases/latest) and run `sudo apt install ./voiceio_*.deb && voiceio setup`.
+- **Fedora 45+ (Python 3.15):** also `sudo dnf install python3.14 python3.14-devel` and pass `--python python3.14` to `pipx`.
+- **NixOS / Gentoo / source:** see [docs/linux.md](docs/linux.md) and [INSTALL.md](INSTALL.md).
 
-## Make it yours
+---
+
+## Switch models & fine-tune on your voice
 
 ```bash
-voiceio vocab add Kalshi              # a name, recognized from the next dictation
-voiceio corrections add kalchi Kalshi # fix whatever still comes out wrong
-voiceio learn schedule on             # learn from your recordings while the machine is idle
-voiceio learn status                  # what it learned and how each model scores
+voiceio models list                              # see available models & your fine-tunes
+voiceio models use cohere-transcribe-2.0-nano    # 14 languages, clean mode, ~20x RT on CPU
+voiceio models use parakeet-tdt-0.6b-v2          # English, unlimited proper-noun hotwords
+voiceio vocab add SwarmRider                     # add jargon/names immediately
+voiceio corrections add kalchi Kalshi            # deterministic post-corrections
+
+# Fine-tune on your own recordings (local CPU, one-command Colab GPU, or remote GPU)
+voiceio learn train --base cohere-transcribe-2.0-nano
+voiceio learn train --base cohere-transcribe-2.0-nano --colab    # Google Colab GPU (auto-wipes VM)
+voiceio learn train --base cohere-transcribe-2.0-nano --remote   # custom GPU box recipe
+voiceio learn schedule on                        # automatic idle-only nightly learning
 ```
 
-Scheduled learning runs daily or weekly at a time you pick, on mains power and only while you're away from the computer: it stops within seconds when you come back and resumes later where it was. You get a notification with a button to stop it. It never switches models unless the new one wins, and `voiceio learn rollback` undoes a switch. Details: [docs/learning.md](docs/learning.md).
+`voiceio learn` runs only on mains power while you're away, pauses immediately when you return, and never promotes a model unless it beats your current one on held-out audio (`voiceio learn rollback` undoes any switch). Details: [docs/learning.md](docs/learning.md).
+
+---
 
 ## Let your agents talk to you
 
 ```bash
-voiceio say --from build-bot "tests are green"     # chime, notification, then it's read aloud
-voiceio say --from deploy --urgent "I need your approval"
+voiceio say --from build-bot "tests are green"
+voiceio say --from deploy --urgent "approval needed"
 ```
 
-Running several coding agents? Have each one call `voiceio say` when it needs you, so you hear *which* one. It never talks over you: while you dictate, announcements wait (speech into an open mic would get typed). They are read in your [tts] voice, offline — including your own fine-tuned voice on laptop CPU ([custom voice guide](https://voiceio.dev/fine-tune-qwen3-tts/)).
+Offline TTS (`piper`, `edge-tts`, or your own cloned voice running at 2× realtime on laptop CPU via Pocket TTS — see the [custom voice guide](https://voiceio.dev/fine-tune-qwen3-tts/)). Announcements wait automatically while you're dictating.
 
-## Configure
+---
 
-Everything lives in `~/.config/voiceio/config.toml`; [config.example.toml](config.example.toml) documents every option. `voiceio config set section.key value` edits it in place.
+## Docs & Configuration
 
-## Docs
+Config lives in `~/.config/voiceio/config.toml` ([config.example.toml](config.example.toml)); edit with `voiceio config set section.key value`. Run `voiceio doctor` (or `voiceio doctor --fix`) anytime.
 
-| | |
+| Guide | What it covers |
 |---|---|
-| [Learning your voice](docs/learning.md) | Vocabulary, corrections, labeling, fine-tuning, evaluation, schedule |
-| [Choosing a model](docs/models.md) | Whisper sizes, Parakeet, whisper.cpp servers, licenses |
-| [Commands](docs/commands.md) | Every `voiceio` command |
-| [Your data](docs/data.md) | What is stored where, and what is off by default |
-| [Phone dictation](docs/phone.md) | Run voiceio headless on a home server |
-| [Linux support and troubleshooting](docs/linux.md) | Desktops, backends, NixOS, fixes |
-| [Comparisons](https://voiceio.dev/vs/) | voiceio vs Voxtype, Wispr Flow, Superwhisper, Dragon and others |
+| [Choosing a model](docs/models.md) | Cohere Transcribe 2.0 Nano, Parakeet-TDT, Whisper, `whisper.cpp`, licenses |
+| [Learning your voice](docs/learning.md) | Vocabulary, corrections, LoRA fine-tuning, evaluation, scheduling |
+| [Roadmap](docs/roadmap.md) | Active priorities & held-out benchmark numbers |
+| [Commands](docs/commands.md) | Full CLI reference |
+| [Your data](docs/data.md) | Storage layout & privacy guarantees |
+| [Phone dictation](docs/phone.md) | Headless HTTP/WebSocket server (`python -m voiceio.server`) |
+| [Linux troubleshooting](docs/linux.md) | Wayland/IBus, evdev uaccess, NixOS, PipeWire |
+| [Comparisons](https://voiceio.dev/vs/) | voiceio vs Wispr Flow, Superwhisper, Voxtype, Aqua Voice, Dragon |
 
-## Roadmap
+---
 
-- **Parakeet by default for everyone**: our sherpa-onnx fixes ([#4084](https://github.com/k2-fsa/sherpa-onnx/pull/4084), [#4088](https://github.com/k2-fsa/sherpa-onnx/pull/4088)) are released in sherpa-onnx 2.0.2, so `pip install 'python-voiceio[sherpa]'` makes Parakeet the default ([why](CONTRIBUTING.md#model-choice-parakeet-where-it-can-be-biased-whisper-otherwise)).
-- **GPU on AMD and Intel**: let setup run a Vulkan whisper.cpp server for you.
-- **Typing without IBus on GNOME and KDE**: a libei backend.
-- **Distro packages**: AUR (packaged, not yet published) and .rpm.
-- **One model everywhere**: sync your fine-tune across your machines.
+## Contributing & Credits
 
-## Contributing
+Open an issue before a large PR. [CONTRIBUTING.md](CONTRIBUTING.md) covers architecture, invariants, and benchmark methodology. Feedback & install reports: [voiceio.dev/#feedback](https://voiceio.dev/#feedback).
 
-Open an issue before a large PR. [CONTRIBUTING.md](CONTRIBUTING.md) covers the architecture, conventions and the reasoning behind the model choice. Install reports and ideas are welcome on the [feedback board](https://voiceio.dev/#feedback).
-
-## How it's built
-
-I write voiceio with AI coding assistants, mostly Claude Code. I decide what goes in and I use it every day, which is how most of its bugs get found.
-
-## Credits
-
-- Speech recognition: [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and [CTranslate2](https://github.com/OpenNMT/CTranslate2), with OpenAI's [Whisper](https://github.com/openai/whisper) models; [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) with NVIDIA's [Parakeet-TDT](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2). The in-browser demo runs [Moonshine](https://github.com/usefulsensors/moonshine) through [transformers.js](https://github.com/huggingface/transformers.js).
-- Contributors: [abalinda](https://github.com/abalinda) made voiceio run on macOS (launchd autostart, the recording bubble, Parakeet fine-tuning on Apple Silicon), with fixes to sentence breaks, filler removal and shutdown on every platform.
-- Ideas borrowed with thanks: modifier release, paste keys and media pausing from [Voxtype](https://github.com/peteonrails/voxtype); the landing page's look from Romario Kavin's [KOLlateral](https://github.com/RomarioKavin1/kollateral).
-
-## License
-
-MIT. Model weights are not part of voiceio and carry their own licenses (see [docs/models.md](docs/models.md)).
+- **Speech engines:** [Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) via `transformers`, [NVIDIA Parakeet-TDT](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) via [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), and [Whisper](https://github.com/openai/whisper) via [faster-whisper](https://github.com/SYSTRAN/faster-whisper).
+- **Contributors:** [abalinda](https://github.com/abalinda) (macOS support, launchd, recording bubble, Apple Silicon fine-tuning).
+- **Inspiration:** [Voxtype](https://github.com/peteonrails/voxtype) (modifier release, media pause) and Romario Kavin's [KOLlateral](https://github.com/RomarioKavin1/kollateral) (site design).

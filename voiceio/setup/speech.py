@@ -28,6 +28,8 @@ PARAKEET_CHOICE = ("parakeet-tdt-0.6b-v2", "480 MB",
 PARAKEET_INSTALL_CHOICE = (PARAKEET_CHOICE[0], PARAKEET_CHOICE[1],
                            "Fastest, best on names; English only "
                            "(recommended, installs sherpa-onnx ~16 MB)")
+COHERE_CHOICE = ("cohere-transcribe-2.0-nano", "900 MB",
+                 "Cohere Transcribe 2.0 Nano — 14 languages, clean mode, ~20x realtime on CPU")
 
 
 def model_choices(language: str = "en", *, offer_install: bool = False,
@@ -39,14 +41,18 @@ def model_choices(language: str = "en", *, offer_install: bool = False,
     work (see `fetch.can_install_sherpa`). Only an interactive wizard asks for
     it; the non-interactive setup never installs packages by itself.
     """
-    from voiceio.core.decoders.catalog import default_model
+    from voiceio.core.decoders.catalog import COHERE_LANGUAGES, default_model
+    from voiceio.core.decoders.cohere import features as cohere_features
+    extra: list[tuple[str, str, str]] = []
+    if cohere_features().usable and (not language or language == "auto" or language in COHERE_LANGUAGES):
+        extra.append(COHERE_CHOICE)
     if default_model(language) == PARAKEET_CHOICE[0]:
         first = PARAKEET_CHOICE
     elif offer_install and language == "en" and _can_offer_sherpa_install():
         first = PARAKEET_INSTALL_CHOICE
     else:
-        return MODELS
-    return [first] + [
+        return MODELS if not extra else extra + MODELS
+    return [first] + extra + [
         (n, size, desc.replace(" (recommended)", "")) for n, size, desc in MODELS]
 
 
@@ -131,7 +137,7 @@ def _get_or_load_model(model_name: str | None = None):
         return _cached_model
 
     from voiceio.core.decoders.catalog import runtime_of
-    if runtime_of(model_name) == "sherpa-onnx":
+    if runtime_of(model_name) in ("sherpa-onnx", "cohere"):
         from voiceio.config import ModelConfig
         from voiceio.core.decoders import build_decoder
         _cached_model = _SherpaModel(build_decoder(ModelConfig(name=model_name)))

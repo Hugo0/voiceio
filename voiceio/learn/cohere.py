@@ -1,20 +1,21 @@
 """Fine-tune Cohere Transcribe 2.0 Nano on the user's own speech (PEFT LoRA).
 
 Standalone (no voiceio imports) so it runs identically on a laptop CPU, a local
-GPU, or a remote GPU box:
+GPU, a remote GPU box, or Google Colab:
 
     python3 voiceio/learn/cohere.py train --dataset <dataset_dir> --out <run_dir>
 
 On CPU, `decoder_only` defaults to True: the FastConformer encoder is frozen,
-its hidden states are computed once in bfloat16 and cached in memory (~2-3 min
-for ~1,500 clips on a modern laptop CPU), and every epoch trains only the GQA
-decoder LoRA — where personal vocabulary spelling and proper nouns live. On GPU,
-full encoder+decoder LoRA runs by default.
+its hidden states are computed once in bfloat16 and cached in memory, and every
+epoch trains only the GQA decoder LoRA — where personal vocabulary spelling and
+proper nouns live. On GPU, full encoder+decoder LoRA runs by default with
+multi-device acoustic augmentation (desk mic, laptop mic, and phone narrowband
+simulation) so one fine-tune generalizes across all your microphones.
 
-Saves a compact PEFT LoRA adapter (~15-25 MB) under `<run_dir>/cohere/` plus
+Saves a compact PEFT LoRA adapter (~15-30 MB) under `<run_dir>/cohere/` plus
 `train.json` metadata. `voiceio`'s `CohereDecoder` (`cohere:<run_dir>/cohere`)
 merges the adapter into the locally cached base weights on load, so fine-tuned
-models run at full CPU bfloat16 speed (~22x RT) with zero LoRA overhead.
+models run at full CPU bfloat16 speed (~20-22x RT) with zero LoRA overhead.
 
 A fine-tuned Cohere Transcribe 2.0 model inherits its Apache-2.0 base license.
 """
@@ -27,6 +28,7 @@ import logging
 import math
 import os
 import random
+import shlex
 import time
 import wave
 from dataclasses import dataclass
@@ -53,11 +55,11 @@ DECODER_TARGET_REGEX = r".*model\.decoder\..*\.(q_proj|k_proj|v_proj|o_proj|gate
 @dataclass
 class CohereTrainConfig:
     base: str = "cohere-transcribe-2.0-nano"
-    epochs: int = 4
+    epochs: int = 5
     lr: float = 2e-4
     weight_decay: float = 1e-2
-    batch_size: int = 4
-    grad_accum: int = 4
+    batch_size: int = 8
+    grad_accum: int = 2
     lora_r: int = 32
     lora_alpha: int = 64
     lora_dropout: float = 0.05
@@ -66,6 +68,8 @@ class CohereTrainConfig:
     language: str = "en"
     transcript_mode: str = "clean"
     decoder_only: bool | None = None  # None -> True on CPU, False on CUDA
+    device_augment: bool = True       # simulate desk / laptop / phone microphones
+    augment_prob: float = 0.55
     threads: int = 0                  # 0 -> half logical CPUs (capped at 8)
     min_secs: float = 0.4
     max_secs: float = 28.0
@@ -85,6 +89,28 @@ def resolve_base_id(base: str) -> str:
         raw = b.split(":", 1)[1].strip()
         return COHERE_HF.get(raw, raw)
     return b
+
+
+def remote_recipe(dataset_dir: Path, run_dir: Path, base: str = "cohere-transcribe-2.0-nano") -> str:
+    """Copy-pasteable commands for training Cohere Transcribe 2.0 on a remote GPU / Colab."""
+    script = Path(__file__).resolve()
+    ds = shlex.quote(str(dataset_dir))
+    rd = shlex.quote(str(run_dir))
+    sc = shlex.quote(str(script))
+    b = shlex.quote(base)
+    return (
+        f"# 1. Copy the exported dataset and standalone trainer to your GPU box:\n"
+        f"scp -r {ds} {sc} gpu-box:/tmp/\n\n"
+        f"# 2. On the GPU box (full encoder+decoder LoRA r=64, ~10-20 min on L4/A100):\n"
+        f"pip install -U 'transformers>=5.27.0' peft sentencepiece protobuf\n"
+        f"python3 /tmp/cohere.py train --dataset /tmp/{dataset_dir.name} \\\n"
+        f"    --out /tmp/{run_dir.name} --base {b} --epochs 6 --lora-r 64 --lora-alpha 128 --batch-size 16\n\n"
+        f"# 3. Copy the compact (~25 MB) LoRA adapter back and evaluate:\n"
+        f"mkdir -p {rd}\n"
+        f"scp -r gpu-box:/tmp/{run_dir.name}/cohere gpu-box:/tmp/{run_dir.name}/train.json {rd}/\n"
+        f"voiceio learn eval --model cohere:{run_dir}/cohere\n"
+        f"voiceio learn promote {run_dir.name}"
+    )
 
 
 def load_wav_16k(path: Path) -> np.ndarray:
@@ -108,6 +134,45 @@ def load_wav_16k(path: Path) -> np.ndarray:
         x_new = np.linspace(0.0, 1.0, n_out, endpoint=False)
         data = np.interp(x_new, x_old, data).astype(np.float32)
     return data
+
+
+def augment_waveform(wav: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Pure-NumPy multi-device microphone simulation (desk, laptop, phone).
+
+    Keeps one personal fine-tune accurate across a close desk mic, a built-in
+    laptop mic (room/gain/roll-off), and phone voice notes (narrowband 300-3400 Hz
+    + light background noise).
+    """
+    if wav.size < 400:
+        return wav
+    x = wav.astype(np.float32, copy=True)
+    profile = rng.choice(("gain", "laptop", "phone"), p=(0.35, 0.35, 0.30))
+
+    # Random gain perturbation (-8 dB to +4 dB)
+    gain_db = float(rng.uniform(-8.0, 4.0))
+    x *= 10.0 ** (gain_db / 20.0)
+
+    if profile == "laptop":
+        # Mild high-frequency tilt + light room/fan noise (SNR 20-35 dB)
+        spec = np.fft.rfft(x)
+        freqs = np.fft.rfftfreq(x.size, d=1.0 / SAMPLE_RATE)
+        tilt = np.clip(1.0 - 0.35 * (freqs / 8000.0), 0.55, 1.0)
+        x = np.fft.irfft(spec * tilt, n=x.size).astype(np.float32)
+        rms = float(np.sqrt(np.mean(x * x)) + 1e-6)
+        snr_db = float(rng.uniform(20.0, 35.0))
+        x += rng.normal(0.0, rms * (10.0 ** (-snr_db / 20.0)), size=x.size).astype(np.float32)
+    elif profile == "phone":
+        # Telephony / mobile voice-note bandpass (250-3600 Hz) + noise (SNR 16-30 dB)
+        spec = np.fft.rfft(x)
+        freqs = np.fft.rfftfreq(x.size, d=1.0 / SAMPLE_RATE)
+        lo = 1.0 / (1.0 + (250.0 / np.maximum(freqs, 1.0)) ** 4)
+        hi = 1.0 / (1.0 + (freqs / 3600.0) ** 6)
+        x = np.fft.irfft(spec * lo * hi, n=x.size).astype(np.float32)
+        rms = float(np.sqrt(np.mean(x * x)) + 1e-6)
+        snr_db = float(rng.uniform(16.0, 30.0))
+        x += rng.normal(0.0, rms * (10.0 ** (-snr_db / 20.0)), size=x.size).astype(np.float32)
+
+    return np.clip(x, -1.0, 1.0)
 
 
 def read_dataset_rows(dataset_dir: Path, split: str = "train") -> list[dict]:
@@ -139,7 +204,7 @@ def _cpu_bf16_ok(torch) -> bool:
     return bool(callable(fn) and fn())
 
 
-def _collate_full(items: list[dict], processor, cfg: CohereTrainConfig):
+def _collate_full(items: list[dict], processor, cfg: CohereTrainConfig, rng: np.random.Generator | None = None):
     import torch
 
     feats_list, mask_list, dec_list, lbl_list = [], [], [], []
@@ -147,8 +212,11 @@ def _collate_full(items: list[dict], processor, cfg: CohereTrainConfig):
     pad_id = processor.tokenizer.pad_token_id
 
     for it in items:
+        wav = it["wav"]
+        if rng is not None and cfg.device_augment and float(rng.random()) < cfg.augment_prob:
+            wav = augment_waveform(wav, rng)
         inp = processor.apply_transcription_request(
-            it["wav"],
+            wav,
             language=cfg.language,
             transcript_mode=cfg.transcript_mode,
         )
@@ -236,6 +304,7 @@ def train(dataset_dir: Path, out_dir: Path, cfg: CohereTrainConfig) -> dict:
     random.seed(cfg.seed)
     np.random.seed(cfg.seed)
     torch.manual_seed(cfg.seed)
+    aug_rng = np.random.default_rng(cfg.seed + 1337)
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     if device == "cpu":
@@ -245,6 +314,7 @@ def train(dataset_dir: Path, out_dir: Path, cfg: CohereTrainConfig) -> dict:
         (device == "cuda" and torch.cuda.is_bf16_supported())
         or (device == "cpu" and _cpu_bf16_ok(torch))
     )
+    use_fp16_amp = device == "cuda" and not use_bf16
     dtype = torch.bfloat16 if use_bf16 else torch.float32
     decoder_only = (device == "cpu") if cfg.decoder_only is None else cfg.decoder_only
 
@@ -265,7 +335,8 @@ def train(dataset_dir: Path, out_dir: Path, cfg: CohereTrainConfig) -> dict:
     total_audio_secs = sum(s["dur"] for s in samples)
     print(
         f"[cohere-learn] {len(samples)} clips ({total_audio_secs/60:.1f} min, skipped={skipped}), "
-        f"base={base_id}, device={device}, dtype={dtype}, decoder_only={decoder_only}",
+        f"base={base_id}, device={device}, dtype={dtype}, decoder_only={decoder_only}, "
+        f"device_augment={cfg.device_augment and not decoder_only}",
         flush=True,
     )
 
@@ -304,7 +375,6 @@ def train(dataset_dir: Path, out_dir: Path, cfg: CohereTrainConfig) -> dict:
                         f"[cohere-learn] encoded {idx}/{len(samples)} ({time.monotonic()-t_enc:.1f}s)",
                         flush=True,
                     )
-        # Drop raw waveforms from RAM now that encoder hidden states are cached.
         samples = []
 
     lora_cfg = LoraConfig(
@@ -318,7 +388,6 @@ def train(dataset_dir: Path, out_dir: Path, cfg: CohereTrainConfig) -> dict:
     model.to(device)
     model.print_trainable_parameters()
 
-    # Trainable LoRA weights in float32 for stable AdamW updates on CPU/GPU.
     for p in model.parameters():
         if p.requires_grad and p.dtype != torch.float32:
             p.data = p.data.float()
@@ -340,6 +409,7 @@ def train(dataset_dir: Path, out_dir: Path, cfg: CohereTrainConfig) -> dict:
         return max(0.05, 0.5 * (1.0 + math.cos(math.pi * progress)))
 
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda)
+    scaler = torch.amp.GradScaler("cuda") if use_fp16_amp else None
     pad_id = processor.tokenizer.pad_token_id
 
     global_step = 0
@@ -362,26 +432,38 @@ def train(dataset_dir: Path, out_dir: Path, cfg: CohereTrainConfig) -> dict:
                 batch["decoder_input_ids"] = batch["decoder_input_ids"].to(device=device)
                 batch["labels"] = batch["labels"].to(device=device)
             else:
-                batch = _collate_full([samples[i] for i in idxs], processor, cfg)
+                batch = _collate_full([samples[i] for i in idxs], processor, cfg, rng=aug_rng)
                 if batch is None:
                     continue
                 batch = {
                     k: (v.to(device=device, dtype=dtype) if v.is_floating_point() else v.to(device=device))
                     for k, v in batch.items()
                 }
-            out = model(**batch)
-            loss = out.loss / cfg.grad_accum
-            loss.backward()
+            if scaler is not None:
+                with torch.amp.autocast("cuda", dtype=torch.float16):
+                    out = model(**batch)
+                    loss = out.loss / cfg.grad_accum
+                scaler.scale(loss).backward()
+            else:
+                out = model(**batch)
+                loss = out.loss / cfg.grad_accum
+                loss.backward()
             ep_loss += float(out.loss.detach())
             ep_batches += 1
 
             is_last = (start + cfg.batch_size) >= len(order)
             if bi % cfg.grad_accum == 0 or is_last:
+                if scaler is not None:
+                    scaler.unscale_(optimizer)
                 torch.nn.utils.clip_grad_norm_(
                     (p for p in model.parameters() if p.requires_grad),
                     cfg.max_grad_norm,
                 )
-                optimizer.step()
+                if scaler is not None:
+                    scaler.step(optimizer)
+                    scaler.update()
+                else:
+                    optimizer.step()
                 scheduler.step()
                 optimizer.zero_grad(set_to_none=True)
                 global_step += 1
@@ -403,6 +485,7 @@ def train(dataset_dir: Path, out_dir: Path, cfg: CohereTrainConfig) -> dict:
         "base_id": base_id,
         "family": "cohere",
         "decoder_only": decoder_only,
+        "device_augment": cfg.device_augment and not decoder_only,
         "samples": n_items,
         "skipped": skipped,
         "audio_secs": round(total_audio_secs, 1),
@@ -429,15 +512,16 @@ def main(argv: list[str] | None = None) -> None:
     t.add_argument("--dataset", type=Path, required=True)
     t.add_argument("--out", type=Path, required=True)
     t.add_argument("--base", default="cohere-transcribe-2.0-nano")
-    t.add_argument("--epochs", type=int, default=4)
+    t.add_argument("--epochs", type=int, default=5)
     t.add_argument("--lr", type=float, default=2e-4)
-    t.add_argument("--batch-size", type=int, default=4)
-    t.add_argument("--grad-accum", type=int, default=4)
+    t.add_argument("--batch-size", type=int, default=8)
+    t.add_argument("--grad-accum", type=int, default=2)
     t.add_argument("--lora-r", type=int, default=32)
     t.add_argument("--lora-alpha", type=int, default=64)
     t.add_argument("--language", default="en")
     t.add_argument("--transcript-mode", default="clean", choices=("clean", "verbatim"))
     t.add_argument("--full", action="store_true", help="Train encoder+decoder LoRA even on CPU")
+    t.add_argument("--no-device-augment", action="store_true", help="Disable multi-device mic augmentation")
     t.add_argument("--seed", type=int, default=0)
 
     args = p.parse_args(argv)
@@ -453,6 +537,7 @@ def main(argv: list[str] | None = None) -> None:
             language=args.language,
             transcript_mode=args.transcript_mode,
             decoder_only=False if args.full else None,
+            device_augment=not args.no_device_augment,
             seed=args.seed,
         )
         train(args.dataset, args.out, cfg)

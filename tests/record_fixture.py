@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
 import time
 from pathlib import Path
 
@@ -68,7 +67,7 @@ def main():
     fixtures_dir.mkdir(exist_ok=True)
 
     audio = record(args.duration)
-    print(f"\nComputing Whisper outputs at 1s intervals...")
+    print("\nComputing Whisper outputs at 1s intervals...")
     windows = compute_windows(audio)
 
     fixture = {

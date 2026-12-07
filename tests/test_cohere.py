@@ -209,10 +209,12 @@ def test_decode_cpu_bfloat16_and_opt_in_int8(monkeypatch):
     with pytest.raises(DecodeError):
         dec.decode(np.zeros(1600, dtype=np.float32))
 
-    # Opt-in dynamic_int8 still triggers dynamic quantization
-    dec_q = build_decoder(ModelConfig(name=catalog.COHERE_NANO, compute_type="dynamic_int8"))
+    # Opt-in dynamic_int8 still triggers dynamic quantization; language="auto" -> None
+    dec_q = build_decoder(ModelConfig(name=catalog.COHERE_NANO, language="auto", compute_type="dynamic_int8"))
     assert state["quantized"] == 1
     assert dec_q.healthy() is True
+    dec_q.decode(np.zeros(16000, dtype=np.float32))
+    assert state["requests"][-1]["language"] is None
 
 
 def test_peft_lora_adapter_merges_cleanly(monkeypatch, tmp_path: Path):
