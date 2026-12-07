@@ -1,0 +1,308 @@
+"""Cohere Transcribe 2.0 decoder (HuggingFace transformers, CPU dynamic int8 or GPU).
+
+`CohereLabs/cohere-transcribe-2.0-nano` (456M, Apache 2.0, 14 languages) uses a
+FastConformer encoder + GQA Transformer decoder with built-in `clean`
+(disfluency-free) and `verbatim` transcription modes.
+
+On CPU, native `bfloat16` (AVX-512 BF16 on modern x86_64) runs ~22x realtime
+with zero WER loss, half the RAM, and sub-second load time. Dynamic `int8`
+quantization (`compute_type = "int8"`) is faster (~27x RT) but costs ~1.5 WER
+points because quantizing the FastConformer encoder loses acoustic precision,
+so it is opt-in only. Local PEFT LoRA fine-tunes (`cohere:<dir>` containing
+`adapter_config.json`) are merged into the base weights on load so fine-tuned
+models run at the same CPU speed.
+
+All heavy dependencies (`torch`, `transformers`, `peft`) are imported lazily so
+the base headless/server install stays lightweight.
+"""
+from __future__ import annotations
+
+import functools
+import logging
+import os
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from voiceio.core.decoders.base import (
+    Bias,
+    BiasMode,
+    Capabilities,
+    DecodeError,
+    DecodeResult,
+)
+
+log = logging.getLogger(__name__)
+
+# Catalog short names -> HuggingFace repo IDs.
+HF_REPO_IDS: dict[str, str] = {
+    "cohere-transcribe-2.0-nano": "CohereLabs/cohere-transcribe-2.0-nano",
+    "cohere-transcribe-2.0": "CohereLabs/cohere-transcribe-2.0",
+}
+
+DEFAULT_REPO = HF_REPO_IDS["cohere-transcribe-2.0-nano"]
+
+# The 14 languages trained into Cohere Transcribe 2.0.
+SUPPORTED_LANGUAGES: frozenset[str] = frozenset(
+    "en fr de it es pt el nl pl ar vi zh ja ko".split()
+)
+
+DEFAULT_TRANSCRIPT_MODE = "clean"
+
+
+@dataclass(frozen=True)
+class CohereFeatures:
+    torch_installed: bool = False
+    transformers_installed: bool = False
+    cohere_asr_v2: bool = False
+
+    @property
+    def usable(self) -> bool:
+        return self.torch_installed and self.transformers_installed and self.cohere_asr_v2
+
+
+@functools.lru_cache(maxsize=1)
+def features() -> CohereFeatures:
+    """Detect whether PyTorch + transformers with Cohere ASR v2 support are importable."""
+    try:
+        import torch  # noqa: F401
+    except ImportError:
+        return CohereFeatures()
+    try:
+        import transformers
+    except ImportError:
+        return CohereFeatures(torch_installed=True)
+    has_v2 = hasattr(transformers, "CohereAsrV2ForConditionalGeneration")
+    if not has_v2:
+        try:
+            from transformers.models.auto.configuration_auto import CONFIG_MAPPING
+            has_v2 = "cohere_asr_v2" in CONFIG_MAPPING
+        except Exception:  # noqa: BLE001
+            has_v2 = False
+    return CohereFeatures(
+        torch_installed=True,
+        transformers_installed=True,
+        cohere_asr_v2=has_v2,
+    )
+
+
+def capabilities_for() -> Capabilities:
+    return Capabilities(bias=BiasMode.NONE)
+
+
+def default_threads() -> int:
+    return max(1, min(8, (os.cpu_count() or 4) // 2 or 1))
+
+
+def resolve_source(name: str) -> tuple[str, str]:
+    """Return ``(model_source, label)`` for a catalog name or ``cohere:<path-or-repo>``."""
+    if name in HF_REPO_IDS:
+        return HF_REPO_IDS[name], name
+    if name.startswith("cohere:"):
+        raw = name.split(":", 1)[1].strip()
+        if raw in HF_REPO_IDS:
+            return HF_REPO_IDS[raw], raw
+        path = Path(raw).expanduser()
+        if path.exists():
+            label = path.parent.name if path.name == "cohere" and path.parent.name else path.name
+            return str(path), label
+        return raw, raw
+    return name, name
+
+
+class CohereDecoder:
+    """Decoder backed by HuggingFace `CohereLabs/cohere-transcribe-2.0*`."""
+
+    capabilities = Capabilities(bias=BiasMode.NONE)
+
+    def __init__(
+        self,
+        model_source: str,
+        *,
+        language: str = "en",
+        transcript_mode: str = DEFAULT_TRANSCRIPT_MODE,
+        device: str = "auto",
+        compute_type: str = "auto",
+        threads: int | None = None,
+        label: str | None = None,
+    ):
+        self._source = model_source
+        self.name = label or model_source
+        self._language = language if language in SUPPORTED_LANGUAGES else "en"
+        if language and language != "auto" and language not in SUPPORTED_LANGUAGES:
+            log.warning(
+                "Cohere Transcribe does not support language %r; falling back to 'en'",
+                language,
+            )
+        self._transcript_mode = transcript_mode if transcript_mode in ("clean", "verbatim") else DEFAULT_TRANSCRIPT_MODE
+        self._device_pref = device
+        self._compute_type = compute_type
+        self._threads = threads or default_threads()
+        self._lock = threading.Lock()
+        self._processor = None
+        self._model = None
+        self._device = "cpu"
+        self._dtype = None
+        self._load()
+
+    def _select_cpu_mode(self, torch) -> tuple[object, bool]:
+        """Return ``(dtype, dynamic_int8)`` for CPU execution."""
+        ct = self._compute_type
+        if ct == "dynamic_int8":
+            return torch.float32, True
+        if ct == "float32":
+            return torch.float32, False
+        if ct in ("bfloat16", "bf16"):
+            return torch.bfloat16, False
+        # auto / default ("int8" from ModelConfig): prefer native AVX-512 BF16
+        # (22x RT, 0 WER loss) when available; fall back to float32 otherwise.
+        cpu_mod = getattr(torch, "cpu", None)
+        bf16_check = getattr(cpu_mod, "_is_avx512_bf16_supported", None)
+        if callable(bf16_check) and bf16_check():
+            return torch.bfloat16, False
+        return torch.float32, False
+
+    def _load(self) -> None:
+        feat = features()
+        if not feat.torch_installed:
+            raise DecodeError("PyTorch is required for Cohere Transcribe: pip install 'python-voiceio[cohere]'")
+        if not feat.transformers_installed or not feat.cohere_asr_v2:
+            raise DecodeError(
+                "transformers>=5.27.0 is required for Cohere Transcribe 2.0: "
+                "pip install 'python-voiceio[cohere]'"
+            )
+        import torch
+        from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
+
+        mps_mod = getattr(getattr(torch, "backends", None), "mps", None)
+        mps_ok = bool(mps_mod is not None and callable(getattr(mps_mod, "is_available", None)) and mps_mod.is_available())
+        use_cuda = (
+            self._device_pref == "cuda"
+            or (self._device_pref == "auto" and torch.cuda.is_available())
+        )
+        use_mps = (
+            not use_cuda
+            and (
+                self._device_pref == "mps"
+                or (self._device_pref == "auto" and mps_ok)
+            )
+        )
+        self._device = "cuda" if use_cuda else ("mps" if use_mps else "cpu")
+        if self._device == "cpu" and self._threads > 0:
+            torch.set_num_threads(self._threads)
+
+        if use_cuda:
+            dtype, quantize = torch.bfloat16, False
+        elif use_mps:
+            dtype, quantize = torch.float32, False
+        else:
+            dtype, quantize = self._select_cpu_mode(torch)
+        self._dtype = dtype
+
+        source_path = Path(self._source)
+        adapter_cfg = source_path / "adapter_config.json" if source_path.is_dir() else None
+        if adapter_cfg is not None and adapter_cfg.is_file():
+            self._load_peft_adapter(source_path, self._device, dtype, quantize)
+            return
+
+        t0 = time.monotonic()
+        self._processor = AutoProcessor.from_pretrained(self._source)
+        model = AutoModelForSpeechSeq2Seq.from_pretrained(self._source, dtype=dtype)
+        model.eval()
+        if self._device != "cpu":
+            model = model.to(self._device)
+        elif quantize:
+            model = torch.ao.quantization.quantize_dynamic(
+                model, {torch.nn.Linear}, dtype=torch.qint8
+            )
+        self._model = model
+        log.info(
+            "Loaded Cohere Transcribe %s on %s (dtype=%s, int8=%s) in %.1fs",
+            self.name, self._device, dtype, quantize, time.monotonic() - t0,
+        )
+
+    def _load_peft_adapter(self, adapter_dir: Path, device: str, dtype, quantize: bool) -> None:
+        import json
+
+        import torch
+        from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
+        try:
+            from peft import PeftModel
+        except ImportError as e:
+            raise DecodeError(
+                f"peft is required to load LoRA adapter {adapter_dir}: pip install peft"
+            ) from e
+
+        cfg = json.loads((adapter_dir / "adapter_config.json").read_text(encoding="utf-8"))
+        base_id = cfg.get("base_model_name_or_path") or DEFAULT_REPO
+        t0 = time.monotonic()
+        proc_src = str(adapter_dir) if (adapter_dir / "processor_config.json").is_file() else base_id
+        self._processor = AutoProcessor.from_pretrained(proc_src)
+        base = AutoModelForSpeechSeq2Seq.from_pretrained(base_id, dtype=dtype)
+        merged = PeftModel.from_pretrained(base, str(adapter_dir)).merge_and_unload()
+        merged.eval()
+        if device != "cpu":
+            merged = merged.to(device)
+        elif quantize:
+            merged = torch.ao.quantization.quantize_dynamic(
+                merged, {torch.nn.Linear}, dtype=torch.qint8
+            )
+        self._model = merged
+        log.info(
+            "Loaded & merged Cohere LoRA %s (base=%s) on %s (dtype=%s, int8=%s) in %.1fs",
+            self.name, base_id, self._device, dtype, quantize, time.monotonic() - t0,
+        )
+
+    def decode(self, audio: np.ndarray, *, final: bool = False,
+               bias: Bias = Bias()) -> DecodeResult:
+        del final, bias  # hotword/prompt biasing not yet wired for Cohere ASR v2
+        if self._model is None or self._processor is None:
+            raise DecodeError("Cohere Transcribe decoder is closed")
+        wav = np.asarray(audio, dtype=np.float32).reshape(-1)
+        if wav.size == 0:
+            return DecodeResult("", (), 0.0)
+
+        import torch
+
+        t0 = time.monotonic()
+        with self._lock:
+            try:
+                inputs = self._processor.apply_transcription_request(
+                    wav,
+                    language=self._language,
+                    transcript_mode=self._transcript_mode,
+                )
+                prepared = {}
+                for k, v in inputs.items():
+                    if torch.is_tensor(v):
+                        if v.is_floating_point():
+                            v = v.to(device=self._device, dtype=self._dtype)
+                        else:
+                            v = v.to(device=self._device)
+                    prepared[k] = v
+                with torch.inference_mode():
+                    out_ids = self._model.generate(**prepared)
+                decoded = self._processor.decode(
+                    out_ids,
+                    skip_special_tokens=True,
+                    audio_chunk_index=inputs.get("audio_chunk_index"),
+                )
+                text = (decoded[0] if isinstance(decoded, list) else str(decoded)).strip()
+            except Exception as e:  # noqa: BLE001
+                raise DecodeError(f"Cohere Transcribe decode failed: {e}") from e
+        return DecodeResult(text, (), time.monotonic() - t0)
+
+    def healthy(self) -> bool:
+        return self._model is not None and self._processor is not None
+
+    def recover(self) -> None:
+        if not self.healthy():
+            self._load()
+
+    def close(self) -> None:
+        with self._lock:
+            self._model = None
+            self._processor = None

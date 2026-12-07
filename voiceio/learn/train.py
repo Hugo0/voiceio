@@ -103,13 +103,21 @@ def require_train_deps() -> None:
 def run_model_spec(run: Path, *, strict: bool = True) -> str | None:
     """`[model] name` for a fine-tune run dir, or None if not present.
 
-    Supports both Parakeet/sherpa-onnx runs (`<run>/sherpa/`) and Whisper
-    CTranslate2 runs (`<run>/ct2/model.bin`). With `strict=False`, any
-    existing `sherpa/` or `ct2/` directory is accepted (for `learn status`)."""
+    Supports Parakeet/sherpa-onnx runs (`<run>/sherpa/`), Cohere Transcribe 2.0
+    LoRA runs (`<run>/cohere/`), and Whisper CTranslate2 runs (`<run>/ct2/model.bin`).
+    With `strict=False`, any existing `sherpa/`, `cohere/`, or `ct2/` directory is
+    accepted (for `learn status`)."""
     from voiceio.learn.parakeet import is_sherpa_model_dir
     sherpa_dir = run / "sherpa"
     if is_sherpa_model_dir(sherpa_dir) or (not strict and sherpa_dir.is_dir()):
         return f"sherpa:{sherpa_dir}"
+    cohere_dir = run / "cohere"
+    if (
+        (cohere_dir / "adapter_config.json").is_file()
+        or (cohere_dir / "config.json").is_file()
+        or (not strict and cohere_dir.is_dir())
+    ):
+        return f"cohere:{cohere_dir}"
     ct2_dir = run / "ct2"
     if (ct2_dir / "model.bin").exists() or (not strict and ct2_dir.is_dir()):
         return str(ct2_dir)

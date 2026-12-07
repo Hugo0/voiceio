@@ -67,6 +67,17 @@ def _sherpa_note() -> str:
     return ""
 
 
+def _cohere_note() -> str:
+    """Why Cohere Transcribe is or isn't usable in this environment."""
+    from voiceio.core.decoders.cohere import features
+    f = features()
+    if not f.torch_installed:
+        return "needs PyTorch + transformers (Cohere ASR v2)"
+    if not f.cohere_asr_v2:
+        return "installed transformers lacks Cohere ASR v2 support"
+    return ""
+
+
 def cmd_list(args: argparse.Namespace) -> None:
     from voiceio import config
     from voiceio.core.decoders.catalog import CATALOG, default_model
@@ -82,6 +93,8 @@ def cmd_list(args: argparse.Namespace) -> None:
         if m.notes:
             print(f"{'':4}{m.notes}")
         if m.runtime == "sherpa-onnx" and (note := _sherpa_note()):
+            print(f"{'':4}{note}")
+        if m.runtime == "cohere" and (note := _cohere_note()):
             print(f"{'':4}{note}")
     tunes = _fine_tunes()
     if tunes:
@@ -145,6 +158,14 @@ def cmd_use(args: argparse.Namespace) -> None:
                 print(f"note: {note}")
             if m is not None and m.url:
                 _download(name)
+        elif runtime_of(name) == "cohere":
+            from voiceio.core.decoders.cohere import features as cohere_features
+            cf = cohere_features()
+            if not cf.usable:
+                raise SystemExit(
+                    "needs the Cohere extra first: pip install 'python-voiceio[cohere]' "
+                    "(requires torch and transformers>=5.27.0)"
+                )
     set_value("model", "name", name)
     print(f"model set to {name} — restart the daemon: voiceio service restart")
 

@@ -539,16 +539,18 @@ def _eval_pipeline() -> None:
 
 def cmd_train(args: argparse.Namespace) -> None:
     _yield_cpu()
+    from voiceio.learn.cohere import CohereTrainConfig, is_cohere_base
     from voiceio.learn.parakeet import ParakeetTrainConfig, is_parakeet_base
     base = args.base or "small"
     parakeet = is_parakeet_base(base)
-    if not parakeet and (unused := _whisper_unused()):
+    cohere = is_cohere_base(base)
+    if not parakeet and not cohere and (unused := _whisper_unused()):
         print(f"note: {unused}")
     ds = store.latest_dataset()
     if ds is None:
         raise SystemExit("no dataset — run `voiceio learn build` first")
     epochs = args.epochs if args.epochs is not None else (
-        ParakeetTrainConfig.epochs if parakeet else 4)
+        ParakeetTrainConfig.epochs if parakeet else (CohereTrainConfig.epochs if cohere else 4))
     try:
         run = _train(ds, base=base, epochs=epochs, synthetic_share=args.synthetic_share,
                      full=args.full, remote=args.remote,
@@ -594,8 +596,9 @@ def _train(ds: Path, *, base: str = "small", epochs: int = 4, synthetic_share: f
            device_augment: bool = True) -> Path | None:
     """Export `ds` and fine-tune on it; returns the run dir (None for --remote).
     An interrupted run of the same dataset and base carries on where it was."""
-    from voiceio.learn import augment, parakeet, train
+    from voiceio.learn import augment, cohere, parakeet, train
     is_pk = parakeet.is_parakeet_base(base)
+    is_coh = cohere.is_cohere_base(base)
     folder = store.learn_dir() / "exports" / ds.name
     unfinished = [r for r in _runs_of(ds, base) if not _finished(r)]
     run = unfinished[-1] if unfinished and not remote else None
@@ -628,6 +631,20 @@ def _train(ds: Path, *, base: str = "small", epochs: int = 4, synthetic_share: f
         code = subprocess.run(parakeet.train_command(_training_python(), folder, run, cfg)).returncode
         if code:
             raise RuntimeError(f"Parakeet training exited with {code}")
+        return run
+    if is_coh:
+        train.require_train_deps()
+        r_val = cohere.CohereTrainConfig.lora_r if lora_r is None else lora_r
+        cfg = cohere.CohereTrainConfig(
+            base=base,
+            epochs=epochs,
+            lora_r=r_val,
+            lora_alpha=max(r_val * 2, 16),
+            language=_train_language(),
+            decoder_only=False if full else None,
+            threads=_cfg().learn.threads,
+        )
+        cohere.train(folder, run, cfg)
         return run
     if remote:
         print("\n" + train.remote_recipe(folder, run, base))

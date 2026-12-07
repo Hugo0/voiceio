@@ -16,10 +16,14 @@ from voiceio.core.decoders.base import BiasMode
 WHISPER_DEFAULT = "small"
 PARAKEET = "parakeet-tdt-0.6b-v2"
 PARAKEET_V3 = "parakeet-tdt-0.6b-v3"
+COHERE_NANO = "cohere-transcribe-2.0-nano"
 # The 25 European languages Parakeet v3 was trained on. It detects which one
 # is spoken by itself, so `[model] language` only picks the model.
 PARAKEET_V3_LANGUAGES = frozenset(
     "bg hr cs da nl en et fi fr de el hu it lv lt mt pl pt ro sk sl es sv ru uk".split())
+# The 14 languages Cohere Transcribe 2.0 was trained on.
+COHERE_LANGUAGES = frozenset(
+    "en fr de it es pt el nl pl ar vi zh ja ko".split())
 
 
 @dataclass(frozen=True)
@@ -93,6 +97,11 @@ CATALOG: tuple[ModelInfo, ...] = (
     ModelInfo("whispercpp:http://127.0.0.1:8080", "whisper.cpp", "any GGUF", "per model",
               BiasMode.PROMPT, notes="a whisper.cpp server, e.g. a Vulkan build on an AMD "
                                      "iGPU; no hotwords, prompt only", experimental=True),
+    ModelInfo(COHERE_NANO, "cohere", "456M", "Apache-2.0", BiasMode.NONE,
+              languages=",".join(sorted(COHERE_LANGUAGES)),
+              notes="14 languages, built-in disfluency removal (`clean`), ~22x RT on CPU "
+                    "in native bfloat16; needs PyTorch + transformers with Cohere ASR v2",
+              experimental=True),
 )
 
 
@@ -105,11 +114,13 @@ def info(name: str) -> ModelInfo | None:
 
 
 def runtime_of(name: str) -> str:
-    """The runtime that decodes `[model] name`: anything that isn't a sherpa
-    or whisper.cpp model is faster-whisper (a size, HF repo, or CTranslate2
-    path such as a `voiceio learn` fine-tune)."""
+    """The runtime that decodes `[model] name`: anything that isn't a sherpa,
+    cohere, or whisper.cpp model is faster-whisper (a size, HF repo, or
+    CTranslate2 path such as a `voiceio learn` fine-tune)."""
     if name.startswith("sherpa:"):
         return "sherpa-onnx"
+    if name.startswith("cohere:"):
+        return "cohere"
     if name.startswith("whispercpp:"):
         return "whisper.cpp"
     m = info(name)
@@ -152,11 +163,13 @@ def _finetune_is_parakeet(name: str) -> bool:
 
 
 def family(name: str) -> str:
-    """'parakeet', 'whisper', 'whisper.cpp' or 'sherpa-onnx': the kind of
+    """'parakeet', 'cohere', 'whisper', 'whisper.cpp' or 'sherpa-onnx': the kind of
     model, never the name itself (a fine-tune's name is a path under $HOME)."""
     runtime = runtime_of(name)
     if runtime == "faster-whisper":
         return "whisper"
+    if runtime == "cohere":
+        return "cohere"
     if runtime == "whisper.cpp":
         return "whisper.cpp"
     m = info(name)
@@ -175,6 +188,11 @@ def is_whisper(name: str) -> bool:
 def is_parakeet(name: str) -> bool:
     """Whether `name` decodes with a Parakeet sherpa-onnx model (stock or fine-tuned)."""
     return family(name) == "parakeet"
+
+
+def is_cohere(name: str) -> bool:
+    """Whether `name` decodes with a Cohere Transcribe 2.0 model (stock or fine-tuned)."""
+    return runtime_of(name) == "cohere"
 
 
 def default_model(language: str = "en") -> str:

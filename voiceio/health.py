@@ -359,7 +359,8 @@ def _decoder_status(cfg) -> dict[str, str]:
     from voiceio.core.decoders.sherpa import features
     f = features()
     fix = f"pip install -U '{SHERPA_REQUIREMENT}'"
-    if runtime_of(cfg.model.name) == "sherpa-onnx":
+    rt = runtime_of(cfg.model.name)
+    if rt == "sherpa-onnx":
         if not f.installed:
             return {"Decoder": f"sherpa-onnx not installed — fix: {fix}"}
         if not f.length_reward:
@@ -368,7 +369,13 @@ def _decoder_status(cfg) -> dict[str, str]:
         how = "pre-tokenized" if f.pretokenized_hotwords else \
             f"sherpa-tokenized, misses many names — fix: {fix}"
         return {"Decoder": f"beam search, every proper noun as a hotword ({how})"}
-    if f.length_reward and (best := default_model(cfg.model.language)) != WHISPER_DEFAULT:
+    if rt == "cohere":
+        from voiceio.core.decoders.cohere import features as cohere_features
+        cf = cohere_features()
+        if not cf.usable:
+            return {"Decoder": "Cohere Transcribe needs PyTorch + transformers with Cohere ASR v2"}
+        return {"Decoder": "Cohere Transcribe 2.0 (clean mode, bfloat16 on CPU)"}
+    if rt == "faster-whisper" and f.length_reward and (best := default_model(cfg.model.language)) != WHISPER_DEFAULT:
         return {"Decoder": f"Whisper; {best} would put your text down several times "
                            f"sooner: voiceio models use {best}"}
     return {}

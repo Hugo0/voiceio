@@ -22,9 +22,13 @@ def capabilities_of(model_cfg) -> Capabilities:
         from voiceio.core.decoders.whispercpp import WhisperCppServer
         return WhisperCppServer.capabilities
     from voiceio.core.decoders.catalog import runtime_of
-    if runtime_of(name) == "sherpa-onnx":
+    rt = runtime_of(name)
+    if rt == "sherpa-onnx":
         from voiceio.core.decoders.sherpa import capabilities_for
         return capabilities_for(model_cfg.decoding)
+    if rt == "cohere":
+        from voiceio.core.decoders.cohere import capabilities_for as cohere_caps
+        return cohere_caps()
     from voiceio.core.decoders.faster_whisper import capabilities_for
     return capabilities_for(name)
 
@@ -48,8 +52,11 @@ def build_decoder(model_cfg, lanes: int | None = None) -> Decoder:
         from voiceio.core.decoders.whispercpp import WhisperCppServer
         return WhisperCppServer(name.split(":", 1)[1], language=model_cfg.language)
     from voiceio.core.decoders.catalog import runtime_of
-    if runtime_of(name) == "sherpa-onnx":
+    rt = runtime_of(name)
+    if rt == "sherpa-onnx":
         return _sherpa(model_cfg)
+    if rt == "cohere":
+        return _cohere(model_cfg)
 
     from voiceio.core.decoders.faster_whisper import Transcriber
     lanes = model_cfg.decode_lanes if lanes is None else lanes
@@ -104,3 +111,16 @@ def _sherpa(model_cfg) -> Decoder:
     return SherpaTransducer(model_dir, threads=model_cfg.cpu_threads or default_threads(),
                             method=model_cfg.decoding, hotwords_score=hotwords_score,
                             label=label)
+
+
+def _cohere(model_cfg) -> Decoder:
+    from voiceio.core.decoders.cohere import CohereDecoder, default_threads, resolve_source
+    source, label = resolve_source(model_cfg.name)
+    return CohereDecoder(
+        source,
+        language=model_cfg.language,
+        device=model_cfg.device,
+        compute_type=model_cfg.compute_type,
+        threads=model_cfg.cpu_threads or default_threads(),
+        label=label,
+    )

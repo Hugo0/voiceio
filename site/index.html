@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>voiceio — Local Offline Voice Dictation for Linux</title>
-<meta name="description" content="Free, open-source voice dictation for Linux (Wayland &amp; X11). Runs Parakeet-TDT or Whisper locally on CPU, streams live text via IBus, and learns your voice.">
+<title>voiceio — Local Offline Voice Dictation for Linux &amp; macOS</title>
+<meta name="description" content="Free, open-source voice dictation for Linux &amp; macOS. Runs Cohere Transcribe 2.0 Nano, Parakeet-TDT, or Whisper locally on CPU at 15–22x realtime, and learns your voice.">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#f5f6f8">
@@ -13,14 +13,14 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="voiceio">
 <meta property="og:url" content="https://voiceio.dev/">
-<meta property="og:title" content="voiceio — Local Offline Voice Dictation for Linux">
-<meta property="og:description" content="Free, open-source voice dictation for Linux (Wayland &amp; X11). Runs Parakeet-TDT or Whisper locally on CPU, streams live text via IBus, and learns your voice.">
+<meta property="og:title" content="voiceio — Local Offline Voice Dictation for Linux &amp; macOS">
+<meta property="og:description" content="Free, open-source voice dictation for Linux &amp; macOS. Runs Cohere Transcribe 2.0 Nano, Parakeet-TDT, or Whisper locally on CPU at 15–22x realtime, and learns your voice.">
 <meta property="og:image" content="https://voiceio.dev/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="voiceio — Local Offline Voice Dictation for Linux">
-<meta name="twitter:description" content="Free, open-source voice dictation for Linux (Wayland &amp; X11). Runs Parakeet-TDT or Whisper locally on CPU, streams live text via IBus, and learns your voice.">
+<meta name="twitter:title" content="voiceio — Local Offline Voice Dictation for Linux &amp; macOS">
+<meta name="twitter:description" content="Free, open-source voice dictation for Linux &amp; macOS. Runs Cohere Transcribe 2.0 Nano, Parakeet-TDT, or Whisper locally on CPU at 15–22x realtime, and learns your voice.">
 <meta name="twitter:image" content="https://voiceio.dev/og.png">
 <script type="application/ld+json">
 {"@context": "https://schema.org", "@type": "WebSite", "name": "voiceio", "url": "https://voiceio.dev/", "description": "Local, open-source voice dictation for Linux that learns your voice."}
@@ -429,7 +429,7 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
         <div class="cell-head"><span class="num">02</span><span class="label">local</span></div>
         <div class="art"><canvas data-shape="signal" data-gap="4"></canvas></div>
         <h3>The model runs on your computer.</h3>
-        <p>Whisper, or NVIDIA's Parakeet (text lands ~0.7 s after you stop talking), decodes your speech on your own CPU. No account, no server, no upload: it works offline, and there is no telemetry unless you opt in to one anonymous weekly count.</p>
+        <p>Cohere Transcribe 2.0 Nano (14 languages, ~20× realtime on CPU, built-in filler cleanup), NVIDIA's Parakeet (text lands ~0.7 s after you stop talking), or Whisper decodes your speech on your own machine. No account, no server, no upload: it works offline, and there is no telemetry unless you opt in to one anonymous weekly count.</p>
       </article>
       <article class="cell scan">
         <div class="cell-head"><span class="num">03</span><span class="label">learn</span></div>
@@ -520,7 +520,7 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
       <div class="cmd">
         <span class="label">prompt</span>
         <button type="button" class="copy" data-copy="agent-prompt">copy</button>
-<pre id="agent-prompt" class="prompt">Install voiceio, local voice dictation for Linux, on this machine. Follow the agent runbook at https://voiceio.dev/llms.txt: detect my distro, install the system packages, install python-voiceio[desktop] with pipx, and run the non-interactive setup. Before setup, ask me which hotkey I want, and whether to keep my recordings on this computer so voiceio can learn my voice (they never leave my machine). Finish with voiceio doctor and fix whatever it reports. Afterwards, offer to post a short install report (distro, desktop, what broke, what you fixed) to the public feedback board described in llms.txt.</pre>
+<pre id="agent-prompt" class="prompt">Install voiceio, local voice dictation for Linux and macOS, on this machine. Follow the agent runbook at https://voiceio.dev/llms.txt: detect my OS/distro, install the system packages if needed, install python-voiceio[desktop] (or python-voiceio[desktop,cohere] if I want Cohere Transcribe 2.0 Nano) with pipx, and run the non-interactive setup. Before setup, ask me which hotkey I want, which model I want (Parakeet-TDT or Cohere Transcribe 2.0 Nano), and whether to keep my recordings on this computer so voiceio can learn my voice (they never leave my machine). Finish with voiceio doctor and fix whatever it reports.</pre>
       </div>
     </div>
     <div class="cmds" data-panel="hand" hidden>
@@ -534,9 +534,18 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
 <span class="p">$</span> voiceio setup</pre>
       </div>
       <div class="cmd">
+        <span class="label">macos (apple silicon)</span>
+        <button type="button" class="copy" data-copy="c-mac">copy</button>
+<pre id="c-mac"><span class="c"># macOS + Cohere Transcribe 2.0 Nano (14 languages, fully local)</span>
+<span class="p">$</span> brew install pipx
+<span class="p">$</span> pipx install 'python-voiceio[desktop,cohere]'
+<span class="p">$</span> voiceio setup &amp;&amp; voiceio models use cohere-transcribe-2.0-nano</pre>
+      </div>
+      <div class="cmd">
         <span class="label">then</span>
         <button type="button" class="copy" data-copy="c2">copy</button>
 <pre id="c2"><span class="c"># setup asks for your hotkey: press it, speak, press again</span>
+<span class="p">$</span> voiceio models use cohere-transcribe-2.0-nano   <span class="c"># or parakeet-tdt-0.6b-v2</span>
 <span class="p">$</span> voiceio vocab add Kalshi     <span class="c"># a name, right away</span>
 <span class="p">$</span> voiceio learn schedule on    <span class="c"># learn every night</span>
 <span class="p">$</span> voiceio doctor               <span class="c"># what works, what doesn't</span></pre>

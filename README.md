@@ -13,7 +13,7 @@
 **[Try it in your browser at voiceio.dev](https://voiceio.dev)**: no install, the model runs in the tab.
 
 - **Types anywhere.** Press your hotkey, speak, and the words stream into the focused app with a live underlined preview (IBus), on Wayland and X11: GNOME, KDE, Hyprland, sway, i3.
-- **Runs on your machine.** Whisper, or NVIDIA's Parakeet (text lands ~0.7 s after you stop talking instead of ~4.4 s, with every name you use as a hotword), decodes your speech locally. No account, no server, no telemetry unless you opt in to one anonymous weekly count; logs never contain your words.
+- **Runs on your machine.** NVIDIA Parakeet (text lands ~0.7 s after you stop talking, with every name you use as a hotword), **Cohere Transcribe 2.0 Nano** (14 languages, built-in disfluency removal, ~20× realtime locally on CPU, Apache 2.0), or Whisper decodes your speech locally. No account, no server, no telemetry unless you opt in to one anonymous weekly count; logs never contain your words.
 - **Learns your words.** Keep your recordings (opt-in, on your disk) and voiceio fine-tunes its model on them while the machine is idle. It switches only when the new model wins on clips it never trained on. On the author's voice: 12.1% → 4.9% word errors after one night on a laptop CPU.
 
 ## Install
@@ -60,6 +60,14 @@ voiceio setup        # model, hotkey, start at login
 ```
 
 Grant `~/Applications/voiceio.app` Microphone, Accessibility and Input Monitoring in System Settings once; `voiceio doctor` checks each one and opens the right pane.
+
+**To use Cohere Transcribe 2.0 Nano** (Linux or macOS, 14 languages, ~20× realtime locally on CPU):
+
+```bash
+pipx install 'python-voiceio[desktop,cohere]'   # or: pipx inject python-voiceio 'python-voiceio[cohere]'
+voiceio models use cohere-transcribe-2.0-nano
+voiceio service restart
+```
 
 Then press your hotkey, speak, and press it again (or hold it while you speak). `voiceio doctor` shows what works, `voiceio doctor --fix` repairs what it can, and `voiceio doctor --report` shares an anonymous install report on the [feedback board](https://voiceio.dev/#feedback) (it shows you the text and asks first). Doctor offers one when a check fails, and so does the tray's "Report a problem...". A report names the last error only by its type and `file:line`, never its message. NixOS, other extras and installing from source: [docs/linux.md](docs/linux.md). Agent runbook: [INSTALL.md](INSTALL.md).
 
