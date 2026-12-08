@@ -372,17 +372,23 @@ def train(dataset_dir: Path, out_dir: Path, cfg: CohereTrainConfig) -> dict:
     import torch
 
     device = _train_device(torch)
+    on_mps = _device_kind(device) == "mps"
+    meta = None
     try:
-        return _train_on(device, dataset_dir, out_dir, cfg)
+        meta = _train_on(device, dataset_dir, out_dir, cfg)
     except NotImplementedError as e:
         # How PyTorch reports an op with no MPS kernel: the model's ops live in
         # transformers, so the whole run moves to the CPU, not the one op.
-        if _device_kind(device) != "mps":
+        if not on_mps:
             raise
         reason = str(e).split(". ")[0]
         print(f"[cohere-learn] this PyTorch cannot train the model on the Apple GPU ({reason}); "
               "training on the CPU instead", flush=True)
-    return _train_on("cpu", dataset_dir, out_dir, cfg)
+    if on_mps:
+        # The Metal pool outlives the run's tensors (13 GB after full LoRA), and
+        # `voiceio learn` goes on to evaluate in this process.
+        torch.mps.empty_cache()
+    return meta if meta is not None else _train_on("cpu", dataset_dir, out_dir, cfg)
 
 
 def _train_on(device: str, dataset_dir: Path, out_dir: Path, cfg: CohereTrainConfig) -> dict:

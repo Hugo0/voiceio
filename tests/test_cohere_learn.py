@@ -128,11 +128,13 @@ def test_per_clip_language_roundtrip(tmp_path: Path):
 
 # ── where it trains: CUDA, an Apple GPU (MPS), or the CPU ────────────────
 
-def _fake_torch(*, cuda: bool = False, mps: bool = False):
-    """A torch that reports these accelerators, whatever the test machine has."""
+def _fake_torch(*, cuda: bool = False, mps: bool = False, emptied: list | None = None):
+    """A torch that reports these accelerators, whatever the test machine has.
+    `emptied` gets an entry each time the Metal memory pool is released."""
     return types.SimpleNamespace(
         cuda=types.SimpleNamespace(is_available=lambda: cuda),
         backends=types.SimpleNamespace(mps=types.SimpleNamespace(is_available=lambda: mps)),
+        mps=types.SimpleNamespace(empty_cache=lambda: emptied.append("pool")),
     )
 
 
@@ -162,10 +164,11 @@ _NO_MPS_KERNEL = ("The operator 'aten::_fake_op' is not currently implemented fo
 
 def _train_with_fake_runs(monkeypatch, tmp_path, *, device: str, broken: str):
     """Run `cohere.train` with `_train_on` replaced: it records the device and
-    fails as PyTorch does for a missing kernel when the device is `broken`."""
+    fails as PyTorch does for a missing kernel when the device is `broken`.
+    The record also shows when the Metal memory pool was released."""
     monkeypatch.setenv("VOICEIO_TRAIN_DEVICE", device)
-    monkeypatch.setitem(sys.modules, "torch", _fake_torch())
     devices: list[str] = []
+    monkeypatch.setitem(sys.modules, "torch", _fake_torch(emptied=devices))
 
     def fake_train_on(dev, dataset_dir, out_dir, cfg):
         devices.append(dev)
@@ -180,17 +183,25 @@ def _train_with_fake_runs(monkeypatch, tmp_path, *, device: str, broken: str):
 def test_an_op_without_an_mps_kernel_moves_the_run_to_the_cpu(monkeypatch, tmp_path, capsys):
     devices, run = _train_with_fake_runs(monkeypatch, tmp_path, device="mps", broken="mps")
     assert run() == {"device": "cpu", "out": tmp_path / "run"}
-    assert devices == ["mps", "cpu"]
+    assert devices == ["mps", "pool", "cpu"]   # the GPU's memory is back before the CPU run
     said = capsys.readouterr().out
     assert "aten::_fake_op" in said and "training on the CPU instead" in said
     assert "please comment" not in said   # the reason, not PyTorch's whole advice
 
 
-def test_training_on_the_apple_gpu_does_not_touch_the_cpu_when_it_works(monkeypatch, tmp_path, capsys):
+def test_a_run_on_the_apple_gpu_gives_its_memory_pool_back(monkeypatch, tmp_path, capsys):
+    """The pool outlives the tensors, and `voiceio learn` evaluates in the same process."""
     devices, run = _train_with_fake_runs(monkeypatch, tmp_path, device="mps", broken="")
     assert run()["device"] == "mps"
-    assert devices == ["mps"]
+    assert devices == ["mps", "pool"]
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("device", ["cuda", "cuda:0", "cpu"])
+def test_other_devices_have_no_metal_pool_to_release(monkeypatch, tmp_path, device):
+    devices, run = _train_with_fake_runs(monkeypatch, tmp_path, device=device, broken="")
+    assert run()["device"] == device
+    assert devices == [device]
 
 
 @pytest.mark.parametrize("device", ["cuda", "cuda:0", "cpu"])
