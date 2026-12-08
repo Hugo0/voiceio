@@ -113,6 +113,55 @@ def resolve_source(name: str) -> tuple[str, str]:
     return name, name
 
 
+def _quantize_linear_low_ram(model, torch):
+    """Quantize every `nn.Linear` to dynamic `qint8` layer-by-layer from `bfloat16`.
+
+    Avoids materializing a full `float32` copy of the 456M model in RAM during
+    startup (cuts peak RSS from ~3.5-4.3 GB down to ~2.1 GB so the decoder fits
+    comfortably inside 4 GB cgroup / low-RAM servers).
+    """
+    import ctypes
+    import gc
+
+    q_ao = getattr(torch, "ao", None)
+    q_mod = getattr(getattr(q_ao, "nn", None), "quantized", None)
+    q_lin_cls = getattr(getattr(q_mod, "dynamic", None), "Linear", None)
+    q_cfg = getattr(getattr(q_ao, "quantization", None), "default_dynamic_qconfig", None)
+    if q_lin_cls is None or q_cfg is None or not hasattr(model, "modules"):
+        return torch.ao.quantization.quantize_dynamic(
+            model, {torch.nn.Linear}, dtype=torch.qint8, inplace=True
+        )
+
+    for mod in model.modules():
+        if not isinstance(mod, torch.nn.Linear):
+            for p in mod.parameters(recurse=False):
+                if p.dtype != torch.float32:
+                    p.data = p.data.float()
+            for name, b in list(mod.named_buffers(recurse=False)):
+                if b is not None and b.is_floating_point() and b.dtype != torch.float32:
+                    mod.register_buffer(name, b.float())
+
+    def _replace(parent) -> None:
+        for name, child in list(parent.named_children()):
+            if isinstance(child, torch.nn.Linear):
+                child.weight.data = child.weight.data.float()
+                if child.bias is not None:
+                    child.bias.data = child.bias.data.float()
+                child.qconfig = q_cfg
+                setattr(parent, name, q_lin_cls.from_float(child))
+                del child
+            else:
+                _replace(child)
+
+    _replace(model)
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:  # noqa: BLE001 — Linux glibc only
+        pass
+    return model
+
+
 class CohereDecoder:
     """Decoder backed by HuggingFace `CohereLabs/cohere-transcribe-2.0*`."""
 
@@ -162,11 +211,14 @@ class CohereDecoder:
         if ct in ("bfloat16", "bf16"):
             return torch.bfloat16, False
         # auto / default ("int8" from ModelConfig): prefer native AVX-512 BF16
-        # (22x RT, 0 WER loss) when available; fall back to float32 otherwise.
+        # (22x RT, 0 WER loss) when available; on older CPUs without AVX-512 BF16,
+        # honor explicit "int8" with dynamic int8 (~2.5x faster & half the RAM of fp32).
         cpu_mod = getattr(torch, "cpu", None)
         bf16_check = getattr(cpu_mod, "_is_avx512_bf16_supported", None)
         if callable(bf16_check) and bf16_check():
             return torch.bfloat16, False
+        if ct == "int8":
+            return torch.float32, True
         return torch.float32, False
 
     def _load(self) -> None:
@@ -205,30 +257,31 @@ class CohereDecoder:
         else:
             dtype, quantize = self._select_cpu_mode(torch)
         self._dtype = dtype
+        # When dynamic int8 is selected on CPU, load & merge weights in bfloat16
+        # (half the RAM) and quantize Linear layers one-by-one into float32/qint8.
+        load_dtype = torch.bfloat16 if quantize else dtype
 
         source_path = Path(self._source)
         adapter_cfg = source_path / "adapter_config.json" if source_path.is_dir() else None
         if adapter_cfg is not None and adapter_cfg.is_file():
-            self._load_peft_adapter(source_path, self._device, dtype, quantize)
+            self._load_peft_adapter(source_path, self._device, load_dtype, quantize)
             return
 
         t0 = time.monotonic()
         self._processor = AutoProcessor.from_pretrained(self._source)
-        model = AutoModelForSpeechSeq2Seq.from_pretrained(self._source, dtype=dtype)
+        model = AutoModelForSpeechSeq2Seq.from_pretrained(self._source, dtype=load_dtype)
         model.eval()
         if self._device != "cpu":
             model = model.to(self._device)
         elif quantize:
-            model = torch.ao.quantization.quantize_dynamic(
-                model, {torch.nn.Linear}, dtype=torch.qint8
-            )
+            model = _quantize_linear_low_ram(model, torch)
         self._model = model
         log.info(
             "Loaded Cohere Transcribe %s on %s (dtype=%s, int8=%s) in %.1fs",
             self.name, self._device, dtype, quantize, time.monotonic() - t0,
         )
 
-    def _load_peft_adapter(self, adapter_dir: Path, device: str, dtype, quantize: bool) -> None:
+    def _load_peft_adapter(self, adapter_dir: Path, device: str, load_dtype, quantize: bool) -> None:
         import json
 
         import torch
@@ -245,19 +298,18 @@ class CohereDecoder:
         t0 = time.monotonic()
         proc_src = str(adapter_dir) if (adapter_dir / "processor_config.json").is_file() else base_id
         self._processor = AutoProcessor.from_pretrained(proc_src)
-        base = AutoModelForSpeechSeq2Seq.from_pretrained(base_id, dtype=dtype)
+        base = AutoModelForSpeechSeq2Seq.from_pretrained(base_id, dtype=load_dtype)
         merged = PeftModel.from_pretrained(base, str(adapter_dir)).merge_and_unload()
+        del base
         merged.eval()
         if device != "cpu":
             merged = merged.to(device)
         elif quantize:
-            merged = torch.ao.quantization.quantize_dynamic(
-                merged, {torch.nn.Linear}, dtype=torch.qint8
-            )
+            merged = _quantize_linear_low_ram(merged, torch)
         self._model = merged
         log.info(
             "Loaded & merged Cohere LoRA %s (base=%s) on %s (dtype=%s, int8=%s) in %.1fs",
-            self.name, base_id, self._device, dtype, quantize, time.monotonic() - t0,
+            self.name, base_id, self._device, self._dtype, quantize, time.monotonic() - t0,
         )
 
     def decode(self, audio: np.ndarray, *, final: bool = False,
