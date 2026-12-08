@@ -341,6 +341,23 @@ def _collate_cached(items: list[dict], pad_id: int):
 def train(dataset_dir: Path, out_dir: Path, cfg: CohereTrainConfig) -> dict:
     """Fine-tune Cohere Transcribe 2.0 with PEFT LoRA and write `<out_dir>/cohere`."""
     import torch
+
+    device = _train_device(torch)
+    try:
+        return _train_on(device, dataset_dir, out_dir, cfg)
+    except NotImplementedError as e:
+        # How PyTorch reports an op with no MPS kernel: the model's ops live in
+        # transformers, so the whole run moves to the CPU, not the one op.
+        if _device_kind(device) != "mps":
+            raise
+        reason = str(e).split(". ")[0]
+        print(f"[cohere-learn] this PyTorch cannot train the model on the Apple GPU ({reason}); "
+              "training on the CPU instead", flush=True)
+    return _train_on("cpu", dataset_dir, out_dir, cfg)
+
+
+def _train_on(device: str, dataset_dir: Path, out_dir: Path, cfg: CohereTrainConfig) -> dict:
+    import torch
     from peft import LoraConfig, get_peft_model
     from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
 
@@ -350,7 +367,6 @@ def train(dataset_dir: Path, out_dir: Path, cfg: CohereTrainConfig) -> dict:
     torch.manual_seed(cfg.seed)
     aug_rng = np.random.default_rng(cfg.seed + 1337)
 
-    device = _train_device(torch)
     kind = _device_kind(device)   # backend decisions; transfers keep the full device
     if kind == "cpu":
         threads = cfg.threads or max(1, min(8, (os.cpu_count() or 4) // 2 or 1))

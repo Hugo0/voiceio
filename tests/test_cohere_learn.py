@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import json
+import sys
+import types
 import wave
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from voiceio.learn import cohere, train
 
@@ -121,3 +124,78 @@ def test_per_clip_language_roundtrip(tmp_path: Path):
     )
     rows = cohere.read_dataset_rows(tmp_path, "train")
     assert rows[0]["language"] == "es"
+
+
+# ── where it trains: CUDA, an Apple GPU (MPS), or the CPU ────────────────
+
+def _fake_torch(*, cuda: bool = False, mps: bool = False):
+    """A torch that reports these accelerators, whatever the test machine has."""
+    return types.SimpleNamespace(
+        cuda=types.SimpleNamespace(is_available=lambda: cuda),
+        backends=types.SimpleNamespace(mps=types.SimpleNamespace(is_available=lambda: mps)),
+    )
+
+
+@pytest.mark.parametrize("cuda, mps, want", [
+    (True, True, "cuda"), (True, False, "cuda"), (False, True, "mps"), (False, False, "cpu")])
+def test_train_device_is_cuda_then_the_apple_gpu_then_the_cpu(monkeypatch, cuda, mps, want):
+    monkeypatch.delenv("VOICEIO_TRAIN_DEVICE", raising=False)
+    assert cohere._train_device(_fake_torch(cuda=cuda, mps=mps)) == want
+
+
+@pytest.mark.parametrize("forced, want", [
+    ("cpu", "cpu"), ("mps", "mps"), (" cuda:1 ", "cuda:1"), ("", "cuda"), ("  ", "cuda")])
+def test_train_device_env_overrides_the_hardware(monkeypatch, forced, want):
+    monkeypatch.setenv("VOICEIO_TRAIN_DEVICE", forced)
+    assert cohere._train_device(_fake_torch(cuda=True, mps=True)) == want
+
+
+@pytest.mark.parametrize("device, kind", [
+    ("cuda", "cuda"), ("cuda:0", "cuda"), ("cuda:1", "cuda"), ("mps", "mps"), ("cpu", "cpu")])
+def test_device_kind_ignores_the_index(device, kind):
+    assert cohere._device_kind(device) == kind
+
+
+_NO_MPS_KERNEL = ("The operator 'aten::_fake_op' is not currently implemented for the MPS device. "
+                  "If you want this op to be considered for addition please comment on the issue.")
+
+
+def _train_with_fake_runs(monkeypatch, tmp_path, *, device: str, broken: str):
+    """Run `cohere.train` with `_train_on` replaced: it records the device and
+    fails as PyTorch does for a missing kernel when the device is `broken`."""
+    monkeypatch.setenv("VOICEIO_TRAIN_DEVICE", device)
+    monkeypatch.setitem(sys.modules, "torch", _fake_torch())
+    devices: list[str] = []
+
+    def fake_train_on(dev, dataset_dir, out_dir, cfg):
+        devices.append(dev)
+        if dev == broken:
+            raise NotImplementedError(_NO_MPS_KERNEL)
+        return {"device": dev, "out": out_dir}
+
+    monkeypatch.setattr(cohere, "_train_on", fake_train_on)
+    return devices, lambda: cohere.train(tmp_path, tmp_path / "run", cohere.CohereTrainConfig())
+
+
+def test_an_op_without_an_mps_kernel_moves_the_run_to_the_cpu(monkeypatch, tmp_path, capsys):
+    devices, run = _train_with_fake_runs(monkeypatch, tmp_path, device="mps", broken="mps")
+    assert run() == {"device": "cpu", "out": tmp_path / "run"}
+    assert devices == ["mps", "cpu"]
+    said = capsys.readouterr().out
+    assert "aten::_fake_op" in said and "training on the CPU instead" in said
+    assert "please comment" not in said   # the reason, not PyTorch's whole advice
+
+
+def test_training_on_the_apple_gpu_does_not_touch_the_cpu_when_it_works(monkeypatch, tmp_path, capsys):
+    devices, run = _train_with_fake_runs(monkeypatch, tmp_path, device="mps", broken="")
+    assert run()["device"] == "mps"
+    assert devices == ["mps"]
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("device", ["cuda", "cuda:0", "cpu"])
+def test_a_missing_op_on_another_device_is_an_error(monkeypatch, tmp_path, device):
+    devices, run = _train_with_fake_runs(monkeypatch, tmp_path, device=device, broken=device)
+    with pytest.raises(NotImplementedError):
+        run()
+    assert devices == [device]
