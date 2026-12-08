@@ -199,3 +199,32 @@ def test_a_missing_op_on_another_device_is_an_error(monkeypatch, tmp_path, devic
     with pytest.raises(NotImplementedError):
         run()
     assert devices == [device]
+
+
+@pytest.mark.parametrize("kind, decoder_only, batch, accum, want", [
+    ("mps", False, 16, 1, (4, 4)),     # 20 GB of Metal memory at batch 8 on a 48 GB Mac
+    ("mps", False, 8, 2, (4, 4)),
+    ("mps", False, 6, 1, (4, 2)),
+    ("mps", False, 4, 8, (4, 8)),
+    ("mps", True, 16, 1, (16, 1)),     # cached encoder states: 8 GB at batch 16, nothing to fit
+    ("cuda", False, 16, 1, (16, 1)),
+    ("cpu", False, 8, 2, (8, 2)),
+])
+def test_full_training_on_an_apple_gpu_takes_smaller_steps_of_the_same_batch(
+        kind, decoder_only, batch, accum, want):
+    cfg = cohere.CohereTrainConfig(batch_size=batch, grad_accum=accum)
+    fitted = cohere._fit_batch(cfg, kind, decoder_only)
+    assert (fitted.batch_size, fitted.grad_accum) == want
+    assert fitted.batch_size * fitted.grad_accum >= batch * accum   # never a smaller update
+
+
+@pytest.mark.parametrize("kind, asked, want", [
+    ("cuda", None, False),    # full encoder+decoder LoRA
+    ("mps", None, True),      # measured: full LoRA scored no better there, at 5x the time
+    ("cpu", None, True),
+    ("mps", False, False),    # --full
+    ("cpu", False, False),
+    ("cuda", True, True),
+])
+def test_only_cuda_trains_the_encoder_unless_asked(kind, asked, want):
+    assert cohere._decoder_only(cohere.CohereTrainConfig(decoder_only=asked), kind) is want

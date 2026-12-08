@@ -5,12 +5,17 @@ GPU, a remote GPU box, or Google Colab:
 
     python3 voiceio/learn/cohere.py train --dataset <dataset_dir> --out <run_dir>
 
-On CPU, `decoder_only` defaults to True: the FastConformer encoder is frozen,
-its hidden states are computed once in bfloat16 and cached in memory, and every
-epoch trains only the GQA decoder LoRA — where personal vocabulary spelling and
-proper nouns live. On GPU, full encoder+decoder LoRA runs by default with
-multi-device acoustic augmentation (desk mic, laptop mic, and phone narrowband
-simulation) so one fine-tune generalizes across all your microphones.
+It trains on CUDA, else on an Apple GPU (MPS, fp32), else on the CPU;
+`VOICEIO_TRAIN_DEVICE` overrides the choice.
+
+On CPU and on an Apple GPU, `decoder_only` defaults to True: the FastConformer
+encoder is frozen, its hidden states are computed once (in bfloat16 on an
+AVX-512 BF16 CPU) and cached in memory, and every epoch trains only the GQA
+decoder LoRA — where personal vocabulary spelling and proper nouns live. On
+CUDA, full encoder+decoder LoRA runs by default with multi-device acoustic
+augmentation (desk mic, laptop mic, and phone narrowband simulation) so one
+fine-tune generalizes across all your microphones; `--full` asks for it
+elsewhere.
 
 Saves a compact PEFT LoRA adapter (~15-30 MB) under `<run_dir>/cohere/` plus
 `train.json` metadata. `voiceio`'s `CohereDecoder` (`cohere:<run_dir>/cohere`)
@@ -69,7 +74,7 @@ class CohereTrainConfig:
     max_grad_norm: float = 1.0
     language: str = "en"
     transcript_mode: str = "clean"
-    decoder_only: bool | None = None  # None -> True on CPU, False on CUDA
+    decoder_only: bool | None = None  # None -> False on CUDA, True on CPU and MPS
     device_augment: bool = True       # simulate desk / laptop / phone microphones
     augment_prob: float = 0.55
     threads: int = 0                  # 0 -> half logical CPUs (capped at 8)
@@ -242,6 +247,30 @@ def _device_kind(device: str) -> str:
     return device.partition(":")[0]
 
 
+def _decoder_only(cfg: CohereTrainConfig, kind: str) -> bool:
+    """Train only the decoder? As asked; else everywhere but on CUDA. An Apple
+    GPU holds full LoRA and runs it fast, but on a 165-clip set it scored no
+    better on held-out clips than decoder-only did, for 5 times the time and
+    3 times the memory."""
+    return (kind != "cuda") if cfg.decoder_only is None else cfg.decoder_only
+
+
+# Measured on a 48 GB M4 Pro with clips up to 28 s: full encoder+decoder LoRA
+# holds 13 GB of Metal memory at batch 4 and 20 GB at batch 8, at the same
+# clips per second. Decoder-only training on cached encoder states holds 4 GB
+# at batch 4 and 8 GB at batch 16, so it keeps its batch.
+MPS_MAX_BATCH = 4
+
+
+def _fit_batch(cfg: CohereTrainConfig, kind: str, decoder_only: bool) -> CohereTrainConfig:
+    """`cfg` with a batch an Apple GPU holds and an effective batch at least
+    as large: fewer clips per step, more steps per update."""
+    if kind != "mps" or decoder_only or cfg.batch_size <= MPS_MAX_BATCH:
+        return cfg
+    steps = math.ceil(cfg.batch_size / MPS_MAX_BATCH)
+    return dataclasses.replace(cfg, batch_size=MPS_MAX_BATCH, grad_accum=cfg.grad_accum * steps)
+
+
 def _clip_language(row_lang: str | None, default_lang: str) -> str:
     if row_lang and row_lang in COHERE_LANGUAGES:
         return row_lang
@@ -378,7 +407,11 @@ def _train_on(device: str, dataset_dir: Path, out_dir: Path, cfg: CohereTrainCon
     )
     use_fp16_amp = kind == "cuda" and not use_bf16
     dtype = torch.bfloat16 if use_bf16 else torch.float32
-    decoder_only = (kind == "cpu") if cfg.decoder_only is None else cfg.decoder_only
+    decoder_only = _decoder_only(cfg, kind)
+    if (fitted := _fit_batch(cfg, kind, decoder_only)) is not cfg:
+        print(f"[cohere-learn] batch {fitted.batch_size} x {fitted.grad_accum} steps per update on {device} "
+              f"(in place of {cfg.batch_size} x {cfg.grad_accum})", flush=True)
+        cfg = fitted
 
     base_id = resolve_base_id(cfg.base)
     rows = read_dataset_rows(dataset_dir, "train")
@@ -588,7 +621,8 @@ def main(argv: list[str] | None = None) -> None:
     t.add_argument("--lora-alpha", type=int, default=64)
     t.add_argument("--language", default="en")
     t.add_argument("--transcript-mode", default="clean", choices=("clean", "verbatim"))
-    t.add_argument("--full", action="store_true", help="Train encoder+decoder LoRA even on CPU")
+    t.add_argument("--full", action="store_true",
+                   help="Train encoder+decoder LoRA even on CPU or an Apple GPU")
     t.add_argument("--no-device-augment", action="store_true", help="Disable multi-device mic augmentation")
     t.add_argument("--seed", type=int, default=0)
 

@@ -85,7 +85,7 @@ def register(sub: argparse._SubParsersAction) -> None:
     t.add_argument("--no-device-augment", action="store_true",
                    help="disable multi-device (home/laptop/phone) audio augmentation for Parakeet")
     t.add_argument("--full", action="store_true",
-                   help="also adapt the encoder to your voice/mic (slow on CPU; default on GPU)")
+                   help="also adapt the encoder to your voice/mic (slow on CPU; default on a CUDA GPU)")
     t.add_argument("--remote", action="store_true",
                    help="only export, and print the commands for a GPU box")
     t.add_argument("--colab", action="store_true",
