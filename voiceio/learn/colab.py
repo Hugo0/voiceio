@@ -81,16 +81,20 @@ def pack_opus_chunks(dataset_dir: Path, chunks_dir: Path) -> list[Path]:
 
 def _remote_train_script(cfg: CohereTrainConfig) -> str:
     aug_flag = "" if cfg.device_augment else " --no-device-augment"
-    return f"""import concurrent.futures, os, shutil, subprocess
+    return f"""import shutil, subprocess
 from pathlib import Path
 
 def sh(cmd):
     print(f"$ {{cmd}}", flush=True)
-    subprocess.check_call(cmd, shell=True)
+    p = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    for line in p.stdout:
+        print(line, end="", flush=True)
+    rc = p.wait()
+    if rc != 0:
+        raise subprocess.CalledProcessError(rc, cmd)
 
 sh("nvidia-smi --query-gpu=name,memory.total --format=csv,noheader")
-sh("pip install -q -U 'transformers>=5.27.0' peft sentencepiece protobuf")
-sh("which ffmpeg || (apt-get -qq update && apt-get -qq install -y ffmpeg)")
+sh("pip install -q -U 'transformers>=5.27.0' peft sentencepiece protobuf soundfile")
 
 ds = Path("/content/voiceio_ds")
 if ds.exists():
@@ -98,13 +102,6 @@ if ds.exists():
 ds.mkdir(parents=True)
 sh("cat /content/part_* | tar -C /content/voiceio_ds -xf -")
 sh("rm -f /content/part_*")
-
-oggs = sorted((ds / "train").glob("*.ogg"))
-def dec(o: Path):
-    subprocess.check_call(["ffmpeg", "-v", "error", "-y", "-i", str(o), "-ar", "16000", "-ac", "1", str(o.with_suffix(".wav"))])
-    o.unlink()
-with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as ex:
-    list(ex.map(dec, oggs))
 
 try:
     sh(
@@ -149,8 +146,13 @@ def train_on_colab(
         subprocess.check_call([colab, "new", "-s", session, "--gpu", gpu])
         try:
             subprocess.check_call([colab, "upload", "-s", session, str(trainer), "/content/cohere.py"])
-            for p in parts:
-                subprocess.check_call([colab, "upload", "-s", session, str(p), f"/content/{p.name}"])
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+                list(ex.map(
+                    lambda p: subprocess.check_call(
+                        [colab, "upload", "-s", session, str(p), f"/content/{p.name}"]
+                    ),
+                    parts,
+                ))
             script_path = tmp_path / "run_train.py"
             script_path.write_text(_remote_train_script(cfg), encoding="utf-8")
             subprocess.check_call([colab, "exec", "-s", session, "--timeout", "0", "-f", str(script_path)])

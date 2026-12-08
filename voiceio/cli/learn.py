@@ -644,12 +644,13 @@ def _train(ds: Path, *, base: str = "small", epochs: int = 4, synthetic_share: f
             print("\n" + cohere.remote_recipe(folder, run, base))
             return None
         r_val = (64 if colab else cohere.CohereTrainConfig.lora_r) if lora_r is None else lora_r
+        lang = _cfg().model.language or "en"
         cfg = cohere.CohereTrainConfig(
             base=base,
             epochs=epochs,
             lora_r=r_val,
             lora_alpha=max(r_val * 2, 16),
-            language=_train_language(),
+            language="en" if lang == "auto" else lang,
             decoder_only=False if (full or colab) else None,
             device_augment=device_augment,
             threads=_cfg().learn.threads,

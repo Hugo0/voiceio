@@ -131,6 +131,7 @@ class Label:
     segments: tuple[Segment, ...]
     source: str             # "teacher:<model>" or "human"
     ts: float
+    language: str | None = None
 
     @property
     def text(self) -> str:
@@ -141,15 +142,17 @@ class Label:
         return self.source == "human"
 
     def to_json(self) -> str:
-        return json.dumps({"audio": self.audio, "source": self.source, "ts": self.ts,
-                           "segments": [asdict(s) for s in self.segments]},
-                          ensure_ascii=False)
+        payload: dict = {"audio": self.audio, "source": self.source, "ts": self.ts,
+                         "segments": [asdict(s) for s in self.segments]}
+        if self.language:
+            payload["language"] = self.language
+        return json.dumps(payload, ensure_ascii=False)
 
     @classmethod
     def from_json(cls, line: str) -> Label:
         d = json.loads(line)
         return cls(d["audio"], tuple(Segment(**s) for s in d["segments"]),
-                   d["source"], d["ts"])
+                   d["source"], d["ts"], language=d.get("language"))
 
 
 def load_labels() -> dict[str, Label]:
@@ -171,8 +174,9 @@ def load_labels() -> dict[str, Label]:
 
 
 def add_label(audio: str, segments: list[Segment] | tuple[Segment, ...],
-              source: str) -> Label:
-    lab = Label(audio=audio, segments=tuple(segments), source=source, ts=time.time())
+              source: str, *, language: str | None = None) -> Label:
+    lab = Label(audio=audio, segments=tuple(segments), source=source, ts=time.time(),
+                language=language)
     path = labels_path()
     config.private_dir(path.parent)
     new = not path.exists()
@@ -280,6 +284,8 @@ def build_dataset(*, reviewed_only: bool = False) -> Path:
         considered.append(clip.audio)
         split = split_of(clip.audio)
         base = {"file_name": str(clip.path), "label_source": lab.source, "source": clip.source}
+        if lab.language:
+            base["language"] = lab.language
         if split == "test":
             rows[split].append({**base, "start": 0.0, "end": clip.duration,
                                 "text": lab.text, "raw": clip.raw})

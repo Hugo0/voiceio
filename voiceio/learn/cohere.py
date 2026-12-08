@@ -45,6 +45,8 @@ COHERE_HF = {
     "cohere-transcribe-2.0": "CohereLabs/cohere-transcribe-2.0",
 }
 
+COHERE_LANGUAGES = frozenset("en fr de it es pt el nl pl ar vi zh ja ko".split())
+
 LORA_TARGETS = (
     "q_proj", "k_proj", "v_proj", "o_proj",
     "gate_proj", "up_proj", "down_proj",
@@ -58,8 +60,8 @@ class CohereTrainConfig:
     epochs: int = 5
     lr: float = 2e-4
     weight_decay: float = 1e-2
-    batch_size: int = 8
-    grad_accum: int = 2
+    batch_size: int = 4
+    grad_accum: int = 8
     lora_r: int = 32
     lora_alpha: int = 64
     lora_dropout: float = 0.05
@@ -114,7 +116,19 @@ def remote_recipe(dataset_dir: Path, run_dir: Path, base: str = "cohere-transcri
 
 
 def load_wav_16k(path: Path) -> np.ndarray:
-    """Read a 16 kHz mono WAV into float32 [-1, 1] without soundfile/torchaudio."""
+    """Read a 16 kHz mono WAV (or OGG/FLAC via soundfile) into float32 [-1, 1]."""
+    if path.suffix.lower() != ".wav":
+        import soundfile as sf
+        data, sr = sf.read(str(path), dtype="float32", always_2d=False)
+        data = np.asarray(data, dtype=np.float32)
+        if data.ndim > 1:
+            data = data.mean(axis=1)
+        if sr != SAMPLE_RATE and data.size > 0:
+            n_out = max(1, int(round(data.size * SAMPLE_RATE / sr)))
+            x_old = np.linspace(0.0, 1.0, data.size, endpoint=False)
+            x_new = np.linspace(0.0, 1.0, n_out, endpoint=False)
+            data = np.interp(x_new, x_old, data).astype(np.float32)
+        return data
     with wave.open(str(path), "rb") as w:
         ch = w.getnchannels()
         sw = w.getsampwidth()
@@ -189,12 +203,19 @@ def read_dataset_rows(dataset_dir: Path, split: str = "train") -> list[dict]:
         text = str(row.get("text", "")).strip()
         if not text:
             continue
-        fp = Path(row["file_name"])
+        raw_fp = row.get("audio") or row.get("file_name")
+        if not raw_fp:
+            continue
+        fp = Path(raw_fp)
         if not fp.is_absolute():
             fp = dataset_dir / fp
         if not fp.is_file():
-            continue
-        rows.append({"file_name": str(fp), "text": text})
+            alt = fp.with_suffix(".ogg")
+            if alt.is_file():
+                fp = alt
+            else:
+                continue
+        rows.append({"file_name": str(fp), "text": text, "language": row.get("language")})
     return rows
 
 
@@ -202,6 +223,12 @@ def _cpu_bf16_ok(torch) -> bool:
     cpu_mod = getattr(torch, "cpu", None)
     fn = getattr(cpu_mod, "_is_avx512_bf16_supported", None)
     return bool(callable(fn) and fn())
+
+
+def _clip_language(row_lang: str | None, default_lang: str) -> str:
+    if row_lang and row_lang in COHERE_LANGUAGES:
+        return row_lang
+    return default_lang if default_lang in COHERE_LANGUAGES else "en"
 
 
 def _collate_full(items: list[dict], processor, cfg: CohereTrainConfig, rng: np.random.Generator | None = None):
@@ -217,7 +244,7 @@ def _collate_full(items: list[dict], processor, cfg: CohereTrainConfig, rng: np.
             wav = augment_waveform(wav, rng)
         inp = processor.apply_transcription_request(
             wav,
-            language=cfg.language,
+            language=_clip_language(it.get("language"), cfg.language),
             transcript_mode=cfg.transcript_mode,
         )
         feat = inp["input_features"][0]
@@ -328,7 +355,7 @@ def train(dataset_dir: Path, out_dir: Path, cfg: CohereTrainConfig) -> dict:
         if dur < cfg.min_secs or dur > cfg.max_secs:
             skipped += 1
             continue
-        samples.append({"wav": wav, "text": r["text"], "dur": dur})
+        samples.append({"wav": wav, "text": r["text"], "dur": dur, "language": r.get("language")})
     if not samples:
         raise RuntimeError(f"no training clips in [{cfg.min_secs}s, {cfg.max_secs}s] under {dataset_dir}")
 
@@ -354,7 +381,7 @@ def train(dataset_dir: Path, out_dir: Path, cfg: CohereTrainConfig) -> dict:
             for idx, s in enumerate(samples, 1):
                 inp = processor.apply_transcription_request(
                     s["wav"],
-                    language=cfg.language,
+                    language=_clip_language(s.get("language"), cfg.language),
                     transcript_mode=cfg.transcript_mode,
                 )
                 tgt = processor.tokenizer.encode(s["text"], add_special_tokens=False)
@@ -467,6 +494,12 @@ def train(dataset_dir: Path, out_dir: Path, cfg: CohereTrainConfig) -> dict:
                 scheduler.step()
                 optimizer.zero_grad(set_to_none=True)
                 global_step += 1
+            if bi % 200 == 0:
+                print(
+                    f"[cohere-learn] epoch {epoch}/{cfg.epochs} batch {bi}/{math.ceil(len(order)/cfg.batch_size)} "
+                    f"loss={ep_loss/ep_batches:.4f} elapsed={time.monotonic()-t0:.0f}s",
+                    flush=True,
+                )
 
         last_loss = ep_loss / max(1, ep_batches)
         print(

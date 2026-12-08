@@ -80,6 +80,7 @@ class WhisperTeacher:
         self._model = load_model(model, device=device, compute_type=compute_type,
                                  cpu_threads=threads or max(4, (os.cpu_count() or 8) // 2))
         self._language = None if language in ("", "auto") else language   # None: detect
+        self.last_language: str | None = self._language
         terms = [t for t in vocabulary if t]
         # Prompt, not hotwords: hotwords are capped at 223 tokens; a prompt
         # of the most important terms still biases spelling. The tokenizer
@@ -99,12 +100,13 @@ class WhisperTeacher:
         if stop_press_sample is not None or (self._trim_tail and self._vad is not None):
             audio = trim_trailing_silence(
                 audio, self._vad, stop_press_sample=stop_press_sample)
-        segs, _ = self._model.transcribe(
+        segs, info = self._model.transcribe(
             audio, language=self._language, beam_size=5, vad_filter=False,
             initial_prompt=self._prompt, condition_on_previous_text=False,
             # Library-default temperature fallback: slower on hard windows but
             # it rescues repetition loops, and a teacher has time to spare.
         )
+        self.last_language = getattr(info, "language", None) or self._language
         return tuple(Segment(round(s.start, 2), round(s.end, 2), s.text.strip())
                      for s in segs if s.text.strip())
 
@@ -127,7 +129,8 @@ def label_clips(clips: Iterable[Clip], teacher: WhisperTeacher, *,
         except Exception:  # noqa: BLE001 — one bad file must not stop a batch
             log.exception("teacher failed on %s", clip.audio)
             continue
-        add_label(clip.audio, segments, teacher.name)
+        add_label(clip.audio, segments, teacher.name,
+                  language=getattr(teacher, "last_language", None))
         done += 1
         if progress:
             progress(done, clip, time.monotonic() - t0)

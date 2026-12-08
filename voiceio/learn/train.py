@@ -156,6 +156,8 @@ def export(dataset: Path, out: Path, *, extra_train_rows: list[dict] = (),
             out_row = {"audio": rel, "text": row["text"]}
             if row.get("parts"):
                 out_row["parts"] = row["parts"]
+            if row.get("language"):
+                out_row["language"] = row["language"]
             lines.append(json.dumps(out_row, ensure_ascii=False))
         (out / f"{split}.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
         counts[split] = len(lines)

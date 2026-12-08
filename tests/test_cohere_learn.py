@@ -48,14 +48,17 @@ def test_load_wav_16k_and_read_dataset_rows(tmp_path: Path):
     manifest = tmp_path / "train.jsonl"
     manifest.write_text(
         json.dumps({"file_name": "clip.wav", "text": "SwarmRider"}) + "\n"
+        + json.dumps({"audio": "clip8k.wav", "text": "voiceio"}) + "\n"
         + json.dumps({"file_name": "missing.wav", "text": "ignored"}) + "\n"
         + json.dumps({"file_name": "clip8k.wav", "text": "  "}) + "\n",
         encoding="utf-8",
     )
     rows = cohere.read_dataset_rows(tmp_path, "train")
-    assert len(rows) == 1
+    assert len(rows) == 2
     assert rows[0]["text"] == "SwarmRider"
     assert rows[0]["file_name"] == str(wav_path)
+    assert rows[1]["text"] == "voiceio"
+    assert rows[1]["file_name"] == str(wav_8k)
 
 
 def test_run_model_spec_recognizes_cohere_run(tmp_path: Path):
@@ -92,3 +95,29 @@ def test_colab_remote_script_wipes_personal_data():
     assert "--lora-r 64" in script
     assert "finally:" in script
     assert 'shutil.rmtree("/content/voiceio_ds", ignore_errors=True)' in script
+
+
+def test_per_clip_language_roundtrip(tmp_path: Path):
+    from voiceio.learn.store import Label, Segment
+
+    lab = Label("a.wav", (Segment(0.0, 1.0, "hola mundo"),), "teacher:large-v3-turbo", 1.0, language="es")
+    restored = Label.from_json(lab.to_json())
+    assert restored.language == "es"
+
+    # Backwards-compatible with older labels lacking `language`
+    old = Label.from_json(json.dumps({"audio": "b.wav", "source": "human", "ts": 2.0, "segments": []}))
+    assert old.language is None
+
+    assert cohere._clip_language("es", "en") == "es"
+    assert cohere._clip_language("pt", "en") == "pt"
+    assert cohere._clip_language(None, "en") == "en"
+    assert cohere._clip_language("xx", "en") == "en"
+
+    wav = tmp_path / "es.wav"
+    _write_wav(wav, np.zeros(16000, dtype=np.float32))
+    (tmp_path / "train.jsonl").write_text(
+        json.dumps({"audio": "es.wav", "text": "hola mundo", "language": "es"}) + "\n",
+        encoding="utf-8",
+    )
+    rows = cohere.read_dataset_rows(tmp_path, "train")
+    assert rows[0]["language"] == "es"
