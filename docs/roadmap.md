@@ -10,7 +10,8 @@ Evaluated on the maintainer's `v0007` held-out dataset (84 clips, 80.8 min, 12,5
 |---|---|---|---:|---:|---:|---:|
 | `cohere-transcribe-2.0-nano` (`clean`, fp32) | No | None | **5.90%** | 73.5% (50/68) | 11.6× RT | 2.43 s |
 | `cohere-transcribe-2.0-nano` (`clean`, CPU `bf16`) | No | None | **5.90%** | 73.5% (50/68) | **22.4× RT** | **~1.1 s** |
-| `cohere-transcribe-2.0-nano` + 4.8-min CPU LoRA (`r=32`, 273 clips, `bf16`) | LoRA r=32 (CPU) | None | **5.87%** | **82.4%** (56/68) | **20.3× RT** | **1.22 s** |
+| `cohere-transcribe-2.0-nano` + `v0008` GPU LoRA (`r=64`, `alpha=80`, 4,703 clips, `bf16`) | **LoRA r=64 (GPU)** | None | **4.62%** (`581/12582`) | **88.2%** (`60/68`) | **22.0× RT** | **1.08 s** |
+| `cohere-transcribe-2.0-nano` + 4.8-min CPU LoRA (`r=32`, 273 clips, `bf16`) | LoRA r=32 (CPU) | None | 5.87% | 82.4% (56/68) | 20.3× RT | 1.22 s |
 | `cohere-transcribe-2.0-nano` (`clean`, dynamic int8) | No | None | 7.44% *(+1.54 pts)* | 69.1% (47/68) | 27.1× RT | 0.87 s |
 | `parakeet-tdt-0.6b-v2` (sherpa-onnx int8) | No | 349 proper nouns | 6.71% | 77.9% (53/68) | 7.7–12× RT | ~1.4 s |
 | `parakeet-tdt-0.6b-v2-lora64` *(current best)* | LoRA r=64 | 349 proper nouns | 6.00% | **95.6%** (65/68) | 13.8× RT | ~1.4 s |
