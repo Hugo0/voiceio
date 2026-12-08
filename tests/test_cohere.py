@@ -249,3 +249,15 @@ def test_missing_transformers_raises_decode_error(monkeypatch):
     )
     with pytest.raises(DecodeError, match="transformers>=5.27.0"):
         build_decoder(ModelConfig(name=catalog.COHERE_NANO))
+
+
+def test_long_audio_splits_into_bounded_chunks(monkeypatch):
+    state = _install_fake_stack(monkeypatch, text="chunk", cuda=False, bf16_cpu=True)
+    dec = build_decoder(ModelConfig(name=catalog.COHERE_NANO, language="en"))
+    # 70s audio -> 3 sequential <=30s chunks (bounded RAM on multi-minute clips)
+    wav = np.ones(16000 * 70, dtype=np.float32) * 0.1
+    wav[16000 * 25 : 16000 * 26] = 0.0  # quiet spot at 25s
+    res = dec.decode(wav, final=True)
+    assert len(state["requests"]) == 3
+    assert all(r["samples"] <= 16000 * 30 for r in state["requests"])
+    assert res.text == "chunk chunk chunk"

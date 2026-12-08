@@ -51,6 +51,40 @@ SUPPORTED_LANGUAGES: frozenset[str] = frozenset(
 )
 
 DEFAULT_TRANSCRIPT_MODE = "clean"
+# Decode at most 30s per generate() call so multi-minute clips don't batch
+# dozens of 30s chunks in parallel and spike activation/KV-cache RAM.
+MAX_CHUNK_SECS = 30.0
+_CUT_SEARCH_FROM_SECS = 22.0
+_SAMPLE_RATE = 16000
+
+
+def _split_long_audio(wav: np.ndarray, max_secs: float = MAX_CHUNK_SECS) -> list[np.ndarray]:
+    """Split audio longer than `max_secs` at the quietest interior 200ms spot."""
+    max_samples = int(max_secs * _SAMPLE_RATE)
+    if wav.size <= max_samples:
+        return [wav]
+    search_from = int(_CUT_SEARCH_FROM_SECS * _SAMPLE_RATE)
+    win = int(0.2 * _SAMPLE_RATE)
+    chunks: list[np.ndarray] = []
+    start = 0
+    while start < wav.size:
+        if wav.size - start <= max_samples:
+            chunks.append(wav[start:])
+            break
+        lo = start + search_from
+        hi = start + max_samples
+        seg = wav[lo:hi]
+        if seg.size >= win:
+            # Energy in non-overlapping 200ms frames; cut at the quietest one.
+            n_frames = seg.size // win
+            frames = seg[: n_frames * win].reshape(n_frames, win)
+            quiet_idx = int(np.argmin(np.mean(frames * frames, axis=1)))
+            cut = lo + quiet_idx * win + win // 2
+        else:
+            cut = hi
+        chunks.append(wav[start:cut])
+        start = cut
+    return chunks
 
 
 @dataclass(frozen=True)
@@ -324,32 +358,39 @@ class CohereDecoder:
         import torch
 
         t0 = time.monotonic()
+        chunks = _split_long_audio(wav)
+        parts: list[str] = []
         with self._lock:
             try:
-                inputs = self._processor.apply_transcription_request(
-                    wav,
-                    language=self._language,
-                    transcript_mode=self._transcript_mode,
-                )
-                prepared = {}
-                for k, v in inputs.items():
-                    if torch.is_tensor(v):
-                        if v.is_floating_point():
-                            v = v.to(device=self._device, dtype=self._dtype)
-                        else:
-                            v = v.to(device=self._device)
-                    prepared[k] = v
-                with torch.inference_mode():
-                    out_ids = self._model.generate(**prepared)
-                decoded = self._processor.decode(
-                    out_ids,
-                    skip_special_tokens=True,
-                    audio_chunk_index=inputs.get("audio_chunk_index"),
-                )
-                text = (decoded[0] if isinstance(decoded, list) else str(decoded)).strip()
+                for chunk in chunks:
+                    if chunk.size == 0:
+                        continue
+                    inputs = self._processor.apply_transcription_request(
+                        chunk,
+                        language=self._language,
+                        transcript_mode=self._transcript_mode,
+                    )
+                    prepared = {}
+                    for k, v in inputs.items():
+                        if torch.is_tensor(v):
+                            if v.is_floating_point():
+                                v = v.to(device=self._device, dtype=self._dtype)
+                            else:
+                                v = v.to(device=self._device)
+                        prepared[k] = v
+                    with torch.inference_mode():
+                        out_ids = self._model.generate(**prepared)
+                    decoded = self._processor.decode(
+                        out_ids,
+                        skip_special_tokens=True,
+                        audio_chunk_index=inputs.get("audio_chunk_index"),
+                    )
+                    piece = (decoded[0] if isinstance(decoded, list) else str(decoded)).strip()
+                    if piece:
+                        parts.append(piece)
             except Exception as e:  # noqa: BLE001
                 raise DecodeError(f"Cohere Transcribe decode failed: {e}") from e
-        return DecodeResult(text, (), time.monotonic() - t0)
+        return DecodeResult(" ".join(parts), (), time.monotonic() - t0)
 
     def healthy(self) -> bool:
         return self._model is not None and self._processor is not None
