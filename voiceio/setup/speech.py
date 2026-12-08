@@ -29,7 +29,7 @@ PARAKEET_INSTALL_CHOICE = (PARAKEET_CHOICE[0], PARAKEET_CHOICE[1],
                            "Fastest, best on names; English only "
                            "(recommended, installs sherpa-onnx ~16 MB)")
 COHERE_CHOICE = ("cohere-transcribe-2.0-nano", "900 MB",
-                 "Cohere Transcribe 2.0 Nano — 14 languages, clean mode, ~20x realtime on CPU")
+                 "14 languages, clean mode, proper-noun hotwords, ~20x RT on CPU (recommended)")
 
 
 def model_choices(language: str = "en", *, offer_install: bool = False,
@@ -41,8 +41,11 @@ def model_choices(language: str = "en", *, offer_install: bool = False,
     work (see `fetch.can_install_sherpa`). Only an interactive wizard asks for
     it; the non-interactive setup never installs packages by itself.
     """
-    from voiceio.core.decoders.catalog import COHERE_LANGUAGES, default_model
+    from voiceio.core.decoders.catalog import COHERE_LANGUAGES, COHERE_NANO, default_model
     from voiceio.core.decoders.cohere import features as cohere_features
+    if default_model(language) == COHERE_NANO:
+        return [COHERE_CHOICE] + [
+            (n, size, desc.replace(" (recommended)", "")) for n, size, desc in MODELS]
     extra: list[tuple[str, str, str]] = []
     if cohere_features().usable and (not language or language == "auto" or language in COHERE_LANGUAGES):
         extra.append(COHERE_CHOICE)
@@ -67,7 +70,7 @@ def _can_offer_sherpa_install() -> bool:
 
 def default_choice(choices: list[tuple[str, str, str]]) -> int:
     from voiceio.setup.ui import _index_of
-    return 0 if choices[0][0] == PARAKEET_CHOICE[0] else _index_of(choices, "small", 2)
+    return 0 if choices[0][0] in (COHERE_CHOICE[0], PARAKEET_CHOICE[0]) else _index_of(choices, "small", 2)
 
 
 def _install_sherpa() -> bool:

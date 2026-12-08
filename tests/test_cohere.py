@@ -169,7 +169,7 @@ def test_catalog_and_routing():
     info = catalog.info(catalog.COHERE_NANO)
     assert info is not None
     assert info.license == "Apache-2.0"
-    assert info.experimental is True
+    assert info.experimental is False
 
     caps = capabilities_of(ModelConfig(name=catalog.COHERE_NANO))
     assert caps.bias == BiasMode.UNBOUNDED
@@ -299,3 +299,24 @@ def test_trie_logits_processor():
     out2 = proc(torch.tensor([[1, 2, 10]], dtype=torch.long), scores.clone())
     assert float(out2[0, 11]) == pytest.approx(3.0)
     assert float(out2[0, 21]) == pytest.approx(0.0)
+
+
+def test_default_model_and_setup_prefer_cohere_when_installed(monkeypatch):
+    from voiceio.core.decoders import cohere
+    from voiceio.setup import speech
+
+    # Default (cohere not installed in test sandbox) stays Whisper small
+    assert catalog.default_model("en") == "small"
+
+    monkeypatch.setattr(
+        cohere, "features",
+        lambda: CohereFeatures(torch_installed=True, transformers_installed=True, cohere_asr_v2=True),
+    )
+    assert catalog.default_model("en") == catalog.COHERE_NANO
+    assert catalog.default_model("es") == catalog.COHERE_NANO
+    assert catalog.default_model("auto") == catalog.COHERE_NANO
+    assert catalog.default_model("sw") == "small"  # unsupported language falls back
+
+    choices = speech.model_choices("en", offer_install=True)
+    assert choices[0][0] == catalog.COHERE_NANO
+    assert speech.default_choice(choices) == 0

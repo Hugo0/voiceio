@@ -99,9 +99,8 @@ CATALOG: tuple[ModelInfo, ...] = (
                                      "iGPU; no hotwords, prompt only", experimental=True),
     ModelInfo(COHERE_NANO, "cohere", "456M", "Apache-2.0", BiasMode.UNBOUNDED,
               languages=",".join(sorted(COHERE_LANGUAGES)),
-              notes="14 languages, built-in disfluency removal (`clean`), proper-noun trie "
-                    "hotwords, ~20x RT on CPU; needs PyTorch + transformers>=5.27.0",
-              experimental=True),
+              notes="default when [cohere] is installed: 14 languages, built-in disfluency "
+                    "removal (`clean`), unbounded proper-noun trie hotwords, ~20x RT on CPU"),
 )
 
 
@@ -198,12 +197,17 @@ def is_cohere(name: str) -> bool:
 def default_model(language: str = "en") -> str:
     """`[model] name` when the config doesn't set one.
 
-    Parakeet once the installed sherpa-onnx has the NeMo TDT
-    modified_beam_search fix (without it, hotwords lose speech — see
-    CLAUDE.md "Model choice"), so the default flips by itself when upstream
-    ships the fix. English gets v2; the other languages Parakeet v3 covers get
-    v3; the rest keep Whisper.
+    1. Cohere Transcribe 2.0 Nano when `[cohere]` (`torch` + `transformers>=5.27.0`)
+       is installed and the language is one of its 14 languages (or `"auto"`):
+       beats stock Parakeet on WER, vocab recall, speed, and multilingual support.
+    2. Parakeet when `sherpa-onnx` has the NeMo TDT modified_beam_search fix
+       (English gets v2; the other 24 European languages get v3).
+    3. Whisper `small` otherwise.
     """
+    if not language or language == "auto" or language in COHERE_LANGUAGES:
+        from voiceio.core.decoders.cohere import features as cohere_features
+        if cohere_features().usable:
+            return COHERE_NANO
     if language in PARAKEET_V3_LANGUAGES:
         from voiceio.core.decoders.sherpa import features
         if features().length_reward:

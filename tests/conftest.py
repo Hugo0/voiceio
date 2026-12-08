@@ -289,8 +289,9 @@ def pytest_sessionfinish(session, exitstatus):
 
 @pytest.fixture(autouse=True)
 def _no_sherpa_features(monkeypatch):
-    """The default decoder depends on the installed sherpa-onnx: pin it to
-    "not installed" so results don't vary with the developer's venv. Tests of
-    the Parakeet path patch `features` themselves."""
-    from voiceio.core.decoders import sherpa
+    """The default decoder depends on optional runtimes (sherpa-onnx, cohere):
+    pin both to "not installed" so results don't vary with the developer's venv.
+    Tests of those paths patch `features` themselves."""
+    from voiceio.core.decoders import cohere, sherpa
     monkeypatch.setattr(sherpa, "features", lambda: sherpa.SherpaFeatures())
+    monkeypatch.setattr(cohere, "features", lambda: cohere.CohereFeatures())
