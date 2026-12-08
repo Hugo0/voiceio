@@ -225,6 +225,23 @@ def _cpu_bf16_ok(torch) -> bool:
     return bool(callable(fn) and fn())
 
 
+def _train_device(torch) -> str:
+    """CUDA, then Apple's MPS, then CPU; `VOICEIO_TRAIN_DEVICE` overrides."""
+    forced = os.environ.get("VOICEIO_TRAIN_DEVICE", "").strip()
+    if forced:
+        return forced
+    if torch.cuda.is_available():
+        return "cuda"
+    if torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
+
+
+def _device_kind(device: str) -> str:
+    """The backend of a device string: "cuda" for "cuda:0"."""
+    return device.partition(":")[0]
+
+
 def _clip_language(row_lang: str | None, default_lang: str) -> str:
     if row_lang and row_lang in COHERE_LANGUAGES:
         return row_lang
@@ -333,17 +350,19 @@ def train(dataset_dir: Path, out_dir: Path, cfg: CohereTrainConfig) -> dict:
     torch.manual_seed(cfg.seed)
     aug_rng = np.random.default_rng(cfg.seed + 1337)
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    if device == "cpu":
+    device = _train_device(torch)
+    kind = _device_kind(device)   # backend decisions; transfers keep the full device
+    if kind == "cpu":
         threads = cfg.threads or max(1, min(8, (os.cpu_count() or 4) // 2 or 1))
         torch.set_num_threads(threads)
+    # An Apple GPU trains in fp32: neither bf16 nor the CUDA fp16 scaler applies.
     use_bf16 = (
-        (device == "cuda" and torch.cuda.is_bf16_supported())
-        or (device == "cpu" and _cpu_bf16_ok(torch))
+        (kind == "cuda" and torch.cuda.is_bf16_supported())
+        or (kind == "cpu" and _cpu_bf16_ok(torch))
     )
-    use_fp16_amp = device == "cuda" and not use_bf16
+    use_fp16_amp = kind == "cuda" and not use_bf16
     dtype = torch.bfloat16 if use_bf16 else torch.float32
-    decoder_only = (device == "cpu") if cfg.decoder_only is None else cfg.decoder_only
+    decoder_only = (kind == "cpu") if cfg.decoder_only is None else cfg.decoder_only
 
     base_id = resolve_base_id(cfg.base)
     rows = read_dataset_rows(dataset_dir, "train")
