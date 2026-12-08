@@ -97,10 +97,10 @@ CATALOG: tuple[ModelInfo, ...] = (
     ModelInfo("whispercpp:http://127.0.0.1:8080", "whisper.cpp", "any GGUF", "per model",
               BiasMode.PROMPT, notes="a whisper.cpp server, e.g. a Vulkan build on an AMD "
                                      "iGPU; no hotwords, prompt only", experimental=True),
-    ModelInfo(COHERE_NANO, "cohere", "456M", "Apache-2.0", BiasMode.NONE,
+    ModelInfo(COHERE_NANO, "cohere", "456M", "Apache-2.0", BiasMode.UNBOUNDED,
               languages=",".join(sorted(COHERE_LANGUAGES)),
-              notes="14 languages, built-in disfluency removal (`clean`), ~22x RT on CPU "
-                    "in native bfloat16; needs PyTorch + transformers with Cohere ASR v2",
+              notes="14 languages, built-in disfluency removal (`clean`), proper-noun trie "
+                    "hotwords, ~20x RT on CPU; needs PyTorch + transformers>=5.27.0",
               experimental=True),
 )
 

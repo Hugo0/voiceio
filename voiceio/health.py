@@ -374,7 +374,7 @@ def _decoder_status(cfg) -> dict[str, str]:
         cf = cohere_features()
         if not cf.usable:
             return {"Decoder": "Cohere Transcribe needs PyTorch + transformers with Cohere ASR v2"}
-        return {"Decoder": "Cohere Transcribe 2.0 (clean mode, bfloat16 on CPU)"}
+        return {"Decoder": "Cohere Transcribe 2.0 (clean mode, proper-noun trie hotwords)"}
     if rt == "faster-whisper" and f.length_reward and (best := default_model(cfg.model.language)) != WHISPER_DEFAULT:
         return {"Decoder": f"Whisper; {best} would put your text down several times "
                            f"sooner: voiceio models use {best}"}

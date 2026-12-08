@@ -197,7 +197,9 @@ still installable with `voiceio models sherpa --patched`).
 | whisper-small fine-tune v0001 (beam 2, ~35 hotwords) | 6.02% | 79.4% | ≈3 s |
 | Parakeet-TDT-0.6b-v2 int8, MBS 4 paths, length_reward 0.5, proper-noun hotwords @2.0 | 6.71% | 77.9% | **≈1.4 s** |
 | Parakeet-TDT-0.6b-v2 LoRA r=64 fine-tune (2026-11-29, same hotwords) | 6.00% | **95.6%** | ≈1.4 s |
+| Cohere Transcribe 2.0 Nano (`clean` + trie hotwords, 0-shot, CPU `bf16`, 2026-12-08) | 5.91% | **79.4%** | **≈1.1 s** |
 | Cohere Transcribe 2.0 Nano (`clean`, 0-shot, no hotwords, CPU `bf16`, 2026-12-07) | 5.90% | 73.5% | **≈1.1 s** (`22.4× RT`) |
+| Cohere Transcribe 2.0 Nano + `v0008` GPU LoRA + trie hotwords (`r=64`, `alpha=80`, CPU `bf16`, 2026-12-08) | **4.83%** | **92.6%** | **≈1.1 s** |
 | Cohere Transcribe 2.0 Nano + `v0008` GPU LoRA (`r=64`, `alpha=80`, 4,703 clips, CPU `bf16`, 2026-12-08) | **4.62%** | 88.2% | **≈1.08 s** (`22.0× RT`) |
 | Cohere Transcribe 2.0 Nano + 4.8-min CPU LoRA (`r=32`, 273 clips, CPU `bf16`, 2026-12-07) | 5.87% | 82.4% | ≈1.2 s (`20.3× RT`) |
 | Parakeet, same, *all* terms as hotwords | worse: lowercase jargon gets inserted where it wasn't said | | |

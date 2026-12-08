@@ -172,7 +172,7 @@ def test_catalog_and_routing():
     assert info.experimental is True
 
     caps = capabilities_of(ModelConfig(name=catalog.COHERE_NANO))
-    assert caps.bias == BiasMode.NONE
+    assert caps.bias == BiasMode.UNBOUNDED
 
 
 def test_resolve_source(tmp_path: Path):
@@ -261,3 +261,41 @@ def test_long_audio_splits_into_bounded_chunks(monkeypatch):
     assert len(state["requests"]) == 3
     assert all(r["samples"] <= 16000 * 30 for r in state["requests"])
     assert res.text == "chunk chunk chunk"
+
+
+def test_proper_nouns_filtering():
+    from voiceio.core.decoders.cohere import _proper_nouns
+
+    assert _proper_nouns("SwarmRider, voiceio, Kalshi, hetzner, SwarmRider") == ("SwarmRider", "Kalshi")
+    assert _proper_nouns("all, lowercase, only") == ()
+
+
+def test_trie_logits_processor():
+    torch = pytest.importorskip("torch")
+    from voiceio.core.decoders.cohere import TrieHotwordLogitsProcessor
+
+    class TinyTokenizer:
+        vocab = {"Swarm": 10, "Rider": 11, "Kal": 20, "shi": 21}
+
+        def encode(self, text, add_special_tokens=False):
+            t = text.strip()
+            if t == "SwarmRider":
+                return [10, 11]
+            if t == "Kalshi":
+                return [20, 21]
+            return []
+
+    proc = TrieHotwordLogitsProcessor(
+        TinyTokenizer(), ("SwarmRider", "Kalshi"), start_boost=1.5, cont_boost=3.0
+    )
+    # No prefix yet: only start tokens (10, 20) get +1.5
+    scores = torch.zeros((1, 30), dtype=torch.float32)
+    out = proc(torch.tensor([[1, 2, 3]], dtype=torch.long), scores.clone())
+    assert float(out[0, 10]) == pytest.approx(1.5)
+    assert float(out[0, 20]) == pytest.approx(1.5)
+    assert float(out[0, 11]) == pytest.approx(0.0)
+
+    # After emitting token 10 ("Swarm"), continuation token 11 ("Rider") gets +3.0
+    out2 = proc(torch.tensor([[1, 2, 10]], dtype=torch.long), scores.clone())
+    assert float(out2[0, 11]) == pytest.approx(3.0)
+    assert float(out2[0, 21]) == pytest.approx(0.0)

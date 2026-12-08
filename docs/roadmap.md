@@ -9,8 +9,10 @@ Evaluated on the maintainer's `v0007` held-out dataset (84 clips, 80.8 min, 12,5
 | Model | Fine-tuned | Hotwords | WER ↓ | Vocab Recall ↑ | CPU Speed ↑ | ~18s Clip |
 |---|---|---|---:|---:|---:|---:|
 | `cohere-transcribe-2.0-nano` (`clean`, fp32) | No | None | **5.90%** | 73.5% (50/68) | 11.6× RT | 2.43 s |
-| `cohere-transcribe-2.0-nano` (`clean`, CPU `bf16`) | No | None | **5.90%** | 73.5% (50/68) | **22.4× RT** | **~1.1 s** |
-| `cohere-transcribe-2.0-nano` + `v0008` GPU LoRA (`r=64`, `alpha=80`, 4,703 clips, `bf16`) | **LoRA r=64 (GPU)** | None | **4.62%** (`581/12582`) | **88.2%** (`60/68`) | **22.0× RT** | **1.08 s** |
+| `cohere-transcribe-2.0-nano` + `v0008` GPU LoRA + trie hotwords (`bf16`) | **LoRA r=64 (GPU)** | **Unbounded proper nouns** | **4.83%** (`608/12582`) | **92.6%** (`63/68`) | **~20× RT** | **~1.1 s** |
+| `cohere-transcribe-2.0-nano` + `v0008` GPU LoRA (`r=64`, `alpha=80`, `bf16`) | **LoRA r=64 (GPU)** | None | **4.62%** (`581/12582`) | 88.2% (`60/68`) | **22.0× RT** | **1.08 s** |
+| `cohere-transcribe-2.0-nano` (`clean` + trie hotwords, CPU `bf16`) | No | **Unbounded proper nouns** | **5.91%** (`743/12582`) | **79.4%** (`54/68`) | **~20× RT** | **~1.1 s** |
+| `cohere-transcribe-2.0-nano` (`clean`, CPU `bf16`) | No | None | 5.90% | 73.5% (50/68) | 22.4× RT | ~1.1 s |
 | `cohere-transcribe-2.0-nano` + 4.8-min CPU LoRA (`r=32`, 273 clips, `bf16`) | LoRA r=32 (CPU) | None | 5.87% | 82.4% (56/68) | 20.3× RT | 1.22 s |
 | `cohere-transcribe-2.0-nano` (`clean`, dynamic int8) | No | None | 7.44% *(+1.54 pts)* | 69.1% (47/68) | 27.1× RT | 0.87 s |
 | `parakeet-tdt-0.6b-v2` (sherpa-onnx int8) | No | 349 proper nouns | 6.71% | 77.9% (53/68) | 7.7–12× RT | ~1.4 s |
