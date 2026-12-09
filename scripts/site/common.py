@@ -4,9 +4,18 @@ import json
 import re
 from pathlib import Path
 
-SITE = Path(__file__).resolve().parents[2] / "site"
+ROOT = Path(__file__).resolve().parents[2]
+SITE = ROOT / "site"
 ORIGIN = "https://voiceio.dev"
-CHECKED = "2026-10-10"
+CHECKED = "2026-12-09"
+
+
+def _voiceio_version() -> str:
+    m = re.search(r'__version__\s*=\s*"([^"]+)"', (ROOT / "voiceio" / "__init__.py").read_text())
+    return m.group(1) if m else "1.24"
+
+
+VOICEIO_VERSION = _voiceio_version()
 
 FAVICON = ("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' "
            "fill='%2384cc3a'/%3E%3Cpath d='M3 7h2v2H3zM6 4h2v8H6zM9 6h2v4H9zM12 7h1v2h-1z' fill='%23151820'/%3E%3C/svg%3E")
@@ -17,6 +26,9 @@ COMPARE = [  # (slug, label)
     ("talon", "Talon"), ("whisper", "Whisper"),
 ]
 GUIDES = [
+    ("/fine-tune-cohere/", "Fine-tune Cohere Transcribe 2.0"),
+    ("/fine-tune-parakeet/", "Fine-tune Parakeet"),
+    ("/fine-tune-qwen3-tts/", "Fine-tune Qwen3-TTS & Pocket TTS"),
     ("/linux-voice-dictation/", "Voice dictation on Linux"),
     ("/offline-speech-to-text/", "Offline speech to text"),
     ("/whisper-dictation-wayland/", "Whisper dictation on Wayland"),
@@ -46,8 +58,8 @@ def header(current: str = "") -> str:
 
 
 def footer() -> str:
-    links = "\n        ".join(f'<a href="/vs/{s}/">{"and" if s == "whisper" else "vs"} {esc(l)}</a>' for s, l in COMPARE)
-    guides = "\n        ".join(f'<a href="{p}">{esc(l)}</a>' for p, l in GUIDES)
+    links = "\n        ".join(f'<a href="/vs/{s}/">{"and" if s == "whisper" else "vs"} {esc(label)}</a>' for s, label in COMPARE)
+    guides = "\n        ".join(f'<a href="{p}">{esc(label)}</a>' for p, label in GUIDES)
     return f"""<footer>
   <div class="wrap">
     <nav class="compare label" aria-label="Compare">
@@ -97,8 +109,8 @@ def page(*, path: str, og: str, title: str, desc: str, crumbs, body: str, faq=No
             {"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": strip_tags(a)}} for q, a in faq]})
     if app_ld:
         ld.append({"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "voiceio",
-                   "description": "Local, open-source voice dictation for Linux that fine-tunes itself on your voice.",
-                   "url": ORIGIN + "/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Linux",
+                   "description": "Local, open-source voice dictation for Linux and macOS that fine-tunes itself on your voice.",
+                   "url": ORIGIN + "/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Linux, macOS",
                    "license": "https://opensource.org/licenses/MIT", "isAccessibleForFree": True,
                    "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
                    "downloadUrl": "https://pypi.org/project/python-voiceio/",
@@ -150,7 +162,7 @@ def page(*, path: str, og: str, title: str, desc: str, crumbs, body: str, faq=No
 
 
 def cta(heading="Try voiceio", text=None) -> str:
-    text = text or ("Free and MIT licensed. Install it with pipx on Linux, or try the dictation in your browser first: "
+    text = text or ("Free and MIT licensed. Install it with pipx on Linux or macOS, or try the dictation in your browser first: "
                     "the demo on the home page runs a small speech model inside the tab.")
     return f"""<section class="band" aria-labelledby="cta-h">
   <span class="label">// get it</span>

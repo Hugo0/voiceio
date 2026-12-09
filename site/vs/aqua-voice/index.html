@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>voiceio vs Aqua Voice (2026): Offline Linux Alternative</title>
+<title>voiceio vs Aqua Voice: offline Linux alternative</title>
 <meta name="description" content="Aqua Voice vs voiceio: a cloud dictation app for Mac, Windows and phones vs local, open-source dictation for Linux. Checked 2026-10-10.">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
@@ -12,13 +12,13 @@
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="voiceio">
 <meta property="og:url" content="https://voiceio.dev/vs/aqua-voice/">
-<meta property="og:title" content="voiceio vs Aqua Voice (2026): Offline Linux Alternative">
+<meta property="og:title" content="voiceio vs Aqua Voice: offline Linux alternative">
 <meta property="og:description" content="Aqua Voice vs voiceio: a cloud dictation app for Mac, Windows and phones vs local, open-source dictation for Linux. Checked 2026-10-10.">
 <meta property="og:image" content="https://voiceio.dev/og/aqua-voice.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="voiceio vs Aqua Voice (2026): Offline Linux Alternative">
+<meta name="twitter:title" content="voiceio vs Aqua Voice: offline Linux alternative">
 <meta name="twitter:description" content="Aqua Voice vs voiceio: a cloud dictation app for Mac, Windows and phones vs local, open-source dictation for Linux. Checked 2026-10-10.">
 <meta name="twitter:image" content="https://voiceio.dev/og/aqua-voice.png">
 <script type="application/ld+json">
@@ -52,8 +52,8 @@
 <header class="head">
   <span class="label">// compare</span>
   <h1>voiceio vs Aqua Voice</h1>
-  <p class="lede">Aqua Voice is a polished commercial dictation app for Mac, Windows, iPhone and Android. It runs its own speech model, Avalon, in the cloud, adds language-model formatting, and can read on-screen context to get names and code right. voiceio is free, open-source dictation for Linux that decodes speech on your own computer and fine-tunes itself on your voice. Aqua does not run on Linux and needs a connection for dictation; voiceio runs only on Linux, and does not try to match Aqua's AI editing features.</p>
-  <div class="meta"><span class="chip">Aqua: cloud</span><span class="chip">voiceio: local</span><span class="chip">different platforms</span><span class="chip on">checked 2026-10-10</span></div>
+  <p class="lede">Aqua Voice is a polished commercial dictation app for Mac, Windows, iPhone and Android. It runs its own speech model, Avalon, in the cloud, adds language-model formatting, and can read on-screen context to get names and code right. voiceio is free, open-source dictation for Linux and macOS that decodes speech on your own computer (Cohere Transcribe 2.0 Nano, Parakeet-TDT, or Whisper) and fine-tunes itself on your voice. Aqua does not run on Linux and needs a connection for dictation; voiceio runs fully offline on Linux and macOS, and does not try to match Aqua's cloud AI editing features.</p>
+  <div class="meta"><span class="chip">Aqua: cloud</span><span class="chip">voiceio: local</span><span class="chip">different platforms</span><span class="chip on">checked 2026-12-09</span></div>
 </header>
 
 <section class="part" aria-labelledby="choose">
@@ -87,21 +87,21 @@
   <span class="label">// side by side</span>
   <h2 id="features">Feature comparison</h2>
   <div class="table-scroll"><table class="cmp">
-    <caption class="label" style="text-align:left;padding:12px 14px 0">voiceio vs Aqua Voice · checked 2026-10-10</caption>
-    <thead><tr><th scope="col">&nbsp;</th><th scope="col">voiceio 1.5</th><th scope="col">Aqua Voice</th></tr></thead>
+    <caption class="label" style="text-align:left;padding:12px 14px 0">voiceio vs Aqua Voice · checked 2026-12-09</caption>
+    <thead><tr><th scope="col">&nbsp;</th><th scope="col">voiceio 1.24.2</th><th scope="col">Aqua Voice</th></tr></thead>
     <tbody>
-      <tr><th scope="row">Platforms</th><td class="us">Linux: Wayland and X11 (GNOME, KDE, Hyprland, sway, i3). Untested best-effort path on Windows/macOS</td><td>Mac, Windows 10/11, iOS 17+, Android 10+. Not Linux (a CLI for settings and file transcription installs on Linux)</td></tr>
+      <tr><th scope="row">Platforms</th><td class="us">Linux (Wayland &amp; X11: GNOME, KDE, Hyprland, sway, i3) and macOS (Apple Silicon: native launcher, recording bubble, launchd)</td><td>Mac, Windows 10/11, iOS 17+, Android 10+. Not Linux (a CLI for settings and file transcription installs on Linux)</td></tr>
       <tr><th scope="row">Price</th><td class="us">Free, MIT</td><td>Free (1,000 words); Pro $8/mo yearly or $10 monthly; Max $24/mo yearly or $30 monthly; Business from $19/seat/mo (pricing page, 2026-10-10)</td></tr>
       <tr><th scope="row">Where speech is decoded</th><td class="us">On your computer. Optional text-only cloud cleanup, off by default</td><td>Cloud; internet needed for cloud dictation</td></tr>
-      <tr><th scope="row">Speech models</th><td class="us">faster-whisper small (default), medium, large-v3-turbo, distil-large-v3; experimental Parakeet and whisper.cpp server</td><td>Own model, Avalon, plus language-model post-processing; Realtime mode uses a third-party provider</td></tr>
+      <tr><th scope="row">Speech models</th><td class="us">Cohere Transcribe 2.0 Nano (default with [cohere], 14 languages, clean mode, ~20x RT on CPU/MPS), NVIDIA Parakeet-TDT-0.6b-v2/v3 (sherpa-onnx, ~0.7s stop latency), faster-whisper, whisper.cpp server</td><td>Own model, Avalon, plus language-model post-processing; Realtime mode uses a third-party provider</td></tr>
       <tr><th scope="row">Open source</th><td class="us">Yes (MIT)</td><td>No</td></tr>
-      <tr><th scope="row">Live typing into apps</th><td class="us">Yes: underlined preview in the focused app through IBus, corrected in place, committed when you stop</td><td>Default inserts after you stop. Realtime Mode (Max plan) shows words live in Aqua&#x27;s toolbar; text lands in the app when you finish</td></tr>
-      <tr><th scope="row">Custom vocabulary</th><td class="us">Hotwords ranked by use (about 35 per decode) plus find-and-replace corrections</td><td>Dictionary, replacements, custom instructions, synced across devices</td></tr>
-      <tr><th scope="row">Learns from you</th><td class="us">Yes: optional LoRA fine-tune on your own recordings, on CPU, kept only if it wins on held-out clips</td><td>Not stated (manual dictionary; optional screen context)</td></tr>
+      <tr><th scope="row">Live typing into apps</th><td class="us">Yes: live underlined preview via IBus on Linux; live recording bubble + commit on macOS</td><td>Default inserts after you stop. Realtime Mode (Max plan) shows words live in Aqua&#x27;s toolbar; text lands in the app when you finish</td></tr>
+      <tr><th scope="row">Custom vocabulary</th><td class="us">Unbounded proper-noun hotwords (trie LogitsProcessor on Cohere, Aho-Corasick on Parakeet; ranked ~35 on Whisper) plus find-and-replace corrections</td><td>Dictionary, replacements, custom instructions, synced across devices</td></tr>
+      <tr><th scope="row">Learns from you</th><td class="us">Yes: built-in LoRA fine-tuning on your own recordings (local CPU, Apple Silicon MPS, CUDA, or one-command Google Colab --colab), kept only if it wins on held-out clips</td><td>Not stated (manual dictionary; optional screen context)</td></tr>
       <tr><th scope="row">Voice commands</th><td class="us">Dictation commands only (&quot;new line&quot;, &quot;scratch that&quot;, &quot;correct that&quot;)</td><td>Edit Mode, &quot;Send it&quot; (Max), Computer Control beta on macOS</td></tr>
     </tbody>
   </table></div>
-  <p class="note">Aqua Voice facts are from its official site, docs or repository, read on 2026-10-10 (sources below). Prices are as listed on that date and can change. voiceio facts are from its <a href="https://github.com/Hugo0/voiceio#readme">README</a>. Spotted something out of date? <a href="https://github.com/Hugo0/voiceio/issues/new">Open an issue</a>.</p>
+  <p class="note">Aqua Voice facts are from its official site, docs or repository, read on 2026-12-09 (sources below). Prices are as listed on that date and can change. voiceio facts are from its <a href="https://github.com/Hugo0/voiceio#readme">README</a>. Spotted something out of date? <a href="https://github.com/Hugo0/voiceio/issues/new">Open an issue</a>.</p>
 </section>
 
 <section class="part" aria-labelledby="faq">
@@ -130,7 +130,7 @@
 <section class="band" aria-labelledby="cta-h">
   <span class="label">// get it</span>
   <h2 id="cta-h" style="margin-top:10px">Try voiceio</h2>
-  <p>Free and MIT licensed. Install it with pipx on Linux, or try the dictation in your browser first: the demo on the home page runs a small speech model inside the tab.</p>
+  <p>Free and MIT licensed. Install it with pipx on Linux or macOS, or try the dictation in your browser first: the demo on the home page runs a small speech model inside the tab.</p>
   <div class="cta">
     <a class="pill solid" href="/#install"><span class="d" aria-hidden="true">◇</span>Install voiceio</a>
     <a class="pill" href="/"><span class="d" aria-hidden="true">▸</span>Try it in your browser</a>
@@ -139,7 +139,7 @@
 </section>
 
 <section class="part sources" aria-labelledby="src">
-  <span class="label">// sources · last checked 2026-10-10</span>
+  <span class="label">// sources · last checked 2026-12-09</span>
   <h2 id="src" style="font-size:20px">Sources</h2>
   <ul>
     <li><a href="https://aquavoice.com/pricing" rel="nofollow">Aqua Voice pricing</a></li>
@@ -181,8 +181,9 @@
         <a href="/vs/whisper/">and Whisper</a>
     </nav>
     <nav class="compare label" aria-label="Guides">
+        <a href="/fine-tune-cohere/">Fine-tune Cohere Transcribe 2.0</a>
         <a href="/fine-tune-parakeet/">Fine-tune Parakeet</a>
-        <a href="/fine-tune-qwen3-tts/">Fine-tune Qwen3-TTS</a>
+        <a href="/fine-tune-qwen3-tts/">Fine-tune Qwen3-TTS &amp; Pocket TTS</a>
         <a href="/linux-voice-dictation/">Voice dictation on Linux</a>
         <a href="/offline-speech-to-text/">Offline speech to text</a>
         <a href="/whisper-dictation-wayland/">Whisper dictation on Wayland</a>

@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Whisper &amp; Parakeet Dictation on Wayland (2026) | voiceio</title>
-<meta name="description" content="Dictate on Wayland with Whisper or Parakeet-TDT: voiceio types into any app via IBus with live underlined preview on GNOME, KDE, Hyprland, and sway.">
+<title>Whisper dictation on Wayland with live preview | voiceio</title>
+<meta name="description" content="Dictate with Whisper on Wayland: voiceio types into any app through IBus with a live preview, on GNOME, KDE, Hyprland and sway. Local and open source.">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#f5f6f8">
@@ -12,14 +12,14 @@
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="voiceio">
 <meta property="og:url" content="https://voiceio.dev/whisper-dictation-wayland/">
-<meta property="og:title" content="Whisper &amp; Parakeet Dictation on Wayland (2026) | voiceio">
-<meta property="og:description" content="Dictate on Wayland with Whisper or Parakeet-TDT: voiceio types into any app via IBus with live underlined preview on GNOME, KDE, Hyprland, and sway.">
+<meta property="og:title" content="Whisper dictation on Wayland with live preview | voiceio">
+<meta property="og:description" content="Dictate with Whisper on Wayland: voiceio types into any app through IBus with a live preview, on GNOME, KDE, Hyprland and sway. Local and open source.">
 <meta property="og:image" content="https://voiceio.dev/og/whisper-dictation-wayland.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Whisper &amp; Parakeet Dictation on Wayland (2026) | voiceio">
-<meta name="twitter:description" content="Dictate on Wayland with Whisper or Parakeet-TDT: voiceio types into any app via IBus with live underlined preview on GNOME, KDE, Hyprland, and sway.">
+<meta name="twitter:title" content="Whisper dictation on Wayland with live preview | voiceio">
+<meta name="twitter:description" content="Dictate with Whisper on Wayland: voiceio types into any app through IBus with a live preview, on GNOME, KDE, Hyprland and sway. Local and open source.">
 <meta name="twitter:image" content="https://voiceio.dev/og/whisper-dictation-wayland.png">
 <script type="application/ld+json">
 {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "voiceio", "item": "https://voiceio.dev/"}, {"@type": "ListItem", "position": 2, "name": "Whisper dictation on Wayland", "item": "https://voiceio.dev/whisper-dictation-wayland/"}]}
@@ -28,7 +28,7 @@
 {"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Why is dictation hard on Wayland?", "acceptedAnswer": {"@type": "Answer", "text": "Wayland does not let one app type into another or read global hotkeys the way X11 did. Tools work around it with input methods (IBus, fcitx5), virtual keyboards (wtype, ydotool, dotool) or the compositor's own key bindings."}}, {"@type": "Question", "name": "Why IBus instead of ydotool or wtype?", "acceptedAnswer": {"@type": "Answer", "text": "An input method can show an underlined preview that is corrected in place and then committed. Keystroke tools can only type and backspace, which is slower and can drop characters on rapid corrections. voiceio uses IBus first and falls back to wtype or ydotool."}}, {"@type": "Question", "name": "Does it work with fcitx5 (Omarchy)?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. If fcitx5 is your input method, voiceio leaves it alone and types the words with wtype or ydotool as you speak, without the in-place preview."}}, {"@type": "Question", "name": "How do I bind the hotkey on Hyprland or sway?", "acceptedAnswer": {"@type": "Answer", "text": "Use the built-in evdev hotkey, or bind voiceio toggle in your compositor, e.g. bind = CTRL ALT, V, exec, voiceio toggle on Hyprland."}}]}
 </script>
 <script type="application/ld+json">
-{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "voiceio", "description": "Local, open-source voice dictation for Linux that fine-tunes itself on your voice.", "url": "https://voiceio.dev/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Linux", "license": "https://opensource.org/licenses/MIT", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "downloadUrl": "https://pypi.org/project/python-voiceio/", "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]}
+{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "voiceio", "description": "Local, open-source voice dictation for Linux and macOS that fine-tunes itself on your voice.", "url": "https://voiceio.dev/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Linux, macOS", "license": "https://opensource.org/licenses/MIT", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "downloadUrl": "https://pypi.org/project/python-voiceio/", "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]}
 </script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%2384cc3a'/%3E%3Cpath d='M3 7h2v2H3zM6 4h2v8H6zM9 6h2v4H9zM12 7h1v2h-1z' fill='%23151820'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -131,7 +131,7 @@ bindsym Ctrl+Alt+v exec voiceio toggle</code></pre>
 <section class="band" aria-labelledby="cta-h">
   <span class="label">// get it</span>
   <h2 id="cta-h" style="margin-top:10px">Try voiceio</h2>
-  <p>Free and MIT licensed. Install it with pipx on Linux, or try the dictation in your browser first: the demo on the home page runs a small speech model inside the tab.</p>
+  <p>Free and MIT licensed. Install it with pipx on Linux or macOS, or try the dictation in your browser first: the demo on the home page runs a small speech model inside the tab.</p>
   <div class="cta">
     <a class="pill solid" href="/#install"><span class="d" aria-hidden="true">◇</span>Install voiceio</a>
     <a class="pill" href="/"><span class="d" aria-hidden="true">▸</span>Try it in your browser</a>
@@ -154,8 +154,9 @@ bindsym Ctrl+Alt+v exec voiceio toggle</code></pre>
         <a href="/vs/whisper/">and Whisper</a>
     </nav>
     <nav class="compare label" aria-label="Guides">
+        <a href="/fine-tune-cohere/">Fine-tune Cohere Transcribe 2.0</a>
         <a href="/fine-tune-parakeet/">Fine-tune Parakeet</a>
-        <a href="/fine-tune-qwen3-tts/">Fine-tune Qwen3-TTS</a>
+        <a href="/fine-tune-qwen3-tts/">Fine-tune Qwen3-TTS &amp; Pocket TTS</a>
         <a href="/linux-voice-dictation/">Voice dictation on Linux</a>
         <a href="/offline-speech-to-text/">Offline speech to text</a>
         <a href="/whisper-dictation-wayland/">Whisper dictation on Wayland</a>

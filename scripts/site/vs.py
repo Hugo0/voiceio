@@ -1,4 +1,4 @@
-from common import page, write, cta, faq_html, esc, CHECKED, COMPARE
+from common import page, write, cta, faq_html, esc, CHECKED, COMPARE, VOICEIO_VERSION
 
 ROWS = ["platforms", "price", "processing", "models", "open", "live", "vocab", "learns", "control"]
 ROW_LABEL = {
@@ -6,15 +6,15 @@ ROW_LABEL = {
     "open": "Open source", "live": "Live typing into apps", "vocab": "Custom vocabulary",
     "learns": "Learns from you", "control": "Voice commands",
 }
-V = {  # voiceio, from README / CONTRIBUTING, v1.5.0
-    "platforms": "Linux: Wayland and X11 (GNOME, KDE, Hyprland, sway, i3). Untested best-effort path on Windows/macOS",
+V = {  # voiceio, synced with README / CONTRIBUTING
+    "platforms": "Linux (Wayland & X11: GNOME, KDE, Hyprland, sway, i3) and macOS (Apple Silicon: native launcher, recording bubble, launchd)",
     "price": "Free, MIT",
     "processing": "On your computer. Optional text-only cloud cleanup, off by default",
-    "models": "faster-whisper small (default), medium, large-v3-turbo, distil-large-v3; experimental Parakeet and whisper.cpp server",
+    "models": "Cohere Transcribe 2.0 Nano (default with [cohere], 14 languages, clean mode, ~20x RT on CPU/MPS), NVIDIA Parakeet-TDT-0.6b-v2/v3 (sherpa-onnx, ~0.7s stop latency), faster-whisper, whisper.cpp server",
     "open": "Yes (MIT)",
-    "live": "Yes: underlined preview in the focused app through IBus, corrected in place, committed when you stop",
-    "vocab": "Hotwords ranked by use (about 35 per decode) plus find-and-replace corrections",
-    "learns": "Yes: optional LoRA fine-tune on your own recordings, on CPU, kept only if it wins on held-out clips",
+    "live": "Yes: live underlined preview via IBus on Linux; live recording bubble + commit on macOS",
+    "vocab": "Unbounded proper-noun hotwords (trie LogitsProcessor on Cohere, Aho-Corasick on Parakeet; ranked ~35 on Whisper) plus find-and-replace corrections",
+    "learns": "Yes: built-in LoRA fine-tuning on your own recordings (local CPU, Apple Silicon MPS, CUDA, or one-command Google Colab --colab), kept only if it wins on held-out clips",
     "control": "Dictation commands only (\"new line\", \"scratch that\", \"correct that\")",
 }
 
@@ -69,7 +69,7 @@ C["aqua-voice"] = dict(
     name="Aqua Voice", url="https://aquavoice.com",
     title="voiceio vs Aqua Voice: offline Linux alternative",
     desc="Aqua Voice vs voiceio: a cloud dictation app for Mac, Windows and phones vs local, open-source dictation for Linux. Checked 2026-10-10.",
-    lede="Aqua Voice is a polished commercial dictation app for Mac, Windows, iPhone and Android. It runs its own speech model, Avalon, in the cloud, adds language-model formatting, and can read on-screen context to get names and code right. voiceio is free, open-source dictation for Linux that decodes speech on your own computer and fine-tunes itself on your voice. Aqua does not run on Linux and needs a connection for dictation; voiceio runs only on Linux, and does not try to match Aqua's AI editing features.",
+    lede="Aqua Voice is a polished commercial dictation app for Mac, Windows, iPhone and Android. It runs its own speech model, Avalon, in the cloud, adds language-model formatting, and can read on-screen context to get names and code right. voiceio is free, open-source dictation for Linux and macOS that decodes speech on your own computer (Cohere Transcribe 2.0 Nano, Parakeet-TDT, or Whisper) and fine-tunes itself on your voice. Aqua does not run on Linux and needs a connection for dictation; voiceio runs fully offline on Linux and macOS, and does not try to match Aqua's cloud AI editing features.",
     chips=["Aqua: cloud", "voiceio: local", "different platforms"],
     them_if=[
         "You use macOS, Windows, iPhone or Android, and want one subscription across them.",
@@ -113,7 +113,7 @@ C["wispr-flow"] = dict(
     name="Wispr Flow", url="https://wisprflow.ai",
     title="voiceio vs Wispr Flow: a Wispr Flow for Linux?",
     desc="Wispr Flow vs voiceio: Wispr Flow has no Linux app and transcribes in the cloud; voiceio is local, open-source Linux dictation. Checked 2026-10-10.",
-    lede="Wispr Flow is a commercial dictation app for Mac, Windows, iPhone and Android. It transcribes in the cloud with its own speech model, Canto, cleans up filler words and self-corrections, and adds words you correct to your dictionary automatically. Its documentation says Linux is not supported. voiceio is free, open-source dictation for Linux that decodes on your own computer and can fine-tune its speech model on your voice. If you are on Linux, Wispr Flow is not an option today; elsewhere, it offers features voiceio does not.",
+    lede="Wispr Flow is a commercial dictation app for Mac, Windows, iPhone and Android. It transcribes in the cloud with its own speech model, Canto, cleans up filler words and self-corrections, and adds words you correct to your dictionary automatically. Its documentation says Linux is not supported. voiceio is free, open-source dictation for Linux and macOS that decodes locally on your own computer (Cohere Transcribe 2.0 Nano, Parakeet-TDT, or Whisper) and fine-tunes its speech model on your voice. If you are on Linux or want fully offline dictation on macOS without a subscription, voiceio is built for that; Wispr Flow offers team features and cloud AI rewriting voiceio does not.",
     chips=["Wispr: cloud", "voiceio: local", "no Wispr app for Linux"],
     them_if=[
         "You use macOS, Windows, iPhone or Android.",
@@ -189,7 +189,7 @@ C["superwhisper"] = dict(
         ("Is there an open-source Superwhisper alternative?",
          "voiceio is MIT licensed and, like Superwhisper's free tier, runs Whisper locally. <a href=\"/vs/voxtype/\">Voxtype</a> is another open-source option on Linux."),
         ("Do both use Whisper?",
-         "Yes. Superwhisper's free local models are Whisper via whisper.cpp. voiceio uses Whisper via faster-whisper by default, with experimental Parakeet and whisper.cpp backends."),
+         "Yes, and both also support Cohere Transcribe and Parakeet. Superwhisper's free local models run via whisper.cpp; voiceio runs Cohere Transcribe 2.0 Nano (14 languages, unbounded trie hotwords), Parakeet-TDT (sherpa-onnx), and Whisper (faster-whisper / whisper.cpp) locally on Linux and macOS."),
         ("How much does Superwhisper cost?",
          "Its docs list a free plan with local Whisper models and Pro at $8.49 per month, $84.99 per year or $249.99 once (checked 2026-10-10). voiceio is free."),
     ],
@@ -385,7 +385,7 @@ def table(name, them, label=None):
         f'      <tr><th scope="row">{ROW_LABEL[k]}</th><td class="us">{esc(V[k])}</td><td>{esc(them[k])}</td></tr>' for k in ROWS)
     return f"""<div class="table-scroll"><table class="cmp">
     <caption class="label" style="text-align:left;padding:12px 14px 0">voiceio vs {esc(label or name)} · checked {CHECKED}</caption>
-    <thead><tr><th scope="col">&nbsp;</th><th scope="col">voiceio 1.5</th><th scope="col">{esc(label or name)}</th></tr></thead>
+    <thead><tr><th scope="col">&nbsp;</th><th scope="col">voiceio {esc(VOICEIO_VERSION)}</th><th scope="col">{esc(label or name)}</th></tr></thead>
     <tbody>
 {rows}
     </tbody>
@@ -393,15 +393,17 @@ def table(name, them, label=None):
 
 
 def related(slug):
-    items = [(s, l) for s, l in COMPARE if s != slug]
-    return "\n".join(f'    <a href="/vs/{s}/"><span class="label">compare</span><b>{esc(C[s].get("h1", "voiceio vs " + l))}</b></a>' for s, l in items)
+    items = [(s, label) for s, label in COMPARE if s != slug]
+    return "\n".join(f'    <a href="/vs/{s}/"><span class="label">compare</span><b>{esc(C[s].get("h1", "voiceio vs " + label))}</b></a>' for s, label in items)
 
 
 def build(slug):
     c = C[slug]
     name = c["name"]
     h1 = c.get("h1", f"voiceio vs {name}")
-    lis = lambda xs: "\n".join(f"      <li>{x}</li>" for x in xs)
+
+    def lis(xs):
+        return "\n".join(f"      <li>{x}</li>" for x in xs)
     srcs = "\n".join(f'    <li><a href="{u}" rel="nofollow">{esc(t)}</a></li>' for t, u in c["sources"])
     chips = "".join(f'<span class="chip">{esc(x)}</span>' for x in c["chips"]) + f'<span class="chip on">checked {CHECKED}</span>'
     body = f"""<header class="head">

@@ -23,12 +23,12 @@
 <meta name="twitter:description" content="Free, open-source voice dictation for Linux &amp; macOS. Runs Cohere Transcribe 2.0 Nano, Parakeet-TDT, or Whisper locally on CPU at 15–22x realtime, and learns your voice.">
 <meta name="twitter:image" content="https://voiceio.dev/og.png">
 <script type="application/ld+json">
-{"@context": "https://schema.org", "@type": "WebSite", "name": "voiceio", "url": "https://voiceio.dev/", "description": "Local, open-source voice dictation for Linux that learns your voice."}
+{"@context": "https://schema.org", "@type": "WebSite", "name": "voiceio", "url": "https://voiceio.dev/", "description": "Local, open-source voice dictation for Linux and macOS that learns your voice."}
 </script>
 <script type="application/ld+json">
 {"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "voiceio",
- "description": "Local, open-source voice dictation for Linux (Wayland and X11) running Parakeet-TDT or Whisper on CPU with live IBus preview and personal LoRA fine-tuning.",
- "url": "https://voiceio.dev/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Linux",
+ "description": "Local, open-source voice dictation for Linux and macOS running Cohere Transcribe 2.0 Nano, Parakeet-TDT, or Whisper locally with unbounded proper-noun hotwords and personal LoRA fine-tuning.",
+ "url": "https://voiceio.dev/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Linux, macOS",
  "license": "https://opensource.org/licenses/MIT", "isAccessibleForFree": true,
  "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
  "author": {"@type": "Person", "name": "Hugo Montenegro", "url": "https://hugo0.com"},
@@ -443,7 +443,7 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
   <section class="block wrap" id="learns">
     <div class="label kicker">// it learns you</div>
     <h2>A speech model that gets better at you.</h2>
-    <p class="sub">Stock models stumble on exactly the words you say most: people, products, your stack. A vocabulary helps on day one. Fine-tuning on your own voice fixes them for good — overnight on CPU for Whisper, or in ~15 minutes on a GPU for <a href="/fine-tune-parakeet/">Parakeet-TDT-0.6b-v2</a>.</p>
+    <p class="sub">Stock models stumble on exactly the words you say most: people, products, your stack. Unbounded proper-noun hotwords help on day one. Fine-tuning on your own voice fixes them for good — in minutes on CPU, Apple Silicon MPS, or Colab GPU for <a href="/fine-tune-cohere/">Cohere Transcribe 2.0 Nano</a> (4.62% WER) or <a href="/fine-tune-parakeet/">Parakeet-TDT-0.6b-v2</a>.</p>
     <div class="bento">
       <div class="cell b-lg scan">
         <div class="cell-head"><span class="num">01</span><span class="label">same sentence, two models</span></div>
@@ -574,7 +574,7 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
     <span class="brand" style="color:var(--faint);font-size:14px">VOICE<span class="io">IO</span></span>
     <span class="label">local · private · learns you · made with ♥ by <a href="https://hugo0.com">hugo0.com</a></span>
     <nav class="label" aria-label="Compare" style="flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px 16px"><a href="/vs/">Compare (2026)</a><a href="/vs/voxtype/">vs Voxtype</a><a href="/vs/aqua-voice/">vs Aqua Voice</a><a href="/vs/wispr-flow/">vs Wispr Flow</a><a href="/vs/superwhisper/">vs Superwhisper</a><a href="/vs/dragon/">vs Dragon</a><a href="/vs/nerd-dictation/">vs nerd-dictation</a><a href="/vs/talon/">vs Talon</a><a href="/vs/whisper/">and Whisper</a></nav>
-    <nav class="label" aria-label="Guides" style="flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px 16px"><a href="/fine-tune-parakeet/">Fine-tune Parakeet</a><a href="/fine-tune-qwen3-tts/">Fine-tune Qwen3-TTS</a><a href="/linux-voice-dictation/">Linux dictation</a><a href="/offline-speech-to-text/">Offline speech to text</a><a href="/whisper-dictation-wayland/">Wayland dictation</a></nav>
+    <nav class="label" aria-label="Guides" style="flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px 16px"><a href="/fine-tune-cohere/">Fine-tune Cohere 2.0</a><a href="/fine-tune-parakeet/">Fine-tune Parakeet</a><a href="/fine-tune-qwen3-tts/">Fine-tune Qwen3-TTS</a><a href="/linux-voice-dictation/">Linux dictation</a><a href="/offline-speech-to-text/">Offline speech to text</a><a href="/whisper-dictation-wayland/">Wayland dictation</a></nav>
   </div>
 </footer>
 

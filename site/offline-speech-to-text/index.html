@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Offline Speech to Text on Linux (2026, No Cloud) | voiceio</title>
-<meta name="description" content="Dictate offline on Linux with voiceio: runs Parakeet-TDT or Whisper locally on CPU, types into any app via IBus, uploads nothing, and needs no account.">
+<title>Offline speech to text on Linux, no cloud | voiceio</title>
+<meta name="description" content="Dictate offline on Linux: voiceio runs Whisper on your own CPU, types into any app, uploads nothing and has no telemetry. Setup steps and model choices.">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#f5f6f8">
@@ -12,23 +12,23 @@
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="voiceio">
 <meta property="og:url" content="https://voiceio.dev/offline-speech-to-text/">
-<meta property="og:title" content="Offline Speech to Text on Linux (2026, No Cloud) | voiceio">
-<meta property="og:description" content="Dictate offline on Linux with voiceio: runs Parakeet-TDT or Whisper locally on CPU, types into any app via IBus, uploads nothing, and needs no account.">
+<meta property="og:title" content="Offline speech to text on Linux, no cloud | voiceio">
+<meta property="og:description" content="Dictate offline on Linux: voiceio runs Whisper on your own CPU, types into any app, uploads nothing and has no telemetry. Setup steps and model choices.">
 <meta property="og:image" content="https://voiceio.dev/og/offline-speech-to-text.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Offline Speech to Text on Linux (2026, No Cloud) | voiceio">
-<meta name="twitter:description" content="Dictate offline on Linux with voiceio: runs Parakeet-TDT or Whisper locally on CPU, types into any app via IBus, uploads nothing, and needs no account.">
+<meta name="twitter:title" content="Offline speech to text on Linux, no cloud | voiceio">
+<meta name="twitter:description" content="Dictate offline on Linux: voiceio runs Whisper on your own CPU, types into any app, uploads nothing and has no telemetry. Setup steps and model choices.">
 <meta name="twitter:image" content="https://voiceio.dev/og/offline-speech-to-text.png">
 <script type="application/ld+json">
 {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "voiceio", "item": "https://voiceio.dev/"}, {"@type": "ListItem", "position": 2, "name": "Offline speech to text", "item": "https://voiceio.dev/offline-speech-to-text/"}]}
 </script>
 <script type="application/ld+json">
-{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Can speech to text work without internet?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Models such as Whisper run on an ordinary CPU. voiceio downloads the model once, from its own source, and then decodes everything on your computer."}}, {"@type": "Question", "name": "Is offline dictation as accurate as cloud dictation?", "acceptedAnswer": {"@type": "Answer", "text": "It depends on the model and your speech. Larger local models (medium, large-v3-turbo) are more accurate but slower without a GPU. voiceio's answer for names and jargon is to fine-tune the local model on your own voice; voiceio learn eval measures the result on your clips."}}, {"@type": "Question", "name": "What does voiceio send over the network?", "acceptedAnswer": {"@type": "Answer", "text": "Nothing by default: no account, no telemetry unless you opt in to one anonymous weekly count, and audio never leaves the machine. Two optional, off-by-default features send text (never audio) to an LLM endpoint you configure."}}, {"@type": "Question", "name": "Do I need a GPU?", "acceptedAnswer": {"@type": "Answer", "text": "No. The default small model runs at about 5x realtime on a laptop CPU, per the README, and fine-tuning runs on CPU too. A GPU makes large-v3-turbo practical."}}]}
+{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Can speech to text work without internet?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Models such as Whisper run on an ordinary CPU. voiceio downloads the model once, from its own source, and then decodes everything on your computer."}}, {"@type": "Question", "name": "Is offline dictation as accurate as cloud dictation?", "acceptedAnswer": {"@type": "Answer", "text": "It depends on the model and your speech. Larger local models (medium, large-v3-turbo) are more accurate but slower without a GPU. voiceio's answer for names and jargon is to fine-tune the local model on your own voice; voiceio learn eval measures the result on your clips."}}, {"@type": "Question", "name": "What does voiceio send over the network?", "acceptedAnswer": {"@type": "Answer", "text": "Nothing by default: no account, no telemetry, and audio never leaves the machine. Two optional, off-by-default features send text (never audio) to an LLM endpoint you configure."}}, {"@type": "Question", "name": "Do I need a GPU?", "acceptedAnswer": {"@type": "Answer", "text": "No. The default small model runs at about 5x realtime on a laptop CPU, per the README, and fine-tuning runs on CPU too. A GPU makes large-v3-turbo practical."}}]}
 </script>
 <script type="application/ld+json">
-{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "voiceio", "description": "Local, open-source voice dictation for Linux that fine-tunes itself on your voice.", "url": "https://voiceio.dev/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Linux", "license": "https://opensource.org/licenses/MIT", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "downloadUrl": "https://pypi.org/project/python-voiceio/", "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]}
+{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "voiceio", "description": "Local, open-source voice dictation for Linux and macOS that fine-tunes itself on your voice.", "url": "https://voiceio.dev/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Linux, macOS", "license": "https://opensource.org/licenses/MIT", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "downloadUrl": "https://pypi.org/project/python-voiceio/", "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]}
 </script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%2384cc3a'/%3E%3Cpath d='M3 7h2v2H3zM6 4h2v8H6zM9 6h2v4H9zM12 7h1v2h-1z' fill='%23151820'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -55,8 +55,8 @@
 <header class="head">
   <span class="label">// guide · offline</span>
   <h1>Offline speech to text</h1>
-  <p class="lede">Offline speech to text means the speech model runs on your own computer, so audio never goes to a server and dictation works without a connection. On Linux, voiceio does this with Whisper: after a one-time model download it decodes your speech locally, types the text into the focused app, and has no account and no telemetry unless you opt in to one anonymous weekly count.</p>
-  <div class="meta"><span class="chip on">no upload</span><span class="chip on">no account</span><span class="chip on">no telemetry unless you opt in</span><span class="chip">CPU is enough</span></div>
+  <p class="lede">Offline speech to text means the speech model runs on your own computer, so audio never goes to a server and dictation works without a connection. On Linux, voiceio does this with Whisper: after a one-time model download it decodes your speech locally, types the text into the focused app, and has no account and no telemetry.</p>
+  <div class="meta"><span class="chip on">no upload</span><span class="chip on">no account</span><span class="chip on">no telemetry</span><span class="chip">CPU is enough</span></div>
 </header>
 
 <div class="prose">
@@ -85,11 +85,11 @@
   <div class="table-scroll"><table class="cmp">
     <thead><tr><th scope="col">Model</th><th scope="col">Runtime</th><th scope="col">Notes (README)</th></tr></thead>
     <tbody>
-      <tr><th scope="row">Parakeet-TDT-0.6b-v2</th><td>sherpa-onnx &gt;= 2.0.2</td><td>Default for English when the <code>sherpa</code> extra is installed (~12x realtime on CPU, unbounded proper-noun hotwords, <a href="/fine-tune-parakeet/">LoRA fine-tunable on GPU</a>)</td></tr>
-      <tr><th scope="row">small</th><td>faster-whisper</td><td>Default without <code>sherpa</code>. About 5x realtime on a laptop CPU; multilingual</td></tr>
+      <tr><th scope="row">small</th><td>faster-whisper</td><td>Default. About 5x realtime on a laptop CPU</td></tr>
       <tr><th scope="row">medium</th><td>faster-whisper</td><td>Better on names, about 2.5x slower</td></tr>
       <tr><th scope="row">large-v3-turbo</th><td>faster-whisper</td><td>Most accurate Whisper option for dictation; wants a GPU</td></tr>
       <tr><th scope="row">distil-large-v3</th><td>faster-whisper</td><td>English only</td></tr>
+      <tr><th scope="row">Parakeet TDT 0.6b v3</th><td>sherpa-onnx</td><td>Experimental. Fast, no vocabulary biasing yet</td></tr>
       <tr><th scope="row">whisper.cpp server</th><td>whisper.cpp</td><td>Experimental. E.g. a Vulkan build on an AMD iGPU</td></tr>
     </tbody>
   </table></div>
@@ -129,7 +129,7 @@
 </details>
 <details>
   <summary>What does voiceio send over the network?</summary>
-  <p>Nothing by default: no account, no telemetry unless you opt in to one anonymous weekly count, and audio never leaves the machine. Two optional, off-by-default features send text (never audio) to an LLM endpoint you configure.</p>
+  <p>Nothing by default: no account, no telemetry, and audio never leaves the machine. Two optional, off-by-default features send text (never audio) to an LLM endpoint you configure.</p>
 </details>
 <details>
   <summary>Do I need a GPU?</summary>
@@ -141,7 +141,7 @@
 <section class="band" aria-labelledby="cta-h">
   <span class="label">// get it</span>
   <h2 id="cta-h" style="margin-top:10px">Try voiceio</h2>
-  <p>Free and MIT licensed. Install it with pipx on Linux, or try the dictation in your browser first: the demo on the home page runs a small speech model inside the tab.</p>
+  <p>Free and MIT licensed. Install it with pipx on Linux or macOS, or try the dictation in your browser first: the demo on the home page runs a small speech model inside the tab.</p>
   <div class="cta">
     <a class="pill solid" href="/#install"><span class="d" aria-hidden="true">◇</span>Install voiceio</a>
     <a class="pill" href="/"><span class="d" aria-hidden="true">▸</span>Try it in your browser</a>
@@ -164,8 +164,9 @@
         <a href="/vs/whisper/">and Whisper</a>
     </nav>
     <nav class="compare label" aria-label="Guides">
+        <a href="/fine-tune-cohere/">Fine-tune Cohere Transcribe 2.0</a>
         <a href="/fine-tune-parakeet/">Fine-tune Parakeet</a>
-        <a href="/fine-tune-qwen3-tts/">Fine-tune Qwen3-TTS</a>
+        <a href="/fine-tune-qwen3-tts/">Fine-tune Qwen3-TTS &amp; Pocket TTS</a>
         <a href="/linux-voice-dictation/">Voice dictation on Linux</a>
         <a href="/offline-speech-to-text/">Offline speech to text</a>
         <a href="/whisper-dictation-wayland/">Whisper dictation on Wayland</a>

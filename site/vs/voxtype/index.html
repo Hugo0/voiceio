@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>voiceio vs Voxtype (2026): Local Linux Dictation Compared</title>
+<title>voiceio vs Voxtype: local Linux dictation compared</title>
 <meta name="description" content="Voxtype vs voiceio: two free, local, open-source Linux dictation tools. Engines, live typing, vocabulary and fine-tuning compared (checked 2026-10-10).">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
@@ -12,13 +12,13 @@
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="voiceio">
 <meta property="og:url" content="https://voiceio.dev/vs/voxtype/">
-<meta property="og:title" content="voiceio vs Voxtype (2026): Local Linux Dictation Compared">
+<meta property="og:title" content="voiceio vs Voxtype: local Linux dictation compared">
 <meta property="og:description" content="Voxtype vs voiceio: two free, local, open-source Linux dictation tools. Engines, live typing, vocabulary and fine-tuning compared (checked 2026-10-10).">
 <meta property="og:image" content="https://voiceio.dev/og/voxtype.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="voiceio vs Voxtype (2026): Local Linux Dictation Compared">
+<meta name="twitter:title" content="voiceio vs Voxtype: local Linux dictation compared">
 <meta name="twitter:description" content="Voxtype vs voiceio: two free, local, open-source Linux dictation tools. Engines, live typing, vocabulary and fine-tuning compared (checked 2026-10-10).">
 <meta name="twitter:image" content="https://voiceio.dev/og/voxtype.png">
 <script type="application/ld+json">
@@ -53,7 +53,7 @@
   <span class="label">// compare</span>
   <h1>voiceio vs Voxtype</h1>
   <p class="lede">Voxtype and voiceio are both free, MIT-licensed, local dictation tools for Linux with no cloud and no telemetry by default. Voxtype is a Rust binary with nine speech engines, GPU builds for AMD, NVIDIA and Intel, a meeting mode and a macOS beta. voiceio is a Python tool built on faster-whisper that streams a live, corrected-in-place preview through IBus and can fine-tune its model on your own voice. If you want the widest choice of engines and hardware, Voxtype is the stronger pick; if your errors are names and jargon you say every day, voiceio's fine-tuning is the difference.</p>
-  <div class="meta"><span class="chip">both MIT</span><span class="chip">both local</span><span class="chip">both Linux</span><span class="chip on">checked 2026-10-10</span></div>
+  <div class="meta"><span class="chip">both MIT</span><span class="chip">both local</span><span class="chip">both Linux</span><span class="chip on">checked 2026-12-09</span></div>
 </header>
 
 <section class="part" aria-labelledby="choose">
@@ -88,21 +88,21 @@
   <span class="label">// side by side</span>
   <h2 id="features">Feature comparison</h2>
   <div class="table-scroll"><table class="cmp">
-    <caption class="label" style="text-align:left;padding:12px 14px 0">voiceio vs Voxtype · checked 2026-10-10</caption>
-    <thead><tr><th scope="col">&nbsp;</th><th scope="col">voiceio 1.5</th><th scope="col">Voxtype</th></tr></thead>
+    <caption class="label" style="text-align:left;padding:12px 14px 0">voiceio vs Voxtype · checked 2026-12-09</caption>
+    <thead><tr><th scope="col">&nbsp;</th><th scope="col">voiceio 1.24.2</th><th scope="col">Voxtype</th></tr></thead>
     <tbody>
-      <tr><th scope="row">Platforms</th><td class="us">Linux: Wayland and X11 (GNOME, KDE, Hyprland, sway, i3). Untested best-effort path on Windows/macOS</td><td>Linux (Hyprland, Niri, sway, River, GNOME, KDE, X11); macOS beta</td></tr>
+      <tr><th scope="row">Platforms</th><td class="us">Linux (Wayland &amp; X11: GNOME, KDE, Hyprland, sway, i3) and macOS (Apple Silicon: native launcher, recording bubble, launchd)</td><td>Linux (Hyprland, Niri, sway, River, GNOME, KDE, X11); macOS beta</td></tr>
       <tr><th scope="row">Price</th><td class="us">Free, MIT</td><td>Free, MIT</td></tr>
       <tr><th scope="row">Where speech is decoded</th><td class="us">On your computer. Optional text-only cloud cleanup, off by default</td><td>On your computer by default; optional remote Whisper server or Soniox cloud backend</td></tr>
-      <tr><th scope="row">Speech models</th><td class="us">faster-whisper small (default), medium, large-v3-turbo, distil-large-v3; experimental Parakeet and whisper.cpp server</td><td>Nine engines: Whisper (whisper.cpp), Parakeet, Moonshine, SenseVoice, Paraformer, Dolphin, Omnilingual, Cohere Transcribe, OpenVINO Whisper</td></tr>
+      <tr><th scope="row">Speech models</th><td class="us">Cohere Transcribe 2.0 Nano (default with [cohere], 14 languages, clean mode, ~20x RT on CPU/MPS), NVIDIA Parakeet-TDT-0.6b-v2/v3 (sherpa-onnx, ~0.7s stop latency), faster-whisper, whisper.cpp server</td><td>Nine engines: Whisper (whisper.cpp), Parakeet, Moonshine, SenseVoice, Paraformer, Dolphin, Omnilingual, Cohere Transcribe, OpenVINO Whisper</td></tr>
       <tr><th scope="row">Open source</th><td class="us">Yes (MIT)</td><td>Yes (MIT)</td></tr>
-      <tr><th scope="row">Live typing into apps</th><td class="us">Yes: underlined preview in the focused app through IBus, corrected in place, committed when you stop</td><td>Optional streaming mode types at the cursor as you speak (toggle activation; experimental revision mode corrects with backspace). Default: type after release</td></tr>
-      <tr><th scope="row">Custom vocabulary</th><td class="us">Hotwords ranked by use (about 35 per decode) plus find-and-replace corrections</td><td>Whisper initial prompt, replacement table, spoken punctuation, post-processing command</td></tr>
-      <tr><th scope="row">Learns from you</th><td class="us">Yes: optional LoRA fine-tune on your own recordings, on CPU, kept only if it wins on held-out clips</td><td>Not stated</td></tr>
+      <tr><th scope="row">Live typing into apps</th><td class="us">Yes: live underlined preview via IBus on Linux; live recording bubble + commit on macOS</td><td>Optional streaming mode types at the cursor as you speak (toggle activation; experimental revision mode corrects with backspace). Default: type after release</td></tr>
+      <tr><th scope="row">Custom vocabulary</th><td class="us">Unbounded proper-noun hotwords (trie LogitsProcessor on Cohere, Aho-Corasick on Parakeet; ranked ~35 on Whisper) plus find-and-replace corrections</td><td>Whisper initial prompt, replacement table, spoken punctuation, post-processing command</td></tr>
+      <tr><th scope="row">Learns from you</th><td class="us">Yes: built-in LoRA fine-tuning on your own recordings (local CPU, Apple Silicon MPS, CUDA, or one-command Google Colab --colab), kept only if it wins on held-out clips</td><td>Not stated</td></tr>
       <tr><th scope="row">Voice commands</th><td class="us">Dictation commands only (&quot;new line&quot;, &quot;scratch that&quot;, &quot;correct that&quot;)</td><td>Spoken punctuation; no computer control stated</td></tr>
     </tbody>
   </table></div>
-  <p class="note">Voxtype facts are from its official site, docs or repository, read on 2026-10-10 (sources below). Prices are as listed on that date and can change. voiceio facts are from its <a href="https://github.com/Hugo0/voiceio#readme">README</a>. Spotted something out of date? <a href="https://github.com/Hugo0/voiceio/issues/new">Open an issue</a>.</p>
+  <p class="note">Voxtype facts are from its official site, docs or repository, read on 2026-12-09 (sources below). Prices are as listed on that date and can change. voiceio facts are from its <a href="https://github.com/Hugo0/voiceio#readme">README</a>. Spotted something out of date? <a href="https://github.com/Hugo0/voiceio/issues/new">Open an issue</a>.</p>
 </section>
 
 <section class="part" aria-labelledby="faq">
@@ -131,7 +131,7 @@
 <section class="band" aria-labelledby="cta-h">
   <span class="label">// get it</span>
   <h2 id="cta-h" style="margin-top:10px">Try voiceio</h2>
-  <p>Free and MIT licensed. Install it with pipx on Linux, or try the dictation in your browser first: the demo on the home page runs a small speech model inside the tab.</p>
+  <p>Free and MIT licensed. Install it with pipx on Linux or macOS, or try the dictation in your browser first: the demo on the home page runs a small speech model inside the tab.</p>
   <div class="cta">
     <a class="pill solid" href="/#install"><span class="d" aria-hidden="true">◇</span>Install voiceio</a>
     <a class="pill" href="/"><span class="d" aria-hidden="true">▸</span>Try it in your browser</a>
@@ -140,7 +140,7 @@
 </section>
 
 <section class="part sources" aria-labelledby="src">
-  <span class="label">// sources · last checked 2026-10-10</span>
+  <span class="label">// sources · last checked 2026-12-09</span>
   <h2 id="src" style="font-size:20px">Sources</h2>
   <ul>
     <li><a href="https://github.com/peteonrails/voxtype" rel="nofollow">Voxtype README</a></li>
@@ -180,8 +180,9 @@
         <a href="/vs/whisper/">and Whisper</a>
     </nav>
     <nav class="compare label" aria-label="Guides">
+        <a href="/fine-tune-cohere/">Fine-tune Cohere Transcribe 2.0</a>
         <a href="/fine-tune-parakeet/">Fine-tune Parakeet</a>
-        <a href="/fine-tune-qwen3-tts/">Fine-tune Qwen3-TTS</a>
+        <a href="/fine-tune-qwen3-tts/">Fine-tune Qwen3-TTS &amp; Pocket TTS</a>
         <a href="/linux-voice-dictation/">Voice dictation on Linux</a>
         <a href="/offline-speech-to-text/">Offline speech to text</a>
         <a href="/whisper-dictation-wayland/">Whisper dictation on Wayland</a>

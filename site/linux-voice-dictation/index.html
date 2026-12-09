@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Voice Dictation on Linux (Wayland &amp; X11, 2026) | voiceio</title>
-<meta name="description" content="How to dictate into any Linux app on Wayland or X11 with voiceio: local Parakeet-TDT or Whisper on CPU, live IBus preview, free and MIT open source.">
+<title>Voice dictation on Linux (Wayland and X11) | voiceio</title>
+<meta name="description" content="How to dictate into any Linux app on Wayland or X11 with voiceio: local Whisper speech to text, live preview through IBus, free and open source.">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#f5f6f8">
@@ -12,14 +12,14 @@
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="voiceio">
 <meta property="og:url" content="https://voiceio.dev/linux-voice-dictation/">
-<meta property="og:title" content="Voice Dictation on Linux (Wayland &amp; X11, 2026) | voiceio">
-<meta property="og:description" content="How to dictate into any Linux app on Wayland or X11 with voiceio: local Parakeet-TDT or Whisper on CPU, live IBus preview, free and MIT open source.">
+<meta property="og:title" content="Voice dictation on Linux (Wayland and X11) | voiceio">
+<meta property="og:description" content="How to dictate into any Linux app on Wayland or X11 with voiceio: local Whisper speech to text, live preview through IBus, free and open source.">
 <meta property="og:image" content="https://voiceio.dev/og/linux-voice-dictation.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Voice Dictation on Linux (Wayland &amp; X11, 2026) | voiceio">
-<meta name="twitter:description" content="How to dictate into any Linux app on Wayland or X11 with voiceio: local Parakeet-TDT or Whisper on CPU, live IBus preview, free and MIT open source.">
+<meta name="twitter:title" content="Voice dictation on Linux (Wayland and X11) | voiceio">
+<meta name="twitter:description" content="How to dictate into any Linux app on Wayland or X11 with voiceio: local Whisper speech to text, live preview through IBus, free and open source.">
 <meta name="twitter:image" content="https://voiceio.dev/og/linux-voice-dictation.png">
 <script type="application/ld+json">
 {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "voiceio", "item": "https://voiceio.dev/"}, {"@type": "ListItem", "position": 2, "name": "Voice dictation on Linux", "item": "https://voiceio.dev/linux-voice-dictation/"}]}
@@ -28,7 +28,7 @@
 {"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does voice dictation work on Wayland?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. voiceio types through IBus, which works on Wayland and X11, including GNOME, KDE Plasma, Hyprland and sway. Where IBus is not available it falls back to wtype, ydotool or xdotool. See Whisper dictation on Wayland."}}, {"@type": "Question", "name": "Is there a free dictation app for Linux?", "acceptedAnswer": {"@type": "Answer", "text": "voiceio is free and MIT licensed. Other free options include Voxtype (MIT) and nerd-dictation (GPL-3.0)."}}, {"@type": "Question", "name": "Does it need an internet connection?", "acceptedAnswer": {"@type": "Answer", "text": "Only to download the speech model the first time. After that, speech is decoded on your own computer and nothing is uploaded. See offline speech to text."}}, {"@type": "Question", "name": "Which Linux distributions are supported?", "acceptedAnswer": {"@type": "Answer", "text": "voiceio is a Python package (3.11+) installed with pipx. The README has package commands for Debian/Ubuntu, Fedora and Arch, and a flake for NixOS (not yet built, per the README)."}}, {"@type": "Question", "name": "Can I dictate in languages other than English?", "acceptedAnswer": {"@type": "Answer", "text": "The default Whisper models are multilingual; set model.language to a language code or auto. Fine-tuning and the vocabulary tools have been tested mostly on English."}}]}
 </script>
 <script type="application/ld+json">
-{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "voiceio", "description": "Local, open-source voice dictation for Linux that fine-tunes itself on your voice.", "url": "https://voiceio.dev/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Linux", "license": "https://opensource.org/licenses/MIT", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "downloadUrl": "https://pypi.org/project/python-voiceio/", "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]}
+{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "voiceio", "description": "Local, open-source voice dictation for Linux and macOS that fine-tunes itself on your voice.", "url": "https://voiceio.dev/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Linux, macOS", "license": "https://opensource.org/licenses/MIT", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "downloadUrl": "https://pypi.org/project/python-voiceio/", "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]}
 </script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%2384cc3a'/%3E%3Cpath d='M3 7h2v2H3zM6 4h2v8H6zM9 6h2v4H9zM12 7h1v2h-1z' fill='%23151820'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -146,7 +146,7 @@
 <section class="band" aria-labelledby="cta-h">
   <span class="label">// get it</span>
   <h2 id="cta-h" style="margin-top:10px">Try voiceio</h2>
-  <p>Free and MIT licensed. Install it with pipx on Linux, or try the dictation in your browser first: the demo on the home page runs a small speech model inside the tab.</p>
+  <p>Free and MIT licensed. Install it with pipx on Linux or macOS, or try the dictation in your browser first: the demo on the home page runs a small speech model inside the tab.</p>
   <div class="cta">
     <a class="pill solid" href="/#install"><span class="d" aria-hidden="true">◇</span>Install voiceio</a>
     <a class="pill" href="/"><span class="d" aria-hidden="true">▸</span>Try it in your browser</a>
@@ -169,8 +169,9 @@
         <a href="/vs/whisper/">and Whisper</a>
     </nav>
     <nav class="compare label" aria-label="Guides">
+        <a href="/fine-tune-cohere/">Fine-tune Cohere Transcribe 2.0</a>
         <a href="/fine-tune-parakeet/">Fine-tune Parakeet</a>
-        <a href="/fine-tune-qwen3-tts/">Fine-tune Qwen3-TTS</a>
+        <a href="/fine-tune-qwen3-tts/">Fine-tune Qwen3-TTS &amp; Pocket TTS</a>
         <a href="/linux-voice-dictation/">Voice dictation on Linux</a>
         <a href="/offline-speech-to-text/">Offline speech to text</a>
         <a href="/whisper-dictation-wayland/">Whisper dictation on Wayland</a>

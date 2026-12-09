@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>voiceio vs Whisper (2026): System-Wide Linux Dictation</title>
+<title>voiceio and Whisper: Whisper dictation on Linux</title>
 <meta name="description" content="How voiceio relates to OpenAI Whisper, whisper.cpp and faster-whisper: it builds on Whisper and adds typing, live preview, vocabulary and fine-tuning.">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
@@ -12,13 +12,13 @@
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="voiceio">
 <meta property="og:url" content="https://voiceio.dev/vs/whisper/">
-<meta property="og:title" content="voiceio vs Whisper (2026): System-Wide Linux Dictation">
+<meta property="og:title" content="voiceio and Whisper: Whisper dictation on Linux">
 <meta property="og:description" content="How voiceio relates to OpenAI Whisper, whisper.cpp and faster-whisper: it builds on Whisper and adds typing, live preview, vocabulary and fine-tuning.">
 <meta property="og:image" content="https://voiceio.dev/og/whisper.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="voiceio vs Whisper (2026): System-Wide Linux Dictation">
+<meta name="twitter:title" content="voiceio and Whisper: Whisper dictation on Linux">
 <meta name="twitter:description" content="How voiceio relates to OpenAI Whisper, whisper.cpp and faster-whisper: it builds on Whisper and adds typing, live preview, vocabulary and fine-tuning.">
 <meta name="twitter:image" content="https://voiceio.dev/og/whisper.png">
 <script type="application/ld+json">
@@ -53,7 +53,7 @@
   <span class="label">// compare</span>
   <h1>voiceio and Whisper</h1>
   <p class="lede">voiceio does not compete with Whisper; it is built on it. OpenAI's Whisper is a speech recognition model (MIT licensed), and whisper.cpp and faster-whisper are fast ways to run it. None of them types into other apps: they turn audio into text. voiceio is the dictation layer on top: a hotkey, a microphone, streaming decode with a live preview in the focused app, vocabulary and corrections, and fine-tuning Whisper on your own voice. It runs faster-whisper by default and can use a whisper.cpp server.</p>
-  <div class="meta"><span class="chip">built on Whisper</span><span class="chip">faster-whisper default</span><span class="chip">whisper.cpp optional</span><span class="chip on">checked 2026-10-10</span></div>
+  <div class="meta"><span class="chip">built on Whisper</span><span class="chip">faster-whisper default</span><span class="chip">whisper.cpp optional</span><span class="chip on">checked 2026-12-09</span></div>
 </header>
 
 <section class="part" aria-labelledby="choose">
@@ -86,21 +86,21 @@
   <span class="label">// side by side</span>
   <h2 id="features">Feature comparison</h2>
   <div class="table-scroll"><table class="cmp">
-    <caption class="label" style="text-align:left;padding:12px 14px 0">voiceio vs Whisper / libraries · checked 2026-10-10</caption>
-    <thead><tr><th scope="col">&nbsp;</th><th scope="col">voiceio 1.5</th><th scope="col">Whisper / libraries</th></tr></thead>
+    <caption class="label" style="text-align:left;padding:12px 14px 0">voiceio vs Whisper / libraries · checked 2026-12-09</caption>
+    <thead><tr><th scope="col">&nbsp;</th><th scope="col">voiceio 1.24.2</th><th scope="col">Whisper / libraries</th></tr></thead>
     <tbody>
-      <tr><th scope="row">Platforms</th><td class="us">Linux: Wayland and X11 (GNOME, KDE, Hyprland, sway, i3). Untested best-effort path on Windows/macOS</td><td>Libraries and CLIs: Python (Whisper, faster-whisper); C/C++ for many platforms (whisper.cpp)</td></tr>
+      <tr><th scope="row">Platforms</th><td class="us">Linux (Wayland &amp; X11: GNOME, KDE, Hyprland, sway, i3) and macOS (Apple Silicon: native launcher, recording bubble, launchd)</td><td>Libraries and CLIs: Python (Whisper, faster-whisper); C/C++ for many platforms (whisper.cpp)</td></tr>
       <tr><th scope="row">Price</th><td class="us">Free, MIT</td><td>Free, MIT (code and weights for Whisper)</td></tr>
       <tr><th scope="row">Where speech is decoded</th><td class="us">On your computer. Optional text-only cloud cleanup, off by default</td><td>Wherever you run it</td></tr>
-      <tr><th scope="row">Speech models</th><td class="us">faster-whisper small (default), medium, large-v3-turbo, distil-large-v3; experimental Parakeet and whisper.cpp server</td><td>tiny, base, small, medium, large-v3, large-v3-turbo (and .en variants)</td></tr>
+      <tr><th scope="row">Speech models</th><td class="us">Cohere Transcribe 2.0 Nano (default with [cohere], 14 languages, clean mode, ~20x RT on CPU/MPS), NVIDIA Parakeet-TDT-0.6b-v2/v3 (sherpa-onnx, ~0.7s stop latency), faster-whisper, whisper.cpp server</td><td>tiny, base, small, medium, large-v3, large-v3-turbo (and .en variants)</td></tr>
       <tr><th scope="row">Open source</th><td class="us">Yes (MIT)</td><td>Yes (MIT)</td></tr>
-      <tr><th scope="row">Live typing into apps</th><td class="us">Yes: underlined preview in the focused app through IBus, corrected in place, committed when you stop</td><td>No typing into apps; whisper.cpp has a mic stream example</td></tr>
-      <tr><th scope="row">Custom vocabulary</th><td class="us">Hotwords ranked by use (about 35 per decode) plus find-and-replace corrections</td><td>initial_prompt (all); hotwords (faster-whisper)</td></tr>
-      <tr><th scope="row">Learns from you</th><td class="us">Yes: optional LoRA fine-tune on your own recordings, on CPU, kept only if it wins on held-out clips</td><td>Not built in; fine-tuning is up to you</td></tr>
+      <tr><th scope="row">Live typing into apps</th><td class="us">Yes: live underlined preview via IBus on Linux; live recording bubble + commit on macOS</td><td>No typing into apps; whisper.cpp has a mic stream example</td></tr>
+      <tr><th scope="row">Custom vocabulary</th><td class="us">Unbounded proper-noun hotwords (trie LogitsProcessor on Cohere, Aho-Corasick on Parakeet; ranked ~35 on Whisper) plus find-and-replace corrections</td><td>initial_prompt (all); hotwords (faster-whisper)</td></tr>
+      <tr><th scope="row">Learns from you</th><td class="us">Yes: built-in LoRA fine-tuning on your own recordings (local CPU, Apple Silicon MPS, CUDA, or one-command Google Colab --colab), kept only if it wins on held-out clips</td><td>Not built in; fine-tuning is up to you</td></tr>
       <tr><th scope="row">Voice commands</th><td class="us">Dictation commands only (&quot;new line&quot;, &quot;scratch that&quot;, &quot;correct that&quot;)</td><td>None</td></tr>
     </tbody>
   </table></div>
-  <p class="note">Whisper facts are from its official site, docs or repository, read on 2026-10-10 (sources below). Prices are as listed on that date and can change. voiceio facts are from its <a href="https://github.com/Hugo0/voiceio#readme">README</a>. Spotted something out of date? <a href="https://github.com/Hugo0/voiceio/issues/new">Open an issue</a>.</p>
+  <p class="note">Whisper facts are from its official site, docs or repository, read on 2026-12-09 (sources below). Prices are as listed on that date and can change. voiceio facts are from its <a href="https://github.com/Hugo0/voiceio#readme">README</a>. Spotted something out of date? <a href="https://github.com/Hugo0/voiceio/issues/new">Open an issue</a>.</p>
 </section>
 
 <section class="part" aria-labelledby="faq">
@@ -117,7 +117,7 @@
 </details>
 <details>
   <summary>Why does voiceio still use Whisper rather than a faster model?</summary>
-  <p>Most dictation errors are names and jargon, so the ability to bias the model matters more than raw speed. voiceio's contributors found NVIDIA's Parakeet much faster at close to the same accuracy (median 0.7 s vs 4.4 s from stop to text, 6.7% vs 6.0% word errors on 84 real dictations), but its biasing mode lost speech, so they fixed that in sherpa-onnx (<a href="https://github.com/k2-fsa/sherpa-onnx/pull/4084">#4084</a>). voiceio can now decode with Parakeet and pass every name you use as a hotword; the measurements are in <a href="https://github.com/Hugo0/voiceio/blob/main/CONTRIBUTING.md#model-choice-parakeet-where-it-can-be-biased-whisper-otherwise">CONTRIBUTING.md</a>.</p>
+  <p>Most dictation errors are names and jargon, so the ability to bias the model matters more than raw speed. voiceio's contributors measured Parakeet as faster, but its biasing mode lost speech on real clips; the reasoning is in <a href="https://github.com/Hugo0/voiceio/blob/main/CONTRIBUTING.md#model-choice-why-whisper-and-what-would-change-it">CONTRIBUTING.md</a>.</p>
 </details>
 <details>
   <summary>Can I use Whisper for dictation on Wayland?</summary>
@@ -129,7 +129,7 @@
 <section class="band" aria-labelledby="cta-h">
   <span class="label">// get it</span>
   <h2 id="cta-h" style="margin-top:10px">Try voiceio</h2>
-  <p>Free and MIT licensed. Install it with pipx on Linux, or try the dictation in your browser first: the demo on the home page runs a small speech model inside the tab.</p>
+  <p>Free and MIT licensed. Install it with pipx on Linux or macOS, or try the dictation in your browser first: the demo on the home page runs a small speech model inside the tab.</p>
   <div class="cta">
     <a class="pill solid" href="/#install"><span class="d" aria-hidden="true">◇</span>Install voiceio</a>
     <a class="pill" href="/"><span class="d" aria-hidden="true">▸</span>Try it in your browser</a>
@@ -138,7 +138,7 @@
 </section>
 
 <section class="part sources" aria-labelledby="src">
-  <span class="label">// sources · last checked 2026-10-10</span>
+  <span class="label">// sources · last checked 2026-12-09</span>
   <h2 id="src" style="font-size:20px">Sources</h2>
   <ul>
     <li><a href="https://github.com/openai/whisper" rel="nofollow">openai/whisper</a></li>
@@ -178,8 +178,9 @@
         <a href="/vs/whisper/">and Whisper</a>
     </nav>
     <nav class="compare label" aria-label="Guides">
+        <a href="/fine-tune-cohere/">Fine-tune Cohere Transcribe 2.0</a>
         <a href="/fine-tune-parakeet/">Fine-tune Parakeet</a>
-        <a href="/fine-tune-qwen3-tts/">Fine-tune Qwen3-TTS</a>
+        <a href="/fine-tune-qwen3-tts/">Fine-tune Qwen3-TTS &amp; Pocket TTS</a>
         <a href="/linux-voice-dictation/">Voice dictation on Linux</a>
         <a href="/offline-speech-to-text/">Offline speech to text</a>
         <a href="/whisper-dictation-wayland/">Whisper dictation on Wayland</a>

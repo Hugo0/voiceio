@@ -50,6 +50,7 @@ The full runbook, with every `--answers` key and a troubleshooting tree keyed on
 - [voiceio vs nerd-dictation](https://voiceio.dev/vs/nerd-dictation/): VOSK single-file script vs Whisper-based tool
 - [voiceio vs Talon](https://voiceio.dev/vs/talon/): hands-free computer control (X11 only on Linux) vs dictation
 - [voiceio and Whisper](https://voiceio.dev/vs/whisper/): voiceio is built on Whisper; what it adds
+- [Fine-tune Cohere Transcribe 2.0 Nano on your voice](https://voiceio.dev/fine-tune-cohere/): PEFT LoRA fine-tuning on local CPU, Apple Silicon MPS, or one-command Google Colab GPU (`--colab`), reaching 4.62% WER and 92.6% proper-noun recall at 22x RT
 - [Fine-tune Parakeet-TDT-0.6b-v2 on your voice](https://voiceio.dev/fine-tune-parakeet/): LoRA fine-tuning on a 12–32 GB GPU and int8 CPU export via sherpa-onnx
 - [Fine-tune Qwen3-TTS & Pocket TTS on any voice](https://voiceio.dev/fine-tune-qwen3-tts/): True-ICL LoRA voice cloning for Qwen3-TTS 1.7B (GPU, 0.91 GE2E) and merged 219 MB FlowLM LoRA for Kyutai Pocket TTS 109M (2x RT offline laptop CPU, 0.84 GE2E) in voiceio
 - [Voice dictation on Linux](https://voiceio.dev/linux-voice-dictation/): setup guide for Wayland and X11

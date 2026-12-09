@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>voiceio vs Talon (2026): Voice Control vs Linux Dictation</title>
+<title>voiceio vs Talon: voice control vs dictation on Linux</title>
 <meta name="description" content="Talon vs voiceio: hands-free computer control (macOS, Windows, Linux X11) vs local dictation for Linux that learns your voice. Checked 2026-10-10.">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
@@ -12,13 +12,13 @@
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="voiceio">
 <meta property="og:url" content="https://voiceio.dev/vs/talon/">
-<meta property="og:title" content="voiceio vs Talon (2026): Voice Control vs Linux Dictation">
+<meta property="og:title" content="voiceio vs Talon: voice control vs dictation on Linux">
 <meta property="og:description" content="Talon vs voiceio: hands-free computer control (macOS, Windows, Linux X11) vs local dictation for Linux that learns your voice. Checked 2026-10-10.">
 <meta property="og:image" content="https://voiceio.dev/og/talon.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="voiceio vs Talon (2026): Voice Control vs Linux Dictation">
+<meta name="twitter:title" content="voiceio vs Talon: voice control vs dictation on Linux">
 <meta name="twitter:description" content="Talon vs voiceio: hands-free computer control (macOS, Windows, Linux X11) vs local dictation for Linux that learns your voice. Checked 2026-10-10.">
 <meta name="twitter:image" content="https://voiceio.dev/og/talon.png">
 <script type="application/ld+json">
@@ -53,7 +53,7 @@
   <span class="label">// compare</span>
   <h1>voiceio vs Talon</h1>
   <p class="lede">Talon is a hands-free input system: you drive the whole computer by voice, with eye tracking and noise input, and many people use it to code without a keyboard. It runs on macOS, Windows and Linux under X11, is free to use with a paid Patreon tier, and is closed source. voiceio does one narrower job: dictation into any app on Linux, on Wayland as well as X11, with a model that fine-tunes on your voice. If you need to control your computer by voice, Talon is the tool; if you want to write by voice on a modern Linux desktop, voiceio is.</p>
-  <div class="meta"><span class="chip">Talon: voice control</span><span class="chip">voiceio: dictation</span><span class="chip">Talon: X11 only</span><span class="chip on">checked 2026-10-10</span></div>
+  <div class="meta"><span class="chip">Talon: voice control</span><span class="chip">voiceio: dictation</span><span class="chip">Talon: X11 only</span><span class="chip on">checked 2026-12-09</span></div>
 </header>
 
 <section class="part" aria-labelledby="choose">
@@ -87,21 +87,21 @@
   <span class="label">// side by side</span>
   <h2 id="features">Feature comparison</h2>
   <div class="table-scroll"><table class="cmp">
-    <caption class="label" style="text-align:left;padding:12px 14px 0">voiceio vs Talon · checked 2026-10-10</caption>
-    <thead><tr><th scope="col">&nbsp;</th><th scope="col">voiceio 1.5</th><th scope="col">Talon</th></tr></thead>
+    <caption class="label" style="text-align:left;padding:12px 14px 0">voiceio vs Talon · checked 2026-12-09</caption>
+    <thead><tr><th scope="col">&nbsp;</th><th scope="col">voiceio 1.24.2</th><th scope="col">Talon</th></tr></thead>
     <tbody>
-      <tr><th scope="row">Platforms</th><td class="us">Linux: Wayland and X11 (GNOME, KDE, Hyprland, sway, i3). Untested best-effort path on Windows/macOS</td><td>macOS, Windows, Linux (X11 only; no Wayland). Talon 1.0 is planned as the last public Linux release</td></tr>
+      <tr><th scope="row">Platforms</th><td class="us">Linux (Wayland &amp; X11: GNOME, KDE, Hyprland, sway, i3) and macOS (Apple Silicon: native launcher, recording bubble, launchd)</td><td>macOS, Windows, Linux (X11 only; no Wayland). Talon 1.0 is planned as the last public Linux release</td></tr>
       <tr><th scope="row">Price</th><td class="us">Free, MIT</td><td>Free to use; Talon+ via Patreon (tier price not stated on official pages)</td></tr>
       <tr><th scope="row">Where speech is decoded</th><td class="us">On your computer. Optional text-only cloud cleanup, off by default</td><td>Built-in Conformer engine ships with Talon; offline operation not stated explicitly in the docs we read</td></tr>
-      <tr><th scope="row">Speech models</th><td class="us">faster-whisper small (default), medium, large-v3-turbo, distil-large-v3; experimental Parakeet and whisper.cpp server</td><td>Conformer (wav2letter); Dragon optional; Talon+ adds a Conformer + Whisper hybrid</td></tr>
+      <tr><th scope="row">Speech models</th><td class="us">Cohere Transcribe 2.0 Nano (default with [cohere], 14 languages, clean mode, ~20x RT on CPU/MPS), NVIDIA Parakeet-TDT-0.6b-v2/v3 (sherpa-onnx, ~0.7s stop latency), faster-whisper, whisper.cpp server</td><td>Conformer (wav2letter); Dragon optional; Talon+ adds a Conformer + Whisper hybrid</td></tr>
       <tr><th scope="row">Open source</th><td class="us">Yes (MIT)</td><td>No (community command set is MIT)</td></tr>
-      <tr><th scope="row">Live typing into apps</th><td class="us">Yes: underlined preview in the focused app through IBus, corrected in place, committed when you stop</td><td>Has a dictation mode; Talon 1.0 adds a streaming dictation model (Hum)</td></tr>
-      <tr><th scope="row">Custom vocabulary</th><td class="us">Hotwords ranked by use (about 35 per decode) plus find-and-replace corrections</td><td>Community set: custom vocabulary and replacements</td></tr>
-      <tr><th scope="row">Learns from you</th><td class="us">Yes: optional LoRA fine-tune on your own recordings, on CPU, kept only if it wins on held-out clips</td><td>Not stated</td></tr>
+      <tr><th scope="row">Live typing into apps</th><td class="us">Yes: live underlined preview via IBus on Linux; live recording bubble + commit on macOS</td><td>Has a dictation mode; Talon 1.0 adds a streaming dictation model (Hum)</td></tr>
+      <tr><th scope="row">Custom vocabulary</th><td class="us">Unbounded proper-noun hotwords (trie LogitsProcessor on Cohere, Aho-Corasick on Parakeet; ranked ~35 on Whisper) plus find-and-replace corrections</td><td>Community set: custom vocabulary and replacements</td></tr>
+      <tr><th scope="row">Learns from you</th><td class="us">Yes: built-in LoRA fine-tuning on your own recordings (local CPU, Apple Silicon MPS, CUDA, or one-command Google Colab --colab), kept only if it wins on held-out clips</td><td>Not stated</td></tr>
       <tr><th scope="row">Voice commands</th><td class="us">Dictation commands only (&quot;new line&quot;, &quot;scratch that&quot;, &quot;correct that&quot;)</td><td>Full computer control, eye tracking, noise input, scripting</td></tr>
     </tbody>
   </table></div>
-  <p class="note">Talon facts are from its official site, docs or repository, read on 2026-10-10 (sources below). Prices are as listed on that date and can change. voiceio facts are from its <a href="https://github.com/Hugo0/voiceio#readme">README</a>. Spotted something out of date? <a href="https://github.com/Hugo0/voiceio/issues/new">Open an issue</a>.</p>
+  <p class="note">Talon facts are from its official site, docs or repository, read on 2026-12-09 (sources below). Prices are as listed on that date and can change. voiceio facts are from its <a href="https://github.com/Hugo0/voiceio#readme">README</a>. Spotted something out of date? <a href="https://github.com/Hugo0/voiceio/issues/new">Open an issue</a>.</p>
 </section>
 
 <section class="part" aria-labelledby="faq">
@@ -130,7 +130,7 @@
 <section class="band" aria-labelledby="cta-h">
   <span class="label">// get it</span>
   <h2 id="cta-h" style="margin-top:10px">Try voiceio</h2>
-  <p>Free and MIT licensed. Install it with pipx on Linux, or try the dictation in your browser first: the demo on the home page runs a small speech model inside the tab.</p>
+  <p>Free and MIT licensed. Install it with pipx on Linux or macOS, or try the dictation in your browser first: the demo on the home page runs a small speech model inside the tab.</p>
   <div class="cta">
     <a class="pill solid" href="/#install"><span class="d" aria-hidden="true">◇</span>Install voiceio</a>
     <a class="pill" href="/"><span class="d" aria-hidden="true">▸</span>Try it in your browser</a>
@@ -139,7 +139,7 @@
 </section>
 
 <section class="part sources" aria-labelledby="src">
-  <span class="label">// sources · last checked 2026-10-10</span>
+  <span class="label">// sources · last checked 2026-12-09</span>
   <h2 id="src" style="font-size:20px">Sources</h2>
   <ul>
     <li><a href="https://talonvoice.com/" rel="nofollow">talonvoice.com</a></li>
@@ -180,8 +180,9 @@
         <a href="/vs/whisper/">and Whisper</a>
     </nav>
     <nav class="compare label" aria-label="Guides">
+        <a href="/fine-tune-cohere/">Fine-tune Cohere Transcribe 2.0</a>
         <a href="/fine-tune-parakeet/">Fine-tune Parakeet</a>
-        <a href="/fine-tune-qwen3-tts/">Fine-tune Qwen3-TTS</a>
+        <a href="/fine-tune-qwen3-tts/">Fine-tune Qwen3-TTS &amp; Pocket TTS</a>
         <a href="/linux-voice-dictation/">Voice dictation on Linux</a>
         <a href="/offline-speech-to-text/">Offline speech to text</a>
         <a href="/whisper-dictation-wayland/">Whisper dictation on Wayland</a>
