@@ -6,6 +6,7 @@ missing from sitemap.xml / llms.txt).
 """
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -66,3 +67,34 @@ def test_all_guides_in_sitemap_and_llms_txt():
         url = f"https://voiceio.dev/{slug}/"
         assert url in sitemap, f"{url} missing from site/sitemap.xml"
         assert url in llms, f"{url} missing from site/llms.txt"
+
+
+def test_indexable_pages_seo_and_jsonld_hygiene():
+    pages = sorted(
+        p for p in SITE.rglob("index.html")
+        if "_og" not in p.parts
+    )
+    assert pages, "expected indexable pages under site/"
+    for p in pages:
+        rel = "/" + str(p.relative_to(SITE)).replace("index.html", "")
+        html = p.read_text(encoding="utf-8")
+        assert len(re.findall(r"<title>.*?</title>", html, re.S)) == 1, rel
+        assert len(re.findall(r'<meta\s+name="description"\s+content="[^"]+"', html)) == 1, rel
+        assert len(re.findall(r"<h1[^>]*>.*?</h1>", html, re.S)) == 1, rel
+        cans = re.findall(r'<link\s+rel="canonical"\s+href="([^"]+)"', html)
+        assert cans == [f"https://voiceio.dev{rel}"], (rel, cans)
+        blocks = re.findall(r'<script[^>]+application/ld\+json[^>]*>(.*?)</script>', html, re.S)
+        assert blocks, f"missing JSON-LD on {rel}"
+        for b in blocks:
+            json.loads(b)
+
+
+def test_og_template_blocked_and_dataset_csv_present():
+    robots = (SITE / "robots.txt").read_text(encoding="utf-8")
+    headers = (SITE / "_headers").read_text(encoding="utf-8")
+    assert "Disallow: /vs/_og/" in robots
+    assert "/vs/_og/*" in headers and "noindex, nofollow" in headers
+    assert (SITE / "fine-tune-cohere" / "benchmarks.csv").is_file()
+    cohere_html = (SITE / "fine-tune-cohere" / "index.html").read_text(encoding="utf-8")
+    assert '"@type": "Dataset"' in cohere_html
+    assert "benchmarks.csv" in cohere_html

@@ -12,3 +12,6 @@
   Cross-Origin-Embedder-Policy: credentialless
   Referrer-Policy: no-referrer
   Cache-Control: public, max-age=0, must-revalidate, no-transform
+
+/vs/_og/*
+  X-Robots-Tag: noindex, nofollow

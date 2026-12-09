@@ -99,23 +99,73 @@ def page(*, path: str, og: str, title: str, desc: str, crumbs, body: str, faq=No
     assert len(desc) <= 155, (path, len(desc), desc)
     url = ORIGIN + path
     img = f"{ORIGIN}/og/{og}.png"
-    ld = [{
-        "@context": "https://schema.org", "@type": "BreadcrumbList",
-        "itemListElement": [{"@type": "ListItem", "position": i + 1, "name": n, "item": ORIGIN + p}
-                            for i, (n, p) in enumerate(crumbs)],
-    }]
+    graph = [
+        {
+            "@type": "Person",
+            "@id": f"{ORIGIN}/#person",
+            "name": "Hugo Montenegro",
+            "url": "https://hugo0.com",
+        },
+        {
+            "@type": "Organization",
+            "@id": f"{ORIGIN}/#organization",
+            "name": "voiceio",
+            "url": ORIGIN + "/",
+            "logo": f"{ORIGIN}/og.png",
+            "founder": {"@id": f"{ORIGIN}/#person"},
+            "sameAs": [
+                "https://github.com/Hugo0/voiceio",
+                "https://pypi.org/project/python-voiceio/",
+            ],
+        },
+        {
+            "@type": "WebSite",
+            "@id": f"{ORIGIN}/#website",
+            "name": "voiceio",
+            "url": ORIGIN + "/",
+            "publisher": {"@id": f"{ORIGIN}/#organization"},
+        },
+        {
+            "@type": "BreadcrumbList",
+            "@id": f"{url}#breadcrumb",
+            "itemListElement": [
+                {"@type": "ListItem", "position": i + 1, "name": n, "item": ORIGIN + p}
+                for i, (n, p) in enumerate(crumbs)
+            ],
+        },
+    ]
     if faq:
-        ld.append({"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [
-            {"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": strip_tags(a)}} for q, a in faq]})
+        graph.append({
+            "@type": "FAQPage",
+            "@id": f"{url}#faq",
+            "mainEntity": [
+                {"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": strip_tags(a)}}
+                for q, a in faq
+            ],
+        })
     if app_ld:
-        ld.append({"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "voiceio",
-                   "description": "Local, open-source voice dictation for Linux and macOS that fine-tunes itself on your voice.",
-                   "url": ORIGIN + "/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Linux, macOS",
-                   "license": "https://opensource.org/licenses/MIT", "isAccessibleForFree": True,
-                   "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
-                   "downloadUrl": "https://pypi.org/project/python-voiceio/",
-                   "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]})
-    ld_html = "\n".join(f'<script type="application/ld+json">\n{json.dumps(x, ensure_ascii=False)}\n</script>' for x in ld)
+        graph.append({
+            "@type": "SoftwareApplication",
+            "@id": f"{ORIGIN}/#software",
+            "name": "voiceio",
+            "softwareVersion": VOICEIO_VERSION,
+            "description": "Local, open-source voice dictation for Linux and macOS running Cohere Transcribe 2.0 Nano, Parakeet-TDT, or Whisper locally with personal LoRA fine-tuning.",
+            "url": ORIGIN + "/",
+            "applicationCategory": "UtilitiesApplication",
+            "operatingSystem": "Linux, macOS",
+            "license": "https://opensource.org/licenses/MIT",
+            "isAccessibleForFree": True,
+            "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
+            "author": {"@id": f"{ORIGIN}/#person"},
+            "publisher": {"@id": f"{ORIGIN}/#organization"},
+            "downloadUrl": "https://pypi.org/project/python-voiceio/",
+            "sameAs": [
+                "https://github.com/Hugo0/voiceio",
+                "https://pypi.org/project/python-voiceio/",
+            ],
+        })
+    ld_obj = {"@context": "https://schema.org", "@graph": graph}
+    ld_html = f'<script type="application/ld+json">\n{json.dumps(ld_obj, ensure_ascii=False)}\n</script>'
     t, d = esc(title), esc(desc)
     return f"""<!doctype html>
 <html lang="en">
