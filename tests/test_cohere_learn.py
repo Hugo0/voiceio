@@ -239,3 +239,24 @@ def test_full_training_on_an_apple_gpu_takes_smaller_steps_of_the_same_batch(
 ])
 def test_only_cuda_trains_the_encoder_unless_asked(kind, asked, want):
     assert cohere._decoder_only(cohere.CohereTrainConfig(decoder_only=asked), kind) is want
+
+
+def test_retrain_base_and_whisper_unused_for_cohere(monkeypatch, tmp_path):
+    from voiceio.cli import learn as learn_cli
+    from voiceio.config import Config
+
+    cfg = Config()
+    cfg.model.name = "cohere-transcribe-2.0-nano"
+    monkeypatch.setattr(learn_cli, "_cfg", lambda: cfg)
+
+    assert learn_cli._retrain_base(cfg.learn) == "cohere-transcribe-2.0-nano"
+    msg = learn_cli._whisper_unused()
+    assert "Cohere" in msg and "maintain" in msg
+
+    run_dir = tmp_path / "v0008-cohere-transcribe-2.0-nano-20261208-1200"
+    (run_dir / "cohere").mkdir(parents=True)
+    (run_dir / "train.json").write_text(
+        json.dumps({"base": "cohere-transcribe-2.0-nano"}), encoding="utf-8"
+    )
+    cfg.model.name = f"cohere:{run_dir / 'cohere'}"
+    assert learn_cli._retrain_base(cfg.learn) == "cohere-transcribe-2.0-nano"

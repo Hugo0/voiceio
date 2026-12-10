@@ -224,10 +224,13 @@ def _run_spec(run: Path, *, strict: bool = True) -> str | None:
 
 def _whisper_unused() -> str:
     """Why a local Whisper fine-tune does nothing right now, or ""."""
-    from voiceio.core.decoders.catalog import is_parakeet, is_whisper
+    from voiceio.core.decoders.catalog import is_cohere, is_parakeet, is_whisper
     active = _cfg().model.name
     if is_whisper(active):
         return ""
+    if is_cohere(active):
+        return (f"dictation decodes with {active}: a Whisper fine-tune isn't used; "
+                "`voiceio learn maintain` retrains the Cohere model instead")
     if is_parakeet(active):
         return (f"dictation decodes with {active}: a Whisper fine-tune isn't used; "
                 "`voiceio learn maintain` retrains the Parakeet model instead")
@@ -236,12 +239,20 @@ def _whisper_unused() -> str:
 
 
 def _retrain_base(learn_cfg) -> str | None:
-    """What `maintain` fine-tunes: the stock Parakeet model dictation uses (a
-    fine-tune's train.json names it: every retrain starts from the stock
+    """What `maintain` fine-tunes: the stock Cohere or Parakeet model dictation
+    uses (a fine-tune's train.json names it: every retrain starts from the stock
     model, as Whisper's does), else `[learn] base` while Whisper dictates.
-    None when dictation uses neither."""
-    from voiceio.core.decoders.catalog import info, is_parakeet
+    None when dictation uses none of them."""
+    from voiceio.core.decoders.catalog import info, is_cohere, is_parakeet
     active = _cfg().model.name
+    if is_cohere(active):
+        if info(active) is not None:
+            return active
+        train_json = Path(active.removeprefix("cohere:")).expanduser().parent / "train.json"
+        if train_json.exists():
+            meta = json.loads(train_json.read_text(encoding="utf-8"))
+            return meta.get("base") or meta.get("base_id") or "cohere-transcribe-2.0-nano"
+        return "cohere-transcribe-2.0-nano"
     if not is_parakeet(active):
         return None if _whisper_unused() else learn_cfg.base
     if info(active) is not None:

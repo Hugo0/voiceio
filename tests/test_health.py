@@ -185,6 +185,19 @@ def test_learning_status_and_tips(monkeypatch):
     assert st["Recordings"].startswith("on (") and st["Scheduled learning"] == "off"
     assert any("learn schedule on" in t for t in _accuracy_tips(st))
 
+    cfg.model.name = "cohere-transcribe-2.0-nano"
+    st = _learning_status(cfg)
+    assert st["Voice model"] == (
+        "stock (cohere-transcribe-2.0-nano) — fine-tune with "
+        "`voiceio learn train --base cohere-transcribe-2.0-nano`"
+    )
+    cfg.data.retain_audio = False
+    assert _learning_status(cfg)["Voice model"] == "stock (cohere-transcribe-2.0-nano)"
+
+    cfg.data.retain_audio = True
+    cfg.model.name = f"cohere:{learn_dir() / 'models' / 'v0008-cohere-x' / 'cohere'}"
+    assert _learning_status(cfg)["Voice model"] == "fine-tuned on you (v0008-cohere-x)"
+
 
 def test_silent_ibus_engine_is_not_a_warning_while_voiceio_is_stopped():
     from voiceio.health import HealthReport, IBusStatus
