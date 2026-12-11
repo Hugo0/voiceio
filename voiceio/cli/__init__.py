@@ -236,8 +236,10 @@ def _send(command: str) -> None:
 
 
 def _cmd_toggle() -> None:
-    """The `voiceio-toggle` console script: GNOME shortcuts made before 1.0 call it."""
-    _send("toggle")
+    """The `voiceio-toggle` console script: GNOME shortcuts made before 1.0 call it.
+    It is `voiceio toggle`, arguments included, so `--help` prints usage."""
+    sys.argv[1:1] = ["toggle"]
+    _entry_point()
 
 
 def _entry_point() -> None:
