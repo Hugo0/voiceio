@@ -330,10 +330,13 @@ class TestBoundedShutdown:
                                                                   monkeypatch, tmp_path):
         vio = stopping_app
         exits: list[int] = []
-        monkeypatch.setattr("voiceio.app._SHUTDOWN_TIMEOUT_SECS", 0.2)
+        # A generous margin: on a loaded CI runner even an all-mock cleanup
+        # chain can take >0.2s, and the point is only that the timer is
+        # cancelled, not how fast the steps run.
+        monkeypatch.setattr("voiceio.app._SHUTDOWN_TIMEOUT_SECS", 2.0)
         monkeypatch.setattr("voiceio.app.os._exit", exits.append)
         vio.run()
-        time.sleep(0.4)                 # past the deadline: a live timer would fire
+        time.sleep(2.4)                 # past the deadline: a live timer would fire
         assert exits == []
         vio._hotkey.stop.assert_called_once()
         vio._ibus.shutdown.assert_called_once()

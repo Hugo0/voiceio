@@ -127,26 +127,35 @@ _cached_model = None
 _cached_model_name: str | None = None
 
 
-def _get_or_load_model(model_name: str | None = None):
-    """Get or load a whisper model. Caches in module global."""
+def _get_or_load_model(model_name: str | None = None, language: str | None = None):
+    """Get or load a whisper model. Caches in module global. `language`: the
+    wizard's in-progress choice, which the final config does not have yet."""
     global _cached_model, _cached_model_name
 
-    from voiceio.config import load
-    cfg = load()
+    import dataclasses
+    from voiceio.config import ModelConfig, load
+    try:
+        model_cfg = load().model
+    except Exception:  # a broken config.toml: setup is about to rewrite it
+        model_cfg = ModelConfig()
     if model_name is None:
-        model_name = cfg.model.name
+        model_name = model_cfg.name
+    language = language or model_cfg.language
 
     if _cached_model is not None and _cached_model_name == model_name:
         return _cached_model
 
     from voiceio.core.decoders.catalog import runtime_of
     if runtime_of(model_name) in ("sherpa-onnx", "cohere"):
-        import dataclasses
         from voiceio.core.decoders import build_decoder
         # The user's [model] settings (device, compute_type), not defaults:
-        # a bare ModelConfig would run a device="cpu" model on the GPU.
-        _cached_model = _SherpaModel(
-            build_decoder(dataclasses.replace(cfg.model, name=model_name)))
+        # a bare ModelConfig would run a device="cpu" model on the GPU. These
+        # runtimes fix their language at build time (not per call), so use the
+        # wizard's in-progress language, not just the saved one.
+        _cached_model = _SherpaModel(build_decoder(
+            dataclasses.replace(model_cfg, name=model_name, language=language)))
+        _cached_model_name = model_name
+        return _cached_model
         _cached_model_name = model_name
         return _cached_model
 
@@ -158,7 +167,7 @@ def _get_or_load_model(model_name: str | None = None):
     return _cached_model
 
 
-def _download_model(model_name: str) -> bool:
+def _download_model(model_name: str, language: str | None = None) -> bool:
     """Download the whisper model with a spinner."""
     print(f"  {DIM}This only happens once. The model is cached locally.{RESET}")
 
@@ -170,7 +179,7 @@ def _download_model(model_name: str) -> bool:
             prev_level = hf_logger.level
             hf_logger.setLevel(logging.ERROR)
             try:
-                _get_or_load_model(model_name)
+                _get_or_load_model(model_name, language)
             finally:
                 hf_logger.setLevel(prev_level)
             sp.ok(f"Model '{model_name}' ready!")
