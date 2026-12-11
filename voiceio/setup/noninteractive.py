@@ -151,7 +151,7 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
         _progress("model", name=model, status="skipped", reason="'system unusable'")
     elif answers.get("download_model", True):
         _progress("model", name=model, status="downloading")
-        if not _download_model(model):
+        if not _download_model(model, language):
             return _fail("model", f"could not download model '{model}'", 7)
         _progress("model", name=model, status="ready")
     else:

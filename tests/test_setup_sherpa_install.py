@@ -25,7 +25,8 @@ def installable(monkeypatch):
 def wizard(monkeypatch):
     """Run `_step_model` with the menu answer given; record downloads."""
     downloads: list[str] = []
-    monkeypatch.setattr(steps, "_download_model", lambda name: downloads.append(name) or True)
+    monkeypatch.setattr(steps, "_download_model",
+                        lambda name, language=None: downloads.append(name) or True)
     monkeypatch.setattr(steps, "_ask_yn", lambda *a, **k: False)
     monkeypatch.setattr(steps, "_print_step", lambda *a: None)
 

@@ -343,7 +343,7 @@ def _step_model(state: SetupState) -> None:
         state.model_name = models[model_idx][0]
 
     # Download immediately
-    if not _download_model(state.model_name):
+    if not _download_model(state.model_name, state.language):
         sys.exit(1)
 
     # Quick mic test + satisfaction loop to try different models
@@ -352,9 +352,10 @@ def _step_model(state: SetupState) -> None:
             name = models[idx][0]
             # Already-downloaded models are cached; only download new ones
             if speech._cached_model_name != name:
-                if not _download_model(name):
+                if not _download_model(name, state.language):
                     return False
-            result = _streaming_test(model=_get_or_load_model(name), language=state.language)
+            result = _streaming_test(model=_get_or_load_model(name, state.language),
+                                     language=state.language)
             return bool(result)
 
         selected = _satisfaction_loop(

@@ -216,7 +216,7 @@ _LINUX_CHECKS = {
 def _patch_noninteractive(monkeypatch):
     """Mock the heavy/side-effecting steps of non-interactive setup."""
     monkeypatch.setattr(noninteractive, "_check_system", lambda: dict(_LINUX_CHECKS))
-    monkeypatch.setattr(noninteractive, "_download_model", lambda name: True)
+    monkeypatch.setattr(noninteractive, "_download_model", lambda name, language=None: True)
     monkeypatch.setattr("voiceio.tray.probe_availability", lambda: (False, "", ""))
     monkeypatch.setattr("voiceio.platform.check_system_deps", lambda: [])
     monkeypatch.setattr("voiceio.service.has_systemd", lambda: False)
@@ -337,7 +337,7 @@ def test_noninteractive_headless_writes_config_and_skips_heavy_steps(
     headless = dict(_LINUX_CHECKS, audio=False, audio_devices=[], xdotool=False)
     monkeypatch.setattr(noninteractive, "_check_system", lambda: headless)
     monkeypatch.setattr(noninteractive, "_download_model",
-                        lambda name: pytest.fail("model download must be skipped"))
+                        lambda name, language=None: pytest.fail("model download must be skipped"))
     code = noninteractive.run_setup_noninteractive({})
     assert code == 5  # first failure (audio) wins
     out = capsys.readouterr().out
@@ -350,7 +350,7 @@ def test_noninteractive_headless_writes_config_and_skips_heavy_steps(
 
 def test_noninteractive_fails_on_model_download(cfg_paths, monkeypatch, capsys):
     _patch_noninteractive(monkeypatch)
-    monkeypatch.setattr(noninteractive, "_download_model", lambda name: False)
+    monkeypatch.setattr(noninteractive, "_download_model", lambda name, language=None: False)
     code = noninteractive.run_setup_noninteractive({})
     assert code == 7
     assert "download" in capsys.readouterr().out.lower()
@@ -769,3 +769,43 @@ def test_wizard_model_load_honours_configured_device(cfg_paths, monkeypatch):
     assert captured["cfg"].name == "cohere-transcribe-2.0-nano"
     assert captured["cfg"].device == "cpu"
     assert captured["cfg"].compute_type == "bf16"
+
+
+def test_wizard_model_load_uses_wizard_language(cfg_paths, monkeypatch):
+    """Sherpa/cohere decoders fix their language at build time; the wizard's
+    step-2 choice, not the saved config's, must reach the mic test."""
+    cfg_paths.parent.mkdir(parents=True, exist_ok=True)
+    cfg_paths.write_text(
+        '[model]\nname = "cohere-transcribe-2.0-nano"\nlanguage = "ja"\ndevice = "cpu"\n'
+    )
+    monkeypatch.setattr(speech, "_cached_model", None)
+    monkeypatch.setattr(speech, "_cached_model_name", None)
+    captured = {}
+
+    def fake_build(model_cfg, lanes=None):
+        captured["cfg"] = model_cfg
+        return MagicMock()
+
+    monkeypatch.setattr("voiceio.core.decoders.build_decoder", fake_build)
+    speech._get_or_load_model("cohere-transcribe-2.0-nano", language="en")
+    assert captured["cfg"].language == "en"
+    assert captured["cfg"].device == "cpu"
+
+
+def test_wizard_model_download_survives_malformed_config(cfg_paths, monkeypatch):
+    """An explicitly chosen model must reach the download even when the
+    existing config.toml is malformed, so _write_config can repair it."""
+    cfg_paths.parent.mkdir(parents=True, exist_ok=True)
+    cfg_paths.write_text("[model\nname = ???")
+    monkeypatch.setattr(speech, "_cached_model", None)
+    monkeypatch.setattr(speech, "_cached_model_name", None)
+    loaded = {}
+
+    def fake_load_model(name, *a, **k):
+        loaded["name"] = name
+        return MagicMock()
+
+    monkeypatch.setattr("voiceio.core.decoders.faster_whisper.worker.load_model",
+                        fake_load_model)
+    assert speech._download_model("small") is True
+    assert loaded["name"] == "small"
