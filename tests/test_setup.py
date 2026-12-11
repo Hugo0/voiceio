@@ -809,3 +809,22 @@ def test_wizard_model_download_survives_malformed_config(cfg_paths, monkeypatch)
                         fake_load_model)
     assert speech._download_model("small") is True
     assert loaded["name"] == "small"
+
+
+def test_wizard_model_cache_rebuilds_for_another_language(cfg_paths, monkeypatch):
+    """A sherpa/cohere build is fixed to one language: asking for the same
+    model in another language must rebuild it, not reuse the cached one."""
+    monkeypatch.setattr(speech, "_cached_model", None)
+    monkeypatch.setattr(speech, "_cached_model_name", None)
+    monkeypatch.setattr(speech, "_cached_model_language", None)
+    built = []
+
+    def fake_build(model_cfg, lanes=None):
+        built.append(model_cfg.language)
+        return MagicMock()
+
+    monkeypatch.setattr("voiceio.core.decoders.build_decoder", fake_build)
+    first = speech._get_or_load_model("cohere-transcribe-2.0-nano", language="en")
+    assert speech._get_or_load_model("cohere-transcribe-2.0-nano", language="en") is first
+    speech._get_or_load_model("cohere-transcribe-2.0-nano", language="ja")
+    assert built == ["en", "ja"]

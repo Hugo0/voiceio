@@ -125,12 +125,15 @@ def language_menu(current: str = "") -> list[tuple[str, str]]:
 
 _cached_model = None
 _cached_model_name: str | None = None
+# The language a sherpa/cohere model was built for (None for Whisper, which
+# takes the language per call): a cached build is only reused for that language.
+_cached_model_language: str | None = None
 
 
 def _get_or_load_model(model_name: str | None = None, language: str | None = None):
     """Get or load a whisper model. Caches in module global. `language`: the
     wizard's in-progress choice, which the final config does not have yet."""
-    global _cached_model, _cached_model_name
+    global _cached_model, _cached_model_name, _cached_model_language
 
     import dataclasses
     from voiceio.config import ModelConfig, load
@@ -142,7 +145,8 @@ def _get_or_load_model(model_name: str | None = None, language: str | None = Non
         model_name = model_cfg.name
     language = language or model_cfg.language
 
-    if _cached_model is not None and _cached_model_name == model_name:
+    if (_cached_model is not None and _cached_model_name == model_name
+            and _cached_model_language in (None, language)):
         return _cached_model
 
     from voiceio.core.decoders.catalog import runtime_of
@@ -155,8 +159,7 @@ def _get_or_load_model(model_name: str | None = None, language: str | None = Non
         _cached_model = _SherpaModel(build_decoder(
             dataclasses.replace(model_cfg, name=model_name, language=language)))
         _cached_model_name = model_name
-        return _cached_model
-        _cached_model_name = model_name
+        _cached_model_language = language
         return _cached_model
 
     from voiceio.core.decoders.faster_whisper.worker import load_model
@@ -164,6 +167,7 @@ def _get_or_load_model(model_name: str | None = None, language: str | None = Non
     # download path too (_download_model calls here for a not-yet-cached model).
     _cached_model = load_model(model_name)
     _cached_model_name = model_name
+    _cached_model_language = None
     return _cached_model
 
 
