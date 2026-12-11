@@ -235,6 +235,11 @@ def _send(command: str) -> None:
         sys.exit(1)
 
 
+def _cmd_toggle() -> None:
+    """The `voiceio-toggle` console script: GNOME shortcuts made before 1.0 call it."""
+    _send("toggle")
+
+
 def _entry_point() -> None:
     """Console-script entry: run the CLI, and leave a crash log behind if it
     dies before logging is configured."""
