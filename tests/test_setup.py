@@ -746,3 +746,26 @@ def test_noninteractive_rejects_unknown_language(cfg_paths, monkeypatch, capsys)
     _patch_noninteractive(monkeypatch)
     assert noninteractive.run_setup_noninteractive({"language": "klingon"}) == 2
     assert "invalid language 'klingon'" in capsys.readouterr().out
+
+
+def test_wizard_model_load_honours_configured_device(cfg_paths, monkeypatch):
+    """The setup wizard must build sherpa/cohere decoders with the user's
+    [model] settings, not a bare default ModelConfig (device="auto" → GPU)."""
+    cfg_paths.parent.mkdir(parents=True, exist_ok=True)
+    cfg_paths.write_text(
+        '[model]\nname = "cohere-transcribe-2.0-nano"\n'
+        'device = "cpu"\ncompute_type = "bf16"\n'
+    )
+    monkeypatch.setattr(speech, "_cached_model", None)
+    monkeypatch.setattr(speech, "_cached_model_name", None)
+    captured = {}
+
+    def fake_build(model_cfg, lanes=None):
+        captured["cfg"] = model_cfg
+        return MagicMock()
+
+    monkeypatch.setattr("voiceio.core.decoders.build_decoder", fake_build)
+    speech._get_or_load_model()
+    assert captured["cfg"].name == "cohere-transcribe-2.0-nano"
+    assert captured["cfg"].device == "cpu"
+    assert captured["cfg"].compute_type == "bf16"
