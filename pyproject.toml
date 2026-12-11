@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "python-voiceio"
-version = "1.24.4"
+version = "1.24.5"
 description = "Local voice dictation for Linux & macOS. Runs Cohere Transcribe 2.0, Parakeet-TDT, or Whisper offline and fine-tunes on your voice."
 readme = "README.md"
 license = "MIT"
