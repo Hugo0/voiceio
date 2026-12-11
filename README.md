@@ -114,5 +114,5 @@ Config lives in `~/.config/voiceio/config.toml` ([config.example.toml](config.ex
 Open an issue before a large PR. [CONTRIBUTING.md](CONTRIBUTING.md) covers architecture, invariants, and benchmark methodology. Feedback & install reports: [voiceio.dev/#feedback](https://voiceio.dev/#feedback).
 
 - **Speech engines:** [Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) via `transformers`, [NVIDIA Parakeet-TDT](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) via [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), and [Whisper](https://github.com/openai/whisper) via [faster-whisper](https://github.com/SYSTRAN/faster-whisper).
-- **Contributors:** [abalinda](https://github.com/abalinda) (macOS support, launchd, recording bubble, Apple Silicon fine-tuning).
+- **Contributors:** [abalinda](https://github.com/abalinda) (macOS support, launchd, recording bubble, Apple Silicon fine-tuning), [ackalker](https://github.com/ackalker) (setup wizard honours `[model] device`).
 - **Inspiration:** [Voxtype](https://github.com/peteonrails/voxtype) (modifier release, media pause) and Romario Kavin's [KOLlateral](https://github.com/RomarioKavin1/kollateral) (site design).
