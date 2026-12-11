@@ -131,9 +131,9 @@ def _get_or_load_model(model_name: str | None = None):
     """Get or load a whisper model. Caches in module global."""
     global _cached_model, _cached_model_name
 
+    from voiceio.config import load
+    cfg = load()
     if model_name is None:
-        from voiceio.config import load
-        cfg = load()
         model_name = cfg.model.name
 
     if _cached_model is not None and _cached_model_name == model_name:
@@ -141,9 +141,12 @@ def _get_or_load_model(model_name: str | None = None):
 
     from voiceio.core.decoders.catalog import runtime_of
     if runtime_of(model_name) in ("sherpa-onnx", "cohere"):
-        from voiceio.config import ModelConfig
+        import dataclasses
         from voiceio.core.decoders import build_decoder
-        _cached_model = _SherpaModel(build_decoder(ModelConfig(name=model_name)))
+        # The user's [model] settings (device, compute_type), not defaults:
+        # a bare ModelConfig would run a device="cpu" model on the GPU.
+        _cached_model = _SherpaModel(
+            build_decoder(dataclasses.replace(cfg.model, name=model_name)))
         _cached_model_name = model_name
         return _cached_model
 
