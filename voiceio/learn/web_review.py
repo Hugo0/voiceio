@@ -8,6 +8,7 @@ and writes approved human labels back through `voiceio.learn.store.add_label`.
 from __future__ import annotations
 
 import difflib
+import http.cookies
 import importlib.resources
 import json
 import mimetypes
@@ -722,23 +723,17 @@ class ReviewSession:
                 raise KeyError(f"Unknown labeled clip: {audio}")
             if not isinstance(segments_payload, list) or not segments_payload:
                 raise ValueError("segments must be a non-empty list")
+            if len(segments_payload) != len(prev.segments):
+                raise ValueError("segment count does not match the label")
 
+            # Only the text changes; the timing stays the label's own. An empty
+            # box keeps that segment's text, as in the terminal reviewer.
             segs: list[Segment] = []
-            for raw_seg in segments_payload:
+            for raw_seg, old in zip(segments_payload, prev.segments):
                 if not isinstance(raw_seg, dict):
                     raise ValueError("each segment must be an object")
-                try:
-                    start = round(float(raw_seg["start"]), 2)
-                    end = round(float(raw_seg["end"]), 2)
-                except (KeyError, TypeError, ValueError) as exc:
-                    raise ValueError("segment start/end must be numeric") from exc
-                if start < 0 or end < start:
-                    raise ValueError("segment end must be >= start >= 0")
-                text = str(raw_seg.get("text", "")).strip()
-                if text:
-                    segs.append(Segment(start, end, text))
-            if not segs:
-                raise ValueError("transcript cannot be empty")
+                text = str(raw_seg.get("text") or "").strip()
+                segs.append(Segment(old.start, old.end, text or old.text))
 
             lab = store.add_label(audio, segs, "human", language=prev.language)
             self.labels[audio] = lab
@@ -773,8 +768,30 @@ def create_server(
     html_template = _load_html_template()
     default_filter = "test" if session.test_only else "priority"
 
+    cookie_name = "voiceio_review"
+
     class ReviewHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        timeout = 30  # a short body must not hold a thread forever
+
+        def _authorized(self, parsed: urllib.parse.SplitResult) -> bool:
+            """The session token, from the header the page sends on POST, the
+            cookie set by the first page load, or the ?token= of the printed URL.
+            Without it another local account could read the recordings."""
+            candidates = [self.headers.get("X-Review-Token") or ""]
+            jar = http.cookies.SimpleCookie()
+            try:
+                jar.load(self.headers.get("Cookie") or "")
+            except http.cookies.CookieError:
+                pass
+            if cookie_name in jar:
+                candidates.append(jar[cookie_name].value)
+            candidates += urllib.parse.parse_qs(parsed.query).get("token", [])
+            return any(secrets.compare_digest(c, session_token) for c in candidates if c)
+
+        def _forbid_token(self) -> None:
+            self._send_json(HTTPStatus.FORBIDDEN, {
+                "error": "open the URL printed by `voiceio learn review --web`"})
 
         def log_message(self, format: str, *args: Any) -> None:
             # Never log request contents or transcripts (CONTRIBUTING privacy rule).
@@ -891,6 +908,9 @@ def create_server(
                 self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden host"})
                 return
             parsed = urllib.parse.urlsplit(self.path)
+            if not self._authorized(parsed):
+                self._forbid_token()
+                return
             if parsed.path.startswith("/api/audio/"):
                 audio = urllib.parse.unquote(parsed.path[len("/api/audio/"):])
                 self._serve_audio(audio, head_only=True)
@@ -902,6 +922,9 @@ def create_server(
                 self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden host"})
                 return
             parsed = urllib.parse.urlsplit(self.path)
+            if not self._authorized(parsed):
+                self._forbid_token()
+                return
             path = parsed.path
             qs = urllib.parse.parse_qs(parsed.query)
 
@@ -912,7 +935,9 @@ def create_server(
                     "testOnly": session.test_only,
                 })
                 page = html_template.replace("__VOICEIO_BOOTSTRAP__", bootstrap)
-                self._send_bytes(HTTPStatus.OK, page.encode("utf-8"), "text/html; charset=utf-8")
+                cookie = f"{cookie_name}={session_token}; Path=/; HttpOnly; SameSite=Strict"
+                self._send_bytes(HTTPStatus.OK, page.encode("utf-8"), "text/html; charset=utf-8",
+                                 {"Set-Cookie": cookie})
                 return
 
             if path == "/api/queue":
@@ -961,6 +986,9 @@ def create_server(
                 body = json.loads(raw.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid JSON"})
+                return
+            if not isinstance(body, dict):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "body must be a JSON object"})
                 return
 
             if parsed.path == "/api/save":
@@ -1012,9 +1040,9 @@ def serve(
         print("Nothing to review — run `voiceio learn label` first.")
         return 0
 
-    server, _ = create_server(session, host="127.0.0.1", port=port)
+    server, token = create_server(session, host="127.0.0.1", port=port)
     actual_port = server.server_address[1]
-    url = f"http://127.0.0.1:{actual_port}/"
+    url = f"http://127.0.0.1:{actual_port}/?token={token}"
     print(
         f"voiceio web review: {url}\n"
         f"  {st['reviewed']}/{st['labeled']} reviewed "

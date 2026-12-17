@@ -183,12 +183,16 @@ def running_server(monkeypatch):
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     thread.start()
+    _TOKENS[port] = token
     try:
         yield port, token, session
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+_TOKENS: dict[int, str] = {}
 
 
 def _req(
@@ -198,10 +202,15 @@ def _req(
     *,
     headers: dict[str, str] | None = None,
     body: bytes | None = None,
+    auth: bool = True,
 ) -> tuple[int, dict[str, str], bytes]:
+    """GETs carry the session cookie unless auth=False; POSTs set their own token."""
+    hdrs = dict(headers or {})
+    if auth and method != "POST":
+        hdrs.setdefault("Cookie", f"voiceio_review={_TOKENS[port]}")
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     try:
-        conn.request(method, path, body=body, headers=headers or {})
+        conn.request(method, path, body=body, headers=hdrs)
         resp = conn.getresponse()
         data = resp.read()
         hdrs = {k.lower(): v for k, v in resp.getheaders()}
@@ -342,6 +351,52 @@ def test_http_save_auth_validation_and_persistence(running_server):
     assert persisted.language == "en"
     assert persisted.text == "We use Kalshi daily and voiceio works great."
     assert [(s.start, s.end) for s in persisted.segments] == [(0.0, 3.0), (3.0, 6.0)]
+
+
+def test_http_every_read_needs_the_session_token(running_server):
+    port, token, _ = running_server
+    for path in ("/", "/api/queue?filter=all", "/api/clip?audio=clip1.wav", "/api/audio/clip1.wav"):
+        status, _, body = _req(port, "GET", path, auth=False)
+        assert status == 403, path
+        assert b"Kalshi" not in body and b"RIFF" not in body
+    status, _, _ = _req(port, "HEAD", "/api/audio/clip1.wav", auth=False)
+    assert status == 403
+    status, _, _ = _req(port, "GET", "/api/queue", auth=False,
+                        headers={"Cookie": "voiceio_review=wrong"})
+    assert status == 403
+
+    # The printed URL's ?token= opens the page and sets an HttpOnly, SameSite cookie.
+    status, hdrs, _ = _req(port, "GET", f"/?token={token}", auth=False)
+    assert status == 200
+    cookie = hdrs["set-cookie"]
+    assert cookie.startswith(f"voiceio_review={token}")
+    assert "HttpOnly" in cookie and "SameSite=Strict" in cookie
+    status, _, _ = _req(port, "GET", "/api/queue", auth=False,
+                        headers={"Cookie": f"voiceio_review={token}"})
+    assert status == 200
+
+
+def test_http_save_keeps_segment_text_and_timing(running_server):
+    port, token, _ = running_server
+    hdrs = {"Content-Type": "application/json", "X-Review-Token": token}
+    before = store.load_labels()["clip1.wav"]
+
+    # An emptied box keeps that segment's text, like the terminal reviewer;
+    # client-sent times are ignored in favour of the label's own.
+    payload = json.dumps({"audio": "clip1.wav", "segments": [
+        {"start": 9.0, "end": 99.0, "text": "We use Kalshi daily"},
+        {"start": 3.0, "end": 6.0, "text": "   "},
+    ]}).encode()
+    status, _, _ = _req(port, "POST", "/api/save", headers=hdrs, body=payload)
+    assert status == 200
+    saved = store.load_labels()["clip1.wav"]
+    assert saved.source == "human"
+    assert [s.text for s in saved.segments] == ["We use Kalshi daily", before.segments[1].text]
+    assert [(s.start, s.end) for s in saved.segments] == [(s.start, s.end) for s in before.segments]
+
+    # A body that is not an object is a 400, not a dropped connection.
+    status, _, _ = _req(port, "POST", "/api/save", headers=hdrs, body=b"[]")
+    assert status == 400
 
 
 def test_cli_review_web_flags_parse():

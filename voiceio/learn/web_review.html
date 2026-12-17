@@ -989,6 +989,8 @@ canvas#waveform {
 <script>
 (() => {
   const BOOTSTRAP = __VOICEIO_BOOTSTRAP__;
+  // The session cookie now carries the token; keep it out of the address bar and history.
+  if (location.search) history.replaceState(null, "", "/");
 
   const state = {
     filter: BOOTSTRAP.defaultFilter || "priority",
@@ -1995,13 +1997,9 @@ canvas#waveform {
     const segments = state.clip.segments.map((seg, idx) => ({
       start: seg.start,
       end: seg.end,
+      // An emptied box keeps the segment's current text (the server does the same).
       text: (state.segTexts[idx] ?? seg.text).trim(),
-    })).filter((s) => s.text.length > 0);
-
-    if (!segments.length) {
-      showToast("Transcript cannot be empty.");
-      return;
-    }
+    }));
 
     state.saving = true;
     $("btnApprove").disabled = true;
