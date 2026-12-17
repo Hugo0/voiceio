@@ -14,6 +14,8 @@ voiceio learn label      # a stronger teacher model (large-v3-turbo) transcribes
 voiceio learn review     # fix the teacher where it matters: your names and terms
 voiceio learn review --test   # verify the held-out clips, so eval scores against the truth: it asks only
                               #   where the teacher and your live decode disagree, quickest clips first
+voiceio learn review --web    # the same in your browser (local only): plays just the audio around each
+                              #   disputed word, with one-key fixes
 voiceio learn augment    # synthesize extra examples of rare terms with local TTS
 voiceio learn build      # freeze a versioned train/dev/test dataset (the test split never trains)
 voiceio learn eval       # score the current model on your held-out clips: WER and term recall
