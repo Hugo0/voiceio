@@ -1,0 +1,2295 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>voiceio · review</title>
+<style>
+:root {
+  --bg: #f6f5f0;
+  --surface: #ffffff;
+  --surface-muted: #faf9f6;
+  --border: #e4e1d8;
+  --border-strong: #cfc9bc;
+  --ink: #1a1917;
+  --ink-2: #57534e;
+  --ink-3: #8a847a;
+  --accent: #3b5bdb;
+  --accent-soft: #eef2ff;
+  --amber: #b45309;
+  --amber-bg: #fef3c7;
+  --amber-border: #f59e0b;
+  --rose: #be123c;
+  --rose-bg: #ffe4e6;
+  --rose-border: #fda4af;
+  --emerald: #047857;
+  --emerald-bg: #d1fae5;
+  --emerald-border: #6ee7b7;
+  --gold: #92400e;
+  --gold-bg: #fef08a;
+  --radius: 10px;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.5;
+  height: 100%;
+}
+
+button, input, textarea, select {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+}
+
+/* ── Topbar ── */
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+  z-index: 10;
+}
+
+.brand {
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: -0.02em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.brand-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  display: inline-block;
+}
+
+.filters {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.pill {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-2);
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.pill:hover { background: var(--bg); color: var(--ink); }
+.pill.active {
+  background: var(--ink);
+  color: #fff;
+}
+.pill .cnt {
+  font-family: var(--mono);
+  font-size: 11px;
+  opacity: 0.78;
+}
+
+.topbar-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.progress-bar {
+  width: 84px;
+  height: 6px;
+  background: var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  background: var(--emerald);
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.gold-chip {
+  font-size: 11.5px;
+  font-weight: 600;
+  background: #fef9c3;
+  color: var(--gold);
+  border: 1px solid #fde047;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.session-chip {
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--emerald-bg);
+  color: var(--emerald);
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.seg-group {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--surface-muted);
+}
+.seg-group button {
+  border: none;
+  background: transparent;
+  padding: 3px 7px;
+  font-size: 12px;
+  font-family: var(--mono);
+  cursor: pointer;
+  color: var(--ink-2);
+}
+.seg-group button + button { border-left: 1px solid var(--border); }
+.seg-group button.active {
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.icon-btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-2);
+  border-radius: 7px;
+  padding: 4px 9px;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.icon-btn:hover { border-color: var(--border-strong); color: var(--ink); }
+
+/* ── Main layout ── */
+.workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ── Sidebar queue ── */
+.sidebar {
+  width: 280px;
+  min-width: 240px;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.sidebar.collapsed { display: none; }
+
+.sidebar-head {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  gap: 6px;
+}
+
+.search-input {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 5px 9px;
+  font-size: 12.5px;
+  background: var(--surface-muted);
+  outline: none;
+}
+.search-input:focus { border-color: var(--accent); background: #fff; }
+
+.queue-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.q-item {
+  width: 100%;
+  text-align: left;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+  display: block;
+  margin-bottom: 3px;
+  transition: background 0.1s, border-color 0.1s;
+}
+.q-item:hover { background: var(--bg); }
+.q-item.active {
+  background: var(--accent-soft);
+  border-color: #c7d2fe;
+}
+.q-item.skipped { opacity: 0.55; }
+
+.q-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ink-2);
+  margin-bottom: 3px;
+}
+.q-dur {
+  font-family: var(--mono);
+  font-weight: 600;
+  color: var(--ink);
+}
+.q-preview {
+  font-size: 12.5px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.badge {
+  display: inline-block;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  line-height: 1.4;
+}
+.badge-test { background: #fef9c3; color: var(--gold); border: 1px solid #fde047; }
+.badge-dispute { background: var(--amber-bg); color: var(--amber); }
+.badge-vocab { background: var(--emerald-bg); color: var(--emerald); }
+.badge-reviewed { background: var(--emerald-bg); color: var(--emerald); }
+.badge-muted { background: var(--bg); color: var(--ink-2); border: 1px solid var(--border); }
+
+/* ── Main pane ── */
+.main {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 18px 24px 72px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.review-shell {
+  width: 100%;
+  max-width: 920px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px 18px;
+}
+
+/* ── Clip header ── */
+.clip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.clip-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.clip-name {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.clip-sub {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* ── Waveform ── */
+.wave-card { padding: 14px 16px; }
+.wave-wrap {
+  position: relative;
+  height: 92px;
+  border-radius: 8px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  cursor: crosshair;
+  user-select: none;
+}
+canvas#waveform {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.wave-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12.5px;
+  color: var(--ink-3);
+  pointer-events: none;
+}
+.wave-hover-tip {
+  position: absolute;
+  top: 4px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(26, 25, 23, 0.85);
+  color: #fff;
+  font-family: var(--mono);
+  font-size: 11px;
+  pointer-events: none;
+  display: none;
+  transform: translateX(-50%);
+}
+
+.transport {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+
+.btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 7px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 0.12s, border-color 0.12s, transform 0.05s;
+}
+.btn:hover:not(:disabled) { border-color: var(--border-strong); background: var(--surface-muted); }
+.btn:active:not(:disabled) { transform: translateY(0.5px); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.btn-primary:hover:not(:disabled) { background: #304cc9; border-color: #304cc9; }
+
+.btn-approve {
+  background: var(--emerald);
+  border-color: var(--emerald);
+  color: #fff;
+  font-weight: 600;
+  padding: 8px 16px;
+}
+.btn-approve:hover:not(:disabled) { background: #065f46; border-color: #065f46; }
+
+.time-readout {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--ink-2);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.kbd {
+  display: inline-block;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.2;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--ink-2);
+}
+.btn-primary .kbd, .btn-approve .kbd {
+  background: rgba(255,255,255,0.18);
+  border-color: rgba(255,255,255,0.35);
+  color: #fff;
+}
+
+/* ── Active dispute quick-fix bar ── */
+.quickfix {
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.quickfix.resolved {
+  background: #ecfdf5;
+  border-color: var(--emerald-border);
+}
+.quickfix.hidden { display: none; }
+
+.qf-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+.qf-title { font-weight: 600; color: var(--ink); }
+.qf-reason { color: var(--ink-2); }
+.qf-time {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.qf-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.choice-btn {
+  border: 1px solid var(--border-strong);
+  background: #fff;
+  border-radius: 7px;
+  padding: 5px 10px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  transition: border-color 0.12s, background 0.12s;
+}
+.choice-btn:hover { border-color: var(--accent); background: var(--accent-soft); }
+.choice-btn.selected {
+  border-color: var(--emerald);
+  background: var(--emerald-bg);
+  color: var(--emerald);
+  font-weight: 600;
+}
+.choice-tag {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-3);
+  font-weight: 600;
+}
+.choice-btn.selected .choice-tag { color: var(--emerald); }
+
+.custom-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+  min-width: 180px;
+}
+.custom-input {
+  flex: 1;
+  min-width: 120px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  padding: 5px 9px;
+  font-size: 13px;
+  background: #fff;
+  outline: none;
+}
+.custom-input:focus { border-color: var(--accent); }
+
+/* ── Diff transcript ── */
+.section-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-3);
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.seg-block {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  margin-bottom: 10px;
+}
+.seg-block:last-child { margin-bottom: 0; }
+.seg-block.seg-active { border-color: #a5b4fc; background: #fff; }
+
+.seg-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.seg-play-pill {
+  border: 1px solid var(--border);
+  background: #fff;
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.seg-play-pill:hover { border-color: var(--accent); color: var(--accent); }
+
+.transcript-flow {
+  font-size: 16.5px;
+  line-height: 1.85;
+  color: var(--ink);
+  word-wrap: break-word;
+}
+
+.w-plain {
+  cursor: pointer;
+  border-radius: 3px;
+  transition: background 0.1s;
+}
+.w-plain:hover { background: #e9e6dc; }
+
+.tok-vocab {
+  background: var(--emerald-bg);
+  color: var(--emerald);
+  border-bottom: 2px solid var(--emerald-border);
+  padding: 1px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.tok-dispute {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 1px 7px;
+  margin: 0 2px;
+  border-radius: 6px;
+  border: 1.5px solid var(--amber-border);
+  background: var(--amber-bg);
+  cursor: pointer;
+  vertical-align: baseline;
+  transition: box-shadow 0.12s, background 0.12s, border-color 0.12s;
+}
+.tok-dispute.kind-live_only {
+  border-style: dashed;
+  border-color: var(--rose-border);
+  background: var(--rose-bg);
+}
+.tok-dispute.kind-near_vocab {
+  border-color: #93c5fd;
+  background: #eff6ff;
+}
+.tok-dispute.active {
+  box-shadow: 0 0 0 3px rgba(59, 91, 219, 0.28);
+  border-color: var(--accent);
+}
+.tok-dispute.resolved {
+  background: var(--emerald-bg);
+  border-color: var(--emerald-border);
+  border-style: solid;
+}
+.tok-main { font-weight: 600; color: var(--ink); }
+.tok-alt {
+  font-size: 12.5px;
+  color: var(--ink-2);
+  text-decoration: line-through;
+  opacity: 0.85;
+}
+.tok-dispute.kind-live_only .tok-alt {
+  text-decoration: none;
+  color: var(--rose);
+  font-style: italic;
+}
+.tok-dispute.resolved .tok-alt { display: none; }
+.tok-dispute.removed .tok-main {
+  text-decoration: line-through;
+  color: var(--ink-3);
+}
+
+/* ── Live context ── */
+.live-context {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.live-context strong {
+  color: var(--ink-3);
+  font-weight: 600;
+  text-transform: uppercase;
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  margin-right: 6px;
+}
+
+/* ── Editable transcript ── */
+.seg-editor-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-bottom: 8px;
+}
+.seg-editor-row:last-child { margin-bottom: 0; }
+.seg-editor-ts {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-3);
+  padding-top: 9px;
+  min-width: 78px;
+  text-align: right;
+  flex-shrink: 0;
+}
+.seg-textarea {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 11px;
+  font-size: 14.5px;
+  line-height: 1.5;
+  resize: vertical;
+  min-height: 54px;
+  background: var(--surface-muted);
+  outline: none;
+}
+.seg-textarea:focus {
+  border-color: var(--accent);
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(59, 91, 219, 0.12);
+}
+
+/* ── Action footer ── */
+.action-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.action-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ── Bottom shortcut strip ── */
+.shortcut-bar {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(8px);
+  border-top: 1px solid var(--border);
+  padding: 6px 16px;
+  font-size: 11.5px;
+  color: var(--ink-2);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  z-index: 15;
+}
+.shortcut-bar span { display: inline-flex; align-items: center; gap: 4px; }
+
+/* ── Toast ── */
+.toast {
+  position: fixed;
+  bottom: 44px;
+  right: 20px;
+  background: var(--ink);
+  color: #fff;
+  padding: 9px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.18);
+  display: none;
+  align-items: center;
+  gap: 10px;
+  z-index: 30;
+}
+.toast.show { display: inline-flex; }
+.toast button {
+  border: 1px solid rgba(255,255,255,0.3);
+  background: transparent;
+  color: #fff;
+  border-radius: 5px;
+  padding: 2px 8px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+/* ── Modal cheat-sheet ── */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(26, 25, 23, 0.45);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 40;
+}
+.modal-backdrop.open { display: flex; }
+.modal {
+  background: #fff;
+  border-radius: 12px;
+  padding: 20px 22px;
+  width: min(460px, 92vw);
+  box-shadow: 0 20px 50px rgba(0,0,0,0.2);
+}
+.modal h3 { margin: 0 0 12px; font-size: 16px; }
+.modal table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.modal td { padding: 5px 0; border-bottom: 1px solid var(--border); }
+.modal td:first-child { width: 140px; }
+
+.empty-state {
+  text-align: center;
+  padding: 56px 20px;
+  color: var(--ink-2);
+}
+.empty-state h2 { margin: 0 0 8px; color: var(--ink); font-size: 18px; }
+
+.toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--ink-2);
+  cursor: pointer;
+  user-select: none;
+}
+
+@media (max-width: 860px) {
+  .sidebar { position: fixed; top: 52px; bottom: 32px; left: 0; z-index: 20; box-shadow: 6px 0 24px rgba(0,0,0,0.12); }
+  .main { padding: 12px 12px 68px; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <button class="icon-btn" id="btnToggleSidebar" title="Toggle queue sidebar">☰</button>
+      <span class="brand-dot"></span>
+      <span>voiceio · review</span>
+    </div>
+
+    <div class="filters" id="filterBar">
+      <button class="pill" data-filter="priority">Priority <span class="cnt" id="cnt-priority">0</span></button>
+      <button class="pill" data-filter="disagreements">Disagreements <span class="cnt" id="cnt-disagreements">0</span></button>
+      <button class="pill" data-filter="vocab">Vocab <span class="cnt" id="cnt-vocab">0</span></button>
+      <button class="pill" data-filter="test">Gold / Test <span class="cnt" id="cnt-test">0</span></button>
+      <button class="pill" data-filter="all">All unreviewed <span class="cnt" id="cnt-all">0</span></button>
+      <button class="pill" data-filter="reviewed">Reviewed <span class="cnt" id="cnt-reviewed">0</span></button>
+    </div>
+
+    <div class="topbar-right">
+      <div class="progress-wrap" title="Human-reviewed clips out of all labeled clips">
+        <div class="progress-bar"><div class="progress-fill" id="progressFill" style="width:0%"></div></div>
+        <span id="progressText">0 / 0</span>
+      </div>
+      <span class="gold-chip" id="goldChip">Gold: 0 / 0</span>
+      <span class="session-chip" id="sessionChip" style="display:none">+0 saved</span>
+
+      <div class="seg-group" id="speedGroup" title="Playback speed">
+        <button data-speed="0.8">0.8×</button>
+        <button data-speed="1" class="active">1×</button>
+        <button data-speed="1.25">1.25×</button>
+        <button data-speed="1.5">1.5×</button>
+      </div>
+
+      <button class="icon-btn" id="btnHelp" title="Keyboard shortcuts (?)">?</button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-head">
+        <input class="search-input" id="queueSearch" type="search" placeholder="Filter queue…">
+      </div>
+      <div class="queue-list" id="queueList"></div>
+    </aside>
+
+    <main class="main" id="mainPane">
+      <div class="review-shell" id="reviewShell" style="display:none">
+        <!-- Clip metadata -->
+        <div class="clip-head">
+          <div class="clip-meta" id="clipMeta"></div>
+          <label class="toggle-label" title="Automatically play snippet when jumping to a dispute">
+            <input type="checkbox" id="chkAutoPlay" checked>
+            Auto-play snippet
+          </label>
+        </div>
+
+        <!-- Waveform + transport -->
+        <section class="card wave-card">
+          <div class="wave-wrap" id="waveWrap">
+            <canvas id="waveform"></canvas>
+            <div class="wave-loading" id="waveLoading">Loading audio…</div>
+            <div class="wave-hover-tip" id="waveHoverTip">0:00.0</div>
+          </div>
+          <div class="transport">
+            <button class="btn btn-primary" id="btnPlaySnippet">
+              <span id="playSnippetIcon">▶</span> <span id="playSnippetLabel">Play snippet</span> <span class="kbd">Space</span>
+            </button>
+            <button class="btn" id="btnPrevDispute">← Prev <span class="kbd">K</span></button>
+            <button class="btn" id="btnNextDispute">Next → <span class="kbd">J</span></button>
+            <button class="btn" id="btnPlaySeg">Segment <span class="kbd">P</span></button>
+            <button class="btn" id="btnPlayFull">Full clip <span class="kbd">F</span></button>
+            <div class="time-readout">
+              <span id="disputeCounter">0 / 0 disputes</span>
+              <span id="timeReadout">0:00.0 / 0:00.0</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Active dispute quick-fix bar -->
+        <section class="quickfix hidden" id="quickFixBar"></section>
+
+        <!-- Interactive diff transcript -->
+        <section class="card">
+          <div class="section-label">
+            <span>Transcript · click any highlighted word (or any word) to hear its snippet</span>
+            <span id="diffSummary"></span>
+          </div>
+          <div id="diffContainer"></div>
+          <div class="live-context" id="liveContext" style="display:none"></div>
+        </section>
+
+        <!-- Synced editable transcript -->
+        <section class="card">
+          <div class="section-label">
+            <span>Final human transcript (saved to labels.jsonl)</span>
+            <button class="icon-btn" id="btnResetText" style="padding:2px 8px;font-size:11.5px">Reset edits</button>
+          </div>
+          <div id="editorContainer"></div>
+        </section>
+
+        <!-- Action footer -->
+        <div class="action-bar">
+          <button class="btn btn-approve" id="btnApprove">
+            Approve &amp; Save <span class="kbd">A</span>
+          </button>
+          <button class="btn" id="btnSkip">Skip <span class="kbd">S</span></button>
+          <div class="action-right">
+            <button class="btn" id="btnPrevClip">← Prev clip <span class="kbd">[</span></button>
+            <button class="btn" id="btnNextClip">Next clip → <span class="kbd">]</span></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="empty-state" id="emptyState" style="display:none">
+        <h2 id="emptyTitle">Queue complete</h2>
+        <p id="emptyBody">Switch to another filter above or stop the server with Ctrl+C.</p>
+      </div>
+    </main>
+  </div>
+
+  <footer class="shortcut-bar">
+    <span><span class="kbd">Space</span> Play/stop snippet</span>
+    <span><span class="kbd">J</span> / <span class="kbd">K</span> / <span class="kbd">Tab</span> Next/prev dispute</span>
+    <span><span class="kbd">1</span> Teacher</span>
+    <span><span class="kbd">2</span> Live</span>
+    <span><span class="kbd">3</span> Vocab fix</span>
+    <span><span class="kbd">E</span> Edit fix</span>
+    <span><span class="kbd">A</span> / <span class="kbd">⌘↵</span> Approve &amp; Save</span>
+    <span><span class="kbd">S</span> Skip</span>
+    <span><span class="kbd">?</span> All shortcuts</span>
+  </footer>
+</div>
+
+<div class="toast" id="toast">
+  <span id="toastMsg"></span>
+  <button id="toastAction" style="display:none"></button>
+</div>
+
+<div class="modal-backdrop" id="helpModal">
+  <div class="modal">
+    <h3>Keyboard shortcuts</h3>
+    <table>
+      <tr><td><span class="kbd">Space</span></td><td>Play / stop active dispute snippet (auto-stops at window end)</td></tr>
+      <tr><td><span class="kbd">J</span> / <span class="kbd">Tab</span></td><td>Jump to next dispute &amp; play snippet</td></tr>
+      <tr><td><span class="kbd">K</span> / <span class="kbd">⇧Tab</span></td><td>Jump to previous dispute &amp; play snippet</td></tr>
+      <tr><td><span class="kbd">1</span></td><td>Pick Teacher text for active dispute</td></tr>
+      <tr><td><span class="kbd">2</span></td><td>Pick Live text for active dispute</td></tr>
+      <tr><td><span class="kbd">3</span> – <span class="kbd">5</span></td><td>Pick vocabulary / correction suggestion</td></tr>
+      <tr><td><span class="kbd">E</span></td><td>Focus custom replacement input (or transcript editor)</td></tr>
+      <tr><td><span class="kbd">P</span> / <span class="kbd">F</span></td><td>Play active segment / play full clip</td></tr>
+      <tr><td><span class="kbd">A</span> / <span class="kbd">⌘↵</span></td><td>Approve &amp; save clip as human-reviewed → next clip</td></tr>
+      <tr><td><span class="kbd">S</span></td><td>Skip clip for this session → next clip</td></tr>
+      <tr><td><span class="kbd">[</span> / <span class="kbd">]</span></td><td>Previous / next clip in queue</td></tr>
+      <tr><td>Waveform click / drag</td><td>Click to play from timestamp; drag to play custom range</td></tr>
+    </table>
+    <div style="margin-top:14px;text-align:right">
+      <button class="btn btn-primary" id="btnCloseHelp">Close</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const BOOTSTRAP = __VOICEIO_BOOTSTRAP__;
+
+  const state = {
+    filter: BOOTSTRAP.defaultFilter || "priority",
+    stats: null,
+    queue: [],
+    filteredQueue: [],
+    skipped: new Set(),
+    activeAudio: null,
+    clip: null,
+    activeDisputeIdx: -1,
+    activeWindow: null, // { start, end, coreStart, coreEnd }
+    resolutions: {},    // disputeId -> { text, choice }
+    segTexts: [],
+    manualSegs: new Set(),
+    speed: 1.0,
+    autoPlay: true,
+    lastSavedAudio: null,
+    saving: false,
+  };
+
+  // ── Audio engine (Web Audio API for sample-accurate snippet playback) ──
+  const audio = {
+    ctx: null,
+    buffers: new Map(), // audioName -> { buffer, peaks }
+    inflight: new Map(),
+    clipCache: new Map(),
+    source: null,
+    playing: false,
+    playGen: 0,
+    playStartCtx: 0,
+    playStartOffset: 0,
+    playEndOffset: 0,
+    currentTime: 0,
+    rafId: null,
+  };
+
+  function ensureAudioCtx() {
+    if (!audio.ctx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      audio.ctx = new Ctx();
+    }
+    if (audio.ctx.state === "suspended") {
+      audio.ctx.resume().catch(() => {});
+    }
+    return audio.ctx;
+  }
+
+  function computePeaks(buffer, buckets = 900) {
+    const ch = buffer.getChannelData(0);
+    const step = Math.max(1, Math.floor(ch.length / buckets));
+    const n = Math.min(buckets, Math.ceil(ch.length / step));
+    const peaks = new Float32Array(n);
+    let maxPeak = 0.001;
+    for (let i = 0; i < n; i++) {
+      const start = i * step;
+      const end = Math.min(ch.length, start + step);
+      let pk = 0;
+      for (let j = start; j < end; j++) {
+        const v = Math.abs(ch[j]);
+        if (v > pk) pk = v;
+      }
+      peaks[i] = pk;
+      if (pk > maxPeak) maxPeak = pk;
+    }
+    for (let i = 0; i < n; i++) peaks[i] /= maxPeak;
+    return peaks;
+  }
+
+  function encodeAudioPath(name) {
+    return "/api/audio/" + name.split("/").map(encodeURIComponent).join("/");
+  }
+
+  async function loadAudioBuffer(audioName) {
+    if (audio.buffers.has(audioName)) return audio.buffers.get(audioName);
+    if (audio.inflight.has(audioName)) return audio.inflight.get(audioName);
+    const p = (async () => {
+      const resp = await fetch(encodeAudioPath(audioName));
+      if (!resp.ok) throw new Error("Failed to load audio");
+      const arr = await resp.arrayBuffer();
+      const ctx = ensureAudioCtx();
+      const buffer = await ctx.decodeAudioData(arr);
+      const entry = { buffer, peaks: computePeaks(buffer) };
+      if (audio.buffers.size >= 16) {
+        const firstKey = audio.buffers.keys().next().value;
+        audio.buffers.delete(firstKey);
+      }
+      audio.buffers.set(audioName, entry);
+      return entry;
+    })().finally(() => audio.inflight.delete(audioName));
+    audio.inflight.set(audioName, p);
+    return p;
+  }
+
+  async function fetchClipDetail(audioName, useCache = true) {
+    if (useCache && audio.clipCache.has(audioName)) return audio.clipCache.get(audioName);
+    const resp = await fetch("/api/clip?audio=" + encodeURIComponent(audioName));
+    if (!resp.ok) throw new Error("Failed to load clip");
+    const data = await resp.json();
+    if (audio.clipCache.size >= 24) {
+      const firstKey = audio.clipCache.keys().next().value;
+      audio.clipCache.delete(firstKey);
+    }
+    audio.clipCache.set(audioName, data);
+    return data;
+  }
+
+  function clipDuration() {
+    const entry = state.activeAudio ? audio.buffers.get(state.activeAudio) : null;
+    if (entry) return entry.buffer.duration;
+    if (!state.clip) return 0;
+    const segMax = state.clip.segments.reduce((m, s) => Math.max(m, s.end), 0);
+    return Math.max(state.clip.duration || 0, segMax, 0.1);
+  }
+
+  function stopPlayback() {
+    audio.playGen += 1;
+    if (audio.source) {
+      try { audio.source.stop(); } catch (_) {}
+      try { audio.source.disconnect(); } catch (_) {}
+      audio.source = null;
+    }
+    audio.playing = false;
+    if (audio.rafId) {
+      cancelAnimationFrame(audio.rafId);
+      audio.rafId = null;
+    }
+    updatePlayButton();
+    drawWaveform();
+  }
+
+  async function playRange(startSec, endSec) {
+    if (!state.activeAudio) return;
+    stopPlayback();
+    const myGen = ++audio.playGen;
+    let entry;
+    try {
+      entry = await loadAudioBuffer(state.activeAudio);
+    } catch (err) {
+      showToast("Could not decode audio: " + err.message);
+      return;
+    }
+    if (myGen !== audio.playGen) return;
+
+    const dur = entry.buffer.duration;
+    const s = Math.max(0, Math.min(startSec, Math.max(0, dur - 0.05)));
+    const e = Math.max(s + 0.05, Math.min(endSec, dur));
+    const ctx = ensureAudioCtx();
+    if (ctx.state === "suspended") {
+      try { await ctx.resume(); } catch (_) {}
+    }
+    if (myGen !== audio.playGen) return;
+
+    const src = ctx.createBufferSource();
+    src.buffer = entry.buffer;
+    src.playbackRate.value = state.speed;
+    src.connect(ctx.destination);
+
+    audio.source = src;
+    audio.playing = true;
+    audio.playStartCtx = ctx.currentTime;
+    audio.playStartOffset = s;
+    audio.playEndOffset = e;
+    audio.currentTime = s;
+
+    src.onended = () => {
+      if (myGen !== audio.playGen) return;
+      audio.source = null;
+      audio.playing = false;
+      audio.currentTime = e;
+      if (audio.rafId) {
+        cancelAnimationFrame(audio.rafId);
+        audio.rafId = null;
+      }
+      updatePlayButton();
+      updateTimeReadout();
+      drawWaveform();
+    };
+
+    src.start(0, s, e - s);
+    updatePlayButton();
+    tickPlayback(myGen);
+  }
+
+  function tickPlayback(gen) {
+    if (!audio.playing || gen !== audio.playGen) return;
+    const elapsed = (audio.ctx.currentTime - audio.playStartCtx) * state.speed;
+    audio.currentTime = Math.min(audio.playEndOffset, audio.playStartOffset + elapsed);
+    updateTimeReadout();
+    drawWaveform();
+    audio.rafId = requestAnimationFrame(() => tickPlayback(gen));
+  }
+
+  const SNIPPET_PRE_SEC = 1.0;
+  const SNIPPET_POST_SEC = 2.5;
+
+  function windowForSpan(start, end) {
+    const dur = clipDuration();
+    const cs = Math.max(0, Math.min(start, dur));
+    const ce = Math.max(cs, Math.min(end, dur));
+    return {
+      start: Math.max(0, cs - SNIPPET_PRE_SEC),
+      end: Math.min(dur, ce + SNIPPET_POST_SEC),
+      coreStart: cs,
+      coreEnd: ce,
+    };
+  }
+
+  function playActiveSnippet() {
+    if (!state.clip) return;
+    if (state.activeWindow) {
+      playRange(state.activeWindow.start, state.activeWindow.end);
+      return;
+    }
+    if (state.clip.disputes.length > 0) {
+      focusDispute(Math.max(0, state.activeDisputeIdx), true);
+      return;
+    }
+    playRange(0, clipDuration());
+  }
+
+  // ── DOM refs ──
+  const $ = (id) => document.getElementById(id);
+  const waveCanvas = $("waveform");
+  const waveWrap = $("waveWrap");
+  const waveHoverTip = $("waveHoverTip");
+
+  function fmtTime(sec) {
+    const s = Math.max(0, sec || 0);
+    const m = Math.floor(s / 60);
+    const rem = s - m * 60;
+    return `${m}:${rem < 10 ? "0" : ""}${rem.toFixed(1)}`;
+  }
+
+  function updatePlayButton() {
+    $("playSnippetIcon").textContent = audio.playing ? "■" : "▶";
+    $("playSnippetLabel").textContent = audio.playing ? "Stop" : "Play snippet";
+  }
+
+  function updateTimeReadout() {
+    $("timeReadout").textContent = `${fmtTime(audio.currentTime)} / ${fmtTime(clipDuration())}`;
+  }
+
+  // ── Waveform rendering & scrubbing ──
+  let dragStartT = null;
+  let dragCurT = null;
+
+  function drawWaveform() {
+    const rect = waveWrap.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.max(1, Math.floor(rect.width));
+    const h = Math.max(1, Math.floor(rect.height));
+    if (waveCanvas.width !== w * dpr || waveCanvas.height !== h * dpr) {
+      waveCanvas.width = w * dpr;
+      waveCanvas.height = h * dpr;
+    }
+    const ctx = waveCanvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    const dur = clipDuration();
+    if (!dur) return;
+    const xOf = (t) => (Math.max(0, Math.min(t, dur)) / dur) * w;
+
+    // 1. Active snippet window highlight
+    if (state.activeWindow) {
+      const wx0 = xOf(state.activeWindow.start);
+      const wx1 = xOf(state.activeWindow.end);
+      ctx.fillStyle = "rgba(245, 158, 11, 0.16)";
+      ctx.fillRect(wx0, 0, Math.max(2, wx1 - wx0), h);
+
+      const cx0 = xOf(state.activeWindow.coreStart);
+      const cx1 = xOf(state.activeWindow.coreEnd);
+      ctx.fillStyle = "rgba(59, 91, 219, 0.24)";
+      ctx.fillRect(cx0, 0, Math.max(3, cx1 - cx0), h);
+
+      ctx.strokeStyle = "rgba(245, 158, 11, 0.55)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(wx0 + 0.5, 0); ctx.lineTo(wx0 + 0.5, h);
+      ctx.moveTo(wx1 + 0.5, 0); ctx.lineTo(wx1 + 0.5, h);
+      ctx.stroke();
+    }
+
+    // 2. Drag selection overlay
+    if (dragStartT !== null && dragCurT !== null && Math.abs(dragCurT - dragStartT) > 0.05) {
+      const dx0 = xOf(Math.min(dragStartT, dragCurT));
+      const dx1 = xOf(Math.max(dragStartT, dragCurT));
+      ctx.fillStyle = "rgba(59, 91, 219, 0.22)";
+      ctx.fillRect(dx0, 0, dx1 - dx0, h);
+    }
+
+    // 3. Dispute tick markers along top edge
+    if (state.clip) {
+      for (let i = 0; i < state.clip.disputes.length; i++) {
+        const d = state.clip.disputes[i];
+        const dx = xOf((d.start + d.end) / 2);
+        const resolved = Boolean(state.resolutions[d.id]);
+        ctx.fillStyle = i === state.activeDisputeIdx
+          ? "#3b5bdb"
+          : (resolved ? "#10b981" : "#f59e0b");
+        ctx.fillRect(dx - 1.5, 0, 3, 7);
+      }
+    }
+
+    // 4. Segment dividers
+    if (state.clip && state.clip.segments.length > 1) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(138, 132, 122, 0.35)";
+      ctx.setLineDash([3, 3]);
+      ctx.lineWidth = 1;
+      for (let i = 1; i < state.clip.segments.length; i++) {
+        const sx = xOf(state.clip.segments[i].start);
+        ctx.beginPath();
+        ctx.moveTo(sx + 0.5, 8);
+        ctx.lineTo(sx + 0.5, h);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 5. Center baseline
+    ctx.strokeStyle = "rgba(207, 201, 188, 0.65)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, h / 2);
+    ctx.lineTo(w, h / 2);
+    ctx.stroke();
+
+    // 6. Waveform bars
+    const entry = state.activeAudio ? audio.buffers.get(state.activeAudio) : null;
+    if (entry) {
+      const peaks = entry.peaks;
+      const barW = Math.max(1.5, w / peaks.length);
+      const mid = h / 2;
+      const maxH = h * 0.42;
+      for (let i = 0; i < peaks.length; i++) {
+        const x = (i / peaks.length) * w;
+        const t = (i / peaks.length) * dur;
+        const bh = Math.max(1.5, peaks[i] * maxH);
+        const inWin = state.activeWindow && t >= state.activeWindow.start && t <= state.activeWindow.end;
+        ctx.fillStyle = inWin ? "#3b5bdb" : "#78716c";
+        ctx.fillRect(x, mid - bh, Math.max(1, barW - 0.6), bh * 2);
+      }
+    }
+
+    // 7. Playhead
+    const px = xOf(audio.currentTime);
+    ctx.strokeStyle = "#be123c";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(px, 0);
+    ctx.lineTo(px, h);
+    ctx.stroke();
+    ctx.fillStyle = "#be123c";
+    ctx.beginPath();
+    ctx.moveTo(px - 5, 0);
+    ctx.lineTo(px + 5, 0);
+    ctx.lineTo(px, 7);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function pointerToTime(e) {
+    const rect = waveWrap.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    return frac * clipDuration();
+  }
+
+  waveWrap.addEventListener("pointerdown", (e) => {
+    if (!state.clip) return;
+    waveWrap.setPointerCapture(e.pointerId);
+    dragStartT = pointerToTime(e);
+    dragCurT = dragStartT;
+  });
+
+  waveWrap.addEventListener("pointermove", (e) => {
+    if (!state.clip) return;
+    const rect = waveWrap.getBoundingClientRect();
+    const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+    const t = pointerToTime(e);
+    waveHoverTip.style.display = "block";
+    waveHoverTip.style.left = Math.max(24, Math.min(rect.width - 24, x)) + "px";
+    waveHoverTip.textContent = fmtTime(t);
+    if (dragStartT !== null) {
+      dragCurT = t;
+      drawWaveform();
+    }
+  });
+
+  waveWrap.addEventListener("pointerleave", () => {
+    waveHoverTip.style.display = "none";
+  });
+
+  waveWrap.addEventListener("pointerup", (e) => {
+    if (dragStartT === null) return;
+    const endT = pointerToTime(e);
+    const s = dragStartT;
+    dragStartT = null;
+    dragCurT = null;
+    if (Math.abs(endT - s) > 0.12) {
+      const a = Math.min(s, endT);
+      const b = Math.max(s, endT);
+      state.activeWindow = { start: a, end: b, coreStart: a, coreEnd: b };
+      drawWaveform();
+      playRange(a, b);
+    } else {
+      playRange(endT, clipDuration());
+    }
+  });
+
+  window.addEventListener("resize", () => drawWaveform());
+
+  // ── Text reconstruction from spans + resolutions ──
+  function rebuildSegmentText(segIdx) {
+    const seg = state.clip.segments[segIdx];
+    const parts = [];
+    for (const sp of seg.spans) {
+      if (sp.id) {
+        const res = state.resolutions[sp.id];
+        const val = res ? res.text : sp.teacher;
+        if (sp.kind === "live_only") {
+          if (val) {
+            const prev = parts.length ? parts[parts.length - 1] : "";
+            const needLead = prev && !/\s$/.test(prev);
+            parts.push((needLead ? " " : "") + val + " ");
+          }
+        } else {
+          parts.push(val);
+        }
+      } else {
+        parts.push(sp.text);
+      }
+    }
+    return parts.join("")
+      .replace(/[ \t]{2,}/g, " ")
+      .replace(/\s+([,.;:!?])/g, "$1")
+      .trim();
+  }
+
+  function syncEditorValues() {
+    const boxes = $("editorContainer").querySelectorAll("textarea[data-seg]");
+    boxes.forEach((ta) => {
+      const idx = Number(ta.dataset.seg);
+      if (ta.value !== state.segTexts[idx]) {
+        ta.value = state.segTexts[idx];
+      }
+    });
+  }
+
+  function applyResolution(disputeId, text, choice, autoAdvance = true) {
+    if (!state.clip) return;
+    const dIdx = state.clip.disputes.findIndex((d) => d.id === disputeId);
+    if (dIdx < 0) return;
+    const d = state.clip.disputes[dIdx];
+    state.resolutions[disputeId] = { text, choice };
+    state.manualSegs.delete(d.seg_index);
+    state.segTexts[d.seg_index] = rebuildSegmentText(d.seg_index);
+    syncEditorValues();
+    renderDiff();
+    renderQuickFix();
+    drawWaveform();
+
+    if (autoAdvance) {
+      const nextUnresolved = findNextUnresolved(dIdx);
+      if (nextUnresolved !== -1 && nextUnresolved !== dIdx) {
+        focusDispute(nextUnresolved, state.autoPlay);
+      }
+    }
+  }
+
+  function findNextUnresolved(fromIdx) {
+    const list = state.clip ? state.clip.disputes : [];
+    for (let step = 1; step <= list.length; step++) {
+      const idx = (fromIdx + step) % list.length;
+      if (!state.resolutions[list[idx].id]) return idx;
+    }
+    return -1;
+  }
+
+  // ── Rendering ──
+  function renderStats() {
+    if (!state.stats) return;
+    const st = state.stats;
+    for (const key of ["priority", "disagreements", "vocab", "test", "all", "reviewed"]) {
+      const el = $("cnt-" + key);
+      if (el) el.textContent = st.counts[key] ?? 0;
+    }
+    const pct = st.labeled ? Math.round((st.reviewed / st.labeled) * 100) : 0;
+    $("progressFill").style.width = pct + "%";
+    $("progressText").textContent = `${st.reviewed} / ${st.labeled} (${pct}%)`;
+    $("goldChip").textContent = `Gold: ${st.test_reviewed} / ${st.test_total}`;
+    if (st.session_saved > 0) {
+      $("sessionChip").style.display = "inline-block";
+      $("sessionChip").textContent = `+${st.session_saved} saved`;
+    }
+    $("filterBar").querySelectorAll(".pill").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.filter === state.filter);
+    });
+  }
+
+  function renderQueue() {
+    const q = ($("queueSearch").value || "").trim().toLowerCase();
+    state.filteredQueue = state.queue.filter((item) => {
+      if (!q) return true;
+      return item.audio.toLowerCase().includes(q)
+        || item.preview.toLowerCase().includes(q)
+        || item.vocab_hits.some((v) => v.toLowerCase().includes(q))
+        || item.reasons.some((r) => r.toLowerCase().includes(q));
+    });
+
+    const list = $("queueList");
+    list.textContent = "";
+    if (!state.filteredQueue.length) {
+      const div = document.createElement("div");
+      div.style.cssText = "padding:20px 12px;color:var(--ink-3);font-size:12.5px;text-align:center";
+      div.textContent = "No clips in this filter.";
+      list.appendChild(div);
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const item of state.filteredQueue) {
+      const btn = document.createElement("button");
+      btn.className = "q-item"
+        + (item.audio === state.activeAudio ? " active" : "")
+        + (state.skipped.has(item.audio) ? " skipped" : "");
+      btn.dataset.audio = item.audio;
+
+      const top = document.createElement("div");
+      top.className = "q-top";
+      const dur = document.createElement("span");
+      dur.className = "q-dur";
+      dur.textContent = `${item.duration.toFixed(0)}s`;
+      top.appendChild(dur);
+
+      if (item.split === "test") {
+        const b = document.createElement("span");
+        b.className = "badge badge-test";
+        b.textContent = "gold";
+        top.appendChild(b);
+      }
+      if (item.dispute_count > 0 && !item.reviewed) {
+        const b = document.createElement("span");
+        b.className = "badge badge-dispute";
+        b.textContent = `${item.dispute_count} diff${item.dispute_count === 1 ? "" : "s"}`;
+        top.appendChild(b);
+      }
+      if (item.vocab_hits.length > 0) {
+        const b = document.createElement("span");
+        b.className = "badge badge-vocab";
+        b.textContent = item.vocab_hits[0];
+        top.appendChild(b);
+      }
+      if (item.reviewed) {
+        const b = document.createElement("span");
+        b.className = "badge badge-reviewed";
+        b.textContent = "✓";
+        top.appendChild(b);
+      }
+
+      const prev = document.createElement("div");
+      prev.className = "q-preview";
+      prev.textContent = item.preview || item.audio;
+
+      btn.appendChild(top);
+      btn.appendChild(prev);
+      btn.addEventListener("click", () => selectClip(item.audio));
+      frag.appendChild(btn);
+    }
+    list.appendChild(frag);
+
+    const activeEl = list.querySelector(".q-item.active");
+    if (activeEl) activeEl.scrollIntoView({ block: "nearest" });
+  }
+
+  function renderClipHeader() {
+    const c = state.clip;
+    const meta = $("clipMeta");
+    meta.textContent = "";
+
+    const name = document.createElement("span");
+    name.className = "clip-name";
+    name.textContent = c.audio;
+    meta.appendChild(name);
+
+    const splitBadge = document.createElement("span");
+    splitBadge.className = "badge " + (c.split === "test" ? "badge-test" : "badge-muted");
+    splitBadge.textContent = c.split === "test" ? "gold / test" : c.split;
+    meta.appendChild(splitBadge);
+
+    const srcBadge = document.createElement("span");
+    srcBadge.className = "badge badge-muted";
+    srcBadge.textContent = `${c.source} · ${fmtTime(clipDuration())}`;
+    meta.appendChild(srcBadge);
+
+    if (c.reviewed) {
+      const rev = document.createElement("span");
+      rev.className = "badge badge-reviewed";
+      rev.textContent = "human-reviewed";
+      meta.appendChild(rev);
+    }
+
+    for (const r of c.reasons.slice(0, 3)) {
+      const rb = document.createElement("span");
+      rb.className = "badge " + (r.startsWith("vocab") ? "badge-vocab" : "badge-dispute");
+      rb.textContent = r;
+      meta.appendChild(rb);
+    }
+  }
+
+  function renderDiff() {
+    const c = state.clip;
+    const wrap = $("diffContainer");
+    wrap.textContent = "";
+
+    const activeD = c.disputes[state.activeDisputeIdx] || null;
+    const resolvedCount = c.disputes.filter((d) => Boolean(state.resolutions[d.id])).length;
+    $("diffSummary").textContent = c.disputes.length
+      ? `${resolvedCount}/${c.disputes.length} resolved`
+      : "No diffs detected";
+    $("disputeCounter").textContent = c.disputes.length
+      ? `Dispute ${Math.max(0, state.activeDisputeIdx + 1)} / ${c.disputes.length}`
+      : "0 disputes";
+
+    for (const seg of c.segments) {
+      const block = document.createElement("div");
+      block.className = "seg-block"
+        + (activeD && activeD.seg_index === seg.index ? " seg-active" : "");
+
+      const bar = document.createElement("div");
+      bar.className = "seg-bar";
+      const playPill = document.createElement("button");
+      playPill.className = "seg-play-pill";
+      playPill.textContent = `▶ ${fmtTime(seg.start)} – ${fmtTime(seg.end)}`;
+      playPill.addEventListener("click", () => {
+        state.activeWindow = {
+          start: seg.start, end: Math.min(clipDuration(), seg.end),
+          coreStart: seg.start, coreEnd: Math.min(clipDuration(), seg.end),
+        };
+        drawWaveform();
+        playRange(seg.start, Math.min(clipDuration(), seg.end));
+      });
+      bar.appendChild(playPill);
+      if (seg.reason) {
+        const rs = document.createElement("span");
+        rs.textContent = seg.reason;
+        bar.appendChild(rs);
+      }
+      block.appendChild(bar);
+
+      const flow = document.createElement("div");
+      flow.className = "transcript-flow";
+
+      for (const sp of seg.spans) {
+        if (sp.id) {
+          const dIdx = c.disputes.findIndex((d) => d.id === sp.id);
+          const res = state.resolutions[sp.id];
+          const el = document.createElement("span");
+          el.className = `tok-dispute kind-${sp.kind}`
+            + (dIdx === state.activeDisputeIdx ? " active" : "")
+            + (res ? " resolved" : "")
+            + (res && res.text === "" ? " removed" : "");
+          el.dataset.disputeId = sp.id;
+          el.title = `${sp.reason} (${fmtTime(sp.start)}–${fmtTime(sp.end)})`;
+
+          const main = document.createElement("span");
+          main.className = "tok-main";
+          if (res) {
+            main.textContent = res.text || "(removed)";
+          } else if (sp.kind === "live_only") {
+            main.textContent = "";
+          } else {
+            main.textContent = sp.teacher;
+          }
+          if (main.textContent) el.appendChild(main);
+
+          if (!res) {
+            const alt = document.createElement("span");
+            alt.className = "tok-alt";
+            if (sp.kind === "replace") {
+              alt.textContent = sp.live;
+            } else if (sp.kind === "teacher_only") {
+              alt.textContent = "∅ live";
+            } else if (sp.kind === "live_only") {
+              alt.textContent = `+ ${sp.live}`;
+            } else if (sp.suggestions && sp.suggestions.length) {
+              alt.textContent = `→ ${sp.suggestions[0].term}`;
+              alt.style.textDecoration = "none";
+            }
+            if (alt.textContent) el.appendChild(alt);
+          }
+
+          el.addEventListener("click", () => focusDispute(dIdx, true));
+          flow.appendChild(el);
+        } else if (sp.kind === "vocab") {
+          const el = document.createElement("span");
+          el.className = "tok-vocab";
+          el.textContent = sp.text;
+          el.title = `Vocabulary term: ${sp.vocab} (click to hear)`;
+          el.addEventListener("click", () => {
+            const win = windowForSpan(sp.start, sp.end, seg.index);
+            state.activeWindow = win;
+            drawWaveform();
+            playRange(win.start, win.end);
+          });
+          flow.appendChild(el);
+        } else {
+          // Plain agreed chunk — split into clickable words so clicking anywhere jumps right there.
+          const pieces = sp.text.split(/(\s+)/);
+          const totalLen = Math.max(1, sp.text.length);
+          const spanDur = Math.max(0.05, sp.end - sp.start);
+          let off = 0;
+          for (const piece of pieces) {
+            if (!piece) continue;
+            const pStart = off;
+            const pEnd = off + piece.length;
+            off = pEnd;
+            if (/^\s+$/.test(piece)) {
+              flow.appendChild(document.createTextNode(piece));
+            } else {
+              const ws = sp.start + (pStart / totalLen) * spanDur;
+              const we = sp.start + (pEnd / totalLen) * spanDur;
+              const el = document.createElement("span");
+              el.className = "w-plain";
+              el.textContent = piece;
+              el.title = `Click to hear ~${fmtTime(ws)}`;
+              el.addEventListener("click", () => {
+                const win = windowForSpan(ws, we, seg.index);
+                state.activeWindow = win;
+                drawWaveform();
+                playRange(win.start, win.end);
+              });
+              flow.appendChild(el);
+            }
+          }
+        }
+      }
+
+      block.appendChild(flow);
+      wrap.appendChild(block);
+    }
+
+    // Live raw reference line
+    const liveBox = $("liveContext");
+    if (c.raw && c.raw.trim()) {
+      liveBox.style.display = "block";
+      liveBox.textContent = "";
+      const lbl = document.createElement("strong");
+      lbl.textContent = "Live decode";
+      liveBox.appendChild(lbl);
+      liveBox.appendChild(document.createTextNode(c.raw));
+    } else {
+      liveBox.style.display = "none";
+    }
+  }
+
+  function renderQuickFix() {
+    const bar = $("quickFixBar");
+    const c = state.clip;
+    if (!c || state.activeDisputeIdx < 0 || state.activeDisputeIdx >= c.disputes.length) {
+      bar.classList.add("hidden");
+      return;
+    }
+    const d = c.disputes[state.activeDisputeIdx];
+    const res = state.resolutions[d.id];
+    bar.classList.remove("hidden");
+    bar.classList.toggle("resolved", Boolean(res));
+    bar.textContent = "";
+
+    const head = document.createElement("div");
+    head.className = "qf-head";
+    const title = document.createElement("span");
+    title.className = "qf-title";
+    title.textContent = `Dispute ${state.activeDisputeIdx + 1} of ${c.disputes.length}`;
+    const reason = document.createElement("span");
+    reason.className = "qf-reason";
+    reason.textContent = `· ${d.reason}` + (res ? ` · set to "${res.text || "(removed)"}"` : "");
+    const tspan = document.createElement("span");
+    tspan.className = "qf-time";
+    tspan.textContent = `${fmtTime(d.start)} – ${fmtTime(d.end)}`;
+    head.append(title, reason, tspan);
+    bar.appendChild(head);
+
+    const actions = document.createElement("div");
+    actions.className = "qf-actions";
+
+    const addChoice = (keyLabel, tag, text, choiceKey) => {
+      const btn = document.createElement("button");
+      btn.className = "choice-btn" + (res && res.choice === choiceKey && res.text === text ? " selected" : "");
+      const k = document.createElement("span");
+      k.className = "kbd";
+      k.textContent = keyLabel;
+      const tg = document.createElement("span");
+      tg.className = "choice-tag";
+      tg.textContent = tag;
+      const val = document.createElement("span");
+      val.textContent = text === "" ? "(omit)" : text;
+      btn.append(k, tg, val);
+      btn.addEventListener("click", () => applyResolution(d.id, text, choiceKey, true));
+      actions.appendChild(btn);
+    };
+
+    if (d.kind === "live_only") {
+      addChoice("1", "Teacher", "", "teacher");
+      addChoice("2", "Live", d.live, "live");
+    } else if (d.kind === "teacher_only") {
+      addChoice("1", "Teacher", d.teacher, "teacher");
+      addChoice("2", "Live (omit)", "", "live");
+    } else if (d.kind === "near_vocab" || d.kind === "vocab") {
+      addChoice("1", "Keep", d.teacher, "teacher");
+    } else {
+      addChoice("1", "Teacher", d.teacher, "teacher");
+      addChoice("2", "Live", d.live, "live");
+    }
+
+    const suggs = d.suggestions || [];
+    suggs.forEach((s, idx) => {
+      const keyNum = (d.kind === "near_vocab" || d.kind === "vocab") ? idx + 2 : idx + 3;
+      addChoice(String(keyNum), s.source === "correction" ? "Rule" : "Vocab", s.term, "suggestion:" + idx);
+    });
+
+    if (d.teacher && d.kind === "replace") {
+      const rmBtn = document.createElement("button");
+      rmBtn.className = "choice-btn" + (res && res.choice === "remove" ? " selected" : "");
+      rmBtn.textContent = "Remove";
+      rmBtn.addEventListener("click", () => applyResolution(d.id, "", "remove", true));
+      actions.appendChild(rmBtn);
+    }
+
+    // Custom replacement input
+    const form = document.createElement("form");
+    form.className = "custom-form";
+    const inp = document.createElement("input");
+    inp.className = "custom-input";
+    inp.id = "customFixInput";
+    inp.type = "text";
+    inp.placeholder = "Custom fix (E)…";
+    inp.value = res ? res.text : (d.teacher || d.live || "");
+    const applyBtn = document.createElement("button");
+    applyBtn.type = "submit";
+    applyBtn.className = "btn";
+    applyBtn.style.padding = "5px 10px";
+    applyBtn.textContent = "Apply";
+    form.append(inp, applyBtn);
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      applyResolution(d.id, inp.value.trim(), "custom", true);
+      inp.blur();
+    });
+    actions.appendChild(form);
+
+    bar.appendChild(actions);
+  }
+
+  function renderEditors() {
+    const c = state.clip;
+    const wrap = $("editorContainer");
+    wrap.textContent = "";
+    const multi = c.segments.length > 1;
+    c.segments.forEach((seg, idx) => {
+      const row = document.createElement("div");
+      row.className = "seg-editor-row";
+      if (multi) {
+        const ts = document.createElement("div");
+        ts.className = "seg-editor-ts";
+        ts.textContent = `${fmtTime(seg.start)}–${fmtTime(seg.end)}`;
+        row.appendChild(ts);
+      }
+      const ta = document.createElement("textarea");
+      ta.className = "seg-textarea";
+      ta.dataset.seg = String(idx);
+      ta.rows = multi ? 2 : 3;
+      ta.value = state.segTexts[idx] ?? seg.text;
+      ta.addEventListener("input", () => {
+        state.segTexts[idx] = ta.value;
+        state.manualSegs.add(idx);
+      });
+      row.appendChild(ta);
+      wrap.appendChild(row);
+    });
+  }
+
+  function focusDispute(idx, shouldPlay = false) {
+    if (!state.clip || !state.clip.disputes.length) return;
+    const n = state.clip.disputes.length;
+    state.activeDisputeIdx = ((idx % n) + n) % n;
+    const d = state.clip.disputes[state.activeDisputeIdx];
+    state.activeWindow = windowForSpan(d.start, d.end, d.seg_index);
+    audio.currentTime = state.activeWindow.start;
+    renderDiff();
+    renderQuickFix();
+    updateTimeReadout();
+    drawWaveform();
+
+    const activeTok = $("diffContainer").querySelector(`.tok-dispute[data-dispute-id="${d.id}"]`);
+    if (activeTok) activeTok.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (shouldPlay) {
+      playRange(state.activeWindow.start, state.activeWindow.end);
+    }
+  }
+
+  function prefetchNext() {
+    const idx = state.filteredQueue.findIndex((it) => it.audio === state.activeAudio);
+    if (idx < 0 || idx + 1 >= state.filteredQueue.length) return;
+    const nextAudio = state.filteredQueue[idx + 1].audio;
+    fetchClipDetail(nextAudio, true).catch(() => {});
+    loadAudioBuffer(nextAudio).catch(() => {});
+  }
+
+  async function selectClip(audioName, { autoPlayFirst = false } = {}) {
+    stopPlayback();
+    state.activeAudio = audioName;
+    state.clip = null;
+    state.activeDisputeIdx = -1;
+    state.activeWindow = null;
+    state.resolutions = {};
+    state.manualSegs.clear();
+    renderQueue();
+
+    $("emptyState").style.display = "none";
+    $("reviewShell").style.display = "flex";
+    $("waveLoading").style.display = "flex";
+    $("waveLoading").textContent = "Loading clip…";
+
+    try {
+      const detail = await fetchClipDetail(audioName, false);
+      if (state.activeAudio !== audioName) return;
+      state.clip = detail;
+      state.segTexts = detail.segments.map((s) => s.text);
+      renderClipHeader();
+      renderEditors();
+
+      if (detail.disputes.length > 0) {
+        state.activeDisputeIdx = 0;
+        const d0 = detail.disputes[0];
+        state.activeWindow = windowForSpan(d0.start, d0.end, d0.seg_index);
+      } else {
+        state.activeWindow = null;
+      }
+      renderDiff();
+      renderQuickFix();
+      updateTimeReadout();
+      drawWaveform();
+
+      // Decode audio waveform
+      $("waveLoading").textContent = "Decoding waveform…";
+      await loadAudioBuffer(audioName);
+      if (state.activeAudio !== audioName) return;
+      $("waveLoading").style.display = "none";
+      if (state.activeDisputeIdx >= 0 && detail.disputes[state.activeDisputeIdx]) {
+        const d = detail.disputes[state.activeDisputeIdx];
+        state.activeWindow = windowForSpan(d.start, d.end, d.seg_index);
+      }
+      renderClipHeader();
+      updateTimeReadout();
+      drawWaveform();
+      if (autoPlayFirst && state.autoPlay && state.activeWindow) {
+        playRange(state.activeWindow.start, state.activeWindow.end);
+      }
+      prefetchNext();
+    } catch (err) {
+      $("waveLoading").textContent = "Error: " + err.message;
+    }
+  }
+
+  async function loadQueue(filterName, preferredAudio = null) {
+    state.filter = filterName;
+    renderStats();
+    const resp = await fetch("/api/queue?filter=" + encodeURIComponent(filterName));
+    const data = await resp.json();
+    state.stats = data.stats;
+    state.queue = data.items;
+    renderStats();
+    renderQueue();
+
+    if (!state.filteredQueue.length) {
+      stopPlayback();
+      state.activeAudio = null;
+      state.clip = null;
+      $("reviewShell").style.display = "none";
+      $("emptyState").style.display = "block";
+      $("emptyTitle").textContent = filterName === "reviewed"
+        ? "No reviewed clips yet"
+        : "All caught up in this filter!";
+      return;
+    }
+    const target = preferredAudio && state.filteredQueue.some((i) => i.audio === preferredAudio)
+      ? preferredAudio
+      : state.filteredQueue[0].audio;
+    await selectClip(target);
+  }
+
+  function nextClipAudio(offset = 1) {
+    if (!state.filteredQueue.length) return null;
+    const idx = state.filteredQueue.findIndex((i) => i.audio === state.activeAudio);
+    if (idx < 0) return state.filteredQueue[0].audio;
+    const nxt = idx + offset;
+    if (nxt >= 0 && nxt < state.filteredQueue.length) return state.filteredQueue[nxt].audio;
+    return null;
+  }
+
+  async function approveCurrent() {
+    if (!state.clip || state.saving) return;
+    const segments = state.clip.segments.map((seg, idx) => ({
+      start: seg.start,
+      end: seg.end,
+      text: (state.segTexts[idx] ?? seg.text).trim(),
+    })).filter((s) => s.text.length > 0);
+
+    if (!segments.length) {
+      showToast("Transcript cannot be empty.");
+      return;
+    }
+
+    state.saving = true;
+    $("btnApprove").disabled = true;
+    const savedAudio = state.clip.audio;
+    const afterAudio = nextClipAudio(1) || nextClipAudio(-1);
+
+    try {
+      const resp = await fetch("/api/save", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Review-Token": BOOTSTRAP.token,
+        },
+        body: JSON.stringify({ audio: savedAudio, segments }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || "Save failed");
+
+      state.stats = data.stats;
+      state.lastSavedAudio = savedAudio;
+      audio.clipCache.delete(savedAudio);
+      state.skipped.delete(savedAudio);
+      renderStats();
+
+      // Refresh queue and advance cleanly.
+      const qResp = await fetch("/api/queue?filter=" + encodeURIComponent(state.filter));
+      const qData = await qResp.json();
+      state.stats = qData.stats;
+      state.queue = qData.items;
+      renderStats();
+      renderQueue();
+
+      showToast("Saved human label", "Reopen", () => {
+        selectClip(savedAudio);
+      });
+
+      if (!state.filteredQueue.length) {
+        stopPlayback();
+        state.activeAudio = null;
+        state.clip = null;
+        $("reviewShell").style.display = "none";
+        $("emptyState").style.display = "block";
+        $("emptyTitle").textContent = "All caught up in this filter!";
+      } else {
+        const nextTarget = afterAudio && state.filteredQueue.some((i) => i.audio === afterAudio)
+          ? afterAudio
+          : state.filteredQueue[0].audio;
+        await selectClip(nextTarget, { autoPlayFirst: false });
+      }
+    } catch (err) {
+      showToast("Save failed: " + err.message);
+    } finally {
+      state.saving = false;
+      $("btnApprove").disabled = false;
+    }
+  }
+
+  function skipCurrent() {
+    if (!state.activeAudio) return;
+    state.skipped.add(state.activeAudio);
+    const nxt = nextClipAudio(1);
+    renderQueue();
+    if (nxt) {
+      selectClip(nxt);
+    } else {
+      showToast("Reached the end of this filter.");
+    }
+  }
+
+  // ── Toast ──
+  let toastTimer = null;
+  function showToast(msg, actionLabel = null, onAction = null) {
+    $("toastMsg").textContent = msg;
+    const act = $("toastAction");
+    if (actionLabel && onAction) {
+      act.style.display = "inline-block";
+      act.textContent = actionLabel;
+      act.onclick = () => {
+        $("toast").classList.remove("show");
+        onAction();
+      };
+    } else {
+      act.style.display = "none";
+      act.onclick = null;
+    }
+    $("toast").classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => $("toast").classList.remove("show"), 3500);
+  }
+
+  // ── Event wiring ──
+  $("filterBar").addEventListener("click", (e) => {
+    const btn = e.target.closest(".pill[data-filter]");
+    if (btn) loadQueue(btn.dataset.filter);
+  });
+
+  $("queueSearch").addEventListener("input", () => renderQueue());
+
+  $("btnToggleSidebar").addEventListener("click", () => {
+    $("sidebar").classList.toggle("collapsed");
+    setTimeout(drawWaveform, 20);
+  });
+
+  $("speedGroup").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-speed]");
+    if (!btn) return;
+    state.speed = Number(btn.dataset.speed);
+    $("speedGroup").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === btn));
+    if (audio.playing) {
+      playRange(audio.currentTime, audio.playEndOffset);
+    }
+  });
+
+  $("chkAutoPlay").addEventListener("change", (e) => {
+    state.autoPlay = e.target.checked;
+  });
+
+  $("btnPlaySnippet").addEventListener("click", () => {
+    if (audio.playing) stopPlayback(); else playActiveSnippet();
+  });
+
+  $("btnPrevDispute").addEventListener("click", () => {
+    if (state.clip && state.clip.disputes.length) focusDispute(state.activeDisputeIdx - 1, state.autoPlay);
+  });
+
+  $("btnNextDispute").addEventListener("click", () => {
+    if (state.clip && state.clip.disputes.length) focusDispute(state.activeDisputeIdx + 1, state.autoPlay);
+  });
+
+  $("btnPlaySeg").addEventListener("click", () => {
+    if (!state.clip) return;
+    const d = state.clip.disputes[state.activeDisputeIdx];
+    const seg = state.clip.segments[d ? d.seg_index : 0];
+    if (!seg) return;
+    state.activeWindow = {
+      start: seg.start, end: Math.min(clipDuration(), seg.end),
+      coreStart: seg.start, coreEnd: Math.min(clipDuration(), seg.end),
+    };
+    drawWaveform();
+    playRange(seg.start, Math.min(clipDuration(), seg.end));
+  });
+
+  $("btnPlayFull").addEventListener("click", () => {
+    if (audio.playing) stopPlayback();
+    else playRange(0, clipDuration());
+  });
+
+  $("btnResetText").addEventListener("click", () => {
+    if (!state.clip) return;
+    state.resolutions = {};
+    state.manualSegs.clear();
+    state.segTexts = state.clip.segments.map((s) => s.text);
+    syncEditorValues();
+    renderDiff();
+    renderQuickFix();
+    drawWaveform();
+  });
+
+  $("btnApprove").addEventListener("click", approveCurrent);
+  $("btnSkip").addEventListener("click", skipCurrent);
+  $("btnPrevClip").addEventListener("click", () => {
+    const prev = nextClipAudio(-1);
+    if (prev) selectClip(prev);
+  });
+  $("btnNextClip").addEventListener("click", () => {
+    const nxt = nextClipAudio(1);
+    if (nxt) selectClip(nxt);
+  });
+
+  $("btnHelp").addEventListener("click", () => $("helpModal").classList.add("open"));
+  $("btnCloseHelp").addEventListener("click", () => $("helpModal").classList.remove("open"));
+  $("helpModal").addEventListener("click", (e) => {
+    if (e.target === $("helpModal")) $("helpModal").classList.remove("open");
+  });
+
+  // ── Keyboard shortcuts ──
+  document.addEventListener("keydown", (e) => {
+    const tag = (e.target.tagName || "").toLowerCase();
+    const typing = tag === "input" || tag === "textarea" || e.target.isContentEditable;
+
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      e.preventDefault();
+      approveCurrent();
+      return;
+    }
+    if (e.key === "Escape") {
+      if ($("helpModal").classList.contains("open")) {
+        $("helpModal").classList.remove("open");
+      } else if (typing) {
+        e.target.blur();
+      } else if (audio.playing) {
+        stopPlayback();
+      }
+      return;
+    }
+    if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+
+    if (e.key === "?") {
+      e.preventDefault();
+      $("helpModal").classList.toggle("open");
+      return;
+    }
+    if (e.key === " ") {
+      e.preventDefault();
+      if (audio.playing) stopPlayback(); else playActiveSnippet();
+      return;
+    }
+    if (e.key === "Tab" || e.key === "j" || e.key === "J") {
+      if (state.clip && state.clip.disputes.length) {
+        e.preventDefault();
+        const delta = (e.key === "Tab" && e.shiftKey) ? -1 : 1;
+        focusDispute(state.activeDisputeIdx + delta, state.autoPlay);
+      }
+      return;
+    }
+    if (e.key === "k" || e.key === "K") {
+      if (state.clip && state.clip.disputes.length) {
+        e.preventDefault();
+        focusDispute(state.activeDisputeIdx - 1, state.autoPlay);
+      }
+      return;
+    }
+    if (e.key === "p" || e.key === "P") {
+      e.preventDefault();
+      $("btnPlaySeg").click();
+      return;
+    }
+    if (e.key === "f" || e.key === "F") {
+      e.preventDefault();
+      $("btnPlayFull").click();
+      return;
+    }
+    if (e.key === "a" || e.key === "A") {
+      e.preventDefault();
+      approveCurrent();
+      return;
+    }
+    if (e.key === "s" || e.key === "S") {
+      e.preventDefault();
+      skipCurrent();
+      return;
+    }
+    if (e.key === "[") {
+      e.preventDefault();
+      const prev = nextClipAudio(-1);
+      if (prev) selectClip(prev);
+      return;
+    }
+    if (e.key === "]") {
+      e.preventDefault();
+      const nxt = nextClipAudio(1);
+      if (nxt) selectClip(nxt);
+      return;
+    }
+    if (e.key === "e" || e.key === "E") {
+      e.preventDefault();
+      const customInp = $("customFixInput");
+      if (customInp) {
+        customInp.focus();
+        customInp.select();
+      } else {
+        const ta = $("editorContainer").querySelector("textarea");
+        if (ta) ta.focus();
+      }
+      return;
+    }
+    if (/^[1-5]$/.test(e.key) && state.clip && state.activeDisputeIdx >= 0) {
+      e.preventDefault();
+      const d = state.clip.disputes[state.activeDisputeIdx];
+      const n = Number(e.key);
+      if (d.kind === "near_vocab" || d.kind === "vocab") {
+        if (n === 1) applyResolution(d.id, d.teacher, "teacher", true);
+        else if (d.suggestions && d.suggestions[n - 2]) {
+          applyResolution(d.id, d.suggestions[n - 2].term, "suggestion:" + (n - 2), true);
+        }
+      } else if (n === 1) {
+        applyResolution(d.id, d.kind === "live_only" ? "" : d.teacher, "teacher", true);
+      } else if (n === 2) {
+        applyResolution(d.id, d.kind === "teacher_only" ? "" : d.live, "live", true);
+      } else if (d.suggestions && d.suggestions[n - 3]) {
+        applyResolution(d.id, d.suggestions[n - 3].term, "suggestion:" + (n - 3), true);
+      }
+    }
+  });
+
+  // Boot
+  loadQueue(state.filter);
+})();
+</script>
+</body>
+</html>

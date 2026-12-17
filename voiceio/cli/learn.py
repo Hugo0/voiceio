@@ -43,6 +43,12 @@ def register(sub: argparse._SubParsersAction) -> None:
     r.add_argument("--limit", type=int, default=None, help="max segments this session")
     r.add_argument("--test", action="store_true",
                    help="verify every segment of the held-out clips (the eval's ground truth)")
+    r.add_argument("--web", action="store_true",
+                   help="open the interactive local web reviewer in your browser")
+    r.add_argument("--port", type=int, default=0,
+                   help="port for --web (default: random free port on 127.0.0.1)")
+    r.add_argument("--no-open", action="store_true",
+                   help="with --web, print the URL without opening a browser")
     r.set_defaults(func=cmd_review)
 
     a = lsub.add_parser("augment", help="Synthesize extra examples of your hard words (local TTS)")
@@ -417,6 +423,15 @@ def cmd_label(args: argparse.Namespace) -> None:
 
 
 def cmd_review(args: argparse.Namespace) -> None:
+    if getattr(args, "web", False):
+        from voiceio.learn import web_review
+        web_review.serve(
+            test_only=args.test,
+            limit=args.limit,
+            port=getattr(args, "port", 0),
+            open_browser=not getattr(args, "no_open", False),
+        )
+        return
     from voiceio.learn import review
     from voiceio.learn.teacher import load_wav
 
