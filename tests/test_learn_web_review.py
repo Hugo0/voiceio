@@ -412,3 +412,23 @@ def test_cli_review_web_flags_parse():
     assert args.port == 8765
     assert args.no_open is True
     assert args.test is True
+
+
+def test_http_page_has_a_nonce_csp_and_no_referrer(running_server):
+    port, _, _ = running_server
+    status, hdrs, body = _req(port, "GET", "/")
+    assert status == 200
+    csp = hdrs["content-security-policy"]
+    nonce = csp.split("'nonce-", 1)[1].split("'", 1)[0]
+    assert len(nonce) >= 16
+    html = body.decode("utf-8")
+    # Every script on the page carries the nonce; nothing else may run.
+    assert html.count("<script") == html.count(f'<script nonce="{nonce}">') == 1
+    assert "default-src 'none'" in csp and "'unsafe-inline'" not in csp.split("style-src")[0]
+    assert "frame-ancestors 'none'" in csp
+    assert hdrs["referrer-policy"] == "no-referrer"
+    # A new nonce per page load.
+    _, hdrs2, _ = _req(port, "GET", "/")
+    assert hdrs2["content-security-policy"] != csp
+    _, hdrs3, _ = _req(port, "GET", "/api/audio/clip1.wav")
+    assert hdrs3["referrer-policy"] == "no-referrer"

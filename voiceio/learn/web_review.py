@@ -756,6 +756,16 @@ def _load_html_template() -> str:
     )
 
 
+def _page_csp(nonce: str) -> str:
+    """Only the page's own inline script and same-origin requests: an injected
+    script or a request to another host is refused by the browser."""
+    return ("default-src 'none'; "
+            f"script-src 'nonce-{nonce}'; "
+            "style-src 'unsafe-inline'; "
+            "connect-src 'self'; img-src 'self' data:; "
+            "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+
 def create_server(
     session: ReviewSession,
     *,
@@ -830,6 +840,7 @@ def create_server(
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
             if extra_headers:
                 for k, v in extra_headers.items():
                     self.send_header(k, v)
@@ -885,6 +896,7 @@ def create_server(
             self.send_header("Content-Length", str(length))
             self.send_header("Cache-Control", "private, max-age=300")
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
             for k, v in headers.items():
                 self.send_header(k, v)
             self.end_headers()
@@ -934,10 +946,13 @@ def create_server(
                     "defaultFilter": default_filter,
                     "testOnly": session.test_only,
                 })
-                page = html_template.replace("__VOICEIO_BOOTSTRAP__", bootstrap)
+                nonce = secrets.token_urlsafe(16)
+                page = (html_template.replace("__VOICEIO_BOOTSTRAP__", bootstrap)
+                        .replace("<script>", f'<script nonce="{nonce}">', 1))
                 cookie = f"{cookie_name}={session_token}; Path=/; HttpOnly; SameSite=Strict"
                 self._send_bytes(HTTPStatus.OK, page.encode("utf-8"), "text/html; charset=utf-8",
-                                 {"Set-Cookie": cookie})
+                                 {"Set-Cookie": cookie,
+                                  "Content-Security-Policy": _page_csp(nonce)})
                 return
 
             if path == "/api/queue":
