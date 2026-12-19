@@ -11,6 +11,7 @@ Windows/macOS are best-effort and out of scope here. NixOS: use the flake (see R
 
 ```bash
 curl -fsSL https://voiceio.dev/install.sh | sh -s -- --dry-run   # prints the plan, changes nothing
+curl -fsSL https://voiceio.dev/install.sh | sh -s -- --version v1.25.0   # a specific release
 curl -fsSL https://voiceio.dev/install.sh | sh
 ```
 

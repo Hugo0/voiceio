@@ -28,7 +28,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Download the .deb
         env:
           TAG: ${{ inputs.tag }}
@@ -71,7 +71,7 @@ jobs:
       # actions/checkout needs tar; the download needs curl and python3.
       - name: Install tools
         run: ${{ matrix.prep }}
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Download the .rpm
         env:
           TAG: ${{ inputs.tag }}
@@ -112,7 +112,7 @@ jobs:
     steps:
       - name: Install tools
         run: ${{ matrix.prep }}
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Release to install
         env:
           TAG: ${{ inputs.tag }}
@@ -122,9 +122,9 @@ jobs:
           if [ -n "$TAG" ]; then api="$api/tags/$TAG"; else api="$api/latest"; fi
           curl -fsS --retry 3 --retry-all-errors -H "Authorization: Bearer $GH_TOKEN" -o /tmp/release.json "$api"
       - name: Dry run
-        run: VOICEIO_RELEASE_JSON=/tmp/release.json sh site/install.sh --dry-run
+        run: VOICEIO_TEST_HOOKS=1 VOICEIO_RELEASE_JSON=/tmp/release.json sh site/install.sh --dry-run
       - name: Install
-        run: VOICEIO_RELEASE_JSON=/tmp/release.json sh site/install.sh
+        run: VOICEIO_TEST_HOOKS=1 VOICEIO_RELEASE_JSON=/tmp/release.json sh site/install.sh
       - name: Smoke test
         run: test "$(cd "$(dirname "$(command -v voiceio)")" && pwd -P)" = /usr/bin && packaging/smoke-test.sh
 
@@ -134,7 +134,7 @@ jobs:
     container: archlinux:base-devel
     steps:
       # The PKGBUILD on main is the one for the latest release.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Install build and runtime dependencies
         run: |
           pacman -Syu --noconfirm --needed git uv ibus python-gobject portaudio

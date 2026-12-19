@@ -1,0 +1,8 @@
+# Actions are pinned by commit sha (security review, 1.25.0); this keeps the
+# pins current with weekly update PRs, which still go through review.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

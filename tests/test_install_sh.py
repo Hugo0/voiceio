@@ -65,6 +65,7 @@ def env(tmp_path):
         for s in stubs:
             stub(s)
         e = {"PATH": str(bin_dir), "HOME": str(tmp_path), "VOICEIO_UNAME_M": "x86_64",
+             "VOICEIO_TEST_HOOKS": "1",
              "VOICEIO_OS_RELEASE": str(tmp_path / "missing")}
         if distro:
             (tmp_path / "os-release").write_text(OS_RELEASES[distro])
@@ -128,7 +129,7 @@ def test_arch_family_uses_the_aur_when_it_has_voiceio(env, distro):
     aur.write_text('{"resultcount":1,"results":[{"Name":"voiceio"}]}')
     r = env(distro, stubs=["yay"], extra={"VOICEIO_AUR_JSON": str(aur)})
     assert r.returncode == 0, r.stderr
-    assert "yay -S --noconfirm voiceio" in r.stdout
+    assert "yay -S voiceio" in r.stdout and "--noconfirm" not in r.stdout
 
 
 @pytest.mark.parametrize("distro", ["arch", "cachyos"])
@@ -198,3 +199,40 @@ def test_real_run_verifies_the_download(env, good):
     else:
         assert r.returncode == 1
         assert "checksum mismatch" in r.stderr and calls == ""
+
+
+def test_version_pin_reads_that_release(env):
+    r = env("ubuntu", args=("--dry-run", "--version", "1.25.0"))
+    assert r.returncode == 0, r.stderr
+    r = env("ubuntu", args=("--dry-run", "--version", "v1.25.0;rm"))
+    assert r.returncode != 0 and "release tag" in r.stderr
+
+
+def test_version_pin_uses_the_tag_api(env, tmp_path):
+    # Without the release-JSON hook the script would fetch: check the URL it builds.
+    text = SCRIPT.read_text()
+    assert 'releases/tags/$VERSION' in text and "releases/latest" in text
+
+
+def test_test_hooks_are_ignored_without_the_flag(env):
+    r = env("arch", args=("--dry-run",), extra={"VOICEIO_TEST_HOOKS": "0"})
+    # The fake os-release is ignored, so this reads the real machine instead.
+    assert "arch" not in r.stdout.split("\n")[1]
+
+
+def test_a_truncated_download_runs_nothing(tmp_path):
+    cut = tmp_path / "cut.sh"
+    text = SCRIPT.read_text()
+    cut.write_text(text[: text.index('main "$@"')] + "\n")
+    r = subprocess.run([SHELL, str(cut), "--dry-run"], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0 and r.stdout == ""
+    half = tmp_path / "half.sh"
+    half.write_text(text[: len(text) // 2])
+    r = subprocess.run([SHELL, str(half), "--dry-run"], capture_output=True, text=True, timeout=30)
+    assert "==>" not in r.stdout
+
+
+def test_downloads_are_https_only():
+    text = SCRIPT.read_text()
+    assert text.count('--proto "$PROTO" --tlsv1.2') == 2 and "--https-only" in text
+    assert "  PROTO='=https'\n" in text

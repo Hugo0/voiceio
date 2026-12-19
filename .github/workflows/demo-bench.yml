@@ -15,15 +15,15 @@ jobs:
           - { name: fork, repo: Hugo0/sherpa-onnx, ref: fix-nemo-tdt-modified-beam-search }
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { repository: "${{ matrix.repo }}", ref: "${{ matrix.ref }}", path: sherpa-onnx }
       - id: sha
         run: echo "sha=$(git -C sherpa-onnx rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with: { path: out, key: "sherpa-wasm-web-${{ steps.sha.outputs.sha }}-mem128-v1" }
       - if: steps.cache.outputs.cache-hit != 'true'
-        uses: mymindstorm/setup-emsdk@v14
+        uses: mymindstorm/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021 # v14
         with: { version: 4.0.23, actions-cache-folder: emsdk-cache }
       - if: steps.cache.outputs.cache-hit != 'true'
         name: Build (web target, 128 MB initial memory for phones)
@@ -41,7 +41,7 @@ jobs:
         run: |
           python3 -c "import json,os; n='sherpa-onnx-wasm-web.wasm'; s=os.path.getsize('out/'+n); json.dump({'wasm':{'name':n,'size':s,'parts':[{'name':n,'size':s}]}}, open('out/manifest.json','w'), indent=1)"
           ls -l out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: "sherpa-web-${{ matrix.name }}", path: out }
 
   bench:
@@ -49,14 +49,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { name: sherpa-web-upstream, path: www/sherpa }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { name: sherpa-web-fork, path: www/sherpa-fork }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 22 }
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with: { path: librispeech, key: librispeech-test-clean-v1 }
       - name: Data (LibriSpeech test-clean, model test_wavs)
         run: |
@@ -87,6 +87,6 @@ jobs:
         run: |
           cp www/bench-audio/refs.json . || true
           python3 .github/demo-bench/score.py results.json refs.json | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with: { name: demo-bench-results, path: "results.json\nrefs.json" }

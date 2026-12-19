@@ -3,35 +3,60 @@
 #
 #   curl -fsSL https://voiceio.dev/install.sh | sh
 #   curl -fsSL https://voiceio.dev/install.sh | sh -s -- --dry-run
+#   curl -fsSL https://voiceio.dev/install.sh | sh -s -- --version v1.25.0
 #
 # Debian/Ubuntu (x86_64): the .deb from the latest GitHub release.
 # Fedora/RHEL/openSUSE (x86_64): the .rpm from the latest release, if it has one.
-# Arch family: the AUR package via yay or paru, if both exist.
+# Arch family: the AUR package via yay or paru (whichever is installed), if
+# the AUR has it; the helper shows you the PKGBUILD and asks before building.
 # Anything else, or when none of the above applies: uv tool / pipx.
 # Release files are checked against the SHA-256 GitHub publishes for them.
 # The only network reads: api.github.com, aur.archlinux.org, the download.
 #
-# Environment: VOICEIO_DRY_RUN=1 (same as --dry-run), VOICEIO_NO_VERIFY=1
-# (install a release file GitHub gives no checksum for). For tests:
+# Environment: VOICEIO_DRY_RUN=1 (same as --dry-run), VOICEIO_VERSION=vX.Y.Z
+# (same as --version), VOICEIO_NO_VERIFY=1 (install a release file GitHub
+# gives no checksum for). For tests only, honoured with VOICEIO_TEST_HOOKS=1:
 # VOICEIO_OS_RELEASE, VOICEIO_RELEASE_JSON, VOICEIO_AUR_JSON, VOICEIO_UNAME_S,
 # VOICEIO_UNAME_M.
+#
+# Everything is inside main(), called on the last line: if the download is
+# cut short, the shell sees an unfinished function and runs nothing.
 set -eu
+
+main() {
+if [ "${VOICEIO_TEST_HOOKS:-0}" != 1 ]; then
+  unset VOICEIO_OS_RELEASE VOICEIO_RELEASE_JSON VOICEIO_AUR_JSON VOICEIO_UNAME_S VOICEIO_UNAME_M
+  PROTO='=https'
+else
+  PROTO='=https,file'  # the tests serve release files from disk
+fi
 
 REPO=Hugo0/voiceio
 PYPKG='python-voiceio[desktop]'
 DRY=${VOICEIO_DRY_RUN:-0}
+VERSION=${VOICEIO_VERSION:-}
 TMP=
 
 say() { printf '==> %s\n' "$*"; }
 die() { printf 'voiceio install: %s\n' "$*" >&2; exit 1; }
 
-for arg in "$@"; do
-  case $arg in
+while [ $# -gt 0 ]; do
+  case $1 in
     --dry-run) DRY=1 ;;
-    -h|--help) echo "usage: install.sh [--dry-run]  (piped: curl -fsSL https://voiceio.dev/install.sh | sh -s -- --dry-run)"; exit 0 ;;
-    *) die "unknown option: $arg (try --dry-run)" ;;
+    --version) [ $# -gt 1 ] || die "--version needs a tag, e.g. --version v1.25.0"; VERSION=$2; shift ;;
+    --version=*) VERSION=${1#--version=} ;;
+    -h|--help) echo "usage: install.sh [--dry-run] [--version vX.Y.Z]  (piped: curl -fsSL https://voiceio.dev/install.sh | sh -s -- --dry-run)"; exit 0 ;;
+    *) die "unknown option: $1 (try --dry-run)" ;;
   esac
+  shift
 done
+case $VERSION in
+  '') ;;
+  v[0-9]*) ;;
+  [0-9]*) VERSION=v$VERSION ;;
+  *) die "--version wants a release tag like v1.25.0, not: $VERSION" ;;
+esac
+case $VERSION in *[!A-Za-z0-9._-]*) die "--version wants a release tag like v1.25.0, not: $VERSION" ;; esac
 [ "$DRY" = 1 ] && say "dry run: printing the steps, changing nothing"
 
 # Show a command, then run it, unless this is a dry run. Its stdin is
@@ -50,9 +75,10 @@ run() {
 
 fetch() {  # fetch URL [FILE]
   if command -v curl >/dev/null 2>&1; then
-    if [ $# -gt 1 ]; then curl -fsSL -o "$2" "$1"; else curl -fsSL "$1"; fi
+    if [ $# -gt 1 ]; then curl -fsSL --proto "$PROTO" --tlsv1.2 -o "$2" "$1"
+    else curl -fsSL --proto "$PROTO" --tlsv1.2 "$1"; fi
   elif command -v wget >/dev/null 2>&1; then
-    wget -qO "${2:--}" "$1"
+    wget -q --https-only -O "${2:--}" "$1"
   else
     die "needs curl or wget"
   fi
@@ -89,6 +115,7 @@ fi
 # ---- release files --------------------------------------------------------
 release_json() {
   if [ -n "${VOICEIO_RELEASE_JSON:-}" ]; then cat "$VOICEIO_RELEASE_JSON"
+  elif [ -n "$VERSION" ]; then fetch "https://api.github.com/repos/$REPO/releases/tags/$VERSION"
   else fetch "https://api.github.com/repos/$REPO/releases/latest"; fi
 }
 
@@ -115,7 +142,7 @@ sha256() {
 # Set $asset to "URL DIGEST" for the release file matching $1; false if none.
 pick_asset() {
   if [ -z "${RELEASE:-}" ]; then
-    RELEASE=$(release_json) || die "could not read the latest release from GitHub"
+    RELEASE=$(release_json) || die "could not read the ${VERSION:-latest} release from GitHub"
   fi
   asset=$(find_asset "$1")
   [ -n "$asset" ]
@@ -211,8 +238,13 @@ case $family in
     helper=
     for h in yay paru; do command -v "$h" >/dev/null 2>&1 && { helper=$h; break; }; done
     if [ -n "$helper" ] && aur_has_voiceio; then
-      say "installing the AUR package with $helper (it asks for sudo itself)"
-      run "$helper" -S --noconfirm voiceio
+      if [ "$DRY" != 1 ] && ! ( true </dev/tty ) 2>/dev/null; then
+        say "no terminal to review the PKGBUILD in. Run this yourself: $helper -S voiceio"
+        exit 0
+      fi
+      say "installing the AUR package with $helper: review the PKGBUILD it shows you; it asks for sudo itself"
+      printf '  $ %s -S voiceio\n' "$helper"
+      [ "$DRY" = 1 ] || "$helper" -S voiceio </dev/tty
     else
       say "${helper:-no AUR helper (yay/paru) found}${helper:+: no voiceio package on the AUR}; using the Python package instead"
       python_route
@@ -230,3 +262,6 @@ else
   say "installed. Now run: voiceio setup"
   command -v voiceio >/dev/null 2>&1 || say "(open a new shell first if 'voiceio' is not found: ~/.local/bin may not be on PATH yet)"
 fi
+}
+
+main "$@"
