@@ -111,14 +111,16 @@ def _stop(proc: subprocess.Popen, grace: float = 5.0) -> None:
     for sig, wait in ((signal.SIGTERM, grace), (signal.SIGKILL, None)):
         try:
             os.killpg(proc.pid, sig)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
+            # PermissionError: macOS answers EPERM once the leader is reaped
+            # and only zombies are left in the group. Either way, it's over.
             break
         try:
             proc.wait(timeout=wait)
             break
         except subprocess.TimeoutExpired:
             continue
-    with contextlib.suppress(ProcessLookupError):   # stragglers left in the group
+    with contextlib.suppress(ProcessLookupError, PermissionError):   # stragglers left in the group
         os.killpg(proc.pid, signal.SIGKILL)
 
 
