@@ -52,11 +52,18 @@ def _fine_tunes() -> list[str]:
     return specs
 
 
-def _sherpa_note() -> str:
-    """Why Parakeet is or isn't usable with the installed sherpa-onnx."""
+def _sherpa_note(name: str = "") -> str:
+    """Why sherpa-onnx model `name` (default: Parakeet) is or isn't usable
+    with the installed sherpa-onnx."""
+    from voiceio.core.decoders.catalog import is_sherpa_cohere
     from voiceio.core.decoders.fetch import SHERPA_REQUIREMENT
-    from voiceio.core.decoders.sherpa import features
+    from voiceio.core.decoders.sherpa import COHERE_REQUIREMENT, features
     f = features()
+    if name and is_sherpa_cohere(name):
+        if not f.cohere_v2:
+            return f"needs {COHERE_REQUIREMENT} (2.0.4 can't decode Cohere Transcribe 2.0): " \
+                   f"pip install -U '{COHERE_REQUIREMENT}'"
+        return ""
     fix = f"pip install -U '{SHERPA_REQUIREMENT}' (or: voiceio models sherpa)"
     if not f.installed:
         return f"needs sherpa-onnx: {fix}"
@@ -92,7 +99,7 @@ def cmd_list(args: argparse.Namespace) -> None:
         print(f"{mark}{m.name:44} {m.runtime:15} {_bias_label(m.bias):18} {m.license}{tag}")
         if m.notes:
             print(f"{'':4}{m.notes}")
-        if m.runtime == "sherpa-onnx" and (note := _sherpa_note()):
+        if m.runtime == "sherpa-onnx" and (note := _sherpa_note(m.name)):
             print(f"{'':4}{note}")
         if m.runtime == "cohere" and (note := _cohere_note()):
             print(f"{'':4}{note}")
@@ -154,7 +161,10 @@ def cmd_use(args: argparse.Namespace) -> None:
             if not features().installed:
                 raise SystemExit("needs sherpa-onnx first: "
                                  "pip install 'python-voiceio[sherpa]'")
-            if note := _sherpa_note():
+            from voiceio.core.decoders.catalog import is_sherpa_cohere
+            if is_sherpa_cohere(name) and (note := _sherpa_note(name)):
+                raise SystemExit(note)
+            if note := _sherpa_note(name):
                 print(f"note: {note}")
             if m is not None and m.url:
                 _download(name)

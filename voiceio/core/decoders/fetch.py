@@ -40,8 +40,22 @@ def is_complete(path: Path) -> bool:
         any(path.glob(f"{stem}*.onnx")) for stem in _REQUIRED)
 
 
+def is_complete_cohere(path: Path) -> bool:
+    """A sherpa-onnx Cohere Transcribe directory: encoder, decoder, tokens."""
+    return (path / "tokens.txt").is_file() and all(
+        any(path.glob(f"cohere-{stem}*.onnx")) for stem in ("encoder", "decoder"))
+
+
+def _completeness(name: str) -> tuple[Callable[[Path], bool], str]:
+    """How to tell catalog model `name` is whole, and the files that takes."""
+    from voiceio.core.decoders.catalog import is_sherpa_cohere
+    if is_sherpa_cohere(name):
+        return is_complete_cohere, "cohere-encoder/cohere-decoder/tokens.txt"
+    return is_complete, "encoder/decoder/joiner/tokens.txt"
+
+
 def is_downloaded(name: str) -> bool:
-    return is_complete(model_path(name))
+    return _completeness(name)[0](model_path(name))
 
 
 def _unpack(archive: Path, dest: Path) -> None:
@@ -68,8 +82,9 @@ def download(name: str, *, progress: Callable[[int, int], None] | None = None) -
     m: ModelInfo | None = info(name)
     if m is None or not m.url:
         raise OSError(f"{name} is not a model voiceio downloads itself")
-    return download_archive(name, m.url, m.sha256, m.size_mb, is_complete,
-                            what="encoder/decoder/joiner/tokens.txt", progress=progress)
+    complete, what = _completeness(name)
+    return download_archive(name, m.url, m.sha256, m.size_mb, complete,
+                            what=what, progress=progress)
 
 
 ISSUES = "https://github.com/Hugo0/voiceio/issues"

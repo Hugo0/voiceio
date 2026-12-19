@@ -76,6 +76,11 @@ class FakeSherpa:
                 fake.created.append(kw)
                 return Rec()
 
+            @staticmethod
+            def from_cohere_transcribe(**kw):
+                fake.created.append(kw)
+                return Rec()
+
         self.module = types.SimpleNamespace(OfflineRecognizer=OfflineRecognizer)
 
 
@@ -155,6 +160,10 @@ def _sherpa_module(version, *, config_attr=False, pretokenized_flag=False):
                             decoding_method="greedy_search", max_active_paths=4):
             raise AssertionError("not called")
 
+        @staticmethod
+        def from_cohere_transcribe(encoder, decoder, tokens, num_threads=1, language=""):
+            raise AssertionError("not called")
+
     mod = types.SimpleNamespace(OfflineRecognizer=OfflineRecognizer,
                                 OfflineRecognizerConfig=OfflineRecognizerConfig,
                                 OfflineStream=type("OfflineStream", (), {"set_option": None}))
@@ -167,9 +176,11 @@ def _sherpa_module(version, *, config_attr=False, pretokenized_flag=False):
 
 @pytest.mark.parametrize("module, expected", [
     (_sherpa_module("2.0.2"), SherpaFeatures(True, True, True, False)),
-    (_sherpa_module("2.0.10"), SherpaFeatures(True, True, True, False)),
-    (_sherpa_module("2.1.0.dev20261201+cuda"), SherpaFeatures(True, True, True, False)),
-    (_sherpa_module("3.0"), SherpaFeatures(True, True, True, False)),
+    (_sherpa_module("2.0.4"), SherpaFeatures(True, True, True, False)),
+    (_sherpa_module("2.0.10"), SherpaFeatures(True, True, True, False, cohere_v2=True)),
+    (_sherpa_module("2.1.0.dev20261201+cuda"),
+     SherpaFeatures(True, True, True, False, cohere_v2=True)),
+    (_sherpa_module("3.0"), SherpaFeatures(True, True, True, False, cohere_v2=True)),
     (_sherpa_module("2.0.1"), SherpaFeatures(True, False, False, False)),
     (_sherpa_module("1.13.8"), SherpaFeatures(True, False, False, False)),
     (_sherpa_module("2.0.1+cuda12"), SherpaFeatures(True, False, False, False)),
@@ -179,7 +190,7 @@ def _sherpa_module(version, *, config_attr=False, pretokenized_flag=False):
     (_sherpa_module("1.13.4", config_attr=True, pretokenized_flag=True),
      SherpaFeatures(True, True, True, True)),
     (_sherpa_module("2.0.1", config_attr=True), SherpaFeatures(True, True, False, True)),
-], ids=["2.0.2", "2.0.10", "2.1-dev", "3.0", "2.0.1", "1.13.8", "2.0.1-local", "no-version",
+], ids=["2.0.2", "2.0.4", "2.0.10", "2.1-dev", "3.0", "2.0.1", "1.13.8", "2.0.1-local", "no-version",
         "junk-version", "patched", "patched-no-pretok"])
 def test_features_detects_upstream_by_version_and_patched_builds_by_signal(
         monkeypatch, module, expected):
@@ -557,3 +568,163 @@ def test_sherpa_decode_collapses_loops_and_uses_gentler_hotwords_for_finetunes(f
     _model_dir(plain_dir)
     build_decoder(ModelConfig(name=f"sherpa:{plain_dir}"))
     assert fake.created[-1]["hotwords_score"] == sherpa.HOTWORDS_SCORE
+
+
+# ── Cohere Transcribe 2.0 on sherpa-onnx ─────────────────────────────────
+
+COHERE_OK = SherpaFeatures(True, True, True, cohere_v2=True)
+COHERE_TOKENS = "<unk> 0\n<|startoftranscript|> 4\n<|verbatim|> 221\n<|clean|> 222\n▁the 300\n"
+
+
+def _cohere_dir(path, *, int8=False):
+    path.mkdir(parents=True, exist_ok=True)
+    suffix = ".int8.onnx" if int8 else ".onnx"
+    for stem in ("cohere-encoder", "cohere-decoder"):
+        (path / f"{stem}{suffix}").write_text("x")
+    (path / "tokens.txt").write_text(COHERE_TOKENS, encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def cohere_fake(fake, monkeypatch):
+    monkeypatch.setattr(sherpa, "features", lambda: COHERE_OK)
+    return fake
+
+
+def test_cohere_catalog_entries_are_sherpa_models_without_biasing():
+    for name in (catalog.COHERE_NANO_ONNX, catalog.COHERE_NANO_ONNX_INT8):
+        m = catalog.info(name)
+        assert m.runtime == "sherpa-onnx" and catalog.runtime_of(name) == "sherpa-onnx"
+        assert m.license == "Apache-2.0" and m.bias == BiasMode.NONE
+        assert set(m.languages.split(",")) == catalog.COHERE_LANGUAGES
+        assert m.url.startswith("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/")
+        assert len(m.sha256s) == 1 and m.size_mb > 400
+        assert catalog.is_sherpa_cohere(name) and catalog.family(name) == "cohere"
+        # Not what `voiceio learn` fine-tunes (that is the PyTorch model).
+        assert not catalog.is_cohere(name) and not catalog.is_parakeet(name)
+    assert "int8" not in catalog.info(catalog.COHERE_NANO_ONNX).url
+    assert not catalog.is_sherpa_cohere(catalog.PARAKEET)
+    assert not catalog.is_sherpa_cohere(catalog.COHERE_NANO)
+    assert catalog.default_model("en") == "small", "never a default by itself"
+
+
+def test_a_cohere_export_dir_is_recognized_by_its_tokens(tmp_path):
+    coh = _cohere_dir(tmp_path / "coh")
+    assert catalog.is_sherpa_cohere(f"sherpa:{coh}") and catalog.family(f"sherpa:{coh}") == "cohere"
+    pk = _model_dir(tmp_path)
+    assert not catalog.is_sherpa_cohere(f"sherpa:{pk}")
+    assert not catalog.is_sherpa_cohere("sherpa:/does/not/exist")
+
+
+def test_cohere_builds_from_cohere_transcribe_clean_and_unbiased(cohere_fake, tmp_path):
+    dec = sherpa.SherpaCohere(_cohere_dir(tmp_path / "m", int8=True), threads=3,
+                              language="de", label=catalog.COHERE_NANO_ONNX_INT8)
+    kw = cohere_fake.created[0]
+    assert kw["encoder"].endswith("cohere-encoder.int8.onnx")
+    assert kw["decoder"].endswith("cohere-decoder.int8.onnx")
+    assert kw["tokens"].endswith("tokens.txt") and kw["num_threads"] == 3
+    assert kw["language"] == "de" and "joiner" not in kw and "hotwords_score" not in kw
+    assert dec.name == f"sherpa:{catalog.COHERE_NANO_ONNX_INT8}"
+    assert dec.capabilities.bias == BiasMode.NONE
+    out = dec.decode(_audio(2), final=True, bias=Bias(hotwords="Kalshi"))
+    assert out.text == "hello world"
+    stream = cohere_fake.streams[-1]
+    assert stream["transcript_mode"] == "clean" and stream["hotwords"] is None
+    sherpa.SherpaCohere(tmp_path / "m", transcript_mode="verbatim").decode(_audio(1))
+    assert cohere_fake.streams[-1]["transcript_mode"] == "verbatim"
+    assert dec.decode(_audio(0)).text == ""
+
+
+@pytest.mark.parametrize("configured, used", [
+    ("en", "en"), ("ja", "ja"), ("auto", "auto"), ("", "auto"), ("sv", "en")])
+def test_cohere_language_from_config_or_auto(cohere_fake, tmp_path, configured, used):
+    sherpa.SherpaCohere(_cohere_dir(tmp_path), language=configured)
+    assert cohere_fake.created[-1]["language"] == used
+
+
+def test_cohere_long_audio_is_decoded_in_pieces(cohere_fake, tmp_path):
+    dec = sherpa.SherpaCohere(_cohere_dir(tmp_path))
+    dec.decode(_audio(70))
+    assert len(cohere_fake.streams) == 3
+    assert all(s["samples"] <= 30 * 16000 for s in cohere_fake.streams)
+
+
+def test_cohere_refuses_a_sherpa_onnx_that_cannot_decode_it(fake, monkeypatch, tmp_path):
+    # 2.0.4 loads the v2 export, then returns "" from every decode.
+    monkeypatch.setattr(fetch, "download", lambda *a, **k: pytest.fail("downloaded"))
+    with pytest.raises(DecodeError, match=r"sherpa-onnx>=2\.0\.5"):
+        build_decoder(ModelConfig(name=catalog.COHERE_NANO_ONNX))
+    with pytest.raises(DecodeError, match="can't run Cohere"):
+        sherpa.SherpaCohere(_cohere_dir(tmp_path))
+    assert fake.created == []
+
+
+def test_cohere_catalog_model_is_fetched_and_built(cohere_fake, monkeypatch, tmp_path):
+    got = []
+    model = _cohere_dir(tmp_path / "m")
+    monkeypatch.setattr(fetch, "download", lambda name, **k: got.append(name) or model)
+    dec = build_decoder(ModelConfig(name=catalog.COHERE_NANO_ONNX, language="fr", cpu_threads=2))
+    assert got == [catalog.COHERE_NANO_ONNX] and isinstance(dec, sherpa.SherpaCohere)
+    assert cohere_fake.created[-1]["language"] == "fr"
+    assert cohere_fake.created[-1]["num_threads"] == 2
+    # A local export by path decodes the same way.
+    dec = build_decoder(ModelConfig(name=f"sherpa:{model}"))
+    assert isinstance(dec, sherpa.SherpaCohere) and dec.name == "sherpa:m"
+
+
+def test_capabilities_of_a_cohere_export_without_loading_it(cohere_fake):
+    from voiceio.core.decoders import capabilities_of
+    assert capabilities_of(ModelConfig(name=catalog.COHERE_NANO_ONNX)).bias == BiasMode.NONE
+    assert capabilities_of(ModelConfig(name=catalog.PARAKEET)).bias == BiasMode.UNBOUNDED
+
+
+def test_cohere_download_needs_no_joiner(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "MODELS_DIR", tmp_path)
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:bz2") as tar:
+        for name, data in (("cohere-encoder.onnx", b"e"), ("cohere-decoder.onnx", b"d"),
+                           ("tokens.txt", COHERE_TOKENS.encode()), ("test_wavs/en.wav", b"w")):
+            info = tarfile.TarInfo(f"sherpa-onnx-cohere-transcribe-2.0-nano/{name}")
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    body = buf.getvalue()
+    m = catalog.ModelInfo(catalog.COHERE_NANO_ONNX, "sherpa-onnx", "1", "x", BiasMode.NONE,
+                          url="https://github.com/x.tar.bz2",
+                          sha256=hashlib.sha256(body).hexdigest(), size_mb=1)
+    monkeypatch.setattr(fetch, "info", lambda name: m)
+    _serve(monkeypatch, body)
+    assert not fetch.is_downloaded(catalog.COHERE_NANO_ONNX)
+    path = fetch.download(catalog.COHERE_NANO_ONNX)
+    assert fetch.is_downloaded(catalog.COHERE_NANO_ONNX) and not (path / "test_wavs").exists()
+    assert not fetch.is_complete(path), "not a transducer"
+
+
+def test_doctor_and_models_list_explain_the_cohere_export(monkeypatch, capsys):
+    from voiceio.cli import models
+    from voiceio.health import _decoder_status, _learning_status
+    cfg = config.Config()
+    cfg.model.name = catalog.COHERE_NANO_ONNX
+    assert "not installed" in _decoder_status(cfg)["Decoder"]
+    monkeypatch.setattr(sherpa, "features", lambda: FIXED)
+    assert "sherpa-onnx>=2.0.5" in _decoder_status(cfg)["Decoder"]
+    assert "sherpa-onnx>=2.0.5" in models._sherpa_note(catalog.COHERE_NANO_ONNX)
+    assert models._sherpa_note(catalog.PARAKEET) == ""
+    monkeypatch.setattr(sherpa, "features", lambda: COHERE_OK)
+    assert "NO vocabulary biasing" in _decoder_status(cfg)["Decoder"]
+    assert models._sherpa_note(catalog.COHERE_NANO_ONNX) == ""
+    assert "not this export" in _learning_status(cfg)["Voice model"]
+    monkeypatch.setattr(config, "load", lambda *a, **k: cfg)
+    models.cmd_list(types.SimpleNamespace())
+    out = capsys.readouterr().out
+    line = next(ln for ln in out.splitlines() if catalog.COHERE_NANO_ONNX + " " in ln)
+    assert "sherpa-onnx" in line and "none" in line and "Apache-2.0" in line
+    assert line.startswith("* ")
+
+
+def test_models_use_refuses_the_cohere_export_on_an_old_sherpa(monkeypatch):
+    from voiceio.cli import models
+    monkeypatch.setattr(sherpa, "features", lambda: FIXED)
+    monkeypatch.setattr(models, "_download", lambda n: pytest.fail("downloaded"))
+    monkeypatch.setattr(config, "set_value", lambda *a: pytest.fail("set"))
+    with pytest.raises(SystemExit, match="2.0.5"):
+        models.cmd_use(types.SimpleNamespace(name=catalog.COHERE_NANO_ONNX))

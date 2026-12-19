@@ -24,7 +24,10 @@ def capabilities_of(model_cfg) -> Capabilities:
     from voiceio.core.decoders.catalog import runtime_of
     rt = runtime_of(name)
     if rt == "sherpa-onnx":
-        from voiceio.core.decoders.sherpa import capabilities_for
+        from voiceio.core.decoders.catalog import is_sherpa_cohere
+        from voiceio.core.decoders.sherpa import SherpaCohere, capabilities_for
+        if is_sherpa_cohere(name):
+            return SherpaCohere.capabilities
         return capabilities_for(model_cfg.decoding)
     if rt == "cohere":
         from voiceio.core.decoders.cohere import capabilities_for as cohere_caps
@@ -42,7 +45,9 @@ def build_decoder(model_cfg, lanes: int | None = None) -> Decoder:
     - ``sherpa:<dir>``      a sherpa-onnx transducer (dir, or a name under
                             the models dir); `[model] decoding` overrides
                             the method (modified_beam_search where the
-                            installed sherpa-onnx has the TDT fix)
+                            installed sherpa-onnx has the TDT fix);
+                            Cohere Transcribe's export (cohere-transcribe-
+                            2.0-nano-onnx) decodes greedy with no hotwords
     - anything else         faster-whisper (a size name, HF repo, or path to a
                             CTranslate2 model such as a `voiceio learn` run);
                             two worker processes when `lanes` >= 2
@@ -83,16 +88,24 @@ def _sherpa(model_cfg) -> Decoder:
     from pathlib import Path
 
     from voiceio.core.decoders import fetch
+    from voiceio.core.decoders.catalog import is_sherpa_cohere
     from voiceio.core.decoders.sherpa import (
+        COHERE_REQUIREMENT,
         FINETUNE_HOTWORDS_SCORE,
         HOTWORDS_SCORE,
+        SherpaCohere,
         SherpaTransducer,
         default_threads,
         features,
     )
-    if not features().installed:   # before a 500 MB download it couldn't use
-        raise DecodeError("sherpa-onnx not installed: pip install 'python-voiceio[sherpa]'")
     name = model_cfg.name
+    cohere = is_sherpa_cohere(name)
+    # Checked before a download of 500 MB or more it couldn't use.
+    if not features().installed:
+        raise DecodeError("sherpa-onnx not installed: pip install 'python-voiceio[sherpa]'")
+    if cohere and not features().cohere_v2:
+        raise DecodeError("this sherpa-onnx can't run Cohere Transcribe 2.0: "
+                          f"pip install -U '{COHERE_REQUIREMENT}'")
     hotwords_score = HOTWORDS_SCORE
     if name.startswith("sherpa:"):
         from voiceio.core.decoders.catalog import sherpa_label
@@ -108,7 +121,10 @@ def _sherpa(model_cfg) -> Decoder:
         except OSError as e:
             raise DecodeError(f"could not get model {name}: {e}") from e
         label = name
-    return SherpaTransducer(model_dir, threads=model_cfg.cpu_threads or default_threads(),
+    threads = model_cfg.cpu_threads or default_threads()
+    if cohere:
+        return SherpaCohere(model_dir, threads=threads, language=model_cfg.language, label=label)
+    return SherpaTransducer(model_dir, threads=threads,
                             method=model_cfg.decoding, hotwords_score=hotwords_score,
                             label=label)
 

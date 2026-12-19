@@ -17,6 +17,8 @@ voiceio models sherpa                       # install/upgrade sherpa-onnx to 2.0
 | `distil-large-v3` | faster-whisper | MIT | English only |
 | `whispercpp:http://…` | whisper.cpp server | depends on the model | Experimental. E.g. a Vulkan build on an AMD iGPU |
 | `cohere-transcribe-2.0-nano` | cohere (`transformers`) | Apache-2.0 | Experimental. 456M, 14 languages, built-in disfluency removal (`clean`), ~22× RT on CPU in native `bfloat16`; supports `voiceio learn` LoRA fine-tuning |
+| `cohere-transcribe-2.0-nano-onnx` | sherpa-onnx | Apache-2.0 | Experimental. The same model with no PyTorch: sherpa-onnx's fp32 export (643 MB download, 1.8 GB on disk), 14 languages, `clean` mode, **no vocabulary biasing**. Needs sherpa-onnx newer than 2.0.4 (see below) |
+| `cohere-transcribe-2.0-nano-onnx-int8` | sherpa-onnx | Apache-2.0 | Experimental. Its int8 export (516 MB download, 0.95 GB on disk): faster; int8 encoder weights cost ~1.5 WER points on the PyTorch path, not yet measured for this export |
 
 Pick on your own audio, not leaderboards: for dictation full of names, how well a model can be *biased* matters more than its benchmark WER.
 
@@ -47,6 +49,24 @@ decoded in pieces of at most 30 s, cut at quiet spots.
 
 The model comes from the sherpa-onnx GitHub release (checked against a
 pinned sha256) into `~/.cache/voiceio/models/`, never from Hugging Face.
+
+## Cohere Transcribe without PyTorch
+
+`cohere-transcribe-2.0-nano-onnx` (and `-int8`) run Cohere Transcribe 2.0
+Nano on sherpa-onnx's `from_cohere_transcribe`, so the install needs neither
+torch nor transformers. The language comes from `[model] language` (`auto`, or
+unset, detects it on each dictation; a language outside its 14 falls back to
+English), and each dictation is transcribed in `clean` mode, which drops
+fillers and repeats, like the PyTorch decoder. sherpa-onnx's Cohere path is
+greedy and takes no hotwords or prompt, so this model has **no vocabulary
+biasing**: for dictation full of names, the PyTorch `cohere-transcribe-2.0-nano`
+(trie hotwords) or Parakeet do better. `voiceio learn` fine-tunes the PyTorch
+model, not this export.
+
+Cohere Transcribe 2.0 support landed in sherpa-onnx after 2.0.4
+(k2-fsa/sherpa-onnx#4481, #4493, #4535). 2.0.4 loads the model but every
+decode comes back empty, so voiceio refuses to run it there: `voiceio models
+use` and `voiceio doctor` ask for `sherpa-onnx>=2.0.5`.
 
 **Fine-tunes.** `voiceio learn` fine-tunes Whisper (`--base small`, CPU or GPU), Parakeet-TDT (`--base parakeet-tdt-0.6b-v2`, CUDA/Apple GPU via NeMo → quantized `sherpa-onnx` int8 with preserved `#4088` BPE hotwords), and Cohere Transcribe 2.0 Nano (`--base cohere-transcribe-2.0-nano`, PEFT LoRA — decoder-only with cached encoder states on CPU or an Apple GPU, full encoder+decoder on CUDA or with `--full`). While Parakeet is the decoder on a CPU-only laptop, `voiceio learn maintain` keeps labeling your clips (trimming silent stop-tails so the teacher doesn't hallucinate); export and train Parakeet on a GPU box with `voiceio learn train --base parakeet-tdt-0.6b-v2 --remote`, then benchmark with `voiceio learn eval --model sherpa:<run>/sherpa` and switch with `voiceio learn promote <run>`. An explicit `[model] name`, such as a promoted fine-tune, always wins over the default.
 

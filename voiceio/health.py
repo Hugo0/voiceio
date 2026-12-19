@@ -363,6 +363,14 @@ def _decoder_status(cfg) -> dict[str, str]:
     if rt == "sherpa-onnx":
         if not f.installed:
             return {"Decoder": f"sherpa-onnx not installed — fix: {fix}"}
+        from voiceio.core.decoders.catalog import is_sherpa_cohere
+        if is_sherpa_cohere(cfg.model.name):
+            from voiceio.core.decoders.sherpa import COHERE_REQUIREMENT
+            if not f.cohere_v2:
+                return {"Decoder": "this sherpa-onnx can't run Cohere Transcribe 2.0 — fix: "
+                                   f"pip install -U '{COHERE_REQUIREMENT}'"}
+            return {"Decoder": "Cohere Transcribe 2.0 on sherpa-onnx (clean mode, "
+                               "NO vocabulary biasing)"}
         if not f.length_reward:
             return {"Decoder": "greedy, NO vocabulary biasing: this sherpa-onnx lacks the "
                                f"NeMo TDT beam-search fix — fix: {fix}"}
@@ -391,7 +399,13 @@ def _learning_status(cfg) -> dict[str, str]:
     out: dict[str, str] = {}
     models = learn_dir() / "models"
     name = cfg.model.name
-    from voiceio.core.decoders.catalog import is_cohere, is_parakeet, is_whisper
+    from voiceio.core.decoders.catalog import (
+        COHERE_NANO,
+        is_cohere,
+        is_parakeet,
+        is_sherpa_cohere,
+        is_whisper,
+    )
     raw_path = Path(name.removeprefix("sherpa:").removeprefix("cohere:")).expanduser()
     if models in raw_path.parents:
         out["Voice model"] = f"fine-tuned on you ({raw_path.parent.name})"
@@ -401,6 +415,9 @@ def _learning_status(cfg) -> dict[str, str]:
                                   f"`voiceio learn train --base {name}`")
         else:
             out["Voice model"] = f"stock ({name})"
+    elif is_sherpa_cohere(name):
+        out["Voice model"] = (f"stock ({name}) — `voiceio learn` fine-tunes the PyTorch "
+                              f"{COHERE_NANO}, Parakeet or Whisper, not this export")
     elif is_parakeet(name):
         if cfg.data.retain_audio:
             out["Voice model"] = (f"stock ({name}) — fine-tune on a GPU with "

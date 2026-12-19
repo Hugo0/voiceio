@@ -21,6 +21,10 @@ insertions of those words on real dictation (measured, see CLAUDE.md).
 
 Model directory layout (as published by sherpa-onnx):
     encoder*.onnx  decoder*.onnx  joiner*.onnx  tokens.txt
+
+`SherpaCohere` runs sherpa-onnx's export of Cohere Transcribe 2.0 Nano
+(cohere-encoder*.onnx  cohere-decoder*.onnx  tokens.txt): the same model as
+`cohere.py` without PyTorch, greedy and unbiased.
 """
 from __future__ import annotations
 
@@ -111,6 +115,12 @@ def collapse_loops(text: str) -> str:
 # fix (k2-fsa/sherpa-onnx#4084, `length_reward` read per stream) and hotwords
 # given as tokens.txt pieces (#4088, detected per phrase by its leading "▁").
 UPSTREAM_FIXED = (2, 0, 2)
+# The first release after Cohere Transcribe 2.0 support landed on master
+# (k2-fsa/sherpa-onnx#4481 the model, #4493 language "auto", #4535 its NeMo
+# features and per-stream transcript_mode). 2.0.4 loads the v2 export, but
+# every decode fails inside it and returns "": never let it run.
+COHERE_V2_FIXED = (2, 0, 5)
+COHERE_REQUIREMENT = "sherpa-onnx>=" + ".".join(map(str, COHERE_V2_FIXED))
 
 
 @dataclass(frozen=True)
@@ -125,6 +135,8 @@ class SherpaFeatures:
     # `from_transducer(length_reward=…)` is accepted (voiceio's old patched
     # build only; upstream takes it per stream and would raise TypeError).
     length_reward_kwarg: bool = False
+    # Can run Cohere Transcribe 2.0 (`from_cohere_transcribe` on a v2 export).
+    cohere_v2: bool = False
 
 
 def _version(text: str) -> tuple[int, ...]:
@@ -145,7 +157,8 @@ def features() -> SherpaFeatures:
     # 2.0.1 already has OfflineStream.set_option, so its presence
     # proves nothing: upstream is judged by version, patched builds by the
     # signals they export.
-    upstream = _version(getattr(sherpa_onnx, "__version__", "")) >= UPSTREAM_FIXED
+    version = _version(getattr(sherpa_onnx, "__version__", ""))
+    upstream = version >= UPSTREAM_FIXED
     config = getattr(sherpa_onnx, "OfflineRecognizerConfig", None)
     kwarg = config is not None and hasattr(config, "length_reward")
     if not kwarg:
@@ -156,7 +169,9 @@ def features() -> SherpaFeatures:
         except (AttributeError, TypeError, ValueError):
             pass
     pretokenized = upstream or bool(getattr(sherpa_onnx, "HOTWORDS_PRETOKENIZED", False))
-    return SherpaFeatures(True, upstream or kwarg, pretokenized, kwarg)
+    cohere = version >= COHERE_V2_FIXED and hasattr(
+        getattr(sherpa_onnx, "OfflineRecognizer", None), "from_cohere_transcribe")
+    return SherpaFeatures(True, upstream or kwarg, pretokenized, kwarg, cohere)
 
 
 def default_threads() -> int:
@@ -393,3 +408,74 @@ class SherpaTransducer:
 
     def close(self) -> None:
         self._rec = None
+
+
+class SherpaCohere(SherpaTransducer):
+    """Cohere Transcribe 2.0 via sherpa-onnx's `from_cohere_transcribe`.
+
+    The recognizer is built once for the language ("auto" detects it on each
+    decode); `transcript_mode` ("clean" drops fillers and repeats, the PyTorch
+    decoder's default too) is set on every stream. sherpa's Cohere path is
+    greedy and takes no hotwords or prompt, so it declares no biasing.
+    Re-entrant, like SherpaTransducer.
+    """
+
+    capabilities = Capabilities(bias=BiasMode.NONE)
+
+    def __init__(self, model_dir: str | Path, *, threads: int = 4, language: str = "en",
+                 transcript_mode: str = "", label: str | None = None):
+        try:
+            import sherpa_onnx
+        except ImportError as e:
+            raise DecodeError("sherpa-onnx not installed: pip install 'python-voiceio[sherpa]'") from e
+        if not features().cohere_v2:
+            raise DecodeError("this sherpa-onnx can't run Cohere Transcribe 2.0: "
+                              f"pip install -U '{COHERE_REQUIREMENT}'")
+        from voiceio.core.decoders.catalog import COHERE_LANGUAGES
+        from voiceio.core.decoders.cohere import DEFAULT_TRANSCRIPT_MODE
+        self._dir = Path(model_dir).expanduser()
+        self.name = f"sherpa:{label or self._dir.name}"
+        self.draft = self
+        if not language or language == "auto":
+            language = "auto"
+        elif language not in COHERE_LANGUAGES:
+            log.warning("Cohere Transcribe does not support language %r; falling back to 'en'",
+                        language)
+            language = "en"
+        self._mode = transcript_mode if transcript_mode in ("clean", "verbatim") \
+            else DEFAULT_TRANSCRIPT_MODE
+        self._busy = 0
+        self._idle = threading.Condition()
+        t0 = time.monotonic()
+        try:
+            self._rec = sherpa_onnx.OfflineRecognizer.from_cohere_transcribe(
+                encoder=_find(self._dir, "cohere-encoder"),
+                decoder=_find(self._dir, "cohere-decoder"),
+                tokens=str(self._dir / "tokens.txt"), num_threads=threads, language=language)
+        except Exception as e:  # noqa: BLE001
+            raise DecodeError(f"sherpa-onnx could not load {self._dir}: {e}") from e
+        log.info("Loaded %s (%s, %s, %d threads) in %.1fs", self.name, language, self._mode,
+                 threads, time.monotonic() - t0)
+
+    def decode(self, audio: np.ndarray, *, final: bool = False,
+               bias: Bias = Bias()) -> DecodeResult:
+        t0 = time.monotonic()
+        audio = np.asarray(audio, dtype=np.float32)
+        texts = []
+        with self._idle:
+            self._busy += 1
+        try:
+            for chunk in split_long(audio) if len(audio) else ():
+                stream = self._rec.create_stream()
+                stream.set_option("transcript_mode", self._mode)
+                stream.accept_waveform(SAMPLE_RATE, chunk)
+                self._rec.decode_stream(stream)
+                if text := collapse_loops(stream.result.text.strip()):
+                    texts.append(text)
+        except Exception as e:  # noqa: BLE001
+            raise DecodeError(f"sherpa-onnx decode failed: {e}") from e
+        finally:
+            with self._idle:
+                self._busy -= 1
+                self._idle.notify_all()
+        return DecodeResult(" ".join(texts), (), time.monotonic() - t0)

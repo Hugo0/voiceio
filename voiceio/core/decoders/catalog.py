@@ -17,6 +17,9 @@ WHISPER_DEFAULT = "small"
 PARAKEET = "parakeet-tdt-0.6b-v2"
 PARAKEET_V3 = "parakeet-tdt-0.6b-v3"
 COHERE_NANO = "cohere-transcribe-2.0-nano"
+# The same model exported to ONNX by sherpa-onnx: no torch, no transformers.
+COHERE_NANO_ONNX = "cohere-transcribe-2.0-nano-onnx"
+COHERE_NANO_ONNX_INT8 = "cohere-transcribe-2.0-nano-onnx-int8"
 # The 25 European languages Parakeet v3 was trained on. It detects which one
 # is spoken by itself, so `[model] language` only picks the model.
 PARAKEET_V3_LANGUAGES = frozenset(
@@ -101,6 +104,23 @@ CATALOG: tuple[ModelInfo, ...] = (
               languages=",".join(sorted(COHERE_LANGUAGES)),
               notes="default when [cohere] is installed: 14 languages, built-in disfluency "
                     "removal (`clean`), unbounded proper-noun trie hotwords, ~20x RT on CPU"),
+    # sherpa-onnx's own export (k2-fsa/sherpa-onnx#4481). Its Cohere path is
+    # greedy with a fixed prompt: no hotwords, so no vocabulary biasing.
+    ModelInfo(COHERE_NANO_ONNX, "sherpa-onnx", "456M", "Apache-2.0", BiasMode.NONE,
+              languages=",".join(sorted(COHERE_LANGUAGES)),
+              notes="Cohere Transcribe 2.0 Nano without PyTorch (fp32 ONNX, 1.8 GB on disk): "
+                    "14 languages, `clean` mode, NO vocabulary biasing; needs sherpa-onnx "
+                    "newer than 2.0.4",
+              url=f"{_SHERPA_RELEASES}/sherpa-onnx-cohere-transcribe-2.0-nano.tar.bz2",
+              sha256="ec4960bec0400d68f454dfc506b01e6e4f6dc9722822c6789b5c769c8cf6c8bf",
+              size_mb=643),
+    ModelInfo(COHERE_NANO_ONNX_INT8, "sherpa-onnx", "456M", "Apache-2.0", BiasMode.NONE,
+              languages=",".join(sorted(COHERE_LANGUAGES)),
+              notes="the int8 export of the above (0.95 GB on disk): faster, but int8 "
+                    "costs ~1.5 WER points on the PyTorch path (not yet measured for this)",
+              url=f"{_SHERPA_RELEASES}/sherpa-onnx-cohere-transcribe-2.0-nano-int8.tar.bz2",
+              sha256="9ebcb7a6e2717f685111d515e39e872bc54e9c2bd45c2b16a52e8b619b9cafb3",
+              size_mb=516),
 )
 
 
@@ -161,6 +181,25 @@ def _finetune_is_parakeet(name: str) -> bool:
     return base in (PARAKEET, PARAKEET_V3) or base_id.startswith("nvidia/parakeet")
 
 
+def is_sherpa_cohere(name: str) -> bool:
+    """Whether `name` is Cohere Transcribe run by sherpa-onnx: a catalog
+    entry, or a `sherpa:<dir>` holding that export (its tokens.txt has the
+    v2 `<|clean|>` prompt token, which no transducer's has)."""
+    if runtime_of(name) != "sherpa-onnx":
+        return False
+    m = info(name)
+    if m is not None:
+        return m.name.startswith("cohere-transcribe")
+    from pathlib import Path
+    from voiceio.config import MODELS_DIR
+    path = Path(name.removeprefix("sherpa:")).expanduser()
+    tokens = (path if path.is_absolute() else MODELS_DIR / path) / "tokens.txt"
+    try:
+        return "<|clean|>" in tokens.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+
+
 def family(name: str) -> str:
     """'parakeet', 'cohere', 'whisper', 'whisper.cpp' or 'sherpa-onnx': the kind of
     model, never the name itself (a fine-tune's name is a path under $HOME)."""
@@ -171,6 +210,8 @@ def family(name: str) -> str:
         return "cohere"
     if runtime == "whisper.cpp":
         return "whisper.cpp"
+    if is_sherpa_cohere(name):
+        return "cohere"
     m = info(name)
     if m is not None and m.name.startswith("parakeet"):
         return "parakeet"
@@ -190,7 +231,9 @@ def is_parakeet(name: str) -> bool:
 
 
 def is_cohere(name: str) -> bool:
-    """Whether `name` decodes with a Cohere Transcribe 2.0 model (stock or fine-tuned)."""
+    """Whether `name` decodes with a Cohere Transcribe 2.0 model (stock or
+    fine-tuned) on PyTorch — what `voiceio learn` fine-tunes. The sherpa-onnx
+    export is `is_sherpa_cohere`."""
     return runtime_of(name) == "cohere"
 
 
