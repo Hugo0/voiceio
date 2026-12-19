@@ -123,17 +123,36 @@ def _scrub_paths(text: str) -> str:
     return _ABS_PATH.sub("<local path>", scrub(text))
 
 
+_MODEL_PREFIXES = ("cohere", "sherpa", "whispercpp", "faster-whisper")
+
+
 def _model_label(name: str) -> str:
-    """The model's catalog name; a local path says only that it is one."""
-    if name.startswith(("/", "~", ".")) or (os.sep in name and Path(name).expanduser().exists()):
-        from voiceio.learn.store import learn_dir
+    """The model's catalog name; anything local or custom says only what kind
+    it is. A runtime prefix (`cohere:~me/run`, `sherpa:/mnt/x`) is kept, the
+    path after it never is."""
+    prefix = ""
+    head, sep, rest = name.partition(":")
+    if sep and head in _MODEL_PREFIXES:
+        prefix, name = f"{head}:", rest
+    try:
+        from voiceio.core.decoders.catalog import info
+        if info(name) is not None:
+            return prefix + name
+    except Exception:  # noqa: BLE001 — the label must not break the report
+        pass
+    looks_local = name.startswith(("/", "~", ".")) or os.sep in name
+    if looks_local:
         try:
+            from voiceio.learn.store import learn_dir
             if learn_dir() / "models" in Path(name).expanduser().parents:
-                return "fine-tuned (local)"
-        except Exception:  # noqa: BLE001
+                return prefix + "fine-tuned (local)"
+        except Exception:  # noqa: BLE001 — ~unknown-user etc.
             pass
-        return "custom (local path)"
-    return name
+        if prefix or name.startswith(("/", "~", ".")) or Path(name).exists():
+            return prefix + "custom (local path)"
+    if "/" in name:
+        return prefix + "custom (model repo)"
+    return prefix + name
 
 
 def build_report(

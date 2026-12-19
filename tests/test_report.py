@@ -420,3 +420,17 @@ def test_answers_still_drop_key_sequences_next_to_bracketed_text():
     from voiceio.report import _clean_answer
     assert _clean_answer("[1;2B[C++] x\x1b[D [A") == "[C++] x"
     assert _clean_answer("a\x00b\x01c") == "abc"
+
+
+def test_model_label_never_shows_a_local_path_even_with_a_runtime_prefix():
+    from voiceio.report import _model_label
+    for spec in ("cohere:~no_such_voiceio_user_xyz/ProjectLime/run", "cohere:/mnt/ProjectLime/run",
+                 "sherpa:/home/someone/ProjectLime/sherpa", "/opt/ProjectLime/model.bin",
+                 "~/ProjectLime", "whispercpp:/srv/ProjectLime.bin"):
+        label = _model_label(spec)
+        assert "ProjectLime" not in label and "someone" not in label and "no_such" not in label, label
+    assert _model_label("cohere:~x/ProjectLime/run").startswith("cohere:")
+    assert _model_label("small") == "small"
+    assert _model_label("parakeet-tdt-0.6b-v2") == "parakeet-tdt-0.6b-v2"
+    assert _model_label("cohere:cohere-transcribe-2.0-nano") == "cohere:cohere-transcribe-2.0-nano"
+    assert "ProjectLime" not in _model_label("someorg/ProjectLime-asr")
