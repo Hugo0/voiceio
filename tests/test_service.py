@@ -44,6 +44,15 @@ def test_packaged_install_links_nothing_and_serves_its_own_bin(monkeypatch, tmp_
     assert service._find_voiceio_bin() == str((prefix / "bin" / "voiceio").resolve())
 
 
+def test_rpm_install_names_dnf_remove(monkeypatch, tmp_path):
+    prefix = tmp_path / "usr-lib-voiceio"
+    prefix.mkdir()
+    (prefix / service.PACKAGED_MARKER).write_text("rpm\n")
+    monkeypatch.setattr(sys, "prefix", str(prefix))
+    assert service.packaged_by() == "rpm"
+    assert service.package_remove_cmd() == "sudo dnf remove voiceio"
+
+
 def test_unpackaged_install_has_no_package(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "prefix", str(tmp_path))
     assert service.packaged_by() is None and service.package_remove_cmd() is None

@@ -1,10 +1,10 @@
 # Distro packages
 
-Two packages, one build: `build-bundle.sh` lays out `/usr/lib/voiceio` (a
+Three packages, one build: `build-bundle.sh` lays out `/usr/lib/voiceio` (a
 standalone CPython from python-build-standalone, fetched by uv, with
 `python-voiceio[desktop,tts]` and every dependency installed into it) plus
-`/usr/bin/voiceio` and `/usr/bin/voiceio-toggle`. The `.deb` and the AUR
-package only wrap that tree.
+`/usr/bin/voiceio` and `/usr/bin/voiceio-toggle`. The `.deb`, the `.rpm` and
+the AUR package only wrap that tree.
 
 **Why bundle Python.** faster-whisper, ctranslate2, tokenizers and wordfreq
 aren't in the Arch repos (the AUR has ctranslate2 and tokenizers as
@@ -17,7 +17,7 @@ Arch package survive Python upgrades. The distro's `python3` + PyGObject is
 still used for the IBus engine and the tray, which import only the stdlib, `gi`
 and voiceio's own pure-Python modules.
 
-`usr/lib/voiceio/voiceio-packaged` (contents: `deb` or `aur`) tells voiceio the
+`usr/lib/voiceio/voiceio-packaged` (contents: `deb`, `rpm` or `aur`) tells voiceio the
 package manager owns the install: `voiceio setup` makes no `~/.local/bin`
 symlinks and never pip-installs into it, and `voiceio uninstall` names the
 package-manager command. The systemd user unit `voiceio setup` writes runs
@@ -38,6 +38,30 @@ Locally (needs uv, gcc, dpkg-deb, libportaudio2):
 uv build --wheel --out-dir dist
 packaging/deb/build-deb.sh dist/python_voiceio-*.whl deb
 sudo apt install ./deb/voiceio_*_amd64.deb
+```
+
+## .rpm (Fedora, openSUSE)
+
+Built by the `rpm` job in `.github/workflows/publish.yml` on every `v*` tag
+with plain `rpmbuild` in a `fedora:44` container, and attached to the GitHub
+Release with its SHA-256 in the notes (after the .deb). One x86_64 package for
+Fedora and openSUSE: its dependencies are names or capabilities both provide
+(`ibus`, `python3`, `python3-gobject`, `libportaudio.so.2()(64bit)`), and
+`Requires: glibc >=` is the newest `GLIBC_` symbol version the bundle uses,
+read from the tree by `build-rpm.sh`. Automatic dependencies, stripping,
+debuginfo and byte-compiling are off: the payload is the bundle as built. No
+scriptlets. The job is `continue-on-error`, so a broken .rpm build never holds
+back PyPI, the .deb or the package tests; it shows an error annotation instead.
+`package-test.yml` installs the released .rpm on `fedora:latest` and
+`opensuse/tumbleweed` and runs `smoke-test.sh`.
+
+Locally (needs uv, gcc, glibc-devel, kernel-headers, rpm-build, portaudio):
+
+```bash
+uv build --wheel --out-dir dist
+packaging/rpm/build-rpm.sh dist/python_voiceio-*.whl rpm
+sudo dnf install ./rpm/voiceio-*.x86_64.rpm
+# openSUSE: sudo zypper install --allow-unsigned-rpm ./rpm/voiceio-*.x86_64.rpm
 ```
 
 ## AUR (`voiceio`)

@@ -1,0 +1,66 @@
+# Filled in and built by build-rpm.sh; not meant for rpmbuild on its own.
+#
+# The payload is the prebuilt tree from ../build-bundle.sh (its own CPython and
+# every Python dependency in /usr/lib/voiceio), copied in as is. So: no
+# automatic dependencies (they would list every bundled .so and Python module,
+# and provide them to the rest of the system), no stripping, no debuginfo, no
+# byte-compiling (build-bundle.sh already did it, with the final paths) and no
+# shebang mangling.
+AutoReqProv:    no
+%global debug_package %{nil}
+%global __spec_install_post %{nil}
+%global _build_id_links none
+# ~700 MB of files: multi-threaded zstd keeps the build to a few minutes.
+%global _binary_payload w19T0.zstdio
+# rpm 6 (Fedora 43+) can write v6 packages; v4 installs with every rpm 4.x too.
+%global _rpmformat 4
+
+Name:           voiceio
+Version:        @VERSION@
+Release:        @RELEASE@
+Summary:        Local voice dictation for Linux
+License:        MIT
+URL:            https://voiceio.dev/
+ExclusiveArch:  x86_64
+
+# The names below exist on both Fedora and openSUSE, or are spelled as
+# capabilities both provide, so one package installs on either.
+# glibc: the newest symbol version any bundled binary needs (build-rpm.sh).
+Requires:       glibc >= @GLIBC@
+# PortAudio for the microphone (Fedora: portaudio, openSUSE: libportaudio2).
+Requires:       libportaudio.so.2()(64bit)
+# IBus and its GObject bindings, run by the distro's python3 for the IBus
+# engine and the tray (Fedora's ibus pulls ibus-libs with the IBus typelib).
+Requires:       ibus
+Requires:       python3
+Requires:       python3-gobject
+Recommends:     (libayatana-appindicator-gtk3 or typelib-1_0-AyatanaAppIndicator3-0_1)
+Recommends:     (gtk3 or typelib-1_0-Gtk-3_0)
+Recommends:     /usr/bin/notify-send
+Recommends:     (wl-clipboard or xclip)
+Suggests:       ydotool
+Suggests:       wtype
+Suggests:       xdotool
+
+%description
+Press a hotkey, speak, and the text appears at your cursor. Speech is
+transcribed on this computer with Whisper; nothing is sent anywhere.
+Streams a live preview into any app through IBus on Wayland and X11.
+
+This package bundles its own Python and Python libraries in
+/usr/lib/voiceio. The distro's python3 is used only for the IBus engine and
+the tray icon, which need its GObject bindings.
+
+After installing, run `voiceio setup` as your own user.
+
+%install
+cp -a %{voiceio_root}/. %{buildroot}/
+
+%files
+%defattr(-,root,root,-)
+/usr/bin/voiceio
+/usr/bin/voiceio-toggle
+/usr/lib/voiceio
+%dir /usr/share/licenses/voiceio
+%license /usr/share/licenses/voiceio/LICENSE
+%license /usr/share/licenses/voiceio/copyright

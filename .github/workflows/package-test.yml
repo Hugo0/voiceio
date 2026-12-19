@@ -1,8 +1,8 @@
 name: Package test
 
-# Installs the released .deb and builds + installs the AUR package on clean
-# containers, then runs packaging/smoke-test.sh. Runs after every release
-# (once the .deb is attached) and on demand.
+# Installs the released .deb and .rpm and builds + installs the AUR package on
+# clean containers, then runs packaging/smoke-test.sh. Runs after every release
+# (once the .deb and .rpm are attached) and on demand.
 on:
   workflow_run:
     workflows: ["Publish to PyPI"]
@@ -45,6 +45,46 @@ jobs:
         run: packaging/smoke-test.sh
       - name: Remove
         run: apt-get remove -y voiceio && test ! -e /usr/bin/voiceio && test ! -e /usr/lib/voiceio
+
+  rpm:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: fedora:latest
+            prep: dnf -y install tar gzip curl python3
+            install: dnf -y install /tmp/voiceio.rpm
+            remove: dnf -y remove voiceio
+          - image: opensuse/tumbleweed
+            prep: zypper -n install tar gzip curl python3
+            install: zypper -n install --allow-unsigned-rpm /tmp/voiceio.rpm
+            remove: zypper -n remove voiceio
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    permissions:
+      contents: read
+    steps:
+      # actions/checkout needs tar; the download needs curl and python3.
+      - name: Install tools
+        run: ${{ matrix.prep }}
+      - uses: actions/checkout@v6
+      - name: Download the .rpm
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          api=https://api.github.com/repos/${{ github.repository }}/releases
+          if [ -n "$TAG" ]; then api="$api/tags/$TAG"; else api="$api/latest"; fi
+          url=$(curl -fsS --retry 3 --retry-all-errors -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$api" | python3 -c "import json,sys; print(next(a['browser_download_url'] for a in json.load(sys.stdin)['assets'] if a['name'].endswith('.x86_64.rpm')))")
+          echo "$url"
+          curl -fL --retry 3 --retry-all-errors -o /tmp/voiceio.rpm "$url"
+      - name: Install
+        run: ${{ matrix.install }}
+      - name: Smoke test
+        run: packaging/smoke-test.sh
+      - name: Remove
+        run: ${{ matrix.remove }} && test ! -e /usr/bin/voiceio && test ! -e /usr/lib/voiceio
 
   aur:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'

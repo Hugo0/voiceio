@@ -13,12 +13,12 @@ Windows/macOS are best-effort and out of scope here. NixOS: use the flake (see R
 - `sudo` available for the one system-package step.
 - Python 3.11+.
 
-## 1a. Shortcut: distro package (Debian/Ubuntu, Arch)
+## 1a. Shortcut: distro package (Debian/Ubuntu, Fedora/openSUSE)
 
 A package installs voiceio and its system dependencies in one step; skip
-sections 1 and 2 and go to 3. Upgrade it by installing the newer .deb the
-same way (there is no apt repository, so `apt upgrade` won't see it), not
-with pipx. Run every `voiceio` command as the user, never with `sudo`:
+sections 1 and 2 and go to 3. Upgrade it by installing the newer .deb or .rpm
+the same way (there is no apt or dnf repository, so `apt upgrade` and
+`dnf upgrade` won't see it), not with pipx. Run every `voiceio` command as the user, never with `sudo`:
 voiceio refuses, because it would set up root's session; `doctor --fix`
 asks for the password itself.
 
@@ -27,6 +27,12 @@ asks for the password itself.
 curl -fLO "$(curl -fsS https://api.github.com/repos/Hugo0/voiceio/releases/latest \
   | grep -o 'https://[^"]*voiceio_[^"]*_amd64\.deb' | head -n1)"
 sudo apt install -y ./voiceio_*_amd64.deb
+
+# Fedora / openSUSE (x86_64): the .rpm from the latest GitHub release
+curl -fLO "$(curl -fsS https://api.github.com/repos/Hugo0/voiceio/releases/latest \
+  | grep -o 'https://[^"]*voiceio-[^"]*\.x86_64\.rpm' | head -n1)"
+sudo dnf install -y ./voiceio-*.x86_64.rpm
+# openSUSE: sudo zypper install --allow-unsigned-rpm ./voiceio-*.x86_64.rpm
 
 # Arch: no AUR package yet; use pipx (below)
 ```

@@ -46,6 +46,41 @@ jobs:
           path: deb/*.deb
           if-no-files-found: error
 
+  rpm:
+    # One .rpm for Fedora and openSUSE, from the same bundle as the .deb (it
+    # brings its own Python). Built on the older supported Fedora, never newer
+    # than current Fedora or openSUSE Tumbleweed, so evdev (the one extension
+    # compiled here) can't pick up a glibc symbol they lack; build-rpm.sh sets
+    # `Requires: glibc >=` to the newest symbol version the bundle actually
+    # uses (2.28 for 1.24.8: onnxruntime's; evdev needs 2.4). Nothing waits on it
+    # but rpm-release, and like the aur job it can't mark the release failed
+    # (package-test.yml runs only after a green run): a broken .rpm never holds
+    # back PyPI, the .deb or their tests.
+    needs: test
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    container: fedora:44
+    steps:
+      - name: Install build dependencies
+        run: |
+          dnf -y install git tar gzip findutils gcc glibc-devel kernel-headers \
+            binutils rpm-build portaudio
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v6
+      - name: Build wheel
+        run: uv build --wheel --out-dir dist
+      - name: Build .rpm
+        run: packaging/rpm/build-rpm.sh dist/*.whl rpm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rpm
+          path: rpm/*.rpm
+          if-no-files-found: error
+      - name: Report a failed .rpm build
+        if: failure()
+        run: |
+          echo "::error title=.rpm build failed::The release, PyPI and the .deb are out; the release has no .rpm. See the failed step above."
+
   publish:
     needs: test
     runs-on: ubuntu-latest
@@ -89,6 +124,12 @@ jobs:
           \`sudo apt install ./voiceio_*.deb && voiceio setup\`. To upgrade, install
           the newer .deb the same way.
 
+          Fedora / openSUSE (x86_64): download \`voiceio-*.x86_64.rpm\` below
+          (attached a few minutes after the release), then
+          \`sudo dnf install ./voiceio-*.x86_64.rpm && voiceio setup\` (openSUSE:
+          \`sudo zypper install --allow-unsigned-rpm ./voiceio-*.x86_64.rpm\`). To
+          upgrade, install the newer .rpm the same way.
+
           See the README for other distros and NixOS. Coming from 0.9.x? Read
           [UPGRADING.md](https://github.com/Hugo0/voiceio/blob/${VERSION}/UPGRADING.md).
 
@@ -119,6 +160,30 @@ jobs:
           body="$(gh release view "$GITHUB_REF_NAME" --json body -q .body)"
           sums="$(cd deb && sha256sum *.deb)"
           gh release edit "$GITHUB_REF_NAME" --notes "$(printf '%s\n\n.deb SHA-256:\n\n```\n%s\n```\n' "$body" "$sums")"
+
+  rpm-release:
+    # After deb-release, whatever its outcome: both rewrite the release notes,
+    # and run together one would drop the other's checksums.
+    needs: [publish, rpm, deb-release]
+    if: always() && needs.publish.result == 'success' && needs.rpm.result == 'success'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rpm
+          path: rpm
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" rpm/*.rpm --clobber
+          body="$(gh release view "$GITHUB_REF_NAME" --json body -q .body)"
+          sums="$(cd rpm && sha256sum *.rpm)"
+          gh release edit "$GITHUB_REF_NAME" --notes "$(printf '%s\n\n.rpm SHA-256:\n\n```\n%s\n```\n' "$body" "$sums")"
 
   aur:
     # Points the AUR package at the release just published to PyPI and

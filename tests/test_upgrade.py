@@ -6,7 +6,7 @@ import argparse
 from voiceio.cli import upgrade
 
 
-def test_detect_install_identifies_pipx_uv_deb_aur_nix_source_and_pip(tmp_path):
+def test_detect_install_identifies_pipx_uv_deb_rpm_aur_nix_source_and_pip(tmp_path):
     empty_pacman = tmp_path / "no-pacman"
     m = upgrade.detect_install(prefix="/nix/store/abc123-python-voiceio")
     assert m.kind == "nix" and m.command is None and "nix flake update" in m.instructions
@@ -19,6 +19,14 @@ def test_detect_install_identifies_pipx_uv_deb_aur_nix_source_and_pip(tmp_path):
 
     m = upgrade.detect_install(prefix="/opt/voiceio/venv", pacman_root=empty_pacman)
     assert m.kind == "deb" and m.command is None and "sudo apt install ./voiceio_*.deb" in m.instructions
+
+    # The .rpm's bundle carries a marker; the path alone can't tell it from a .deb.
+    rpm_prefix = tmp_path / "usr-lib-voiceio"
+    rpm_prefix.mkdir()
+    (rpm_prefix / "voiceio-packaged").write_text("rpm\n")
+    m = upgrade.detect_install(prefix=rpm_prefix, pacman_root=empty_pacman)
+    assert m.kind == "rpm" and m.command is None
+    assert "sudo dnf install ./voiceio-*.x86_64.rpm" in m.instructions
 
     pacman = tmp_path / "pacman"
     (pacman / "voiceio-1.18.20-1").mkdir(parents=True)

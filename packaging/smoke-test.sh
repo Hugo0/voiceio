@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks an installed voiceio package (.deb or AUR) on a clean system: the
+# Checks an installed voiceio package (.deb, .rpm or AUR) on a clean system: the
 # CLI runs, every heavy native library imports, Whisper decodes, and the
 # distro python3 can load the IBus engine from the bundle. Run as root in a
 # fresh container after installing the package (see package-test.yml).

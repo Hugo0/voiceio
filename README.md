@@ -56,6 +56,7 @@ voiceio setup
 ```
 
 - **Debian / Ubuntu `.deb`:** download `voiceio_*.deb` from the [latest release](https://github.com/Hugo0/voiceio/releases/latest) and run `sudo apt install ./voiceio_*.deb && voiceio setup`.
+- **Fedora / openSUSE `.rpm`:** download `voiceio-*.x86_64.rpm` from the [latest release](https://github.com/Hugo0/voiceio/releases/latest) and run `sudo dnf install ./voiceio-*.x86_64.rpm && voiceio setup` (openSUSE: `sudo zypper install --allow-unsigned-rpm ./voiceio-*.x86_64.rpm`).
 - **Fedora 45+ (Python 3.15):** also `sudo dnf install python3.14 python3.14-devel` and pass `--python python3.14` to `pipx`.
 - **NixOS / Gentoo / source:** see [docs/linux.md](docs/linux.md) and [INSTALL.md](INSTALL.md).
 

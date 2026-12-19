@@ -15,7 +15,7 @@ RELEASES_URL = "https://github.com/Hugo0/voiceio/releases/latest"
 
 @dataclass(frozen=True)
 class InstallMethod:
-    kind: str            # "pipx" | "uv-tool" | "deb" | "source" | "pip"
+    kind: str            # "pipx" | "uv-tool" | "deb" | "rpm" | "aur" | "nix" | "source" | "pip"
     command: tuple[str, ...] | None
     instructions: str
 
@@ -29,6 +29,15 @@ def _is_voiceio_checkout(root: Path) -> bool:
     except OSError:
         return False
     return f'name = "{PYPI_NAME}"' in text or f"name = '{PYPI_NAME}'" in text
+
+
+def _packaged_marker(prefix: Path) -> str | None:
+    """The package kind build-bundle.sh wrote into a packaged prefix, if any."""
+    from voiceio.service import PACKAGED_MARKER
+    try:
+        return (prefix / PACKAGED_MARKER).read_text().strip() or None
+    except OSError:
+        return None
 
 
 def detect_install(prefix: str | Path | None = None,
@@ -54,6 +63,16 @@ def detect_install(prefix: str | Path | None = None,
     if "uv" in parts and "tools" in parts:
         cmd = ("uv", "tool", "upgrade", PYPI_NAME)
         return InstallMethod("uv-tool", cmd, shlex.join(cmd))
+
+    if _packaged_marker(pref) == "rpm":
+        return InstallMethod(
+            "rpm",
+            None,
+            f"Download the latest voiceio-*.x86_64.rpm from {RELEASES_URL}\n"
+            "then install it over this package:\n"
+            "  sudo dnf install ./voiceio-*.x86_64.rpm"
+            "   # openSUSE: sudo zypper install --allow-unsigned-rpm ./voiceio-*.x86_64.rpm",
+        )
 
     if pref_str.startswith(("/opt/voiceio", "/usr/lib/voiceio", "/usr/share/voiceio")):
         if pacman_root.is_dir() and any(pacman_root.glob("voiceio-*")):

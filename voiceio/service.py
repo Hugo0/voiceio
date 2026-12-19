@@ -745,11 +745,15 @@ def _is_pipx_install() -> bool:
 
 # Written by packaging/build-bundle.sh into the bundled interpreter's prefix.
 PACKAGED_MARKER = "voiceio-packaged"
-_REMOVE_CMDS = {"deb": "sudo apt remove voiceio", "aur": "sudo pacman -R voiceio"}
+_REMOVE_CMDS = {
+    "deb": "sudo apt remove voiceio",
+    "rpm": "sudo dnf remove voiceio",
+    "aur": "sudo pacman -R voiceio",
+}
 
 
 def packaged_by() -> str | None:
-    """The distro package that owns this install ("deb", "aur"), else None.
+    """The distro package that owns this install ("deb", "rpm", "aur"), else None.
 
     A packaged install lives in /usr/lib/voiceio, owned by root and the
     package manager: no ~/.local/bin symlinks, no pip installs into it.
