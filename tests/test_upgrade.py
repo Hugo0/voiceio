@@ -189,3 +189,24 @@ def test_installed_version_reads_this_environment():
     except PackageNotFoundError:
         expected = None
     assert upgrade.installed_version() == expected
+
+
+def test_installed_version_ignores_metadata_in_the_working_directory(tmp_path, monkeypatch):
+    """review: a checkout's egg-info in the cwd shadowed the installed version."""
+    from importlib.metadata import PackageNotFoundError, version
+    try:
+        expected = version("python-voiceio")
+    except PackageNotFoundError:
+        expected = None
+    egg = tmp_path / "python_voiceio.egg-info"
+    egg.mkdir()
+    (egg / "PKG-INFO").write_text("Metadata-Version: 2.1\nName: python-voiceio\nVersion: 99.0.0\n")
+    monkeypatch.chdir(tmp_path)
+    import subprocess
+    import sys
+    shadowed = subprocess.run(
+        [sys.executable, "-c",
+         "from importlib.metadata import version; print(version('python-voiceio'))"],
+        capture_output=True, text=True).stdout.strip()
+    assert shadowed == "99.0.0"   # the trap is real without -P
+    assert upgrade.installed_version() == expected != "99.0.0"

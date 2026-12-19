@@ -242,10 +242,12 @@ UV_UNPIN = "uv tool install --python '>=3.11,<3.15' 'python-voiceio[desktop]'"
 
 def installed_version() -> str | None:
     """The voiceio version now installed in this environment, read by a fresh
-    interpreter (this process still has the old one imported)."""
+    interpreter (this process still has the old one imported). -P: `-c` would
+    put the working directory first on sys.path, and a checkout's egg-info
+    there would answer instead of the installed package."""
     code = f"from importlib.metadata import version; print(version({PYPI_NAME!r}))"
     try:
-        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+        r = subprocess.run([sys.executable, "-P", "-c", code], capture_output=True, text=True,
                            timeout=60)
     except (OSError, subprocess.SubprocessError):
         return None
