@@ -86,6 +86,45 @@ jobs:
       - name: Remove
         run: ${{ matrix.remove }} && test ! -e /usr/bin/voiceio && test ! -e /usr/lib/voiceio
 
+  install-script:
+    # site/install.sh (curl -fsSL https://voiceio.dev/install.sh | sh) on clean
+    # containers: it must pick the .deb or .rpm, verify it, install it, and
+    # leave a working voiceio. Root in a container, so no sudo; stdout is not
+    # a terminal, so it ends with "Now run: voiceio setup" instead of setup.
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu:24.04
+            prep: apt-get update && apt-get install -y curl ca-certificates tar gzip
+          - image: debian:12
+            prep: apt-get update && apt-get install -y curl ca-certificates tar gzip
+          - image: fedora:latest
+            prep: dnf -y install curl tar gzip
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    permissions:
+      contents: read
+    steps:
+      - name: Install tools
+        run: ${{ matrix.prep }}
+      - uses: actions/checkout@v6
+      - name: Release to install
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          api=https://api.github.com/repos/${{ github.repository }}/releases
+          if [ -n "$TAG" ]; then api="$api/tags/$TAG"; else api="$api/latest"; fi
+          curl -fsS --retry 3 --retry-all-errors -H "Authorization: Bearer $GH_TOKEN" -o /tmp/release.json "$api"
+      - name: Dry run
+        run: VOICEIO_RELEASE_JSON=/tmp/release.json sh site/install.sh --dry-run
+      - name: Install
+        run: VOICEIO_RELEASE_JSON=/tmp/release.json sh site/install.sh
+      - name: Smoke test
+        run: test "$(command -v voiceio)" = /usr/bin/voiceio && packaging/smoke-test.sh
+
   aur:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
