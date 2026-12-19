@@ -403,7 +403,7 @@ class TestStartWhileStopping:
         config.STATE_PATH.write_text("idle")
         t0 = time.monotonic()
         assert vio._lock_pid_file() is False
-        assert time.monotonic() - t0 < 0.2
+        assert time.monotonic() - t0 < 2.0      # a wait would be _PID_LOCK_WAIT_SECS (30 s); slow CI runners take ~0.4 s
 
     def test_a_daemon_stuck_stopping_is_waited_for_only_so_long(self, pid_holder,
                                                                 monkeypatch, caplog):
