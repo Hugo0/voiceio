@@ -10,8 +10,26 @@ from voiceio.core.decoders.base import (
 
 __all__ = [
     "Bias", "BiasMode", "Capabilities", "DecodeError", "DecodeResult", "Decoder",
-    "build_decoder", "capabilities_of",
+    "build_decoder", "capabilities_of", "local_files_only",
 ]
+
+_LOCAL_ONLY = False
+
+
+class local_files_only:  # noqa: N801 — used as `with local_files_only():`
+    """Within this block, decoders load only what is already on disk: a
+    loader that would fetch missing weights (Cohere's from_pretrained) fails
+    instead. Setup's selftest uses it when downloads are switched off."""
+
+    def __enter__(self):
+        global _LOCAL_ONLY
+        self._prev, _LOCAL_ONLY = _LOCAL_ONLY, True
+        return self
+
+    def __exit__(self, *exc):
+        global _LOCAL_ONLY
+        _LOCAL_ONLY = self._prev
+        return False
 
 
 def capabilities_of(model_cfg) -> Capabilities:
@@ -147,4 +165,5 @@ def _cohere(model_cfg) -> Decoder:
         compute_type=model_cfg.compute_type,
         threads=model_cfg.cpu_threads or default_threads(),
         label=label,
+        local_files_only=_LOCAL_ONLY,
     )

@@ -20,7 +20,7 @@ PYPI_JSON_URL = f"https://pypi.org/pypi/{PYPI_NAME}/json"
 # library is not a dependency of the base install, so this is its ordering
 # in miniature: 1.0.dev1 < 1.0a1.dev1 < 1.0a1 < 1.0rc1 < 1.0 < 1.0.post1.
 _PEP440 = re.compile(
-    r"^v?(?:\d+!)?(?P<release>\d+(?:\.\d+)*)"
+    r"^v?(?:(?P<epoch>\d+)!)?(?P<release>\d+(?:\.\d+)*)"
     r"(?:[-_.]?(?P<pre>a|b|c|rc|alpha|beta|pre|preview)[-_.]?(?P<pre_n>\d*))?"
     r"(?:-(?P<post_implicit>\d+)|[-_.]?(?:post|rev|r)[-_.]?(?P<post_n>\d*))?"
     r"(?:[-_.]?(?P<dev>dev)[-_.]?(?P<dev_n>\d*))?"
@@ -49,7 +49,8 @@ def _version_key(version: str) -> tuple | None:
         pre = (3, 0)         # a final release
     post = int(m["post_implicit"] or m["post_n"] or 0) if is_post else -1
     dev = int(m["dev_n"] or 0) if m["dev"] else float("inf")
-    return (tuple(release), pre, post, dev)
+    # The epoch (`1!1.0`) outranks everything else: 1!1.0 > 1.25.0.
+    return (int(m["epoch"] or 0), tuple(release), pre, post, dev)
 
 
 def latest_version(timeout: float = 5.0) -> str | None:
@@ -218,4 +219,35 @@ def cmd_upgrade(args: argparse.Namespace) -> None:
     rc = subprocess.run(list(method.command)).returncode
     if rc != 0:
         raise SystemExit(rc)
-    print("\nUpgrade complete. If the daemon is running: voiceio service restart")
+    after = installed_version()
+    if after is None:
+        print("\nThe upgrade command finished, but the installed version could not be read. "
+              "Check with: voiceio --version")
+        return
+    old, new = _version_key(__version__), _version_key(after)
+    if old is not None and new is not None and new <= old:
+        print(f"\nvoiceio is still {after}: nothing newer was installed.")
+        if method.kind == "uv-tool":
+            print("If it was installed pinned to a release (install.sh --version), uv keeps that "
+                  "pin.\nReplace the pin with:\n  " + UV_UNPIN)
+        return
+    print(f"\nUpgraded voiceio {__version__} -> {after}. "
+          "If the daemon is running: voiceio service restart")
+
+
+# `uv tool upgrade` keeps the requirement the tool was installed with
+# (`python-voiceio[desktop]==1.24.8`); installing again replaces it.
+UV_UNPIN = "uv tool install --python '>=3.11,<3.15' 'python-voiceio[desktop]'"
+
+
+def installed_version() -> str | None:
+    """The voiceio version now installed in this environment, read by a fresh
+    interpreter (this process still has the old one imported)."""
+    code = f"from importlib.metadata import version; print(version({PYPI_NAME!r}))"
+    try:
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                           timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    out = r.stdout.strip()
+    return out if r.returncode == 0 and out else None

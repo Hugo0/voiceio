@@ -82,6 +82,9 @@ def test_update_status_compares_numerically_and_never_claims_a_prerelease_is_old
     ("1.25.0", "1.25.1.dev1"),
     ("1.24.9", "1.24.10"),
     ("1.25.0.post1", "1.25.1"),
+    ("1.25.0", "1!1.0"),
+    ("1!1.0", "1!1.0.1"),
+    ("v1.25.0", "1!0.1"),
 ])
 def test_version_order_follows_pep440(older, newer):
     """review: 1.25.0.post1 was 'up to date', 1.25.0.0 'newer' than 1.25.0."""
@@ -139,3 +142,50 @@ def test_doctor_update_check_is_off_unless_the_flag_is_given():
     doctor.register(parser.add_subparsers())
     assert parser.parse_args(["doctor"]).check_update is False
     assert parser.parse_args(["doctor", "--check-update"]).check_update is True
+
+
+def test_epoch_ranks_first():
+    assert upgrade.update_status("1.25.0", "1!1.0").startswith("voiceio 1!1.0 is available")
+    assert upgrade.update_status("1!1.0", "1.25.0") == "voiceio 1!1.0 is up to date."
+
+
+def _run_upgrade(monkeypatch, kind, after, current="1.24.8"):
+    monkeypatch.setattr("voiceio.install_env.running_ephemeral", lambda: False)
+    monkeypatch.setattr("voiceio.__version__", current)
+    cmd = ("uv", "tool", "upgrade", "python-voiceio")
+    monkeypatch.setattr(upgrade, "detect_install",
+                        lambda: upgrade.InstallMethod(kind, cmd, " ".join(cmd)))
+    ran = []
+    monkeypatch.setattr(upgrade.subprocess, "run",
+                        lambda c, **kw: ran.append(c) or argparse.Namespace(returncode=0))
+    monkeypatch.setattr(upgrade, "installed_version", lambda: after)
+    upgrade.cmd_upgrade(argparse.Namespace(run=True))
+    assert ran == [list(cmd)]
+
+
+def test_upgrade_run_that_changes_nothing_says_so_and_explains_a_uv_pin(monkeypatch, capsys):
+    _run_upgrade(monkeypatch, "uv-tool", "1.24.8")
+    out = capsys.readouterr().out
+    assert "Upgraded" not in out and "Upgrade complete" not in out
+    assert "still 1.24.8" in out and upgrade.UV_UNPIN in out
+
+
+def test_upgrade_run_reports_the_new_version(monkeypatch, capsys):
+    _run_upgrade(monkeypatch, "pipx", "1.25.1")
+    out = capsys.readouterr().out
+    assert "Upgraded voiceio 1.24.8 -> 1.25.1" in out and "uv keeps" not in out
+
+
+def test_upgrade_run_with_an_unreadable_version_claims_nothing(monkeypatch, capsys):
+    _run_upgrade(monkeypatch, "pip", None)
+    out = capsys.readouterr().out
+    assert "Upgraded" not in out and "voiceio --version" in out
+
+
+def test_installed_version_reads_this_environment():
+    from importlib.metadata import PackageNotFoundError, version
+    try:
+        expected = version("python-voiceio")
+    except PackageNotFoundError:
+        expected = None
+    assert upgrade.installed_version() == expected

@@ -406,3 +406,17 @@ def test_answers_drop_terminal_key_sequences():
     assert _clean_answer("[Ctrl+Alt+V] does nothing") == "[Ctrl+Alt+V] does nothing"
     assert _clean_answer("pick [A] or [B], see [Help]") == "pick [A] or [B], see [Help]"
     assert _clean_answer("dictate[D[C into Slack[A") == "dictate into Slack"
+
+
+@pytest.mark.parametrize("text", ["[C++]", "[A-Z]", "[3D audio]", "[F-keys]", "[Ctrl+Alt+V]",
+                                  "use [C++] or [A-Z] then [3D audio]"])
+def test_answers_keep_balanced_bracketed_text(text):
+    """Second review: balanced brackets are writing, whatever starts them."""
+    from voiceio.report import _clean_answer
+    assert _clean_answer(text) == text
+
+
+def test_answers_still_drop_key_sequences_next_to_bracketed_text():
+    from voiceio.report import _clean_answer
+    assert _clean_answer("[1;2B[C++] x\x1b[D [A") == "[C++] x"
+    assert _clean_answer("a\x00b\x01c") == "abc"

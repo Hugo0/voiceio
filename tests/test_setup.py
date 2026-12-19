@@ -283,6 +283,38 @@ def _app_missing_accessibility(monkeypatch):
                      Permission("Microphone", None)]))
 
 
+@pytest.mark.parametrize("cached, started", [(True, True), (False, False), (None, False)])
+def test_noninteractive_without_downloads_starts_no_service_that_would_fetch(
+        cfg_paths, monkeypatch, capsys, cached, started):
+    """review: download_model=false must not start a daemon that downloads."""
+    _patch_noninteractive(monkeypatch)
+    monkeypatch.setattr(noninteractive, "_download_model", lambda *a, **k: pytest.fail("downloaded"))
+    monkeypatch.setattr("voiceio.service.has_systemd", lambda: True)
+    monkeypatch.setattr("voiceio.service.install_service", lambda: True)
+    calls = []
+    monkeypatch.setattr("voiceio.service.restart_service", lambda: calls.append("restart") or True)
+    monkeypatch.setattr("voiceio.selftest.model_downloaded", lambda name: cached)
+    monkeypatch.setattr("voiceio.selftest.after_setup", lambda **kw: None)
+    assert noninteractive.run_setup_noninteractive({"download_model": False}) == 0
+    out = capsys.readouterr().out
+    assert calls == (["restart"] if started else [])
+    if not started:
+        assert "step=service status=not-started" in out and "voiceio service restart" in out
+
+
+def test_noninteractive_with_downloads_still_starts_the_service(cfg_paths, monkeypatch):
+    _patch_noninteractive(monkeypatch)
+    monkeypatch.setattr("voiceio.service.has_systemd", lambda: True)
+    monkeypatch.setattr("voiceio.service.install_service", lambda: True)
+    calls = []
+    monkeypatch.setattr("voiceio.service.restart_service", lambda: calls.append("restart") or True)
+    monkeypatch.setattr("voiceio.selftest.model_downloaded",
+                        lambda name: pytest.fail("checked the cache"))
+    monkeypatch.setattr("voiceio.selftest.after_setup", lambda **kw: None)
+    assert noninteractive.run_setup_noninteractive({}) == 0
+    assert calls == ["restart"]
+
+
 def test_noninteractive_on_mac_waits_for_the_app_permissions(cfg_paths, monkeypatch, capsys):
     _patch_noninteractive(monkeypatch)
     mac = dict(_LINUX_CHECKS, is_mac=True, is_linux=False, display="darwin", pynput=True)

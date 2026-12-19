@@ -231,7 +231,20 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
             if not app_ok:
                 _progress("permissions", status="missing", app=repr(str(macos_launcher.APP)),
                           missing=repr(", ".join(p.name for p in st.missing) or st.problem))
-        if autostart and not checks["is_windows"] and app_ok:
+        # Downloads switched off and the model not (fully) on disk: the
+        # daemon would fetch it on start, so leave starting it to the user.
+        model_ready = True
+        if autostart and not answers.get("download_model", True):
+            from voiceio.selftest import model_downloaded
+            try:
+                model_ready = model_downloaded(model) is True
+            except Exception:  # noqa: BLE001 — can't tell: don't start a download
+                model_ready = False
+            if not model_ready:
+                _progress("service", status="not-started",
+                          reason=repr(f"model '{model}' is not downloaded and downloads are off"),
+                          run=repr("voiceio doctor --selftest && voiceio service restart"))
+        if autostart and not checks["is_windows"] and app_ok and model_ready:
             restart_service()
 
     if system_error is not None:

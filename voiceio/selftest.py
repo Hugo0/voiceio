@@ -106,7 +106,8 @@ def model_downloaded(name: str) -> bool | None:
     from voiceio.core.decoders.catalog import info, runtime_of
     if name.startswith(("whispercpp:", "sherpa:")):
         return True
-    if Path(name).expanduser().exists():
+    local = _local_path(name)
+    if local is not None and local.exists() and runtime_of(name) != "cohere":
         return True
     rt = runtime_of(name)
     if rt == "sherpa-onnx":
@@ -127,22 +128,79 @@ def model_downloaded(name: str) -> bool | None:
         return False
 
 
-def _hf_cached(name: str) -> bool | None:
-    """Is a transformers (Cohere) model in the Hugging Face cache? None when
-    huggingface_hub isn't importable."""
-    from voiceio.core.decoders.cohere import resolve_source
-    source, _label = resolve_source(name)
-    if Path(source).expanduser().exists():
+def _local_path(name: str) -> Path | None:
+    """The filesystem path a model name points at, or None when it names no
+    path (or one that can't be expanded, like "~nosuchuser/run")."""
+    raw = name.split(":", 1)[1].strip() if name.startswith(("cohere:", "sherpa:")) else name
+    try:
+        return Path(raw).expanduser()
+    except RuntimeError:
+        return None
+
+
+def _looks_local(name: str) -> bool:
+    """Is the model named by a path (as opposed to a catalog name or repo id)?"""
+    raw = name.split(":", 1)[1].strip() if name.startswith(("cohere:", "sherpa:")) else name
+    if raw.startswith(("/", "~", ".")):
         return True
+    try:
+        return Path(raw).exists()
+    except OSError:
+        return False
+
+
+def _hf_cached(name: str) -> bool | None:
+    """Is a transformers (Cohere) model complete on disk: in the Hugging Face
+    cache, or a local directory, with every weight file present (a cut
+    download leaves a snapshot directory without them)? For a LoRA adapter
+    its base model must be cached too. None when huggingface_hub isn't
+    importable."""
+    import json
+
+    from voiceio.core.decoders.cohere import DEFAULT_REPO, resolve_source
+    source, _label = resolve_source(name)
+    path = Path(source)
+    if path.is_dir():
+        adapter = path / "adapter_config.json"
+        if adapter.is_file():
+            try:
+                base = json.loads(adapter.read_text(encoding="utf-8")).get(
+                    "base_model_name_or_path") or DEFAULT_REPO
+            except (OSError, ValueError, AttributeError):
+                return False
+            return _hf_cached(f"cohere:{base}") if base != source else False
+        return _weights_complete(path)
+    if path.exists() or _looks_local(source):
+        return False   # a file, or a local path that isn't there
     try:
         from huggingface_hub import snapshot_download
     except ImportError:
         return None
     try:
-        snapshot_download(source, local_files_only=True)
-        return True
+        snap = snapshot_download(source, local_files_only=True)
     except Exception:  # noqa: BLE001 — not cached (or not a valid repo id)
         return False
+    return _weights_complete(Path(snap))
+
+
+def _weights_complete(d: Path) -> bool:
+    """A transformers model directory with its config and all its weights:
+    every shard an index names, or else at least one weight file."""
+    import json
+    if not (d / "config.json").is_file():
+        return False
+    indexes = sorted(d.glob("*.index.json"))
+    if indexes:
+        for index in indexes:
+            try:
+                shards = set(json.loads(index.read_text(encoding="utf-8"))["weight_map"].values())
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                return False
+            if not shards or not all((d / f).is_file() for f in shards):
+                return False
+        return True
+    return any(f.is_file() for pat in ("*.safetensors", "pytorch_model*.bin")
+               for f in d.glob(pat))
 
 
 def model_size(name: str) -> str:
@@ -200,7 +258,8 @@ def check_model(cfg, *, download: bool = True, out: Callable[[str], None] = prin
         # Loading a model that may not be cached could fetch it (Cohere's
         # from_pretrained, a catalog sherpa model): with downloads off, skip.
         why = "is not downloaded yet" if have is False else "may not be downloaded yet"
-        return Stage("model", None, f"'{name}' {why}; skipped"), None
+        return Stage("model", None, f"'{name}' {why}; skipped",
+                     public="model not downloaded yet"), None
     if have is False:
         size = model_size(name)
         try:
@@ -208,23 +267,30 @@ def check_model(cfg, *, download: bool = True, out: Callable[[str], None] = prin
             check_runtime(name)
         except Exception as e:  # noqa: BLE001 — no download it couldn't use
             return Stage("model", False, f"'{name}' can't run here: {_short(e)}",
-                         _fix_for(e, name)), None
+                         _fix_for(e, name), public=f"model can't run here ({_kind(e)})"), None
         out(f"  downloading model '{name}'" + (f" ({size})" if size else "")
             + ", once; it stays cached")
         try:
             _download(name)
         except Exception as e:  # noqa: BLE001
             return Stage("model", False, f"could not download '{name}': {_short(e)}",
-                         "check the network, then: voiceio doctor --selftest"), None
+                         "check the network, then: voiceio doctor --selftest",
+                         public=f"model download failed ({_kind(e)})"), None
     t0 = time.monotonic()
+    from contextlib import nullcontext
+
+    from voiceio.core.decoders import local_files_only
     try:
-        if build is None:
-            from voiceio.core.engine import Engine
-            engine = Engine.from_config(_english(cfg), lanes=1, prefix=False)
-        else:
-            engine = build(_english(cfg))
+        # Downloads off: a loader that would fetch a missing file fails instead.
+        with nullcontext() if download else local_files_only():
+            if build is None:
+                from voiceio.core.engine import Engine
+                engine = Engine.from_config(_english(cfg), lanes=1, prefix=False)
+            else:
+                engine = build(_english(cfg))
     except Exception as e:  # noqa: BLE001
-        return Stage("model", False, f"'{name}' did not load: {_short(e)}", _fix_for(e, name)), None
+        return Stage("model", False, f"'{name}' did not load: {_short(e)}", _fix_for(e, name),
+                     public=f"model did not load ({_kind(e)})"), None
     return Stage("model", True, f"{name} loaded in {time.monotonic() - t0:.1f}s"), engine
 
 
@@ -232,7 +298,10 @@ def _fix_for(e: Exception, name: str) -> str:
     m = re.search(r"pip install [^\n]+", str(e))
     if m:
         return m.group(0).strip()
-    return f"{_repair_hint(name)}, or try: voiceio models use small"
+    try:
+        return f"{_repair_hint(name)}, or try: voiceio models use small"
+    except Exception:  # noqa: BLE001 — a hint must never crash the check
+        return "try: voiceio models use small"
 
 
 def _repair_hint(name: str) -> str:
@@ -243,12 +312,23 @@ def _repair_hint(name: str) -> str:
     if rt == "sherpa-onnx" and (m := info(name)) is not None and m.url:
         from voiceio.core.decoders import fetch
         return f"delete {fetch.model_path(name)}, then: voiceio models download {name}"
-    if rt in ("faster-whisper", "cohere") and not Path(name.removeprefix("cohere:")).expanduser().exists():
+    if _looks_local(name):
+        local = _local_path(name)
+        if local is None or not local.exists():
+            return f"check the model path {name}: it doesn't exist here"
+        return f"check the model files at {name}"
+    if rt in ("faster-whisper", "cohere"):
         return ("delete its copy under ~/.cache/huggingface/hub, then: voiceio doctor --selftest "
                 "(downloads it again)")
     if rt == "whisper.cpp":
         return "check that the whisper.cpp server is running"
     return f"check the model files at {name}"
+
+
+def _kind(e: BaseException) -> str:
+    """The exception's class name: what the public report may say about it
+    (its message can carry paths or decoded text)."""
+    return type(e).__name__
 
 
 def _short(e: Exception | str, limit: int = 160) -> str:
@@ -266,14 +346,16 @@ def check_transcribe(engine, *, audio: np.ndarray | None = None) -> tuple[Stage,
     from voiceio.core.decoders.base import Bias
     try:
         audio = load_sample() if audio is None else audio
-    except (OSError, ValueError, EOFError, wave.Error) as e:
+    except (OSError, ValueError, EOFError, wave.Error, RuntimeError) as e:
+        # RuntimeError: wave's chunk reader on a chunk longer than the file.
         return Stage("transcribe", False, f"bundled clip unreadable: {_short(e)}",
-                     "reinstall voiceio"), None
+                     "reinstall voiceio", public=f"bundled clip unreadable ({_kind(e)})"), None
     t0 = time.monotonic()
     try:
         t = engine.transcribe(audio, bias=Bias())
     except Exception as e:  # noqa: BLE001 — DecodeError, a dead worker, ...
-        return Stage("transcribe", False, f"decode failed: {_short(e)}", REPORT_CMD), None
+        return Stage("transcribe", False, f"decode failed: {_short(e)}", REPORT_CMD,
+                     public=f"decode failed ({_kind(e)})"), None
     secs = time.monotonic() - t0
     # The decoder's own words, before the text pipeline: the user's
     # corrections and replacements would score (and show) their own rules,
@@ -365,7 +447,8 @@ def run(cfg=None, *, download: bool = True, typers: bool = True,
             except Exception:  # noqa: BLE001
                 pass
     elif stage.ok is False:
-        add(Stage("transcribe", False, "skipped: no model", stage.fix))
+        add(Stage("transcribe", False, "skipped: no model", stage.fix,
+                  public="skipped: no model"))
     if typers:
         for s in check_typers(cfg):
             add(s)
@@ -378,12 +461,11 @@ def report_line(result: Result) -> str:
         return "passed"
     s = result.failed
     if s is None:
-        return "not run" + (f" ({result.skipped})" if result.skipped else "")
-    # Never a transcript: only the stage, its overlap and a diagnostic.
-    detail = s.public or s.detail
-    if s.name == "transcribe" and not s.public and "heard:" in detail:
-        detail = "transcript did not match"
-    return f"FAILED at {s.name}: {detail}"
+        skip = next((st.public for st in result.stages if st.name == "model" and st.ok is None), "")
+        return "not run" + (f" ({skip})" if skip else "")
+    # Only a stage's `public` text, never its `detail`: that can hold a
+    # transcript, a path, or whatever an exception's message said.
+    return f"FAILED at {s.name}: {s.public or 'no details shared'}"
 
 
 def offer_report(result: Result, *, yes: bool = False, force: bool = False,
@@ -448,7 +530,8 @@ def after_setup(*, interactive: bool, progress: Callable[..., None] | None = Non
     try:
         result = run(download=False, typers=False, out=lambda _line: None)
     except Exception as e:  # noqa: BLE001 — setup must finish regardless
-        result = Result([Stage("model", False, f"selftest crashed: {_short(e)}", REPORT_CMD)])
+        result = Result([Stage("model", False, f"selftest crashed: {_short(e)}", REPORT_CMD,
+                               public=f"selftest crashed ({_kind(e)})")])
     s = result.failed
     if result.passed:
         print(f"\n  voiceio heard: \"{result.heard}\"")

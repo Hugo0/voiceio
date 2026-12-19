@@ -117,12 +117,14 @@ def _install_fake_stack(monkeypatch, *, text: str = "hello world", cuda: bool = 
 
     class AutoProcessor:
         @staticmethod
-        def from_pretrained(src):
+        def from_pretrained(src, local_files_only=False):
+            state.setdefault("local_only", []).append(local_files_only)
             return FakeProcessor(src)
 
     class AutoModelForSpeechSeq2Seq:
         @staticmethod
-        def from_pretrained(src, dtype=None):
+        def from_pretrained(src, dtype=None, local_files_only=False):
+            state.setdefault("local_only", []).append(local_files_only)
             state["loaded"].append((src, dtype))
             return FakeModel(src)
 
@@ -239,6 +241,31 @@ def test_peft_lora_adapter_merges_cleanly(monkeypatch, tmp_path: Path):
     assert state["peft_loaded"] == [("CohereLabs/cohere-transcribe-2.0-nano", str(adapter))]
     res = dec.decode(np.ones(8000, dtype=np.float32))
     assert res.text == "SwarmRider works"
+
+
+def test_local_files_only_reaches_every_hub_load(monkeypatch, tmp_path: Path):
+    """Setup with downloads off: neither the plain model nor a LoRA adapter's
+    base and processor may be fetched; the daemon's normal path still may."""
+    from voiceio.core.decoders import local_files_only
+    state = _install_fake_stack(monkeypatch)
+    build_decoder(ModelConfig(name=catalog.COHERE_NANO))
+    assert state["local_only"] == [False, False]
+    with local_files_only():
+        build_decoder(ModelConfig(name=catalog.COHERE_NANO))
+    assert state["local_only"] == [False, False, True, True]
+    adapter = tmp_path / "run" / "cohere"
+    adapter.mkdir(parents=True)
+    (adapter / "adapter_config.json").write_text("{}", encoding="utf-8")
+    with local_files_only():
+        build_decoder(ModelConfig(name=f"cohere:{adapter}"))
+    assert state["local_only"][-2:] == [True, True]
+    build_decoder(ModelConfig(name=catalog.COHERE_NANO))
+    assert state["local_only"][-2:] == [False, False]
+
+
+def test_resolve_source_survives_an_unknown_home():
+    assert resolve_source("cohere:~no_such_voiceio_user_xyz/run") == (
+        "~no_such_voiceio_user_xyz/run", "~no_such_voiceio_user_xyz/run")
 
 
 def test_missing_transformers_raises_decode_error(monkeypatch):

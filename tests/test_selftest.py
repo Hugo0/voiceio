@@ -410,3 +410,107 @@ def test_selftest_report_line_hides_paths_and_escapes():
     assert "/opt/models" not in out and "<local path>" in out and "\x1b" not in out
     assert out.endswith("red")
     assert "https://voiceio.dev/install.sh" in _scrub_paths("see https://voiceio.dev/install.sh")
+
+
+# ── second review: the public line, partial caches, odd inputs ──
+
+def test_a_decode_error_never_reaches_the_report_line(on_disk):
+    """The exception text stays local; the report gets the stage and its class."""
+    r = selftest.run(_cfg(), typers=False, out=lambda _l: None,
+                     build=_builder(error=DecodeError('unexpected token in "sample text"')))
+    assert "sample text" in r.failed.detail
+    line = selftest.report_line(r)
+    assert line == "FAILED at transcribe: decode failed (DecodeError)"
+
+
+def test_a_model_load_error_never_reaches_the_report_line(on_disk):
+    err = OSError("cannot open /home/someone/private-run/model.bin")
+    r = selftest.run(_cfg("cohere:/home/someone/private-run"), typers=False,
+                     out=lambda _l: None, build=_builder(load_error=err))
+    assert selftest.report_line(r) == "FAILED at model: model did not load (OSError)"
+
+
+def test_a_failed_stage_without_public_text_shares_no_detail():
+    r = selftest.Result([selftest.Stage("model", False, "secret detail /home/x")])
+    assert selftest.report_line(r) == "FAILED at model: no details shared"
+
+
+def test_skipped_report_line_names_no_model_path(monkeypatch):
+    monkeypatch.setattr(selftest, "model_downloaded", lambda name: False)
+    r = selftest.run(_cfg("cohere:/home/someone/run"), download=False, typers=False,
+                     out=lambda _l: None, build=_builder("x"))
+    assert selftest.report_line(r) == "not run (model not downloaded yet)"
+
+
+def test_a_no_download_build_loads_local_files_only(monkeypatch):
+    from voiceio.core import decoders
+    seen = []
+    monkeypatch.setattr(selftest, "model_downloaded", lambda name: True)
+
+    def build(cfg):
+        seen.append(decoders._LOCAL_ONLY)
+        raise OSError("not cached")
+    selftest.run(_cfg(), download=False, typers=False, out=lambda _l: None, build=build)
+    selftest.run(_cfg(), download=True, typers=False, out=lambda _l: None, build=build)
+    assert seen == [True, False] and decoders._LOCAL_ONLY is False
+
+
+def _snapshot(tmp_path, files):
+    d = tmp_path / "snap"
+    d.mkdir()
+    for name, text in files.items():
+        (d / name).write_text(text)
+    return d
+
+
+@pytest.mark.parametrize("files, complete", [
+    ({}, False),
+    ({"config.json": "{}"}, False),
+    ({"config.json": "{}", "model.safetensors": "w"}, True),
+    ({"config.json": "{}", "model.safetensors.index.json":
+      '{"weight_map": {"a": "model-00001.safetensors", "b": "model-00002.safetensors"}}',
+      "model-00001.safetensors": "w"}, False),
+    ({"config.json": "{}", "model.safetensors.index.json":
+      '{"weight_map": {"a": "model-00001.safetensors"}}', "model-00001.safetensors": "w"}, True),
+])
+def test_a_partial_hf_snapshot_is_not_cached(monkeypatch, tmp_path, files, complete):
+    """review: a cut download leaves a snapshot dir without its weights."""
+    huggingface_hub = pytest.importorskip("huggingface_hub")
+    snap = _snapshot(tmp_path, files)
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", lambda *a, **k: str(snap))
+    assert selftest._hf_cached("cohere-transcribe-2.0-nano") is complete
+
+
+def test_a_local_lora_adapter_needs_its_base_cached(monkeypatch, tmp_path):
+    huggingface_hub = pytest.importorskip("huggingface_hub")
+    adapter = tmp_path / "run" / "cohere"
+    adapter.mkdir(parents=True)
+    (adapter / "adapter_config.json").write_text('{"base_model_name_or_path": "Org/base"}')
+
+    def missing(*a, **k):
+        raise OSError("not cached")
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", missing)
+    assert selftest._hf_cached(f"cohere:{adapter}") is False
+    snap = _snapshot(tmp_path, {"config.json": "{}", "model.safetensors": "w"})
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", lambda *a, **k: str(snap))
+    assert selftest._hf_cached(f"cohere:{adapter}") is True
+
+
+def test_an_oversized_wav_chunk_is_a_stage_failure(tmp_path, monkeypatch):
+    """wave raises RuntimeError on a chunk longer than the file."""
+    import struct
+    bad = tmp_path / "bad.wav"
+    bad.write_bytes(b"RIFF" + struct.pack("<I", 12) + b"WAVE" + b"JUNK" + struct.pack("<I", 99))
+    monkeypatch.setattr(selftest.load_sample, "__defaults__", (bad,))
+    stage, heard = selftest.check_transcribe(object())
+    assert stage.ok is False and "unreadable" in stage.detail and heard is None
+
+
+def test_an_unknown_home_in_a_model_path_never_crashes_the_check():
+    name = "cohere:~missing_voiceio_example_user/run"
+    hint = selftest._fix_for(RuntimeError("Could not determine home directory."), name)
+    assert "doesn't exist" in hint and "huggingface" not in hint
+    r = selftest.run(_cfg(name), typers=False, out=lambda _l: None,
+                     build=_builder(load_error=RuntimeError("Could not determine home directory.")))
+    assert r.failed is not None and r.failed.name == "model"
+    assert "huggingface" not in r.failed.fix

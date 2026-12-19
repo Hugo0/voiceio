@@ -234,7 +234,10 @@ def resolve_source(name: str) -> tuple[str, str]:
         raw = name.split(":", 1)[1].strip()
         if raw in HF_REPO_IDS:
             return HF_REPO_IDS[raw], raw
-        path = Path(raw).expanduser()
+        try:
+            path = Path(raw).expanduser()
+        except RuntimeError:  # "~nosuchuser/..."
+            return raw, raw
         if path.exists():
             label = path.parent.name if path.name == "cohere" and path.parent.name else path.name
             return str(path), label
@@ -306,8 +309,11 @@ class CohereDecoder:
         compute_type: str = "auto",
         threads: int | None = None,
         label: str | None = None,
+        local_files_only: bool = False,
     ):
         self._source = model_source
+        # True: never fetch from the Hub (setup with downloads switched off).
+        self._local_only = local_files_only
         self.name = label or model_source
         if not language or language == "auto":
             self._language: str | None = None
@@ -401,8 +407,10 @@ class CohereDecoder:
             return
 
         t0 = time.monotonic()
-        self._processor = AutoProcessor.from_pretrained(self._source)
-        model = AutoModelForSpeechSeq2Seq.from_pretrained(self._source, dtype=load_dtype)
+        local = self._local_only
+        self._processor = AutoProcessor.from_pretrained(self._source, local_files_only=local)
+        model = AutoModelForSpeechSeq2Seq.from_pretrained(self._source, dtype=load_dtype,
+                                                          local_files_only=local)
         model.eval()
         if self._device != "cpu":
             model = model.to(self._device)
@@ -430,8 +438,10 @@ class CohereDecoder:
         base_id = cfg.get("base_model_name_or_path") or DEFAULT_REPO
         t0 = time.monotonic()
         proc_src = str(adapter_dir) if (adapter_dir / "processor_config.json").is_file() else base_id
-        self._processor = AutoProcessor.from_pretrained(proc_src)
-        base = AutoModelForSpeechSeq2Seq.from_pretrained(base_id, dtype=load_dtype)
+        local = self._local_only
+        self._processor = AutoProcessor.from_pretrained(proc_src, local_files_only=local)
+        base = AutoModelForSpeechSeq2Seq.from_pretrained(base_id, dtype=load_dtype,
+                                                         local_files_only=local)
         merged = PeftModel.from_pretrained(base, str(adapter_dir)).merge_and_unload()
         del base
         merged.eval()

@@ -302,19 +302,27 @@ def _interactive() -> bool:
 # Key sequences a terminal sends for arrows, Home/End, PgUp/PgDn and their
 # Shift/Ctrl variants: with ESC (`\x1b[1;2B`) or with the ESC already eaten
 # by line editing (`[1;2B`, `[A`, `[5~`). A 1.24.9 report arrived with only
-# "[1;2B" as its comment. Without the ESC, only what can't be ordinary text
-# goes: numeric parameters (`[1;2B`, `[5~`), or a lone `[A`-`[D`/`[F`/`[H`
-# not followed by a letter, digit or `]` — so "[Ctrl+Alt+V]" and "[A]" stay.
-_KEY_SEQ = re.compile(
-    r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1bO[A-Za-z]"
-    r"|\[[0-9]+(?:;[0-9]+)*[A-DFH~](?!\])"
-    r"|\[[A-DFH](?![A-Za-z0-9\]])")
+# "[1;2B" as its comment. ESC-prefixed sequences always go. Without the ESC,
+# balanced bracketed text ("[C++]", "[A-Z]", "[3D audio]", "[Ctrl+Alt+V]")
+# is ordinary writing and stays; outside it, numeric parameters (`[1;2B`,
+# `[5~`) and a lone `[A`-`[D`/`[F`/`[H` not followed by a letter or digit go.
+_ESC_SEQ = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1bO[A-Za-z]")
+_BARE_SEQ = re.compile(r"\[[0-9]+(?:;[0-9]+)*[A-DFH~]|\[[A-DFH](?![A-Za-z0-9])")
+_BRACKETED = re.compile(r"\[[^\[\]\x00-\x1f\x7f]*\]")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
 def _clean_answer(text: str) -> str:
     """Drop terminal key sequences and control characters from typed text."""
-    return " ".join(_CONTROL.sub("", _KEY_SEQ.sub("", text)).split())
+    text = _ESC_SEQ.sub("", text)
+    kept: list[str] = []
+
+    def hold(m: re.Match) -> str:
+        kept.append(m.group(0))
+        return f"\x00{len(kept) - 1}\x01"
+    text = _BARE_SEQ.sub("", _BRACKETED.sub(hold, text.replace("\x00", "").replace("\x01", "")))
+    text = re.sub(r"\x00(\d+)\x01", lambda m: kept[int(m.group(1))], text)
+    return " ".join(_CONTROL.sub("", text).split())
 
 
 def _ask(prompt: str) -> str:
