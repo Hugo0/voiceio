@@ -123,7 +123,7 @@ jobs:
       - name: Install
         run: VOICEIO_RELEASE_JSON=/tmp/release.json sh site/install.sh
       - name: Smoke test
-        run: test "$(command -v voiceio)" = /usr/bin/voiceio && packaging/smoke-test.sh
+        run: test "$(readlink -f "$(command -v voiceio)")" = /usr/bin/voiceio && packaging/smoke-test.sh
 
   aur:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
