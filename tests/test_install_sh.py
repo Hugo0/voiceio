@@ -62,8 +62,8 @@ def env(tmp_path):
         p.chmod(0o755)
 
     def run(distro: str | None = None, *, release: str | None = None, args=("--dry-run",),
-            stubs=(), extra: dict | None = None,
-            new_session: bool = False) -> subprocess.CompletedProcess:
+            stubs=(), extra: dict | None = None, shell: list[str] | None = None,
+            script: Path = SCRIPT, new_session: bool = False) -> subprocess.CompletedProcess:
         for s in stubs:
             stub(s)
         e = {"PATH": str(bin_dir), "HOME": str(tmp_path), "VOICEIO_UNAME_M": "x86_64",
@@ -79,7 +79,8 @@ def env(tmp_path):
         e.update(extra or {})
         # new_session: no controlling terminal, so /dev/tty can't be opened
         # even when pytest itself runs in one (stdin=DEVNULL alone keeps it).
-        return subprocess.run([SHELL, str(SCRIPT), *args], env=e, capture_output=True,
+        return subprocess.run([*(shell or [SHELL]), str(script), *args], env=e,
+                              capture_output=True,
                               text=True, timeout=30, stdin=subprocess.DEVNULL,
                               start_new_session=new_session)
 
@@ -391,20 +392,131 @@ def test_a_failed_release_read_while_waiting_is_retried(env):
     assert (env.tmp / "calls").read_text().count("sleep 0") == 2
 
 
-def test_the_wait_has_a_wall_clock_deadline_and_caps_each_request(env):
-    """Each sleep moves the clock 50s: the third would pass the 2-minute mark.
-    Each metadata read is cut off at the time that's left (curl --max-time)."""
-    rel, extra = _fresh(env, {}, later=_release({}, published=PUBLISHED), clock_step=50)
-    _script(env.tmp / "bin" / "curl",
-            f'echo "curl $*" >> "{env.tmp}/calls"\ncat "{env.tmp}/release.json"\n')
-    (env.tmp / "release.json").write_text(rel)
-    r = env("ubuntu", release=rel, args=(), stubs=["apt-get", "sudo"],
-            extra={**extra, "VOICEIO_RELEASE_JSON": ""})
+SHELLS = [s for s in ("dash", "bash", "busybox") if shutil.which(s)]
+
+
+def _sh(shell: str) -> list[str]:
+    return [shutil.which(shell), "sh"] if shell == "busybox" else [shutil.which(shell)]
+
+
+T0 = PUBLISHED_EPOCH + 60
+
+
+def _clocked(env, *, appear_at=None, request_secs=(0,)):
+    """A fake clock driven by the commands themselves, as in a real run:
+    `sleep N` moves it N seconds; each GitHub API read through the curl stub
+    takes the next of `request_secs` (the last repeats), cut off at its
+    --max-time (curl's exit 28). A read that starts at or after `appear_at`
+    seconds (from T0) sees the .deb. Returns (extra env, log)."""
+    bin_dir, tmp = env.tmp / "bin", env.tmp
+    (tmp / "clock").write_text(str(T0))
+    (tmp / "durations").write_text(" ".join(map(str, request_secs)))
+    _script(bin_dir / "date",
+            f'case " $* " in *" -d "*) echo {PUBLISHED_EPOCH} ;; *) cat "{tmp}/clock" ;; esac\n')
+    _script(bin_dir / "sleep",
+            f'echo "sleep $1 at $(($(cat "{tmp}/clock") - {T0}))" >> "{tmp}/log"\n'
+            f'echo $(($(cat "{tmp}/clock") + $1)) > "{tmp}/clock"\n')
+    (tmp / "empty.json").write_text(_release({}, published=PUBLISHED))
+    (tmp / "deb.json").write_text(_deb_later(env))
+    appear = "" if appear_at is None else str(T0 + appear_at)
+    real_curl = shutil.which("curl")
+    _script(bin_dir / "curl", f"""
+url=; max=; prev=
+for a in "$@"; do
+  [ "$prev" = --max-time ] && max=$a
+  case $a in https://*|file://*) url=$a ;; esac
+  prev=$a
+done
+case $url in https://api.github.com/*) ;; *) exec "{real_curl}" "$@" ;; esac
+now=$(cat "{tmp}/clock")
+set -- $(cat "{tmp}/durations"); d=$1
+[ $# -gt 1 ] && {{ shift; echo "$*" > "{tmp}/durations"; }}
+echo "read at $((now - {T0})) max=${{max:-none}} takes $d" >> "{tmp}/log"
+if [ -n "$max" ] && [ "$d" -gt "$max" ]; then
+  echo $((now + max)) > "{tmp}/clock"; exit 28
+fi
+echo $((now + d)) > "{tmp}/clock"
+if [ -n "{appear}" ] && [ "$now" -ge "{appear or 0}" ]; then cat "{tmp}/deb.json"
+else cat "{tmp}/empty.json"; fi
+""")
+    return {"VOICEIO_NOW": str(T0), "VOICEIO_ASSET_WAIT": "15", "VOICEIO_RELEASE_JSON": ""}
+
+
+def _run_clocked(env, shell: str, extra: dict):
+    """BusyBox sh runs its own sleep and date applets whatever PATH says, so
+    under it the script is run with those two calls pointed at the stubs."""
+    script = SCRIPT
+    if shell == "busybox":
+        text = SCRIPT.read_text()
+        stubs = env.tmp / "bin"
+        for a, b in (('    sleep "$nap"\n', f'    "{stubs}/sleep" "$nap"\n'),
+                     ("now_s() { date -u +%s; }", f'now_s() {{ "{stubs}/date" -u +%s; }}')):
+            assert text.count(a) == 1, a
+            text = text.replace(a, b)
+        script = env.tmp / "install-busybox.sh"
+        script.write_text(text)
+    return env("ubuntu", args=(), stubs=["apt-get", "sudo"], extra=extra, shell=_sh(shell),
+               script=script)
+
+
+def _elapsed(env) -> int:
+    return int((env.tmp / "clock").read_text()) - T0
+
+
+def _log(env) -> list[str]:
+    return (env.tmp / "log").read_text().splitlines()
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_an_asset_that_appears_late_in_the_wait_is_found(env, shell):
+    """review: an asset at 110s of the 120s budget was missed (last poll 105s)."""
+    extra = _clocked(env, appear_at=110)
+    r = _run_clocked(env, shell, extra)
+    assert r.returncode == 0, r.stderr + "\n".join(_log(env))
+    assert "sha256 ok" in r.stdout
+    assert _log(env)[-1] == "read at 110 max=10 takes 0"
+    assert _elapsed(env) <= 120
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_wait_never_sleeps_past_the_deadline(env, shell):
+    extra = _clocked(env, request_secs=(0, 3))
+    r = _run_clocked(env, shell, extra)
     assert r.returncode == 1 and "has no .deb" in r.stderr
-    calls = (env.tmp / "calls").read_text()
-    assert calls.count("sleep 0") == 3
-    assert "--max-time 70 " in calls and "--max-time 20 " in calls
-    assert calls.splitlines()[0].startswith("curl ") and "--max-time" not in calls.splitlines()[0]
+    log = _log(env)
+    for line in log:
+        if line.startswith("sleep "):
+            _, secs, _, at = line.split()
+            assert int(at) + int(secs) <= 120 - 10, log   # the final read keeps its reserve
+        elif line.startswith("read at ") and "max=none" not in line:
+            at, cap = int(line.split()[2]), int(line.split()[3].removeprefix("max="))
+            assert at + cap == 120, log                  # each read capped by what's left
+    assert _elapsed(env) <= 123, log
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_first_read_that_hangs_ends_at_the_deadline(env, shell):
+    """review: a first refresh that ran out its 105s curl timeout exited at 135s."""
+    extra = _clocked(env, request_secs=(0, 1000))
+    r = _run_clocked(env, shell, extra)
+    assert r.returncode == 1 and "has no .deb" in r.stderr
+    assert _elapsed(env) <= 120, _log(env)
+
+
+def test_wget_reads_are_bounded_as_a_whole(env):
+    """GNU wget's -T bounds each network wait, not the transfer: timeout(1) does."""
+    extra = _clocked(env, appear_at=None)
+    (env.tmp / "bin" / "curl").unlink()
+    _script(env.tmp / "bin" / "wget",
+            '[ "$1" = --help ] && { echo "  --https-only"; exit 0; }\n'
+            f'echo "wget $*" >> "{env.tmp}/log"\ncat "{env.tmp}/empty.json"\n')
+    _script(env.tmp / "bin" / "timeout",
+            f'echo "timeout $1" >> "{env.tmp}/log"\nshift; exec "$@"\n')
+    r = env("ubuntu", args=(), stubs=["apt-get", "sudo"], extra=extra)
+    assert r.returncode == 1 and "has no .deb" in r.stderr
+    log = _log(env)
+    assert "timeout 105" in log and any("-T 105 -t 1" in x for x in log)
+    assert not log[0].startswith("timeout")     # the first read has no deadline
 
 
 def test_an_old_release_without_an_rpm_does_not_wait(env):
@@ -452,13 +564,6 @@ def test_a_wget_without_https_only_is_refused(env):
     wget.chmod(0o755)
     r = env("ubuntu", extra={"VOICEIO_RELEASE_JSON": ""})
     assert r.returncode == 1 and "install curl" in r.stderr
-
-
-SHELLS = [s for s in ("dash", "bash", "busybox") if shutil.which(s)]
-
-
-def _sh(shell: str) -> list[str]:
-    return [shutil.which(shell), "sh"] if shell == "busybox" else [shutil.which(shell)]
 
 
 @pytest.mark.parametrize("shell", SHELLS)

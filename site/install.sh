@@ -90,13 +90,17 @@ fetch_client() {
 }
 
 # fetch URL [FILE]. With $FETCH_MAX set (seconds), one attempt is cut off
-# after about that long (curl: the whole transfer; wget: each network wait).
+# after about that long: curl's --max-time bounds the whole transfer; wget's
+# -T only each network wait, so timeout(1), where there is one, bounds it.
 fetch() {
   case $(fetch_client) in
     curl)
       if [ $# -gt 1 ]; then curl -fsSL --proto "$PROTO" --tlsv1.2 ${FETCH_MAX:+--max-time "$FETCH_MAX"} -o "$2" "$1"
       else curl -fsSL --proto "$PROTO" --tlsv1.2 ${FETCH_MAX:+--max-time "$FETCH_MAX"} "$1"; fi ;;
-    wget) wget -q --https-only ${FETCH_MAX:+-T "$FETCH_MAX" -t 1} -O "${2:--}" "$1" ;;
+    wget)
+      if [ -n "${FETCH_MAX:-}" ] && command -v timeout >/dev/null 2>&1; then
+        timeout "$FETCH_MAX" wget -q --https-only -T "$FETCH_MAX" -t 1 -O "${2:--}" "$1"
+      else wget -q --https-only ${FETCH_MAX:+-T "$FETCH_MAX" -t 1} -O "${2:--}" "$1"; fi ;;
     *)
       if command -v wget >/dev/null 2>&1; then
         die "this wget can't be limited to HTTPS (BusyBox?); install curl and run this again"
@@ -195,11 +199,22 @@ pick_asset() {
     [ -n "$asset" ] || return 1; return 0
   fi
   say "this release is ${age}s old and its package isn't uploaded yet; waiting up to 2 minutes for it"
-  deadline=$(($(now_s) + 120))
-  tries=0
-  while [ "$tries" -lt 8 ]; do
+  # Every nap ends at least $reserve seconds before the deadline, so the last
+  # look still has time for its request; the nap that has to be cut short to
+  # keep that reserve comes before the final look. Each request is cut off
+  # at the time that is left.
+  deadline=$(($(now_s) + 120)) reserve=10
+  tries=0 final=0
+  while [ "$tries" -lt 8 ] && [ "$final" = 0 ]; do
     tries=$((tries + 1))
-    sleep "$wait"
+    room=$((deadline - reserve - $(now_s)))
+    nap=$wait
+    if [ "$room" -lt "$nap" ]; then
+      final=1
+      nap=$room
+      [ "$nap" -gt 0 ] || nap=0
+    fi
+    sleep "$nap"
     left=$((deadline - $(now_s)))
     [ "$left" -gt 0 ] || break
     if json=$(FETCH_MAX=$left; release_json 2>/dev/null); then
