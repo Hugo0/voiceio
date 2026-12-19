@@ -164,7 +164,7 @@ jobs:
       - name: Install
         id: install
         if: steps.prep.outputs.result == 'ok'
-        run: sh ci/zypper-classify.sh rpm rpm/*.x86_64.rpm
+        run: sh packaging/ci/zypper-classify.sh rpm rpm/*.x86_64.rpm   # checkout above wiped ci/
       - name: Version
         if: steps.install.outputs.result == 'ok'
         run: test "$(v=$(voiceio --version); echo "${v##* }")" = "${GITHUB_REF_NAME#v}"
