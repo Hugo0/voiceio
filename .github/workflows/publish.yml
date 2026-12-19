@@ -197,6 +197,9 @@ jobs:
     # an ::error:: annotation on the run instead (last step).
     continue-on-error: true
     runs-on: ubuntu-latest
+    # The AUR key belongs in the "aur" environment's secrets, which only v*
+    # tag runs can read (security review 12-19), not in the repository secrets.
+    environment: aur
     permissions:
       contents: write
     env:

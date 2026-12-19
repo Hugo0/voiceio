@@ -79,7 +79,8 @@ the release stays green and the package test still runs).
 ### One-time setup (Hugo)
 
 1. Create an account at https://aur.archlinux.org/register and add an SSH
-   public key under *My Account*. A dedicated key is best, since CI will hold it:
+   public key under *My Account*. Use a key made only for this, never one that
+   opens GitHub or a machine, because CI holds it:
 
    ```bash
    ssh-keygen -t ed25519 -f ~/.ssh/aur -C "voiceio AUR" -N ""
@@ -111,7 +112,8 @@ the release stays green and the package test still runs).
    the push on,
 
    ```bash
-   gh secret set AUR_SSH_PRIVATE_KEY < ~/.ssh/aur
+   gh secret set AUR_SSH_PRIVATE_KEY --env aur -R Hugo0/voiceio < ~/.ssh/aur
+   gh secret delete AUR_SSH_PRIVATE_KEY -R Hugo0/voiceio   # any older repo-level copy
    gh variable set AUR_PUBLISH --body true -R Hugo0/voiceio
    ```
 
