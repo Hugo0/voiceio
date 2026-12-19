@@ -18,6 +18,8 @@ def register(sub: argparse._SubParsersAction) -> None:
                    help="With --report: one line about how it went")
     p.add_argument("--yes", "-y", action="store_true",
                    help="With --report: post without asking (for agents, after asking the user)")
+    p.add_argument("--check-update", action="store_true",
+                   help="Also ask PyPI whether a newer voiceio exists (off unless you pass this)")
     p.set_defaults(func=_cmd_doctor)
 
 
@@ -86,6 +88,10 @@ def _cmd_doctor(args: argparse.Namespace) -> None:
     from voiceio.replies import nudge
     if line := nudge():
         print(f"\n{line}")
+    if getattr(args, "check_update", False):
+        from voiceio.cli.upgrade import check_for_update
+        print()
+        check_for_update()
     if args.live:
         from voiceio.setup import run_test
         run_test()

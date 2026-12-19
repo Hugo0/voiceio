@@ -42,5 +42,6 @@ Apache 2.0, 455.9M parameters, 14 languages, built-in `clean` (disfluency-free) 
 
 ## 3. Updates & Distribution
 
-- Manual `voiceio upgrade [--run]` detects `pipx`, `uv tool`, `pip`, Nix, AUR, `.deb`, and source installs.
-- Optional, privacy-respecting version check in `voiceio doctor` (opt-in / explicit only; no silent background auto-updates).
+- Manual `voiceio upgrade [--run]` detects `pipx`, `uv tool`, `pip`, Nix, AUR, `.deb`, `.rpm`, and source installs — shipped.
+- One-line install `curl -fsSL https://voiceio.dev/install.sh | sh` (.deb / .rpm / AUR / uv / pipx) — shipped in `v1.24.9`.
+- Explicit version check: `voiceio upgrade --check` and `voiceio doctor --check-update` ask PyPI once, only when you pass the flag; no background checks or auto-updates — shipped.

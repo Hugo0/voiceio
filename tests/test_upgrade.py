@@ -61,3 +61,55 @@ def test_cmd_upgrade_prints_instructions_without_running(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "pipx upgrade python-voiceio" in out
     assert "voiceio upgrade --run" in out
+
+
+def test_update_status_compares_numerically_and_never_claims_a_prerelease_is_old():
+    assert upgrade.update_status("1.24.9", "1.24.10") == "voiceio 1.24.10 is available (you have 1.24.9)."
+    assert upgrade.update_status("1.24.10", "1.24.9") == "voiceio 1.24.10 is up to date."
+    assert upgrade.update_status("1.24.9", "1.24.9") == "voiceio 1.24.9 is up to date."
+    assert upgrade.update_status("1.25.0.dev1", "1.24.9") == "voiceio 1.25.0.dev1 is up to date."
+    assert "Could not reach PyPI" in upgrade.update_status("1.24.9", None)
+
+
+def test_latest_version_reads_pypi_and_returns_none_offline(monkeypatch):
+    import io
+    import json
+    import urllib.request
+
+    seen = {}
+
+    def fake_urlopen(req, timeout):
+        seen["url"], seen["ua"] = req.full_url, req.get_header("User-agent")
+        return io.BytesIO(json.dumps({"info": {"version": "9.9.9"}}).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    assert upgrade.latest_version() == "9.9.9"
+    assert seen["url"] == "https://pypi.org/pypi/python-voiceio/json"
+    assert seen["ua"].startswith("voiceio/")
+
+    def offline(req, timeout):
+        raise OSError("no network")
+
+    monkeypatch.setattr(urllib.request, "urlopen", offline)
+    assert upgrade.latest_version() is None
+
+
+def test_upgrade_check_prints_the_upgrade_command_only_when_newer(monkeypatch, capsys):
+    monkeypatch.setattr(upgrade, "latest_version", lambda timeout=5.0: "999.0.0")
+    monkeypatch.setattr("voiceio.install_env.running_ephemeral", lambda: False)
+    upgrade.cmd_upgrade(argparse.Namespace(run=False, check=True))
+    out = capsys.readouterr().out
+    assert "999.0.0 is available" in out and "To upgrade:" in out
+
+    monkeypatch.setattr(upgrade, "latest_version", lambda timeout=5.0: "0.0.1")
+    upgrade.cmd_upgrade(argparse.Namespace(run=False, check=True))
+    out = capsys.readouterr().out
+    assert "is up to date" in out and "To upgrade:" not in out
+
+
+def test_doctor_update_check_is_off_unless_the_flag_is_given():
+    from voiceio.cli import doctor
+    parser = argparse.ArgumentParser()
+    doctor.register(parser.add_subparsers())
+    assert parser.parse_args(["doctor"]).check_update is False
+    assert parser.parse_args(["doctor", "--check-update"]).check_update is True

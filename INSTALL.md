@@ -22,7 +22,8 @@ stops on a mismatch. Without a terminal (an agent's shell) it does not run
 setup; continue at section 3. The Python route still needs the system packages
 from section 1: if it fails building evdev, install them and run it again.
 If voiceio is already installed (not from a .deb/.rpm), it stops and says
-`voiceio upgrade`.
+`voiceio upgrade`. To see whether a newer version exists, run
+`voiceio upgrade --check` (one request to PyPI, only when you ask).
 
 ## 0. Preconditions
 

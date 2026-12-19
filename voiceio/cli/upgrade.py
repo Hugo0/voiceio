@@ -11,6 +11,58 @@ from pathlib import Path
 from voiceio.config import PYPI_NAME
 
 RELEASES_URL = "https://github.com/Hugo0/voiceio/releases/latest"
+PYPI_JSON_URL = f"https://pypi.org/pypi/{PYPI_NAME}/json"
+
+
+def _version_key(version: str) -> tuple[int, ...] | None:
+    """`1.24.9` -> (1, 24, 9). None for anything that is not plain numbers
+    (a pre-release or local build): then we do not claim it is older."""
+    parts = version.strip().split(".")
+    if not parts or not all(p.isdigit() for p in parts):
+        return None
+    return tuple(int(p) for p in parts)
+
+
+def latest_version(timeout: float = 5.0) -> str | None:
+    """Ask PyPI for the newest released version. One HTTPS GET that sends
+    nothing about this machine but the version in the User-Agent. Only called
+    when the user asks (`voiceio upgrade --check`, `voiceio doctor
+    --check-update`); never in the background. None when offline."""
+    import json
+    import urllib.request
+
+    from voiceio import __version__
+    req = urllib.request.Request(PYPI_JSON_URL,
+                                 headers={"User-Agent": f"voiceio/{__version__}"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 — fixed https URL
+            data = json.load(resp)
+        version = data["info"]["version"]
+    except Exception:  # noqa: BLE001 — offline, proxy, odd JSON: no answer
+        return None
+    return version if isinstance(version, str) else None
+
+
+def update_status(current: str, latest: str | None) -> str:
+    """One line for the user: up to date, newer available, or unknown."""
+    if latest is None:
+        return "Could not reach PyPI to check for a newer version."
+    cur, new = _version_key(current), _version_key(latest)
+    if cur is not None and new is not None and new > cur:
+        return f"voiceio {latest} is available (you have {current})."
+    return f"voiceio {current} is up to date."
+
+
+def check_for_update() -> bool:
+    """Print the update status and the upgrade command. True if newer exists."""
+    from voiceio import __version__
+    latest = latest_version()
+    print(update_status(__version__, latest))
+    cur, new = _version_key(__version__), _version_key(latest or "")
+    newer = cur is not None and new is not None and new > cur
+    if newer:
+        print(f"To upgrade:\n  {detect_install().instructions}")
+    return newer
 
 
 @dataclass(frozen=True)
@@ -107,6 +159,8 @@ def register(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("upgrade", help="Show (or run) the right upgrade command for this install")
     p.add_argument("--run", action="store_true",
                    help="Run the upgrade command automatically (for pipx / uv tool / pip)")
+    p.add_argument("--check", action="store_true",
+                   help="Ask PyPI whether a newer version exists (one request, nothing else sent)")
     p.set_defaults(func=cmd_upgrade)
 
 
@@ -115,6 +169,9 @@ def cmd_upgrade(args: argparse.Namespace) -> None:
     if install_env.running_ephemeral():
         print(f"voiceio {__version__} is running from an ephemeral uvx cache.\n"
               + install_env.persistent_install_hint())
+        return
+    if getattr(args, "check", False):
+        check_for_update()
         return
     method = detect_install()
     print(f"voiceio {__version__} ({method.kind} install)")
