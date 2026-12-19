@@ -331,6 +331,10 @@ case $family in
     if [ "$pm" = zypper ]; then set -- zypper --non-interactive install --allow-unsigned-rpm
     else set -- dnf install -y; fi
     if pick_asset 'voiceio-[^/]*\.x86_64\.rpm$'; then install_asset "$@"
+    elif [ -n "${age:-}" ] && [ "$age" -lt 1800 ] && [ "$DRY" != 1 ]; then
+      # A fresh release still uploading: don't swap in the unchecked PyPI
+      # route for the package this system should get.
+      die "the ${VERSION:-latest} release is still uploading its .rpm. Try again in a few minutes."
     else say "the ${VERSION:-latest} release has no .rpm; using the Python package instead"; python_route; fi ;;
   arch)
     helper=

@@ -117,8 +117,11 @@ def run_wizard() -> None:
     from voiceio.selftest import after_setup
     from voiceio.setup.speech import release_cached_model
     release_cached_model()
-    after_setup(interactive=True)
+    result = after_setup(interactive=True)
     if state.autostart and not state.app_missing:
+        if not getattr(result, "model_loaded", True):
+            print(f"  {YELLOW}ℹ{RESET}  The model isn't fully downloaded yet: the service downloads it "
+                  "when it starts, which can take a few minutes.")
         _start_service()
     _print_ready_panel(state.hotkey, autostart=state.autostart and not state.app_missing)
 

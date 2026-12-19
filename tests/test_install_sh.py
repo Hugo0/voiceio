@@ -367,6 +367,16 @@ def test_a_fresh_release_gives_up_after_a_bounded_wait(env):
     assert (env.tmp / "calls").read_text().count("sleep 0") == 8
 
 
+def test_a_fresh_release_without_its_rpm_refuses_instead_of_pypi(env):
+    """security 1.25.2 LOW: don't swap in the unchecked PyPI route while the
+    release is still uploading its .rpm."""
+    rel, extra = _fresh(env, {}, later=_release({}, published=PUBLISHED))
+    r = env("fedora", release=rel, args=(), stubs=["dnf", "sudo", "uv", "pipx"], extra=extra)
+    assert r.returncode == 1 and "still uploading its .rpm" in r.stderr
+    calls = (env.tmp / "calls").read_text()
+    assert "uv " not in calls and "pipx " not in calls
+
+
 def test_a_fresh_asset_without_a_digest_yet_is_waited_for(env):
     """An asset whose upload hasn't finished has no digest: wait, don't refuse."""
     rel, extra = _fresh(env, {DEB: None}, later=_deb_later(env))
