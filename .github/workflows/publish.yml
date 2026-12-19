@@ -76,6 +76,11 @@ jobs:
           name: rpm
           path: rpm/*.rpm
           if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rpm-ci
+          path: packaging/ci/zypper-classify.sh
+          if-no-files-found: error
       - name: Report a failed .rpm build
         if: failure()
         run: |
@@ -125,11 +130,12 @@ jobs:
   rpm-test-suse:
     # The same pre-upload test on openSUSE Tumbleweed, which gets the same
     # .rpm through install.sh. Tumbleweed's mirrors sometimes 404 while they
-    # sync, so: zypper retries with a refresh in between, and if the image
-    # can't even install its test tools (the mirrors, not the package), the
-    # leg says "inconclusive" and does not hold the .rpm back. Once the tools
-    # are in, a failed install or smoke test keeps the .rpm off the release,
-    # like Fedora's.
+    # sync, so packaging/ci/zypper-classify.sh retries with a refresh in
+    # between and tells a diagnosed repository outage ("inconclusive": the
+    # leg does not hold the .rpm back) from a configuration or package
+    # failure (keeps the .rpm off the release, like Fedora's). A zypper 106
+    # (a repository skipped) with the package installed goes on to the
+    # version and smoke checks.
     needs: rpm
     continue-on-error: true
     runs-on: ubuntu-latest
@@ -139,38 +145,34 @@ jobs:
     env:
       EXPECT_VERSION: ${{ github.ref_name }}
     steps:
+      # The classifier comes as an artifact: actions/checkout needs the tar
+      # and gzip this step installs, download-artifact needs nothing.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: rpm-ci
+          path: ci
       - name: Install tools
         id: prep
-        run: |
-          for i in 1 2 3; do
-            if zypper -n --gpg-auto-import-keys refresh && zypper -n install tar gzip python3; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"; exit 0
-            fi
-            sleep $((i * 20))
-          done
-          echo "::warning title=openSUSE .rpm test inconclusive::Tumbleweed's repositories could not be reached, so the .rpm was not tested on openSUSE before upload (Fedora's test still gates it)."
-          echo "ready=false" >> "$GITHUB_OUTPUT"
+        run: sh ci/zypper-classify.sh tools tar gzip python3
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        if: steps.prep.outputs.ready == 'true'
+        if: steps.prep.outputs.result == 'ok'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        if: steps.prep.outputs.ready == 'true'
+        if: steps.prep.outputs.result == 'ok'
         with:
           name: rpm
           path: rpm
       - name: Install
-        if: steps.prep.outputs.ready == 'true'
-        run: |
-          for i in 1 2 3; do
-            zypper -n --gpg-auto-import-keys install --allow-unsigned-rpm rpm/*.x86_64.rpm && break
-            [ "$i" = 3 ] && exit 1
-            sleep $((i * 20)); zypper -n --gpg-auto-import-keys refresh || true
-          done
-          test "$(v=$(voiceio --version); echo "${v##* }")" = "${GITHUB_REF_NAME#v}"
+        id: install
+        if: steps.prep.outputs.result == 'ok'
+        run: sh ci/zypper-classify.sh rpm rpm/*.x86_64.rpm
+      - name: Version
+        if: steps.install.outputs.result == 'ok'
+        run: test "$(v=$(voiceio --version); echo "${v##* }")" = "${GITHUB_REF_NAME#v}"
       - name: Smoke test
-        if: steps.prep.outputs.ready == 'true'
+        if: steps.install.outputs.result == 'ok'
         run: packaging/smoke-test.sh
       - name: Remove
-        if: steps.prep.outputs.ready == 'true'
+        if: steps.install.outputs.result == 'ok'
         run: zypper -n remove voiceio && test ! -e /usr/bin/voiceio && test ! -e /usr/lib/voiceio
       - name: Passed (or inconclusive)
         id: done
@@ -264,7 +266,7 @@ jobs:
     # After deb-release, whatever its outcome: both rewrite the release notes,
     # and run together one would drop the other's checksums. Only an .rpm that
     # passed rpm-test (Fedora) and rpm-test-suse (openSUSE, or inconclusive
-    # because Tumbleweed's mirrors were down) is attached.
+    # because Tumbleweed's repositories were diagnosed down) is attached.
     needs: [publish, rpm, rpm-test, rpm-test-suse, deb-release]
     if: >-
       always() && needs.publish.result == 'success'
