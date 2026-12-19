@@ -23,7 +23,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with: { path: out, key: "sherpa-wasm-web-${{ steps.sha.outputs.sha }}-mem128-v1" }
       - if: steps.cache.outputs.cache-hit != 'true'
-        uses: mymindstorm/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021 # v14
+        uses: mymindstorm/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
         with: { version: 4.0.23, actions-cache-folder: emsdk-cache }
       - if: steps.cache.outputs.cache-hit != 'true'
         name: Build (web target, 128 MB initial memory for phones)
