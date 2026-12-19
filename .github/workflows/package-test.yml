@@ -28,7 +28,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Download the .deb
         env:
           TAG: ${{ inputs.tag }}
@@ -71,7 +71,7 @@ jobs:
       # actions/checkout needs tar; the download needs curl and python3.
       - name: Install tools
         run: ${{ matrix.prep }}
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Download the .rpm
         env:
           TAG: ${{ inputs.tag }}
@@ -112,7 +112,7 @@ jobs:
     steps:
       - name: Install tools
         run: ${{ matrix.prep }}
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Release to install
         env:
           TAG: ${{ inputs.tag }}
@@ -134,7 +134,7 @@ jobs:
     container: archlinux:base-devel
     steps:
       # The PKGBUILD on main is the one for the latest release.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install build and runtime dependencies
         run: |
           pacman -Syu --noconfirm --needed git uv ibus python-gobject portaudio
