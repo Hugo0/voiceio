@@ -9,6 +9,12 @@ set -euo pipefail
 export HOME=$(mktemp -d)   # a first-run user, nothing configured
 bundle=/usr/lib/voiceio
 site=$(ls -d "$bundle"/lib/python3.*/site-packages)
+# Run from an empty directory, never the checkout: Python puts the current
+# directory ahead of PYTHONPATH (for -c and stdin scripts) and ahead of the
+# bundle (python -m), so a voiceio/ here would be imported instead of the
+# package's and hide a module the package lacks. No .pyc written either.
+cd "$(mktemp -d)"
+export PYTHONDONTWRITEBYTECODE=1
 
 echo "== voiceio --version"
 ver=$(voiceio --version); ver=${ver##* }   # no awk: tumbleweed's base image lacks it
@@ -21,8 +27,13 @@ fi
 command -v voiceio-toggle
 
 echo "== bundled libraries"
-"$bundle/bin/python" - <<'PY'
+BUNDLE="$bundle" "$bundle/bin/python" - <<'PY'
+import os
 import ctranslate2, faster_whisper, onnxruntime, sounddevice, evdev, av, numpy
+import voiceio
+where = os.path.realpath(voiceio.__file__)
+assert where.startswith(os.path.realpath(os.environ["BUNDLE"]) + os.sep), where
+print("voiceio from", where)
 print("ctranslate2", ctranslate2.__version__, "| faster-whisper", faster_whisper.__version__,
       "| onnxruntime", onnxruntime.__version__, "| av", av.__version__)
 PY
@@ -37,9 +48,13 @@ print("decoded, duration", info.duration, "segments", len(list(segs)))
 PY
 
 echo "== distro python3 loads the IBus engine from the bundle"
-PYTHONPATH="$site" python3 -c "
+SITE="$site" PYTHONPATH="$site" python3 -c "
+import os
 import gi; gi.require_version('IBus', '1.0'); from gi.repository import IBus
-import voiceio.ibus.engine; print('ibus engine module ok')"
+import voiceio.ibus.engine as engine
+where = os.path.realpath(engine.__file__)
+assert where.startswith(os.path.realpath(os.environ['SITE']) + os.sep), where
+print('ibus engine module ok:', where)"
 
 echo "== voiceio doctor (no audio or display here: failures there are expected)"
 voiceio doctor 2>&1 | tail -n 40 || true

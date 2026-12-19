@@ -122,6 +122,64 @@ jobs:
         run: |
           echo "::error title=.rpm test failed::The .rpm did not pass its install test, so it was NOT attached to the release. PyPI and the .deb are out. See the failed step above."
 
+  rpm-test-suse:
+    # The same pre-upload test on openSUSE Tumbleweed, which gets the same
+    # .rpm through install.sh. Tumbleweed's mirrors sometimes 404 while they
+    # sync, so: zypper retries with a refresh in between, and if the image
+    # can't even install its test tools (the mirrors, not the package), the
+    # leg says "inconclusive" and does not hold the .rpm back. Once the tools
+    # are in, a failed install or smoke test keeps the .rpm off the release,
+    # like Fedora's.
+    needs: rpm
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    container: opensuse/tumbleweed
+    outputs:
+      ok: ${{ steps.done.outputs.ok }}
+    env:
+      EXPECT_VERSION: ${{ github.ref_name }}
+    steps:
+      - name: Install tools
+        id: prep
+        run: |
+          for i in 1 2 3; do
+            if zypper -n --gpg-auto-import-keys refresh && zypper -n install tar gzip python3; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            sleep $((i * 20))
+          done
+          echo "::warning title=openSUSE .rpm test inconclusive::Tumbleweed's repositories could not be reached, so the .rpm was not tested on openSUSE before upload (Fedora's test still gates it)."
+          echo "ready=false" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: steps.prep.outputs.ready == 'true'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: steps.prep.outputs.ready == 'true'
+        with:
+          name: rpm
+          path: rpm
+      - name: Install
+        if: steps.prep.outputs.ready == 'true'
+        run: |
+          for i in 1 2 3; do
+            zypper -n --gpg-auto-import-keys install --allow-unsigned-rpm rpm/*.x86_64.rpm && break
+            [ "$i" = 3 ] && exit 1
+            sleep $((i * 20)); zypper -n --gpg-auto-import-keys refresh || true
+          done
+          test "$(v=$(voiceio --version); echo "${v##* }")" = "${GITHUB_REF_NAME#v}"
+      - name: Smoke test
+        if: steps.prep.outputs.ready == 'true'
+        run: packaging/smoke-test.sh
+      - name: Remove
+        if: steps.prep.outputs.ready == 'true'
+        run: zypper -n remove voiceio && test ! -e /usr/bin/voiceio && test ! -e /usr/lib/voiceio
+      - name: Passed (or inconclusive)
+        id: done
+        run: echo "ok=true" >> "$GITHUB_OUTPUT"
+      - name: Report a failed .rpm test
+        if: failure()
+        run: |
+          echo "::error title=.rpm test failed on openSUSE::The .rpm did not pass its install test on Tumbleweed, so it was NOT attached to the release. PyPI and the .deb are out. See the failed step above."
+
   publish:
     needs: test
     runs-on: ubuntu-latest
@@ -205,9 +263,12 @@ jobs:
   rpm-release:
     # After deb-release, whatever its outcome: both rewrite the release notes,
     # and run together one would drop the other's checksums. Only an .rpm that
-    # passed rpm-test is attached.
-    needs: [publish, rpm, rpm-test, deb-release]
-    if: always() && needs.publish.result == 'success' && needs.rpm-test.outputs.ok == 'true'
+    # passed rpm-test (Fedora) and rpm-test-suse (openSUSE, or inconclusive
+    # because Tumbleweed's mirrors were down) is attached.
+    needs: [publish, rpm, rpm-test, rpm-test-suse, deb-release]
+    if: >-
+      always() && needs.publish.result == 'success'
+      && needs.rpm-test.outputs.ok == 'true' && needs.rpm-test-suse.outputs.ok == 'true'
     continue-on-error: true
     runs-on: ubuntu-latest
     permissions:

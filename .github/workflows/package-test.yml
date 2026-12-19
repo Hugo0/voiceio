@@ -9,9 +9,17 @@ name: Package test
 #
 # Every job tests the release that triggered it: on workflow_run that is the
 # tag the "Publish to PyPI" run was for (workflow_run.head_branch holds the
-# tag name for a tag push), never /releases/latest, which a newer release
-# could already have replaced. The checkout is that tag too, and
-# smoke-test.sh checks the installed `voiceio --version` against it.
+# tag name for a tag push; an automatic run without one fails, it never
+# falls back to /releases/latest, which a newer release could already have
+# replaced). Only a manual run with no tag tests latest. smoke-test.sh checks
+# the installed `voiceio --version` against the tag.
+#
+# The test harness (smoke-test.sh, install.sh) is always this workflow's own
+# commit, so an older release is held to today's checks. Only the AUR build
+# needs the release's own sources (build-bundle.sh, which its PKGBUILD has a
+# checksum for): those come from the release's commit (workflow_run.head_sha)
+# or fully qualified tag (refs/tags/..., never a same-named branch), checked
+# out into release-src/.
 on:
   workflow_run:
     workflows: ["Publish to PyPI"]
@@ -30,6 +38,7 @@ jobs:
       contents: read
     outputs:
       tag: ${{ steps.pick.outputs.tag }}
+      src: ${{ steps.pick.outputs.src }}
       rpm: ${{ steps.pick.outputs.rpm }}
       pkgbuild: ${{ steps.pick.outputs.pkgbuild }}
     steps:
@@ -38,11 +47,19 @@ jobs:
         env:
           INPUT_TAG: ${{ inputs.tag }}
           RUN_TAG: ${{ github.event.workflow_run.head_branch }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then tag=$RUN_TAG; else tag=$INPUT_TAG; fi
-          [ -n "$tag" ] || tag=$(gh api "repos/$GH_REPO/releases/latest" -q .tag_name)
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+            # The publishing run's own tag and commit; no tag, no test.
+            tag=$RUN_TAG; src=$RUN_SHA
+            [ -n "$tag" ] && [ -n "$src" ] || { echo "::error title=No release tag::this run has no tag (head_branch='$tag'); not guessing with latest"; exit 1; }
+          else
+            tag=$INPUT_TAG
+            [ -n "$tag" ] || tag=$(gh api "repos/$GH_REPO/releases/latest" -q .tag_name)
+            src=refs/tags/$tag
+          fi
           case $tag in
             v[0-9]*) ;;
             *) echo "::error title=Not a release tag::'$tag'"; exit 1 ;;
@@ -55,7 +72,7 @@ jobs:
           if printf '%s\n' "$assets" | grep -qx PKGBUILD; then pkgbuild=true; fi
           # Releases before the first .rpm (1.24.x) have none: their rpm tests skip.
           [ "$rpm" = true ] || echo "::notice title=No .rpm::$tag has no .rpm; the rpm tests are skipped"
-          { echo "tag=$tag"; echo "rpm=$rpm"; echo "pkgbuild=$pkgbuild"; } >> "$GITHUB_OUTPUT"
+          { echo "tag=$tag"; echo "src=$src"; echo "rpm=$rpm"; echo "pkgbuild=$pkgbuild"; } >> "$GITHUB_OUTPUT"
 
   deb:
     needs: release
@@ -71,9 +88,8 @@ jobs:
       TAG: ${{ needs.release.outputs.tag }}
       EXPECT_VERSION: ${{ needs.release.outputs.tag }}
     steps:
+      # This workflow's commit: today's smoke-test.sh, whatever the release.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ needs.release.outputs.tag }}
       - name: Download the .deb
         env:
           # Authenticated: the shared-runner anonymous API limit returned 403 on 2026-11-20.
@@ -106,8 +122,8 @@ jobs:
             install: dnf -y install /tmp/voiceio.rpm
             remove: dnf -y remove voiceio
           - image: opensuse/tumbleweed
-            prep: zypper -n install tar gzip curl python3
-            install: zypper -n install --allow-unsigned-rpm /tmp/voiceio.rpm
+            prep: zypper -n --gpg-auto-import-keys install tar gzip curl python3 || { sleep 20; zypper -n --gpg-auto-import-keys refresh; zypper -n install tar gzip curl python3; }
+            install: zypper -n install --allow-unsigned-rpm /tmp/voiceio.rpm || { sleep 20; zypper -n --gpg-auto-import-keys refresh; zypper -n install --allow-unsigned-rpm /tmp/voiceio.rpm; }
             remove: zypper -n remove voiceio
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
@@ -121,8 +137,6 @@ jobs:
       - name: Install tools
         run: ${{ matrix.prep }}
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ needs.release.outputs.tag }}
       - name: Download the .rpm
         env:
           GH_TOKEN: ${{ github.token }}
@@ -202,7 +216,10 @@ jobs:
     # The release's own PKGBUILD (publish.yml's aur job attaches it), which is
     # what the AUR gets; the PKGBUILD on main lags behind (update.sh runs on the
     # release runner, not in a commit). A release without one (that job failed)
-    # gets one made here by update.sh, from the tag's checkout.
+    # gets one made here by update.sh, from the release's sources. The build
+    # runs in release-src/ (the release's commit: its build-bundle.sh is the
+    # file the PKGBUILD has a checksum for); the smoke test is this
+    # workflow's own.
     needs: release
     runs-on: ubuntu-latest
     container: archlinux:base-devel
@@ -215,21 +232,22 @@ jobs:
       - name: Install build and runtime dependencies
         run: |
           pacman -Syu --noconfirm --needed git uv ibus python-gobject portaudio python github-cli
-      # The tag's checkout: build-bundle.sh must be the file the PKGBUILD's
-      # checksum was taken from.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: ${{ needs.release.outputs.tag }}
+          ref: ${{ needs.release.outputs.src }}
+          path: release-src
       - name: The release's PKGBUILD
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           HAS_PKGBUILD: ${{ needs.release.outputs.pkgbuild }}
         run: |
-          cd packaging/aur
+          cd release-src/packaging/aur
           if [ "$HAS_PKGBUILD" = true ]; then
-            gh release download "$TAG" -p PKGBUILD -p SRCINFO --clobber
-            mv SRCINFO .SRCINFO
+            # PKGBUILD only: makepkg doesn't read .SRCINFO, and a release
+            # with a PKGBUILD but no SRCINFO must still build.
+            gh release download "$TAG" -p PKGBUILD --clobber
           else
             echo "::warning title=No PKGBUILD on the release::$TAG has none; making it with update.sh"
             ./update.sh "${TAG#v}"
@@ -238,11 +256,15 @@ jobs:
       - name: Build with makepkg (as a normal user, as AUR helpers do)
         run: |
           useradd -m builder
-          cp -rL packaging/aur /home/builder/pkg && chown -R builder /home/builder/pkg
+          cp -rL release-src/packaging/aur /home/builder/pkg && chown -R builder /home/builder/pkg
           su builder -c "cd ~/pkg && makepkg --noconfirm"
       - name: Install
         run: |
-          pacman -U --noconfirm /home/builder/pkg/voiceio-*.pkg.tar.zst
+          # The package makepkg says it built (older recipes are named python-voiceio).
+          pkgs=$(su builder -c "cd ~/pkg && makepkg --packagelist")
+          echo "$pkgs"
+          # shellcheck disable=SC2086 # one path per line, no spaces
+          pacman -U --noconfirm $pkgs
           test "$(v=$(voiceio --version); echo "${v##* }")" = "${TAG#v}"
       - name: Smoke test
         run: packaging/smoke-test.sh
