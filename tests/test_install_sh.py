@@ -18,7 +18,7 @@ import pytest
 SCRIPT = Path(__file__).resolve().parent.parent / "site" / "install.sh"
 SHELL = shutil.which("dash") or shutil.which("sh")
 TOOLS = ["sed", "tr", "head", "awk", "grep", "cut", "id", "uname", "mktemp",
-         "rm", "chmod", "cat", "sha256sum", "curl"]
+         "rm", "chmod", "cat", "sha256sum", "curl", "date"]
 
 DEB = "voiceio_9.9.9-1_amd64.deb"
 RPM = "voiceio-9.9.9-1.x86_64.rpm"
@@ -34,7 +34,8 @@ OS_RELEASES = {
 }
 
 
-def _release(assets: dict[str, str | None], base: str = "https://example.invalid/") -> str:
+def _release(assets: dict[str, str | None], base: str = "https://example.invalid/",
+             published: str = "2026-01-01T00:00:00Z") -> str:
     """Release JSON shaped like the GitHub API's: digest before the URL."""
     out = []
     for name, digest in assets.items():
@@ -43,7 +44,7 @@ def _release(assets: dict[str, str | None], base: str = "https://example.invalid
             a["digest"] = digest
         a["browser_download_url"] = base + name
         out.append(a)
-    return json.dumps({"tag_name": "v9.9.9", "assets": out}, indent=2)
+    return json.dumps({"tag_name": "v9.9.9", "published_at": published, "assets": out}, indent=2)
 
 
 @pytest.fixture
@@ -215,15 +216,146 @@ def test_version_pin_uses_the_tag_api(env, tmp_path):
 
 
 def test_test_hooks_are_ignored_without_the_flag(env):
-    r = env("arch", args=("--dry-run",), extra={"VOICEIO_TEST_HOOKS": "0"})
-    # The fake os-release is ignored, so this reads the real machine instead.
-    assert "arch" not in r.stdout.split("\n")[1]
+    """Without the flag the hooks are dropped and the (stubbed) uname decides;
+    a non-Linux answer means no os-release, no release lookup, no network."""
+    uname = env.tmp / "bin" / "uname"
+    uname.unlink()
+    uname.write_text('#!/bin/sh\ncase $1 in -s) echo Plan9 ;; -m) echo riscv64 ;; esac\n')
+    uname.chmod(0o755)
+    r = env("arch", stubs=["pipx"], extra={"VOICEIO_TEST_HOOKS": "0", "VOICEIO_UNAME_S": "Linux",
+                                           "VOICEIO_UNAME_M": "x86_64"})
+    assert r.returncode == 0, r.stderr
+    assert "system: Plan9 riscv64\n" in r.stdout and "arch" not in r.stdout.split("\n")[1]
+
+
+# ── version pins, release state, headless Arch, fresh releases, wget ──
+
+def test_version_pin_pins_the_python_package(env):
+    """review #5: a pin is honoured on the Python route, not only .deb/.rpm."""
+    r = env(stubs=["uv"], args=("--dry-run", "--version", "v1.24.8"),
+            extra={"VOICEIO_UNAME_S": "Darwin", "VOICEIO_UNAME_M": "arm64"})
+    assert r.returncode == 0, r.stderr
+    assert "'python-voiceio[desktop]==1.24.8'" in r.stdout
+
+
+def test_version_pin_on_arch_refuses_the_aur_and_pins_python(env):
+    aur = env.tmp / "aur.json"
+    aur.write_text('{"resultcount":1}')
+    r = env("arch", stubs=["yay", "pipx"], args=("--dry-run", "--version", "1.24.8"),
+            extra={"VOICEIO_AUR_JSON": str(aur)})
+    assert r.returncode == 0, r.stderr
+    assert "AUR can't install a pinned release (v1.24.8)" in r.stdout
+    assert "yay -S" not in r.stdout and "'python-voiceio[desktop]==1.24.8'" in r.stdout
+
+
+def test_rpm_without_an_rpm_keeps_the_pin(env):
+    r = env("fedora", stubs=["pipx"], args=("--dry-run", "--version", "v1.24.8"))
+    assert r.returncode == 0, r.stderr
+    assert "v1.24.8 release has no .rpm" in r.stdout and "==1.24.8" in r.stdout
+
+
+def test_an_inherited_release_variable_is_ignored(env):
+    """review #6: RELEASE from the environment is not the release JSON."""
+    r = env("ubuntu", extra={"RELEASE": "jammy"})
+    assert r.returncode == 0, r.stderr
+    assert f"./{DEB}" in r.stdout
+
+
+def test_headless_arch_with_the_aur_fails(env):
+    """review #11: nothing installed must not exit 0."""
+    aur = env.tmp / "aur.json"
+    aur.write_text('{"resultcount":1}')
+    r = env("arch", args=(), stubs=["yay"], extra={"VOICEIO_AUR_JSON": str(aur)})
+    assert r.returncode != 0 and "nothing was installed" in r.stderr
+    assert not (env.tmp / "calls").exists()
+
+
+def _fresh(env, assets, *, later=None):
+    """A release published 60s ago; a stub sleep swaps in `later` (if any)."""
+    rel = _release(assets, published="2026-12-19T12:00:00Z")
+    if later is not None:
+        (env.tmp / "later.json").write_text(later)
+        sleep = env.tmp / "bin" / "sleep"
+        sleep.write_text(f'#!/bin/sh\necho "sleep $*" >> "{env.tmp}/calls"\n'
+                         f'cat "{env.tmp}/later.json" > "{env.tmp}/release.json"\n')
+        sleep.chmod(0o755)
+    import calendar
+    import time
+    now = calendar.timegm(time.strptime("2026-12-19T12:01:00Z", "%Y-%m-%dT%H:%M:%SZ"))
+    return rel, {"VOICEIO_NOW": str(now), "VOICEIO_ASSET_WAIT": "0"}
+
+
+def test_a_fresh_release_waits_for_its_deb(env):
+    """review #12: the .deb is uploaded after the release is created."""
+    pkg_dir = env.tmp / "dl"
+    pkg_dir.mkdir()
+    (pkg_dir / DEB).write_bytes(b"deb")
+    later = _release({DEB: "sha256:" + hashlib.sha256(b"deb").hexdigest()},
+                     base=f"file://{pkg_dir}/", published="2026-12-19T12:00:00Z")
+    rel, extra = _fresh(env, {}, later=later)
+    r = env("ubuntu", release=rel, args=(), stubs=["apt-get", "sudo"], extra=extra)
+    assert r.returncode == 0, r.stderr
+    assert "waiting up to 2 minutes" in r.stdout and "sha256 ok" in r.stdout
+    calls = (env.tmp / "calls").read_text()
+    assert calls.count("sleep 0") == 1 and "apt-get install -y /" in calls
+
+
+def test_a_fresh_release_gives_up_after_a_bounded_wait(env):
+    rel, extra = _fresh(env, {}, later=_release({}, published="2026-12-19T12:00:00Z"))
+    r = env("ubuntu", release=rel, args=(), stubs=["apt-get", "sudo"], extra=extra)
+    assert r.returncode == 1 and "has no .deb" in r.stderr
+    assert (env.tmp / "calls").read_text().count("sleep 0") == 8
+
+
+def test_an_old_release_without_an_rpm_does_not_wait(env):
+    r = env("fedora", stubs=["pipx", "sleep"], args=())
+    assert r.returncode == 0, r.stderr
+    calls = (env.tmp / "calls").read_text()
+    assert "sleep" not in calls and "pipx install" in calls
+
+
+def test_a_wget_without_https_only_is_refused(env):
+    """BusyBox wget rejects --https-only: ask for curl instead of failing oddly."""
+    (env.tmp / "bin" / "curl").unlink()
+    wget = env.tmp / "bin" / "wget"
+    wget.write_text('#!/bin/sh\necho "Usage: wget [-cqS] [-O FILE] URL"\n')
+    wget.chmod(0o755)
+    r = env("ubuntu", extra={"VOICEIO_RELEASE_JSON": ""})
+    assert r.returncode == 1 and "install curl" in r.stderr
+
+
+SHELLS = [s for s in ("dash", "bash", "busybox") if shutil.which(s)]
+
+
+def _sh(shell: str) -> list[str]:
+    return [shutil.which(shell), "sh"] if shell == "busybox" else [shutil.which(shell)]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_download_cut_inside_the_last_line_runs_nothing(tmp_path, shell):
+    """review #2: cut at every byte of the final line (`main` with no args
+    would drop --dry-run and really install). Only the complete line runs."""
+    text = SCRIPT.read_text()
+    assert text.endswith('\n{ main "$@"; }\n')
+    start = text.rstrip("\n").rindex("\n") + 1
+    e = {"PATH": "/nonexistent", "HOME": str(tmp_path), "VOICEIO_TEST_HOOKS": "1",
+         "VOICEIO_OS_RELEASE": str(tmp_path / "missing"), "VOICEIO_UNAME_S": "Plan9",
+         "VOICEIO_UNAME_M": "x86_64"}
+    for end in range(start - 1, len(text) + 1):
+        cut = tmp_path / "cut.sh"
+        cut.write_text(text[:end])
+        r = subprocess.run([*_sh(shell), str(cut), "--dry-run"], env=e, capture_output=True,
+                           text=True, timeout=30, stdin=subprocess.DEVNULL)
+        if end >= len(text) - 1:   # the whole line, with or without its newline
+            assert "dry run" in r.stdout, (end, r.stdout, r.stderr)
+        else:
+            assert r.stdout == "", (shell, repr(text[start:end]), r.stdout)
 
 
 def test_a_truncated_download_runs_nothing(tmp_path):
     cut = tmp_path / "cut.sh"
     text = SCRIPT.read_text()
-    cut.write_text(text[: text.index('main "$@"')] + "\n")
+    cut.write_text(text[: text.index('{ main "$@"; }')] + "\n")
     r = subprocess.run([SHELL, str(cut), "--dry-run"], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0 and r.stdout == ""
     half = tmp_path / "half.sh"

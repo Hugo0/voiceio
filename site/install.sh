@@ -17,15 +17,18 @@
 # (same as --version), VOICEIO_NO_VERIFY=1 (install a release file GitHub
 # gives no checksum for). For tests only, honoured with VOICEIO_TEST_HOOKS=1:
 # VOICEIO_OS_RELEASE, VOICEIO_RELEASE_JSON, VOICEIO_AUR_JSON, VOICEIO_UNAME_S,
-# VOICEIO_UNAME_M.
+# VOICEIO_UNAME_M, VOICEIO_ASSET_WAIT (seconds between retries for a package a
+# new release doesn't have yet), VOICEIO_NOW (epoch seconds).
 #
-# Everything is inside main(), called on the last line: if the download is
-# cut short, the shell sees an unfinished function and runs nothing.
+# Everything is inside main(), called on the last line inside { ...; }: if
+# the download is cut short anywhere, even inside that line, the shell sees an
+# unfinished function or brace group and runs nothing.
 set -eu
 
 main() {
 if [ "${VOICEIO_TEST_HOOKS:-0}" != 1 ]; then
-  unset VOICEIO_OS_RELEASE VOICEIO_RELEASE_JSON VOICEIO_AUR_JSON VOICEIO_UNAME_S VOICEIO_UNAME_M
+  unset VOICEIO_OS_RELEASE VOICEIO_RELEASE_JSON VOICEIO_AUR_JSON VOICEIO_UNAME_S VOICEIO_UNAME_M \
+    VOICEIO_ASSET_WAIT VOICEIO_NOW
   PROTO='=https'
 else
   PROTO='=https,file'  # the tests serve release files from disk
@@ -36,6 +39,7 @@ PYPKG='python-voiceio[desktop]'
 DRY=${VOICEIO_DRY_RUN:-0}
 VERSION=${VOICEIO_VERSION:-}
 TMP=
+RELEASE=   # the release JSON, read once (never an inherited variable)
 
 say() { printf '==> %s\n' "$*"; }
 die() { printf 'voiceio install: %s\n' "$*" >&2; exit 1; }
@@ -57,6 +61,8 @@ case $VERSION in
   *) die "--version wants a release tag like v1.25.0, not: $VERSION" ;;
 esac
 case $VERSION in *[!A-Za-z0-9._-]*) die "--version wants a release tag like v1.25.0, not: $VERSION" ;; esac
+# A pinned release pins the Python package too, not just the .deb/.rpm.
+[ -z "$VERSION" ] || PYPKG="$PYPKG==${VERSION#v}"
 [ "$DRY" = 1 ] && say "dry run: printing the steps, changing nothing"
 
 # Show a command, then run it, unless this is a dry run. Its stdin is
@@ -78,6 +84,10 @@ fetch() {  # fetch URL [FILE]
     if [ $# -gt 1 ]; then curl -fsSL --proto "$PROTO" --tlsv1.2 -o "$2" "$1"
     else curl -fsSL --proto "$PROTO" --tlsv1.2 "$1"; fi
   elif command -v wget >/dev/null 2>&1; then
+    # BusyBox wget has no --https-only, and without it a redirect could
+    # drop to plain HTTP: ask for curl instead.
+    wget --help 2>&1 | grep -q -- --https-only \
+      || die "this wget can't be limited to HTTPS (BusyBox?); install curl and run this again"
     wget -q --https-only -O "${2:--}" "$1"
   else
     die "needs curl or wget"
@@ -139,13 +149,43 @@ sha256() {
   else shasum -a 256 "$1" | cut -d' ' -f1; fi
 }
 
+read_release() {
+  RELEASE=$(release_json) || die "could not read the ${VERSION:-latest} release from GitHub"
+}
+
+# Seconds since the release was published; empty when unknown.
+release_age() {
+  ts=$(printf '%s\n' "$RELEASE" | tr ',' '\n' | sed -n 's/.*"published_at": *"\([0-9-]*\)T\([0-9:]*\)Z".*/\1 \2/p' | head -n1)
+  [ -n "$ts" ] || return 0
+  then_s=$(date -u -d "$ts" +%s 2>/dev/null) || return 0
+  now_s=${VOICEIO_NOW:-$(date -u +%s)}
+  echo $((now_s - then_s))
+}
+
 # Set $asset to "URL DIGEST" for the release file matching $1; false if none.
+# A release under 30 minutes old may still be uploading its packages (they
+# are built after the release is created): look again for up to ~2 minutes.
 pick_asset() {
-  if [ -z "${RELEASE:-}" ]; then
-    RELEASE=$(release_json) || die "could not read the ${VERSION:-latest} release from GitHub"
-  fi
+  [ -n "$RELEASE" ] || read_release
   asset=$(find_asset "$1")
-  [ -n "$asset" ]
+  [ -z "$asset" ] || return 0
+  age=$(release_age)
+  [ -n "$age" ] && [ "$age" -lt 1800 ] || return 1
+  wait=${VOICEIO_ASSET_WAIT:-15}
+  if [ "$DRY" = 1 ]; then
+    say "this release is ${age}s old and its package isn't uploaded yet (dry run: a real run waits up to 2 minutes for it)"
+    return 1
+  fi
+  say "this release is ${age}s old and its package isn't uploaded yet; waiting up to 2 minutes for it"
+  tries=0
+  while [ "$tries" -lt 8 ]; do
+    tries=$((tries + 1))
+    sleep "$wait"
+    read_release
+    asset=$(find_asset "$1")
+    [ -z "$asset" ] || return 0
+  done
+  return 1
 }
 
 # Download $asset, check its sha256, install it with the given command (the
@@ -227,20 +267,23 @@ fi
 # ---- install --------------------------------------------------------------
 case $family in
   deb)
-    pick_asset 'voiceio_[^/]*_amd64\.deb$' || die "the latest release has no .deb; see https://github.com/$REPO#install"
+    pick_asset 'voiceio_[^/]*_amd64\.deb$' || die "the ${VERSION:-latest} release has no .deb; see https://github.com/$REPO#install"
     install_asset apt-get install -y ;;
   rpm)
     if [ "$pm" = zypper ]; then set -- zypper --non-interactive install --allow-unsigned-rpm
     else set -- dnf install -y; fi
     if pick_asset 'voiceio-[^/]*\.x86_64\.rpm$'; then install_asset "$@"
-    else say "the latest release has no .rpm; using the Python package instead"; python_route; fi ;;
+    else say "the ${VERSION:-latest} release has no .rpm; using the Python package instead"; python_route; fi ;;
   arch)
     helper=
     for h in yay paru; do command -v "$h" >/dev/null 2>&1 && { helper=$h; break; }; done
-    if [ -n "$helper" ] && aur_has_voiceio; then
+    if [ -n "$VERSION" ]; then
+      # The AUR serves only its current PKGBUILD: it can't install a pinned release.
+      say "the AUR can't install a pinned release ($VERSION); using the Python package instead"
+      python_route
+    elif [ -n "$helper" ] && aur_has_voiceio; then
       if [ "$DRY" != 1 ] && ! ( true </dev/tty ) 2>/dev/null; then
-        say "no terminal to review the PKGBUILD in. Run this yourself: $helper -S voiceio"
-        exit 0
+        die "no terminal to review the PKGBUILD in, so nothing was installed. Run this yourself: $helper -S voiceio"
       fi
       say "installing the AUR package with $helper: review the PKGBUILD it shows you; it asks for sudo itself"
       printf '  $ %s -S voiceio\n' "$helper"
@@ -264,4 +307,4 @@ else
 fi
 }
 
-main "$@"
+{ main "$@"; }
