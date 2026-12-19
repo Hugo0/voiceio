@@ -1,8 +1,13 @@
 # Actions are pinned by commit sha (security review, 1.25.0); this keeps the
 # pins current with weekly update PRs, which still go through review.
+# Major versions are taken by hand after reading their breaking changes
+# (upload/download-artifact majors have changed the artifact format before).
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
