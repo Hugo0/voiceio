@@ -143,11 +143,22 @@ def test_many_insecure_paths_are_counted(identity):
 
 
 def test_ask_details_maps_answers(monkeypatch):
-    answers = iter(["  it typed twice  ", "Y"])
+    answers = iter(["", "  it typed twice  ", "Y"])
     monkeypatch.setattr(report, "_ask", lambda prompt: next(answers))
     assert report.ask_details() == ("it typed twice", "yes")
-    answers = iter(["", "whatever"])
+    answers = iter(["", "", "whatever"])
     assert report.ask_details() == ("", "")
+
+
+def test_ask_details_puts_the_goal_first(monkeypatch):
+    prompts = []
+    answers = iter([" dictate into Slack ", "nothing was typed", "n"])
+    monkeypatch.setattr(report, "_ask", lambda prompt: prompts.append(prompt) or next(answers))
+    assert report.ask_details() == (
+        "trying to: dictate into Slack · what happened: nothing was typed", "no")
+    assert "trying to do" in prompts[0]
+    answers = iter(["set up a new laptop", "", ""])
+    assert report.ask_details() == ("trying to: set up a new laptop", "")
 
 
 def test_comment_drops_terminal_escapes():

@@ -263,10 +263,18 @@ def _clip(text: str, limit: int) -> str:
 
 
 def ask_details() -> tuple[str, str]:
-    """Two questions for a report filed from a terminal: what happened, and
-    whether dictation types into apps. Enter skips either."""
-    comment = _ask("\n  What happened? One or two sentences for the public board "
-                   "(Enter to skip): ").strip()
+    """Three questions for a report filed from a terminal: what the user was
+    trying to do, what happened, and whether dictation types into apps.
+    Enter skips any of them. The goal comes first because a report that says
+    only "it doesn't work" can't be answered without it."""
+    goal = _ask("\n  What were you trying to do? (e.g. dictate into Slack, set up a "
+                "new laptop; Enter to skip): ").strip()
+    what = _ask("  What happened? One or two sentences for the public board "
+                "(Enter to skip): ").strip()
+    if goal:
+        comment = f"trying to: {goal}" + (f" · what happened: {what}" if what else "")
+    else:
+        comment = what
     answer = _ask("  Does dictation type text into your apps? [y/n/not tried, Enter to skip]: ")
     answer = answer.strip().lower()
     works = {"y": "yes", "yes": "yes", "n": "no", "no": "no",
