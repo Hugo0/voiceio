@@ -24,6 +24,12 @@
 
 ## Install
 
+```bash
+curl -fsSL https://voiceio.dev/install.sh | sh
+```
+
+The script picks the package for your machine: the `.deb` on Debian/Ubuntu, the `.rpm` on Fedora/openSUSE when the release has one, the AUR package on Arch with yay or paru, and `uv tool` or `pipx` everywhere else. It checks release files against GitHub's SHA-256, uses sudo only for the package manager, and runs `voiceio setup` at the end. Read it first: [voiceio.dev/install.sh](https://voiceio.dev/install.sh). See what it would do: `curl -fsSL https://voiceio.dev/install.sh | sh -s -- --dry-run`. The routes below do the same by hand.
+
 ### With a coding agent
 Paste into Claude Code, Codex, or any agent with a shell:
 

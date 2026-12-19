@@ -7,6 +7,23 @@ Windows/macOS are best-effort and out of scope here. NixOS: use the flake (see R
 > Contributing to the codebase instead? See [CONTRIBUTING.md](CONTRIBUTING.md)
 > (also exposed as `AGENTS.md`).
 
+## Quickest: the install script
+
+```bash
+curl -fsSL https://voiceio.dev/install.sh | sh -s -- --dry-run   # prints the plan, changes nothing
+curl -fsSL https://voiceio.dev/install.sh | sh
+```
+
+It installs the latest release `.deb` on Debian/Ubuntu (x86_64), the `.rpm` on
+Fedora/RHEL/openSUSE when the release has one, the AUR package on Arch-based
+systems with yay or paru, and otherwise `uv tool install 'python-voiceio[desktop]'`
+(or pipx). Release files are checked against the SHA-256 GitHub publishes; it
+stops on a mismatch. Without a terminal (an agent's shell) it does not run
+setup; continue at section 3. The Python route still needs the system packages
+from section 1: if it fails building evdev, install them and run it again.
+If voiceio is already installed (not from a .deb/.rpm), it stops and says
+`voiceio upgrade`.
+
 ## 0. Preconditions
 
 - Linux with a working microphone and a graphical session (Wayland or X11).

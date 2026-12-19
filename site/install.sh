@@ -1,0 +1,232 @@
+#!/bin/sh
+# voiceio installer: picks the right package for this machine and installs it.
+#
+#   curl -fsSL https://voiceio.dev/install.sh | sh
+#   curl -fsSL https://voiceio.dev/install.sh | sh -s -- --dry-run
+#
+# Debian/Ubuntu (x86_64): the .deb from the latest GitHub release.
+# Fedora/RHEL/openSUSE (x86_64): the .rpm from the latest release, if it has one.
+# Arch family: the AUR package via yay or paru, if both exist.
+# Anything else, or when none of the above applies: uv tool / pipx.
+# Release files are checked against the SHA-256 GitHub publishes for them.
+# The only network reads: api.github.com, aur.archlinux.org, the download.
+#
+# Environment: VOICEIO_DRY_RUN=1 (same as --dry-run), VOICEIO_NO_VERIFY=1
+# (install a release file GitHub gives no checksum for). For tests:
+# VOICEIO_OS_RELEASE, VOICEIO_RELEASE_JSON, VOICEIO_AUR_JSON, VOICEIO_UNAME_S,
+# VOICEIO_UNAME_M.
+set -eu
+
+REPO=Hugo0/voiceio
+PYPKG='python-voiceio[desktop]'
+DRY=${VOICEIO_DRY_RUN:-0}
+TMP=
+
+say() { printf '==> %s\n' "$*"; }
+die() { printf 'voiceio install: %s\n' "$*" >&2; exit 1; }
+
+for arg in "$@"; do
+  case $arg in
+    --dry-run) DRY=1 ;;
+    -h|--help) echo "usage: install.sh [--dry-run]  (piped: curl -fsSL https://voiceio.dev/install.sh | sh -s -- --dry-run)"; exit 0 ;;
+    *) die "unknown option: $arg (try --dry-run)" ;;
+  esac
+done
+[ "$DRY" = 1 ] && say "dry run: printing the steps, changing nothing"
+
+# Show a command, then run it, unless this is a dry run. Its stdin is
+# /dev/null so it can't read the rest of this script from the curl pipe.
+run() {
+  line=
+  for a in "$@"; do
+    case $a in
+      *[!A-Za-z0-9_./:@=+-]*) line="$line '$a'" ;;
+      *) line="$line $a" ;;
+    esac
+  done
+  printf '  $%s\n' "$line"
+  [ "$DRY" = 1 ] || "$@" </dev/null
+}
+
+fetch() {  # fetch URL [FILE]
+  if command -v curl >/dev/null 2>&1; then
+    if [ $# -gt 1 ]; then curl -fsSL -o "$2" "$1"; else curl -fsSL "$1"; fi
+  elif command -v wget >/dev/null 2>&1; then
+    wget -qO "${2:--}" "$1"
+  else
+    die "needs curl or wget"
+  fi
+}
+
+cleanup() { [ -z "$TMP" ] || rm -rf "$TMP"; }
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+# ---- what machine is this -------------------------------------------------
+OS=${VOICEIO_UNAME_S:-$(uname -s)}
+ARCH=${VOICEIO_UNAME_M:-$(uname -m)}
+ID= ID_LIKE= pm=
+OSREL=${VOICEIO_OS_RELEASE:-/etc/os-release}
+if [ "$OS" = Linux ] && [ -r "$OSREL" ]; then
+  ID=$(sed -n 's/^ID=//p' "$OSREL" | tr -d '"' | head -n1)
+  ID_LIKE=$(sed -n 's/^ID_LIKE=//p' "$OSREL" | tr -d '"' | head -n1)
+fi
+say "system: $OS $ARCH${ID:+, $ID}${ID_LIKE:+ (like: $ID_LIKE)}"
+
+family=other
+if [ "$OS" = Linux ]; then
+  for w in $ID $ID_LIKE; do
+    case $w in
+      debian|ubuntu) family=deb; break ;;
+      fedora|rhel|centos|rocky|almalinux) family=rpm; pm=dnf; break ;;
+      suse|opensuse|opensuse-*|sles) family=rpm; pm=zypper; break ;;
+      arch) family=arch; break ;;
+    esac
+  done
+fi
+[ "$ARCH" = x86_64 ] || [ "$family" = arch ] || family=other
+
+# ---- release files --------------------------------------------------------
+release_json() {
+  if [ -n "${VOICEIO_RELEASE_JSON:-}" ]; then cat "$VOICEIO_RELEASE_JSON"
+  else fetch "https://api.github.com/repos/$REPO/releases/latest"; fi
+}
+
+# Print "URL DIGEST" for the first asset whose download URL matches the
+# regex $1 (DIGEST is "-" when GitHub gives none). In the API's JSON each
+# asset's "digest" comes before its "browser_download_url"; if that order
+# ever changed, the digest would be wrong and the check below would fail
+# closed, never pass a bad file.
+find_asset() {
+  printf '%s\n' "$RELEASE" | tr ',' '\n' | RE=$1 awk '
+    /"digest":/ { d = $0; sub(/.*"digest": *"?/, "", d); sub(/".*/, "", d) }
+    /"browser_download_url":/ {
+      u = $0; sub(/.*"browser_download_url": *"/, "", u); sub(/".*/, "", u)
+      if (u ~ ENVIRON["RE"]) { if (d == "" || d == "null") d = "-"; print u, d; exit }
+      d = ""
+    }'
+}
+
+sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+  else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+
+# Set $asset to "URL DIGEST" for the release file matching $1; false if none.
+pick_asset() {
+  if [ -z "${RELEASE:-}" ]; then
+    RELEASE=$(release_json) || die "could not read the latest release from GitHub"
+  fi
+  asset=$(find_asset "$1")
+  [ -n "$asset" ]
+}
+
+# Download $asset, check its sha256, install it with the given command (the
+# file path is appended).
+install_asset() {
+  url=${asset% *} digest=${asset#* }
+  file=${url##*/}
+  if [ "$digest" = - ] && [ "${VOICEIO_NO_VERIFY:-0}" != 1 ]; then
+    die "GitHub gives no checksum for $file, so it can't be verified. Set VOICEIO_NO_VERIFY=1 to install it anyway."
+  fi
+  say "downloading $url"
+  if [ "$DRY" = 1 ]; then
+    printf '  (dry run: would check sha256 against %s)\n' "$digest"
+  else
+    TMP=$(mktemp -d)
+    chmod 755 "$TMP"  # apt's _apt user must be able to read the file
+    fetch "$url" "$TMP/$file" || die "download failed: $url"
+    if [ "$digest" = - ]; then
+      say "not verified (VOICEIO_NO_VERIFY=1)"
+    else
+      got=$(sha256 "$TMP/$file")
+      [ "sha256:$got" = "$digest" ] || die "checksum mismatch for $file: got sha256:$got, expected $digest. Nothing was installed."
+      say "sha256 ok: $got"
+    fi
+  fi
+  say "installing $file (sudo, because the system package manager needs root)"
+  run $SUDO "$@" "${TMP:-.}/$file"
+}
+
+aur_has_voiceio() {
+  if [ -n "${VOICEIO_AUR_JSON:-}" ]; then cat "$VOICEIO_AUR_JSON"
+  else fetch 'https://aur.archlinux.org/rpc/v5/info?arg[]=voiceio' 2>/dev/null; fi \
+    | grep -q '"resultcount": *[1-9]'
+}
+
+python_route() {
+  say "installing the Python package $PYPKG"
+  if [ "$OS" = Linux ]; then
+    say "note: this builds evdev and needs a C compiler, Python headers, PortAudio and IBus;"
+    say "      if it fails, install those (https://github.com/Hugo0/voiceio/blob/main/INSTALL.md) and run this again"
+  fi
+  if command -v uv >/dev/null 2>&1; then
+    # onnxruntime has no wheels for Python 3.15 yet; uv fetches a usable Python if needed.
+    run uv tool install --python '>=3.11,<3.15' "$PYPKG"
+  elif command -v pipx >/dev/null 2>&1; then
+    py=$(command -v python3 || true)
+    if [ -n "$py" ] && "$py" -c 'import sys; sys.exit(sys.version_info < (3, 15))' 2>/dev/null; then
+      command -v python3.14 >/dev/null 2>&1 \
+        || die "python3 is 3.15+, which onnxruntime has no wheels for yet. Install python3.14 (Fedora: sudo dnf install python3.14 python3.14-devel), then run this again."
+      run pipx install --python python3.14 "$PYPKG"
+    else
+      run pipx install "$PYPKG"
+    fi
+  else
+    cat <<'EOF'
+voiceio install: neither uv nor pipx is installed. Install one, then run this again:
+  uv:   curl -LsSf https://astral.sh/uv/install.sh | sh
+  pipx: your package manager's pipx (apt/dnf install pipx, pacman -S python-pipx, brew install pipx)
+EOF
+    exit 1
+  fi
+  return 0
+}
+
+# ---- sudo, and an existing install ----------------------------------------
+SUDO=
+if [ "$family" != other ] && [ "$(id -u)" != 0 ]; then
+  if command -v sudo >/dev/null 2>&1; then SUDO=sudo
+  elif [ "$DRY" != 1 ]; then die "needs sudo (or run as root) to install the system package"; fi
+fi
+
+if existing=$(command -v voiceio 2>/dev/null); then
+  case $family:$existing in
+    deb:/usr/bin/voiceio|rpm:/usr/bin/voiceio) say "upgrading the packaged voiceio at $existing" ;;
+    *) say "voiceio is already installed at $existing. Upgrade it with: voiceio upgrade"; exit 0 ;;
+  esac
+fi
+
+# ---- install --------------------------------------------------------------
+case $family in
+  deb)
+    pick_asset 'voiceio_[^/]*_amd64\.deb$' || die "the latest release has no .deb; see https://github.com/$REPO#install"
+    install_asset apt-get install -y ;;
+  rpm)
+    if [ "$pm" = zypper ]; then set -- zypper --non-interactive install --allow-unsigned-rpm
+    else set -- dnf install -y; fi
+    if pick_asset 'voiceio-[^/]*\.x86_64\.rpm$'; then install_asset "$@"
+    else say "the latest release has no .rpm; using the Python package instead"; python_route; fi ;;
+  arch)
+    helper=
+    for h in yay paru; do command -v "$h" >/dev/null 2>&1 && { helper=$h; break; }; done
+    if [ -n "$helper" ] && aur_has_voiceio; then
+      say "installing the AUR package with $helper (it asks for sudo itself)"
+      run "$helper" -S --noconfirm voiceio
+    else
+      say "${helper:-no AUR helper (yay/paru) found}${helper:+: no voiceio package on the AUR}; using the Python package instead"
+      python_route
+    fi ;;
+  *) python_route ;;
+esac
+
+# ---- first-run setup ------------------------------------------------------
+if [ "$DRY" = 1 ]; then
+  say "then: voiceio setup"
+elif [ -t 1 ] && ( true </dev/tty ) 2>/dev/null && command -v voiceio >/dev/null 2>&1; then
+  say "running: voiceio setup"
+  voiceio setup </dev/tty
+else
+  say "installed. Now run: voiceio setup"
+  command -v voiceio >/dev/null 2>&1 || say "(open a new shell first if 'voiceio' is not found: ~/.local/bin may not be on PATH yet)"
+fi

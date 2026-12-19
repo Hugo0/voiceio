@@ -515,6 +515,7 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
     <p class="sub">Linux desktops differ, and an agent with a shell reads the errors and fixes them as it goes. Paste this into Claude Code, Codex or any coding agent. It follows <a href="/llms.txt">llms.txt</a>.</p>
     <div class="how" role="tablist" aria-label="How to install">
       <button type="button" role="tab" class="how-tab" data-how="agent" aria-selected="true">with your agent</button>
+      <button type="button" role="tab" class="how-tab" data-how="script" aria-selected="false">one line</button>
       <button type="button" role="tab" class="how-tab" data-how="hand" aria-selected="false">by hand</button>
     </div>
     <div class="cmds" data-panel="agent">
@@ -523,6 +524,15 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
         <button type="button" class="copy" data-copy="agent-prompt">copy</button>
 <pre id="agent-prompt" class="prompt">Install voiceio, local voice dictation for Linux and macOS, on this machine. Follow the agent runbook at https://voiceio.dev/llms.txt: detect my OS/distro, install the system packages if needed, install python-voiceio[desktop] (or python-voiceio[desktop,cohere] if I want Cohere Transcribe 2.0 Nano) with pipx, and run the non-interactive setup. Before setup, ask me which hotkey I want, which model I want (Parakeet-TDT or Cohere Transcribe 2.0 Nano), and whether to keep my recordings on this computer so voiceio can learn my voice (they never leave my machine). Finish with voiceio doctor and fix whatever it reports.</pre>
       </div>
+    </div>
+    <div class="cmds" data-panel="script" hidden>
+      <div class="cmd">
+        <span class="label">linux / macos</span>
+        <button type="button" class="copy" data-copy="c-script">copy</button>
+<pre id="c-script"><span class="c"># .deb on Debian/Ubuntu, .rpm or AUR where there is one, else uv/pipx</span>
+<span class="p">$</span> curl -fsSL https://voiceio.dev/install.sh | sh</pre>
+      </div>
+      <p class="after">It checks the download against GitHub's SHA-256, uses sudo only for the package manager, then runs <code>voiceio setup</code>. <a href="/install.sh">Read the script</a>, or see what it would do: <code>curl -fsSL https://voiceio.dev/install.sh | sh -s -- --dry-run</code></p>
     </div>
     <div class="cmds" data-panel="hand" hidden>
       <div class="cmd">
