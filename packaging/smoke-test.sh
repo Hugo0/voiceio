@@ -11,7 +11,7 @@ bundle=/usr/lib/voiceio
 site=$(ls -d "$bundle"/lib/python3.*/site-packages)
 
 echo "== voiceio --version"
-ver=$(voiceio --version | awk '{print $NF}')
+ver=$(voiceio --version); ver=${ver##* }   # no awk: tumbleweed's base image lacks it
 echo "voiceio $ver"
 # EXPECT_VERSION (a tag such as v1.25.1): the package must be that release,
 # not whatever "latest" was when the test fetched it.

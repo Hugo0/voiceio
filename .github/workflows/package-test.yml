@@ -88,7 +88,7 @@ jobs:
       - name: Install
         run: |
           DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/voiceio.deb
-          test "$(voiceio --version | awk '{print $NF}')" = "${TAG#v}"
+          test "$(v=$(voiceio --version); echo "${v##* }")" = "${TAG#v}"
       - name: Smoke test
         run: packaging/smoke-test.sh
       - name: Remove
@@ -134,7 +134,7 @@ jobs:
       - name: Install
         run: |
           ${{ matrix.install }}
-          test "$(voiceio --version | awk '{print $NF}')" = "${TAG#v}"
+          test "$(v=$(voiceio --version); echo "${v##* }")" = "${TAG#v}"
       - name: Smoke test
         run: packaging/smoke-test.sh
       - name: Remove
@@ -193,7 +193,7 @@ jobs:
         if: env.RUN_IT == 'true'
         run: |
           VOICEIO_TEST_HOOKS=1 VOICEIO_RELEASE_JSON=/tmp/release.json sh site/install.sh
-          test "$(voiceio --version | awk '{print $NF}')" = "${TAG#v}"
+          test "$(v=$(voiceio --version); echo "${v##* }")" = "${TAG#v}"
       - name: Smoke test
         if: env.RUN_IT == 'true'
         run: test "$(cd "$(dirname "$(command -v voiceio)")" && pwd -P)" = /usr/bin && packaging/smoke-test.sh
@@ -243,6 +243,6 @@ jobs:
       - name: Install
         run: |
           pacman -U --noconfirm /home/builder/pkg/voiceio-*.pkg.tar.zst
-          test "$(voiceio --version | awk '{print $NF}')" = "${TAG#v}"
+          test "$(v=$(voiceio --version); echo "${v##* }")" = "${TAG#v}"
       - name: Smoke test
         run: packaging/smoke-test.sh

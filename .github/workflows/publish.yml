@@ -109,7 +109,7 @@ jobs:
       - name: Install
         run: |
           dnf -y install rpm/*.x86_64.rpm
-          test "$(voiceio --version | awk '{print $NF}')" = "${GITHUB_REF_NAME#v}"
+          test "$(v=$(voiceio --version); echo "${v##* }")" = "${GITHUB_REF_NAME#v}"
       - name: Smoke test
         run: packaging/smoke-test.sh
       - name: Remove
