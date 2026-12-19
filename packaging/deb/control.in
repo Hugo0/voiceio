@@ -11,7 +11,7 @@ Priority: optional
 Homepage: https://voiceio.dev/
 Description: local voice dictation for Linux
  Press a hotkey, speak, and the text appears at your cursor. Speech is
- transcribed on this computer with Whisper; nothing is sent anywhere.
+ transcribed on this computer; nothing is sent anywhere.
  Streams a live preview into any app through IBus on Wayland and X11.
  .
  This package bundles its own Python and Python libraries in
