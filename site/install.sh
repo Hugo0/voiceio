@@ -39,6 +39,7 @@ PYPKG='python-voiceio[desktop]'
 DRY=${VOICEIO_DRY_RUN:-0}
 VERSION=${VOICEIO_VERSION:-}
 TMP=
+FETCH_MAX=
 RELEASE=   # the release JSON, read once (never an inherited variable)
 
 say() { printf '==> %s\n' "$*"; }
@@ -79,19 +80,29 @@ run() {
   [ "$DRY" = 1 ] || "$@" </dev/null
 }
 
-fetch() {  # fetch URL [FILE]
-  if command -v curl >/dev/null 2>&1; then
-    if [ $# -gt 1 ]; then curl -fsSL --proto "$PROTO" --tlsv1.2 -o "$2" "$1"
-    else curl -fsSL --proto "$PROTO" --tlsv1.2 "$1"; fi
-  elif command -v wget >/dev/null 2>&1; then
-    # BusyBox wget has no --https-only, and without it a redirect could
-    # drop to plain HTTP: ask for curl instead.
-    wget --help 2>&1 | grep -q -- --https-only \
-      || die "this wget can't be limited to HTTPS (BusyBox?); install curl and run this again"
-    wget -q --https-only -O "${2:--}" "$1"
-  else
-    die "needs curl or wget"
+# Which download client can be used: curl, or a GNU wget (one that has
+# --https-only); empty when neither. BusyBox wget has no --https-only and
+# can't be held to HTTPS, so it doesn't count.
+fetch_client() {
+  if command -v curl >/dev/null 2>&1; then echo curl
+  elif command -v wget >/dev/null 2>&1 && wget --help 2>&1 | grep -q -- --https-only; then echo wget
   fi
+}
+
+# fetch URL [FILE]. With $FETCH_MAX set (seconds), one attempt is cut off
+# after about that long (curl: the whole transfer; wget: each network wait).
+fetch() {
+  case $(fetch_client) in
+    curl)
+      if [ $# -gt 1 ]; then curl -fsSL --proto "$PROTO" --tlsv1.2 ${FETCH_MAX:+--max-time "$FETCH_MAX"} -o "$2" "$1"
+      else curl -fsSL --proto "$PROTO" --tlsv1.2 ${FETCH_MAX:+--max-time "$FETCH_MAX"} "$1"; fi ;;
+    wget) wget -q --https-only ${FETCH_MAX:+-T "$FETCH_MAX" -t 1} -O "${2:--}" "$1" ;;
+    *)
+      if command -v wget >/dev/null 2>&1; then
+        die "this wget can't be limited to HTTPS (BusyBox?); install curl and run this again"
+      fi
+      die "needs curl or wget" ;;
+  esac
 }
 
 cleanup() { [ -z "$TMP" ] || rm -rf "$TMP"; }
@@ -101,7 +112,7 @@ trap 'exit 130' INT TERM
 # ---- what machine is this -------------------------------------------------
 OS=${VOICEIO_UNAME_S:-$(uname -s)}
 ARCH=${VOICEIO_UNAME_M:-$(uname -m)}
-ID='' ID_LIKE='' pm=''
+ID='' ID_LIKE='' pm='' aur=''
 OSREL=${VOICEIO_OS_RELEASE:-/etc/os-release}
 if [ "$OS" = Linux ] && [ -r "$OSREL" ]; then
   ID=$(sed -n 's/^ID=//p' "$OSREL" | tr -d '"' | head -n1)
@@ -153,6 +164,9 @@ read_release() {
   RELEASE=$(release_json) || die "could not read the ${VERSION:-latest} release from GitHub"
 }
 
+# Epoch seconds now (VOICEIO_NOW only sets the release's age, never this).
+now_s() { date -u +%s; }
+
 # Seconds since the release was published; empty when unknown.
 release_age() {
   ts=$(printf '%s\n' "$RELEASE" | tr ',' '\n' | sed -n 's/.*"published_at": *"\([0-9-]*\)T\([0-9:]*\)Z".*/\1 \2/p' | head -n1)
@@ -164,28 +178,44 @@ release_age() {
 
 # Set $asset to "URL DIGEST" for the release file matching $1; false if none.
 # A release under 30 minutes old may still be uploading its packages (they
-# are built after the release is created): look again for up to ~2 minutes.
+# are built after the release is created), and an asset whose upload hasn't
+# finished has no digest yet: look again for up to ~2 minutes, all told.
+# A failed look is retried too; the checksum check itself never relaxes.
 pick_asset() {
   [ -n "$RELEASE" ] || read_release
   asset=$(find_asset "$1")
-  [ -z "$asset" ] || return 0
+  asset_ready && return 0
   age=$(release_age)
-  [ -n "$age" ] && [ "$age" -lt 1800 ] || return 1
+  if [ -z "$age" ] || [ "$age" -ge 1800 ]; then
+    [ -n "$asset" ] || return 1; return 0   # an old release: what it has is all it gets
+  fi
   wait=${VOICEIO_ASSET_WAIT:-15}
   if [ "$DRY" = 1 ]; then
     say "this release is ${age}s old and its package isn't uploaded yet (dry run: a real run waits up to 2 minutes for it)"
-    return 1
+    [ -n "$asset" ] || return 1; return 0
   fi
   say "this release is ${age}s old and its package isn't uploaded yet; waiting up to 2 minutes for it"
+  deadline=$(($(now_s) + 120))
   tries=0
   while [ "$tries" -lt 8 ]; do
     tries=$((tries + 1))
     sleep "$wait"
-    read_release
-    asset=$(find_asset "$1")
-    [ -z "$asset" ] || return 0
+    left=$((deadline - $(now_s)))
+    [ "$left" -gt 0 ] || break
+    if json=$(FETCH_MAX=$left; release_json 2>/dev/null); then
+      RELEASE=$json
+      asset=$(find_asset "$1")
+      asset_ready && return 0
+    else
+      say "could not read the release from GitHub; trying again"
+    fi
   done
-  return 1
+  [ -n "$asset" ] || return 1; return 0   # no digest yet: install_asset refuses it
+}
+
+# Is $asset there with its digest (or is checking switched off)?
+asset_ready() {
+  [ -n "$asset" ] && { [ "${asset#* }" != - ] || [ "${VOICEIO_NO_VERIFY:-0}" = 1 ]; }
 }
 
 # Download $asset, check its sha256, install it with the given command (the
@@ -221,10 +251,20 @@ install_asset() {
   fi
 }
 
-aur_has_voiceio() {
-  if [ -n "${VOICEIO_AUR_JSON:-}" ]; then cat "$VOICEIO_AUR_JSON"
-  else fetch 'https://aur.archlinux.org/rpc/v5/info?arg[]=voiceio' 2>/dev/null; fi \
-    | grep -q '"resultcount": *[1-9]'
+# Does the AUR have voiceio? Sets $aur to yes, no, or unknown (no usable
+# download client, or the query failed): "unknown" is never reported as "no".
+aur_lookup() {
+  if [ -n "${VOICEIO_AUR_JSON:-}" ]; then aur_json=$(cat "$VOICEIO_AUR_JSON") || aur_json=
+  elif [ -n "$(fetch_client)" ]; then
+    aur_json=$(fetch 'https://aur.archlinux.org/rpc/v5/info?arg[]=voiceio' 2>/dev/null) || aur_json=
+  else
+    aur_json=
+  fi
+  case $aur_json in
+    *'"resultcount":'*)
+      if printf '%s\n' "$aur_json" | grep -q '"resultcount": *[1-9]'; then aur=yes; else aur=no; fi ;;
+    *) aur=unknown ;;
+  esac
 }
 
 python_route() {
@@ -260,7 +300,14 @@ EOF
 if existing=$(command -v voiceio 2>/dev/null); then
   case $family:$existing in
     deb:/usr/bin/voiceio|rpm:/usr/bin/voiceio) say "upgrading the packaged voiceio at $existing" ;;
-    *) say "voiceio is already installed at $existing. Upgrade it with: voiceio upgrade"; exit 0 ;;
+    *)
+      if [ -n "$VERSION" ]; then
+        # A pin asks for one exact release: say so if this isn't it.
+        have=$("$existing" --version 2>/dev/null </dev/null | sed -n 's/^voiceio //p' | head -n1) || have=
+        if [ "v$have" = "$VERSION" ]; then say "voiceio $VERSION is already installed at $existing"; exit 0; fi
+        die "voiceio ${have:-of another version} is already installed at $existing, not $VERSION. To replace it with $VERSION: uv tool install --python '>=3.11,<3.15' '$PYPKG'  (pipx: pipx install --force '$PYPKG')"
+      fi
+      say "voiceio is already installed at $existing. Upgrade it with: voiceio upgrade"; exit 0 ;;
   esac
 fi
 
@@ -281,13 +328,19 @@ case $family in
       # The AUR serves only its current PKGBUILD: it can't install a pinned release.
       say "the AUR can't install a pinned release ($VERSION); using the Python package instead"
       python_route
-    elif [ -n "$helper" ] && aur_has_voiceio; then
+    elif [ -n "$helper" ] && aur_lookup && [ "$aur" = yes ]; then
       if [ "$DRY" != 1 ] && ! ( true </dev/tty ) 2>/dev/null; then
         die "no terminal to review the PKGBUILD in, so nothing was installed. Run this yourself: $helper -S voiceio"
       fi
       say "installing the AUR package with $helper: review the PKGBUILD it shows you; it asks for sudo itself"
       printf '  $ %s -S voiceio\n' "$helper"
       [ "$DRY" = 1 ] || "$helper" -S voiceio </dev/tty
+    elif [ -n "$helper" ] && [ "$aur" = unknown ]; then
+      if [ -z "$(fetch_client)" ]; then why="no curl (or wget that can be held to HTTPS) to ask it with"
+      else why="the lookup failed"; fi
+      say "could not ask the AUR whether it has voiceio ($why); using the Python package instead"
+      say "(for the AUR package instead, run: $helper -S voiceio)"
+      python_route
     else
       say "${helper:-no AUR helper (yay/paru) found}${helper:+: no voiceio package on the AUR}; using the Python package instead"
       python_route

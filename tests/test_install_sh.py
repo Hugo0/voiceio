@@ -62,7 +62,8 @@ def env(tmp_path):
         p.chmod(0o755)
 
     def run(distro: str | None = None, *, release: str | None = None, args=("--dry-run",),
-            stubs=(), extra: dict | None = None) -> subprocess.CompletedProcess:
+            stubs=(), extra: dict | None = None,
+            new_session: bool = False) -> subprocess.CompletedProcess:
         for s in stubs:
             stub(s)
         e = {"PATH": str(bin_dir), "HOME": str(tmp_path), "VOICEIO_UNAME_M": "x86_64",
@@ -76,8 +77,11 @@ def env(tmp_path):
         rel.write_text(release if release is not None else _release({DEB: "sha256:" + "a" * 64}))
         e["VOICEIO_RELEASE_JSON"] = str(rel)
         e.update(extra or {})
+        # new_session: no controlling terminal, so /dev/tty can't be opened
+        # even when pytest itself runs in one (stdin=DEVNULL alone keeps it).
         return subprocess.run([SHELL, str(SCRIPT), *args], env=e, capture_output=True,
-                              text=True, timeout=30, stdin=subprocess.DEVNULL)
+                              text=True, timeout=30, stdin=subprocess.DEVNULL,
+                              start_new_session=new_session)
 
     run.tmp = tmp_path
     return run
@@ -265,34 +269,89 @@ def test_headless_arch_with_the_aur_fails(env):
     """review #11: nothing installed must not exit 0."""
     aur = env.tmp / "aur.json"
     aur.write_text('{"resultcount":1}')
-    r = env("arch", args=(), stubs=["yay"], extra={"VOICEIO_AUR_JSON": str(aur)})
+    r = env("arch", args=(), stubs=["yay"], extra={"VOICEIO_AUR_JSON": str(aur)},
+            new_session=True)
     assert r.returncode != 0 and "nothing was installed" in r.stderr
     assert not (env.tmp / "calls").exists()
 
 
-def _fresh(env, assets, *, later=None):
-    """A release published 60s ago; a stub sleep swaps in `later` (if any)."""
-    rel = _release(assets, published="2026-12-19T12:00:00Z")
+PUBLISHED = "2026-12-19T12:00:00Z"
+PUBLISHED_EPOCH = 1797681600          # PUBLISHED in epoch seconds
+
+
+def _script(path: Path, body: str) -> None:
+    path.unlink(missing_ok=True)
+    path.write_text("#!/bin/sh\n" + body)
+    path.chmod(0o755)
+
+
+def _fresh(env, assets, *, later=None, date="stub", clock_step=0):
+    """A release published 60s ago. A stub sleep logs itself, swaps in
+    `later` (if any; a list: one per sleep, None = that read fails) and moves
+    the stub clock on by `clock_step` seconds.
+
+    date="stub": a deterministic `date` (not the host's: BSD date has no -d,
+    so these tests would fail on macOS). "host"/"busybox" use that real date
+    for the release's age (the stub clock still drives the deadline)."""
+    rel = _release(assets, published=PUBLISHED)
+    bin_dir, tmp = env.tmp / "bin", env.tmp
+    real_date = shutil.which("date")
+    (tmp / "clock").write_text("1000000000")
+    if date == "busybox":
+        (tmp / "bb").mkdir(exist_ok=True)   # busybox picks the applet by name
+        (tmp / "bb" / "date").unlink(missing_ok=True)
+        (tmp / "bb" / "date").symlink_to(shutil.which("busybox"))
+        parse = f'exec "{tmp}/bb/date" "$@"'
+    elif date == "host":
+        parse = f'exec "{real_date}" "$@"'
+    else:
+        parse = f"echo {PUBLISHED_EPOCH}"
+    # `date -u -d "..." +%s`: the release's age. `date -u +%s`: the clock.
+    _script(bin_dir / "date", f'case " $* " in *" -d "*) {parse} ;; *) cat "{tmp}/clock" ;; esac\n')
     if later is not None:
-        (env.tmp / "later.json").write_text(later)
-        sleep = env.tmp / "bin" / "sleep"
-        sleep.write_text(f'#!/bin/sh\necho "sleep $*" >> "{env.tmp}/calls"\n'
-                         f'cat "{env.tmp}/later.json" > "{env.tmp}/release.json"\n')
-        sleep.chmod(0o755)
-    import calendar
-    import time
-    now = calendar.timegm(time.strptime("2026-12-19T12:01:00Z", "%Y-%m-%dT%H:%M:%SZ"))
+        laters = later if isinstance(later, list) else [later] * 99
+        for i, text in enumerate(laters):
+            if text is not None:
+                (tmp / f"later{i}.json").write_text(text)
+        _script(bin_dir / "sleep",
+                f'echo "sleep $*" >> "{tmp}/calls"\n'
+                f'n=$(cat "{tmp}/n" 2>/dev/null || echo 0); echo $((n + 1)) > "{tmp}/n"\n'
+                f'rm -f "{tmp}/release.json"; [ ! -f "{tmp}/later$n.json" ] '
+                f'|| cat "{tmp}/later$n.json" > "{tmp}/release.json"\n'
+                f'echo $(($(cat "{tmp}/clock") + {clock_step})) > "{tmp}/clock"\n')
+    now = PUBLISHED_EPOCH + 60
     return rel, {"VOICEIO_NOW": str(now), "VOICEIO_ASSET_WAIT": "0"}
 
 
-def test_a_fresh_release_waits_for_its_deb(env):
-    """review #12: the .deb is uploaded after the release is created."""
+def _deb_later(env):
     pkg_dir = env.tmp / "dl"
-    pkg_dir.mkdir()
+    pkg_dir.mkdir(exist_ok=True)
     (pkg_dir / DEB).write_bytes(b"deb")
-    later = _release({DEB: "sha256:" + hashlib.sha256(b"deb").hexdigest()},
-                     base=f"file://{pkg_dir}/", published="2026-12-19T12:00:00Z")
-    rel, extra = _fresh(env, {}, later=later)
+    return _release({DEB: "sha256:" + hashlib.sha256(b"deb").hexdigest()},
+                    base=f"file://{pkg_dir}/", published=PUBLISHED)
+
+
+def _date_parses(kind: str) -> bool:
+    cmd = {"host": [shutil.which("date") or "date"],
+           "busybox": [shutil.which("busybox") or "busybox", "date"]}[kind]
+    try:
+        r = subprocess.run([*cmd, "-u", "-d", "2026-12-19 12:00:00", "+%s"],
+                           capture_output=True, text=True, timeout=10)
+    except OSError:
+        return False
+    return r.stdout.strip() == str(PUBLISHED_EPOCH)
+
+
+@pytest.mark.parametrize("date", [
+    "stub",
+    pytest.param("host", marks=pytest.mark.skipif(not _date_parses("host"),
+                                                  reason="this date has no GNU -d")),
+    pytest.param("busybox", marks=pytest.mark.skipif(not _date_parses("busybox"),
+                                                     reason="no busybox date")),
+])
+def test_a_fresh_release_waits_for_its_deb(env, date):
+    """review #12: the .deb is uploaded after the release is created."""
+    rel, extra = _fresh(env, {}, later=_deb_later(env), date=date)
     r = env("ubuntu", release=rel, args=(), stubs=["apt-get", "sudo"], extra=extra)
     assert r.returncode == 0, r.stderr
     assert "waiting up to 2 minutes" in r.stdout and "sha256 ok" in r.stdout
@@ -301,10 +360,51 @@ def test_a_fresh_release_waits_for_its_deb(env):
 
 
 def test_a_fresh_release_gives_up_after_a_bounded_wait(env):
-    rel, extra = _fresh(env, {}, later=_release({}, published="2026-12-19T12:00:00Z"))
+    rel, extra = _fresh(env, {}, later=_release({}, published=PUBLISHED))
     r = env("ubuntu", release=rel, args=(), stubs=["apt-get", "sudo"], extra=extra)
     assert r.returncode == 1 and "has no .deb" in r.stderr
     assert (env.tmp / "calls").read_text().count("sleep 0") == 8
+
+
+def test_a_fresh_asset_without_a_digest_yet_is_waited_for(env):
+    """An asset whose upload hasn't finished has no digest: wait, don't refuse."""
+    rel, extra = _fresh(env, {DEB: None}, later=_deb_later(env))
+    r = env("ubuntu", release=rel, args=(), stubs=["apt-get", "sudo"], extra=extra)
+    assert r.returncode == 0, r.stderr
+    assert "sha256 ok" in r.stdout
+    assert (env.tmp / "calls").read_text().count("sleep 0") == 1
+
+
+def test_a_fresh_asset_that_never_gets_a_digest_is_still_refused(env):
+    rel, extra = _fresh(env, {DEB: None}, later=_release({DEB: None}, published=PUBLISHED))
+    r = env("ubuntu", release=rel, args=(), stubs=["apt-get", "sudo"], extra=extra)
+    assert r.returncode == 1 and "no checksum" in r.stderr
+    calls = (env.tmp / "calls").read_text()
+    assert calls.count("sleep 0") == 8 and "apt-get" not in calls
+
+
+def test_a_failed_release_read_while_waiting_is_retried(env):
+    rel, extra = _fresh(env, {}, later=[None, _deb_later(env)])
+    r = env("ubuntu", release=rel, args=(), stubs=["apt-get", "sudo"], extra=extra)
+    assert r.returncode == 0, r.stderr
+    assert "trying again" in r.stdout and "sha256 ok" in r.stdout
+    assert (env.tmp / "calls").read_text().count("sleep 0") == 2
+
+
+def test_the_wait_has_a_wall_clock_deadline_and_caps_each_request(env):
+    """Each sleep moves the clock 50s: the third would pass the 2-minute mark.
+    Each metadata read is cut off at the time that's left (curl --max-time)."""
+    rel, extra = _fresh(env, {}, later=_release({}, published=PUBLISHED), clock_step=50)
+    _script(env.tmp / "bin" / "curl",
+            f'echo "curl $*" >> "{env.tmp}/calls"\ncat "{env.tmp}/release.json"\n')
+    (env.tmp / "release.json").write_text(rel)
+    r = env("ubuntu", release=rel, args=(), stubs=["apt-get", "sudo"],
+            extra={**extra, "VOICEIO_RELEASE_JSON": ""})
+    assert r.returncode == 1 and "has no .deb" in r.stderr
+    calls = (env.tmp / "calls").read_text()
+    assert calls.count("sleep 0") == 3
+    assert "--max-time 70 " in calls and "--max-time 20 " in calls
+    assert calls.splitlines()[0].startswith("curl ") and "--max-time" not in calls.splitlines()[0]
 
 
 def test_an_old_release_without_an_rpm_does_not_wait(env):
@@ -312,6 +412,36 @@ def test_an_old_release_without_an_rpm_does_not_wait(env):
     assert r.returncode == 0, r.stderr
     calls = (env.tmp / "calls").read_text()
     assert "sleep" not in calls and "pipx install" in calls
+
+
+def test_arch_with_a_wget_that_cannot_ask_the_aur_says_so(env):
+    """A refused wget means "couldn't ask", never "not on the AUR"."""
+    (env.tmp / "bin" / "curl").unlink()
+    _script(env.tmp / "bin" / "wget", 'echo "Usage: wget [-cqS] [-O FILE] URL"\n')
+    r = env("arch", stubs=["yay", "pipx"])
+    assert r.returncode == 0, r.stderr
+    assert "could not ask the AUR" in r.stdout and "no curl" in r.stdout
+    assert "no voiceio package on the AUR" not in r.stdout and "yay -S voiceio" in r.stdout
+
+
+def test_arch_with_a_failed_aur_lookup_says_so(env):
+    _script(env.tmp / "bin" / "curl", "exit 22\n")
+    r = env("arch", stubs=["yay", "pipx"])
+    assert r.returncode == 0, r.stderr
+    assert "could not ask the AUR whether it has voiceio (the lookup failed)" in r.stdout
+    assert "no voiceio package on the AUR" not in r.stdout
+
+
+@pytest.mark.parametrize("have, ok", [("1.24.8", True), ("1.25.1", False)])
+def test_an_existing_install_and_a_different_pin(env, have, ok):
+    _script(env.tmp / "bin" / "voiceio", f'[ "$1" = --version ] && echo "voiceio {have}"\n')
+    r = env("ubuntu", stubs=["uv"], args=("--dry-run", "--version", "1.24.8"),
+            extra={"VOICEIO_UNAME_M": "aarch64"})
+    if ok:
+        assert r.returncode == 0 and "v1.24.8 is already installed" in r.stdout
+    else:
+        assert r.returncode == 1 and "voiceio 1.25.1 is already installed" in r.stderr
+        assert "uv tool install --python '>=3.11,<3.15' 'python-voiceio[desktop]==1.24.8'" in r.stderr
 
 
 def test_a_wget_without_https_only_is_refused(env):
