@@ -191,6 +191,10 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
     )
     _progress("config", status="written", path=str(CONFIG_PATH))
 
+    # ── First-dictation selftest (model + bundled clip; never downloads) ──
+    from voiceio.selftest import after_setup
+    after_setup(interactive=False, progress=_progress)
+
     # ── IBus engine component (best-effort) ─────────────────────────────
     if (checks["is_linux"] and checks["ibus"] and checks["ibus_gi"]
             and checks.get("ibus_in_use", True)):

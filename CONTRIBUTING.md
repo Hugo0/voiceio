@@ -71,6 +71,7 @@ voiceio/
 ├── report.py        # `doctor --report`: the scrubbed public install report and its post
 ├── replies.py       # Answers to your posted reports (`voiceio replies`, doctor's nudge)
 ├── demo.py          # Guided tour (voiceio demo)
+├── selftest.py      # `doctor --selftest` + end of setup: model loads, bundled clip transcribes, typers
 ├── clipboard_read.py # Clipboard / primary-selection read/write
 ├── focus.py         # Focused window's app id + title (Hyprland, sway, niri, X11)
 ├── wordfreq.py      # Word frequency lookup, edit distance
@@ -87,7 +88,8 @@ voiceio/
 ├── bubble/          # macOS recording bubble: a pill with the words so far, drawn by an
 │                    #   AppKit helper process (_panel.py) driven over stdin like the tray
 ├── tts/             # Text-to-speech engines (piper, espeak, edge-tts) + chain
-├── data/            # Shipped static files (udev uaccess rule, macOS launcher source)
+├── data/            # Shipped static files (udev uaccess rule, macOS launcher source,
+│                    #   selftest-en.wav: LibriSpeech CC BY 4.0 clip, attribution beside it)
 ├── models/          # Bundled Silero VAD (ONNX)
 └── sounds/          # WAV audio cues
 ```

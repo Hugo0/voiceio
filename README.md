@@ -101,7 +101,7 @@ Offline TTS (`piper`, `edge-tts`, or your own cloned voice running at 2× realti
 
 ## Docs & Configuration
 
-Config lives in `~/.config/voiceio/config.toml` ([config.example.toml](config.example.toml)); edit with `voiceio config set section.key value`. Run `voiceio doctor` (or `voiceio doctor --fix`) anytime.
+Config lives in `~/.config/voiceio/config.toml` ([config.example.toml](config.example.toml)); edit with `voiceio config set section.key value`. Run `voiceio doctor` (or `voiceio doctor --fix`) anytime; if dictation never types anything, `voiceio doctor --selftest` checks the model and transcription without a mic and names the stage that fails.
 
 | Guide | What it covers |
 |---|---|

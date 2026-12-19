@@ -112,6 +112,8 @@ def run_wizard() -> None:
     _step_llm(state)             # 6
     _step_advanced(state)        # 7
     _step_finalize(state)        # 8
+    from voiceio.selftest import after_setup
+    after_setup(interactive=True)
     _print_ready_panel(state.hotkey, autostart=state.autostart and not state.app_missing)
 
 

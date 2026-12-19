@@ -134,6 +134,7 @@ def build_report(
     comment: str = "",
     works: str = "",
     last_error: str = "",
+    selftest: str = "",
     cfg=None,
 ) -> str:
     """The exact public text: short, plain, and scrubbed."""
@@ -200,6 +201,8 @@ def build_report(
     lines.append("failed: " + "; ".join(failed) if failed else "failed: none")
     if warned:
         lines.append("warnings: " + "; ".join(warned))
+    if selftest:
+        lines.append(f"selftest: {_clip(' '.join(selftest.split()), 200)}")
     if last_error:
         lines.append(f"last error: {_short(last_error)}")
     comment = "".join(c if c.isprintable() else " " for c in _ESCAPE.sub("", comment))

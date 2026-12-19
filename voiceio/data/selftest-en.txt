@@ -1,0 +1,12 @@
+selftest-en.wav: the clip `voiceio doctor --selftest` transcribes
+
+Text:    "I also offered to help your brother to escape, but he would not go."
+Source:  LibriSpeech ASR corpus, dev-clean, utterance 1272-135031-0006
+         (speaker 1272), https://www.openslr.org/12/
+Authors: Vassil Panayotov, Guoguo Chen, Daniel Povey, Sanjeev Khudanpur,
+         "LibriSpeech: an ASR corpus based on public domain audio books",
+         ICASSP 2015. The audio comes from LibriVox public-domain recordings.
+License: Creative Commons Attribution 4.0 International (CC BY 4.0),
+         https://creativecommons.org/licenses/by/4.0/
+Changes: decoded from FLAC to 16 kHz mono 16-bit PCM WAV; the content is
+         unchanged (4.1 s).

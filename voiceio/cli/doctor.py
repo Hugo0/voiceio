@@ -11,6 +11,9 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--fix", action="store_true", help="Try to fix what is broken")
     p.add_argument("--live", action="store_true",
                    help="Also record from the mic and transcribe it")
+    p.add_argument("--selftest", action="store_true",
+                   help="Headless first-dictation check, no mic or desktop needed: load the "
+                        "model, transcribe a bundled clip, probe the typers")
     p.add_argument("--report", action="store_true",
                    help="Post a short anonymous report to the public feedback board "
                         "(shows it and asks first)")
@@ -74,6 +77,9 @@ def _run_privileged(description: str, argv: list[str], timeout: float,
 
 def _cmd_doctor(args: argparse.Namespace) -> None:
     """Run diagnostic health check, offer to fix issues."""
+    if getattr(args, "selftest", False):
+        _cmd_selftest(args)
+        return
     if not sys.platform.startswith("linux"):
         print("Note: voiceio targets Linux; other platforms are best-effort.\n",
               file=sys.stderr)
@@ -273,6 +279,22 @@ def _cmd_doctor(args: argparse.Namespace) -> None:
         _share_report(args, report, missing_deps, [p for p, _, _ in perm_issues])
     telemetry.offer()
     sys.exit(0 if report.all_ok and not stale_paths else 1)
+
+
+def _cmd_selftest(args: argparse.Namespace) -> None:
+    """`doctor --selftest`: exit 0 only if the model loads and the bundled clip
+    transcribes. With --report, file a report (shown and confirmed first)."""
+    from voiceio import selftest
+    print("voiceio selftest (no microphone or desktop needed)\n")
+    result = selftest.run()
+    print()
+    if result.passed:
+        print("Model and transcription work. Typing into apps needs your desktop: "
+              "press your hotkey in a text field to try it.")
+    elif result.failed is not None:
+        print(f"Failed stage: {result.failed.name}")
+    selftest.offer_report(result, yes=args.yes, force=args.report, comment=args.comment)
+    sys.exit(0 if result.passed else 1)
 
 
 def _rewrite_stale_paths(stale: list[tuple[str, str, str]]) -> bool:

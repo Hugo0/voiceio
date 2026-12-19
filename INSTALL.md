@@ -166,11 +166,23 @@ voiceio service status      # expect "running"
 Expected: `doctor` exits 0, shows a working typer backend (ibus preferred) and a
 hotkey backend. A microphone + streaming check is available via `voiceio doctor --live`
 (needs a TTY and live audio — skip in headless/agent contexts).
+`voiceio doctor --selftest` needs neither: it loads the model (downloading it,
+size shown, if needed), transcribes a bundled spoken clip and prints
+`✓ transcribe — heard: "…"`, then says which typers are available. It exits 0
+only when the model and transcription work; typing into a window can't be
+verified headless, so typers show as "not verified here". `voiceio setup`
+runs the same model + transcription check at its end (`step=selftest`).
 
 Tell the user: press the hotkey (default **Ctrl+Alt+V**) in any app, speak, then
 press it again to commit.
 
 ## 6. Troubleshooting (decision tree, keyed on real output)
+
+- **Installed, but dictation never produced text** → `voiceio doctor --selftest`.
+  Each stage prints `✓` or `✗ stage — what failed — the fix`: `model` (load or
+  download), `transcribe` (the bundled clip), `type (<backend>)`. From a
+  terminal a failure offers (default No) to post a report naming the stage;
+  `voiceio doctor --selftest --report` shows that report and asks before posting.
 
 - **`voiceio: command not found`** → PATH missing `~/.local/bin`. Run
   `pipx ensurepath` then open a new shell, or `export PATH="$HOME/.local/bin:$PATH"`.

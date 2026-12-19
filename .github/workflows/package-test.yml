@@ -1,7 +1,10 @@
 name: Package test
 
 # Installs the released .deb and .rpm and builds + installs the AUR package on
-# clean containers, then runs packaging/smoke-test.sh. Runs after every release
+# clean containers, then runs packaging/smoke-test.sh (which includes
+# `voiceio doctor --selftest`: the default model, whisper small, downloads and
+# must transcribe the bundled clip; typing is not verified headless, and
+# GNOME/IBus injection is untested here). Runs after every release
 # (once the .deb and .rpm are attached) and on demand.
 on:
   workflow_run:
