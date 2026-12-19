@@ -98,6 +98,41 @@ def test_transcript_mismatch_fails_naming_the_stage_and_fix(on_disk):
     assert "expected" in lines[1] and lines[1].endswith("voiceio models use small")
 
 
+def test_user_corrections_neither_score_nor_reach_the_report(on_disk, monkeypatch):
+    """review #1: a personal correction rewrites the pipeline's text; the
+    selftest scores the decoder's raw words and the report carries none."""
+    from voiceio.config import CORRECTIONS_PATH
+    from voiceio.corrections import CorrectionDict
+    CorrectionDict(CORRECTIONS_PATH).add("your brother", "my secret project codename zeta")
+    build = _builder("I also offered to help your brother to escape, but he would not go.")
+    eng = build(_cfg())
+    t = eng.transcribe(selftest.load_sample())
+    assert "zeta" in t.text   # the rule is live in this engine's pipeline
+    r = selftest.run(_cfg(), typers=False, out=lambda _l: None, build=build)
+    assert r.passed and "zeta" not in r.heard
+    # And a failing run's report line holds no transcript at all.
+    bad = _builder("Thank you your brother.")
+    r = selftest.run(_cfg(), typers=False, out=lambda _l: None, build=bad)
+    line = selftest.report_line(r)
+    assert line.startswith("FAILED at transcribe: ") and "%" in line
+    assert "Thank" not in line and "brother" not in line and "zeta" not in line
+
+
+def test_report_line_never_falls_back_to_a_transcript():
+    r = selftest.Result([selftest.Stage("model", True, ""),
+                         selftest.Stage("transcribe", False, 'heard: "private words" (5%)')])
+    assert "private" not in selftest.report_line(r)
+
+
+def test_malformed_clip_is_a_stage_failure(tmp_path, monkeypatch):
+    bad = tmp_path / "bad.wav"
+    bad.write_bytes(b"RIFF\x00\x00\x00\x00WAVEjunk")
+    monkeypatch.setattr(selftest, "SAMPLE", bad)
+    monkeypatch.setattr(selftest.load_sample, "__defaults__", (bad,))
+    stage, heard = selftest.check_transcribe(object())
+    assert stage.ok is False and "unreadable" in stage.detail and heard is None
+
+
 def test_decode_error_fails_transcribe(on_disk):
     r = selftest.run(_cfg(), typers=False, out=lambda _l: None,
                      build=_builder(error=DecodeError("worker died")))
@@ -144,6 +179,35 @@ def test_no_download_skips_instead(monkeypatch):
     r = selftest.run(_cfg(), download=False, typers=False, out=lambda _l: None,
                      build=_builder("x"))
     assert not r.passed and r.failed is None and "not downloaded" in r.skipped
+
+
+def test_no_download_skips_a_model_it_cannot_tell_is_cached(monkeypatch):
+    """review #4: unknown cache state + downloads off must not load (a load
+    would fetch it)."""
+    monkeypatch.setattr(selftest, "model_downloaded", lambda name: None)
+    r = selftest.run(_cfg("cohere:some/repo"), download=False, typers=False,
+                     out=lambda _l: None, build=lambda cfg: pytest.fail("loaded"))
+    assert r.skipped and "may not be downloaded" in r.skipped
+
+
+def test_unsupported_runtime_fails_before_any_download(monkeypatch):
+    """review #9: the runtime check runs before a 500+ MB fetch."""
+    from voiceio.core.decoders import sherpa
+    from voiceio.core.decoders.sherpa import SherpaFeatures
+    monkeypatch.setattr(sherpa, "features", lambda: SherpaFeatures(True, True, False))
+    monkeypatch.setattr(selftest, "model_downloaded", lambda name: False)
+    monkeypatch.setattr(selftest, "_download", lambda name: pytest.fail("downloaded"))
+    r = selftest.run(_cfg("cohere-transcribe-2.0-nano-onnx"), typers=False,
+                     out=lambda _l: None, build=lambda cfg: pytest.fail("loaded"))
+    assert r.failed.name == "model" and "can't run here" in r.failed.detail
+    assert r.failed.fix.startswith("pip install -U")
+
+
+def test_repair_hint_is_runtime_specific():
+    assert "voiceio models download parakeet-tdt-0.6b-v2" in selftest._repair_hint(
+        "parakeet-tdt-0.6b-v2")
+    assert "huggingface" in selftest._repair_hint("small")
+    assert "re-downloads" not in selftest._fix_for(RuntimeError("bad file"), "small")
 
 
 def test_model_size_labels():
@@ -227,7 +291,9 @@ def test_doctor_registers_selftest_flag():
 def _failed():
     return selftest.Result([selftest.Stage("model", True, "small loaded"),
                             selftest.Stage("transcribe", False, 'heard: "Thank you." (8%); '
-                                           'expected "x"', "fix")], "Thank you.")
+                                           'expected "x"', "fix",
+                                           public="8% of the words (needs 70%); too few words")],
+                           "Thank you.")
 
 
 def test_offer_defaults_to_no(monkeypatch):
@@ -252,8 +318,8 @@ def test_yes_shares_through_report_flow(monkeypatch):
     monkeypatch.setattr("voiceio.report.share", lambda text, yes=False: shown.append(text) or False)
     selftest.offer_report(_failed())
     text = shown[0]
-    assert 'selftest: FAILED at transcribe: heard: "Thank you." (8%)' in text
-    assert "expected" not in text
+    assert "selftest: FAILED at transcribe: 8% of the words (needs 70%); too few words" in text
+    assert "Thank you" not in text and "expected" not in text
     assert "system: " in text and "backends: " in text and "model: " in text
     assert "comment: set up a new laptop" in text
 

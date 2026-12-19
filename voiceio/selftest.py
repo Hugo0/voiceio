@@ -42,6 +42,9 @@ class Stage:
     ok: bool | None          # None: could not be verified here
     detail: str
     fix: str = ""
+    # What the public report may say about this stage instead of `detail`
+    # (never a transcript): empty means `detail` is safe to share.
+    public: str = ""
 
     def line(self) -> str:
         mark = OK if self.ok else (FAIL if self.ok is False else UNVERIFIED)
@@ -112,6 +115,8 @@ def model_downloaded(name: str) -> bool | None:
             return None
         from voiceio.core.decoders import fetch
         return fetch.is_downloaded(name)
+    if rt == "cohere":
+        return _hf_cached(name)
     if rt != "faster-whisper":
         return None
     try:
@@ -119,6 +124,24 @@ def model_downloaded(name: str) -> bool | None:
         download_model(name, local_files_only=True)
         return True
     except Exception:  # noqa: BLE001 — not cached (or not a valid name)
+        return False
+
+
+def _hf_cached(name: str) -> bool | None:
+    """Is a transformers (Cohere) model in the Hugging Face cache? None when
+    huggingface_hub isn't importable."""
+    from voiceio.core.decoders.cohere import resolve_source
+    source, _label = resolve_source(name)
+    if Path(source).expanduser().exists():
+        return True
+    try:
+        from huggingface_hub import snapshot_download
+    except ImportError:
+        return None
+    try:
+        snapshot_download(source, local_files_only=True)
+        return True
+    except Exception:  # noqa: BLE001 — not cached (or not a valid repo id)
         return False
 
 
@@ -173,10 +196,19 @@ def check_model(cfg, *, download: bool = True, out: Callable[[str], None] = prin
         have = model_downloaded(name)
     except Exception:  # noqa: BLE001 — unknown; let the load decide
         have = None
+    if not download and have is not True:
+        # Loading a model that may not be cached could fetch it (Cohere's
+        # from_pretrained, a catalog sherpa model): with downloads off, skip.
+        why = "is not downloaded yet" if have is False else "may not be downloaded yet"
+        return Stage("model", None, f"'{name}' {why}; skipped"), None
     if have is False:
         size = model_size(name)
-        if not download:
-            return Stage("model", None, f"'{name}' is not downloaded yet; skipped"), None
+        try:
+            from voiceio.core.decoders import check_runtime
+            check_runtime(name)
+        except Exception as e:  # noqa: BLE001 — no download it couldn't use
+            return Stage("model", False, f"'{name}' can't run here: {_short(e)}",
+                         _fix_for(e, name)), None
         out(f"  downloading model '{name}'" + (f" ({size})" if size else "")
             + ", once; it stays cached")
         try:
@@ -200,7 +232,23 @@ def _fix_for(e: Exception, name: str) -> str:
     m = re.search(r"pip install [^\n]+", str(e))
     if m:
         return m.group(0).strip()
-    return f"voiceio models use {name}  (re-downloads it), or try: voiceio models use small"
+    return f"{_repair_hint(name)}, or try: voiceio models use small"
+
+
+def _repair_hint(name: str) -> str:
+    """How to replace a model's cached copy, per runtime (a damaged download
+    is the usual reason a cached model won't load)."""
+    from voiceio.core.decoders.catalog import info, runtime_of
+    rt = runtime_of(name)
+    if rt == "sherpa-onnx" and (m := info(name)) is not None and m.url:
+        from voiceio.core.decoders import fetch
+        return f"delete {fetch.model_path(name)}, then: voiceio models download {name}"
+    if rt in ("faster-whisper", "cohere") and not Path(name.removeprefix("cohere:")).expanduser().exists():
+        return ("delete its copy under ~/.cache/huggingface/hub, then: voiceio doctor --selftest "
+                "(downloads it again)")
+    if rt == "whisper.cpp":
+        return "check that the whisper.cpp server is running"
+    return f"check the model files at {name}"
 
 
 def _short(e: Exception | str, limit: int = 160) -> str:
@@ -218,7 +266,7 @@ def check_transcribe(engine, *, audio: np.ndarray | None = None) -> tuple[Stage,
     from voiceio.core.decoders.base import Bias
     try:
         audio = load_sample() if audio is None else audio
-    except (OSError, ValueError, EOFError) as e:
+    except (OSError, ValueError, EOFError, wave.Error) as e:
         return Stage("transcribe", False, f"bundled clip unreadable: {_short(e)}",
                      "reinstall voiceio"), None
     t0 = time.monotonic()
@@ -227,15 +275,33 @@ def check_transcribe(engine, *, audio: np.ndarray | None = None) -> tuple[Stage,
     except Exception as e:  # noqa: BLE001 — DecodeError, a dead worker, ...
         return Stage("transcribe", False, f"decode failed: {_short(e)}", REPORT_CMD), None
     secs = time.monotonic() - t0
-    heard = t.text.strip()
+    # The decoder's own words, before the text pipeline: the user's
+    # corrections and replacements would score (and show) their own rules,
+    # not the install.
+    heard = t.raw.strip()
     score = overlap(EXPECTED, heard)
     detail = f"heard: \"{heard}\" ({score:.0%} of the words, {len(audio) / 16000:.1f}s audio " \
              f"in {secs:.1f}s)"
+    public = f"{score:.0%} of the words (needs {MIN_OVERLAP:.0%}); {_diagnose(heard)}"
     if score >= MIN_OVERLAP:
-        return Stage("transcribe", True, detail), heard
+        return Stage("transcribe", True, detail, public=public), heard
     expected = f"expected \"{EXPECTED}\""
     return Stage("transcribe", False, f"{detail}; {expected}",
-                 "try another model: voiceio models use small"), heard
+                 "try another model: voiceio models use small", public=public), heard
+
+
+def _diagnose(heard: str) -> str:
+    """A transcript-free category for the report: what kind of miss it was."""
+    a, b = normalise(EXPECTED), normalise(heard)
+    if not b:
+        return "heard nothing"
+    if overlap(EXPECTED, heard) >= MIN_OVERLAP:
+        return "matched"
+    if len(b) > 1.5 * len(a):
+        return "too many words (hallucinated or repeated text)"
+    if len(b) < 0.5 * len(a):
+        return "too few words (speech lost or cut off)"
+    return "different words (wrong language or a poor model)"
 
 
 # ── typing ───────────────────────────────────────────────────────────────
@@ -313,10 +379,10 @@ def report_line(result: Result) -> str:
     s = result.failed
     if s is None:
         return "not run" + (f" ({result.skipped})" if result.skipped else "")
-    detail = s.detail
-    if s.name == "transcribe" and "heard:" in detail:
-        # The clip is bundled and public, so what it heard is safe to share.
-        detail = detail.split("; expected", 1)[0]
+    # Never a transcript: only the stage, its overlap and a diagnostic.
+    detail = s.public or s.detail
+    if s.name == "transcribe" and not s.public and "heard:" in detail:
+        detail = "transcript did not match"
     return f"FAILED at {s.name}: {detail}"
 
 

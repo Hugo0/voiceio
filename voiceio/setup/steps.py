@@ -112,8 +112,14 @@ def run_wizard() -> None:
     _step_llm(state)             # 6
     _step_advanced(state)        # 7
     _step_finalize(state)        # 8
+    # One model in memory at a time: the wizard's copy goes before the
+    # selftest loads its own, and the daemon (a third) starts after it.
     from voiceio.selftest import after_setup
+    from voiceio.setup.speech import release_cached_model
+    release_cached_model()
     after_setup(interactive=True)
+    if state.autostart and not state.app_missing:
+        _start_service()
     _print_ready_panel(state.hotkey, autostart=state.autostart and not state.app_missing)
 
 
@@ -621,8 +627,7 @@ def _step_finalize(state: SetupState) -> None:
     _setup_desktop_shortcut(state)
     _install_autostart(state)
     _verify_hotkey(state)
-    if state.autostart and not state.app_missing:
-        _start_service()
+    # The service starts in run_wizard, after the selftest.
 
 
 def _offer_nightly_learning(state: SetupState) -> None:

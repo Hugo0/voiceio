@@ -171,6 +171,22 @@ def _get_or_load_model(model_name: str | None = None, language: str | None = Non
     return _cached_model
 
 
+def release_cached_model() -> None:
+    """Free the wizard's model (mic test) before something else loads one:
+    the end-of-setup selftest would otherwise hold two copies at once."""
+    global _cached_model, _cached_model_name, _cached_model_language
+    model, _cached_model = _cached_model, None
+    _cached_model_name = _cached_model_language = None
+    if isinstance(model, _SherpaModel):
+        try:
+            model._decoder.close()
+        except Exception:  # noqa: BLE001
+            pass
+    del model
+    import gc
+    gc.collect()
+
+
 def _download_model(model_name: str, language: str | None = None) -> bool:
     """Download the whisper model with a spinner."""
     print(f"  {DIM}This only happens once. The model is cached locally.{RESET}")

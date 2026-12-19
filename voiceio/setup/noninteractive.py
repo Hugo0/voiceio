@@ -193,6 +193,8 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
 
     # ── First-dictation selftest (model + bundled clip; never downloads) ──
     from voiceio.selftest import after_setup
+    from voiceio.setup.speech import release_cached_model
+    release_cached_model()   # the download step's copy: one model at a time
     after_setup(interactive=False, progress=_progress)
 
     # ── IBus engine component (best-effort) ─────────────────────────────

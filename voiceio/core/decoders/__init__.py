@@ -84,28 +84,36 @@ def build_decoder(model_cfg, lanes: int | None = None) -> Decoder:
     return DualLane(draft=draft, final=final)
 
 
+def check_runtime(name: str) -> None:
+    """Raise DecodeError if the installed runtime can't run model `name`.
+    Cheap (no model load): callers run it before a download of 500 MB or
+    more that could not be used (build_decoder, `doctor --selftest`)."""
+    from voiceio.core.decoders.catalog import is_sherpa_cohere, runtime_of
+    rt = runtime_of(name)
+    if rt == "sherpa-onnx":
+        from voiceio.core.decoders.sherpa import COHERE_REQUIREMENT, features
+        if not features().installed:
+            raise DecodeError("sherpa-onnx not installed: pip install 'python-voiceio[sherpa]'")
+        if is_sherpa_cohere(name) and not features().cohere_v2:
+            raise DecodeError("this sherpa-onnx can't run Cohere Transcribe 2.0: "
+                              f"pip install -U '{COHERE_REQUIREMENT}'")
+
+
 def _sherpa(model_cfg) -> Decoder:
     from pathlib import Path
 
     from voiceio.core.decoders import fetch
     from voiceio.core.decoders.catalog import is_sherpa_cohere
     from voiceio.core.decoders.sherpa import (
-        COHERE_REQUIREMENT,
         FINETUNE_HOTWORDS_SCORE,
         HOTWORDS_SCORE,
         SherpaCohere,
         SherpaTransducer,
         default_threads,
-        features,
     )
     name = model_cfg.name
     cohere = is_sherpa_cohere(name)
-    # Checked before a download of 500 MB or more it couldn't use.
-    if not features().installed:
-        raise DecodeError("sherpa-onnx not installed: pip install 'python-voiceio[sherpa]'")
-    if cohere and not features().cohere_v2:
-        raise DecodeError("this sherpa-onnx can't run Cohere Transcribe 2.0: "
-                          f"pip install -U '{COHERE_REQUIREMENT}'")
+    check_runtime(name)
     hotwords_score = HOTWORDS_SCORE
     if name.startswith("sherpa:"):
         from voiceio.core.decoders.catalog import sherpa_label
