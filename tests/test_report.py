@@ -392,3 +392,13 @@ def test_network_guard_blocks_real_hosts():
 def test_report_says_which_device_whisper_decodes_on():
     assert "device: cuda" in report.build_report(_health(whisper_device="cuda"), cfg=Config())
     assert "device:" not in report.build_report(_health(), cfg=Config())
+
+
+def test_answers_drop_terminal_key_sequences():
+    from voiceio.report import _clean_answer
+    assert _clean_answer("[1;2B") == ""                      # the 1.24.9 report
+    assert _clean_answer("\x1b[1;2B") == ""
+    assert _clean_answer("dictate\x1b[D\x1b[C into Slack") == "dictate into Slack"
+    assert _clean_answer("typo[A fixed\x07") == "typo fixed"
+    assert _clean_answer("page[5~ down") == "page down"
+    assert _clean_answer("see note [1] and [b]") == "see note [1] and [b]"

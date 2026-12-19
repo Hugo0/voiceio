@@ -289,13 +289,26 @@ def _interactive() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
+# Key sequences a terminal sends for arrows, Home/End, PgUp/PgDn and their
+# Shift/Ctrl variants: with ESC (`\x1b[1;2B`) or with the ESC already eaten
+# by line editing (`[1;2B`, `[A`, `[5~`). A 1.24.9 report arrived with only
+# "[1;2B" as its comment.
+_KEY_SEQ = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1bO[A-Za-z]|\[(?:[0-9]+(?:;[0-9]+)*)?[A-DFH~]")
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def _clean_answer(text: str) -> str:
+    """Drop terminal key sequences and control characters from typed text."""
+    return " ".join(_CONTROL.sub("", _KEY_SEQ.sub("", text)).split())
+
+
 def _ask(prompt: str) -> str:
     try:
         import readline  # noqa: F401  line editing, so arrow keys don't type escapes
     except ImportError:
         pass
     try:
-        return input(prompt)
+        return _clean_answer(input(prompt))
     except (EOFError, KeyboardInterrupt):
         print()
         return ""
