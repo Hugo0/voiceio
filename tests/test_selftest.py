@@ -279,6 +279,26 @@ def test_doctor_selftest_exit_code(monkeypatch, capsys, passed, code):
         assert f"To report this: {selftest.REPORT_CMD}" in out
 
 
+@pytest.mark.parametrize("flag", ["fix", "live"])
+def test_doctor_selftest_refuses_flags_it_would_drop(monkeypatch, capsys, flag):
+    from voiceio.cli import doctor
+    monkeypatch.setattr(selftest, "run", lambda: pytest.fail("ran"))
+    with pytest.raises(SystemExit) as e:
+        doctor._cmd_doctor(_args(**{flag: True}))
+    assert e.value.code == 2 and f"--{flag}" in capsys.readouterr().err
+
+
+def test_doctor_selftest_honours_check_update(monkeypatch, capsys):
+    from voiceio.cli import doctor
+    stages = [selftest.Stage("model", True, "ok"), selftest.Stage("transcribe", True, "ok")]
+    monkeypatch.setattr(selftest, "run", lambda: selftest.Result(stages))
+    checked = []
+    monkeypatch.setattr("voiceio.cli.upgrade.check_for_update", lambda: checked.append(1))
+    with pytest.raises(SystemExit) as e:
+        doctor._cmd_doctor(_args(check_update=True))
+    assert e.value.code == 0 and checked == [1]
+
+
 def test_doctor_registers_selftest_flag():
     from voiceio.cli import doctor
     parser = argparse.ArgumentParser()

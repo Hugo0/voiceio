@@ -54,9 +54,10 @@ pinned sha256) into `~/.cache/voiceio/models/`, never from Hugging Face.
 
 `cohere-transcribe-2.0-nano-onnx` (and `-int8`) run Cohere Transcribe 2.0
 Nano on sherpa-onnx's `from_cohere_transcribe`, so the install needs neither
-torch nor transformers. The language comes from `[model] language` (`auto`, or
-unset, detects it on each dictation; a language outside its 14 falls back to
-English), and each dictation is transcribed in `clean` mode, which drops
+torch nor transformers. The language comes from `[model] language`
+(`language = "auto"` detects it on each dictation; left unset it is the
+config default, English; a language outside its 14 falls back to English),
+and each dictation is transcribed in `clean` mode, which drops
 fillers and repeats, like the PyTorch decoder. sherpa-onnx's Cohere path is
 greedy and takes no hotwords or prompt, so this model has **no vocabulary
 biasing**: for dictation full of names, the PyTorch `cohere-transcribe-2.0-nano`

@@ -302,8 +302,13 @@ def _interactive() -> bool:
 # Key sequences a terminal sends for arrows, Home/End, PgUp/PgDn and their
 # Shift/Ctrl variants: with ESC (`\x1b[1;2B`) or with the ESC already eaten
 # by line editing (`[1;2B`, `[A`, `[5~`). A 1.24.9 report arrived with only
-# "[1;2B" as its comment.
-_KEY_SEQ = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1bO[A-Za-z]|\[(?:[0-9]+(?:;[0-9]+)*)?[A-DFH~]")
+# "[1;2B" as its comment. Without the ESC, only what can't be ordinary text
+# goes: numeric parameters (`[1;2B`, `[5~`), or a lone `[A`-`[D`/`[F`/`[H`
+# not followed by a letter, digit or `]` — so "[Ctrl+Alt+V]" and "[A]" stay.
+_KEY_SEQ = re.compile(
+    r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1bO[A-Za-z]"
+    r"|\[[0-9]+(?:;[0-9]+)*[A-DFH~](?!\])"
+    r"|\[[A-DFH](?![A-Za-z0-9\]])")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 

@@ -765,8 +765,11 @@ def packaged_by() -> str | None:
 
 
 def package_remove_cmd() -> str | None:
-    """How to remove the distro package that owns this install."""
+    """How to remove the distro package that owns this install. One .rpm
+    serves Fedora (dnf) and openSUSE (zypper): name the one this machine has."""
     kind = packaged_by()
+    if kind == "rpm" and shutil.which("zypper") and not shutil.which("dnf"):
+        return "sudo zypper remove voiceio"
     return _REMOVE_CMDS.get(kind, f"remove the {kind} package") if kind else None
 
 

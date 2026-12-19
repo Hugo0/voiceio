@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import argparse
 
+import pytest
+
 from voiceio.cli import upgrade
 
 
@@ -69,6 +71,30 @@ def test_update_status_compares_numerically_and_never_claims_a_prerelease_is_old
     assert upgrade.update_status("1.24.9", "1.24.9") == "voiceio 1.24.9 is up to date."
     assert upgrade.update_status("1.25.0.dev1", "1.24.9") == "voiceio 1.25.0.dev1 is up to date."
     assert "Could not reach PyPI" in upgrade.update_status("1.24.9", None)
+
+
+@pytest.mark.parametrize("older, newer", [
+    ("1.25.0", "1.25.0.post1"),
+    ("1.25.0rc1", "1.25.0"),
+    ("1.25.0.dev1", "1.25.0a1"),
+    ("1.25.0a1.dev1", "1.25.0a1"),
+    ("1.25.0a2", "1.25.0b1"),
+    ("1.25.0", "1.25.1.dev1"),
+    ("1.24.9", "1.24.10"),
+    ("1.25.0.post1", "1.25.1"),
+])
+def test_version_order_follows_pep440(older, newer):
+    """review: 1.25.0.post1 was 'up to date', 1.25.0.0 'newer' than 1.25.0."""
+    assert upgrade._version_key(older) < upgrade._version_key(newer)
+
+
+def test_equal_versions_and_invalid_ones():
+    assert upgrade._version_key("1.25.0") == upgrade._version_key("1.25.0.0")
+    assert upgrade._version_key("1.25.0+local.1") == upgrade._version_key("1.25.0")
+    assert upgrade.update_status("1.25.0", "1.25.0.0") == "voiceio 1.25.0 is up to date."
+    assert upgrade.update_status("1.25.0", "1.25.0.post1").startswith("voiceio 1.25.0.post1 is available")
+    assert upgrade._version_key("banana") is None
+    assert "Could not compare" in upgrade.update_status("1.25.0", "banana")
 
 
 def test_latest_version_reads_pypi_and_returns_none_offline(monkeypatch):

@@ -402,3 +402,7 @@ def test_answers_drop_terminal_key_sequences():
     assert _clean_answer("typo[A fixed\x07") == "typo fixed"
     assert _clean_answer("page[5~ down") == "page down"
     assert _clean_answer("see note [1] and [b]") == "see note [1] and [b]"
+    # Ordinary bracketed text is not a key sequence (review, LOW).
+    assert _clean_answer("[Ctrl+Alt+V] does nothing") == "[Ctrl+Alt+V] does nothing"
+    assert _clean_answer("pick [A] or [B], see [Help]") == "pick [A] or [B], see [Help]"
+    assert _clean_answer("dictate[D[C into Slack[A") == "dictate into Slack"

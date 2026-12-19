@@ -78,6 +78,14 @@ def _run_privileged(description: str, argv: list[str], timeout: float,
 def _cmd_doctor(args: argparse.Namespace) -> None:
     """Run diagnostic health check, offer to fix issues."""
     if getattr(args, "selftest", False):
+        clash = [f for f, on in (("--fix", getattr(args, "fix", False)),
+                                 ("--live", getattr(args, "live", False))) if on]
+        if clash:
+            # --selftest is the headless check; --fix and --live need the full
+            # doctor (a desktop, a mic). Refuse rather than drop them silently.
+            print(f"voiceio doctor: --selftest can't be combined with {' or '.join(clash)}; "
+                  f"run them separately (voiceio doctor {' '.join(clash)}).", file=sys.stderr)
+            sys.exit(2)
         _cmd_selftest(args)
         return
     if not sys.platform.startswith("linux"):
@@ -293,6 +301,10 @@ def _cmd_selftest(args: argparse.Namespace) -> None:
               "press your hotkey in a text field to try it.")
     elif result.failed is not None:
         print(f"Failed stage: {result.failed.name}")
+    if getattr(args, "check_update", False):
+        from voiceio.cli.upgrade import check_for_update
+        print()
+        check_for_update()
     selftest.offer_report(result, yes=args.yes, force=args.report, comment=args.comment)
     sys.exit(0 if result.passed else 1)
 

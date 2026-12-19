@@ -50,7 +50,11 @@ def test_rpm_install_names_dnf_remove(monkeypatch, tmp_path):
     (prefix / service.PACKAGED_MARKER).write_text("rpm\n")
     monkeypatch.setattr(sys, "prefix", str(prefix))
     assert service.packaged_by() == "rpm"
+    monkeypatch.setattr(service.shutil, "which", lambda n: "/usr/bin/dnf" if n == "dnf" else None)
     assert service.package_remove_cmd() == "sudo dnf remove voiceio"
+    # openSUSE: the same .rpm, but zypper and no dnf.
+    monkeypatch.setattr(service.shutil, "which", lambda n: "/usr/bin/zypper" if n == "zypper" else None)
+    assert service.package_remove_cmd() == "sudo zypper remove voiceio"
 
 
 def test_unpackaged_install_has_no_package(monkeypatch, tmp_path):

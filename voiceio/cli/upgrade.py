@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import shlex
 import subprocess
 import sys
@@ -14,13 +15,41 @@ RELEASES_URL = "https://github.com/Hugo0/voiceio/releases/latest"
 PYPI_JSON_URL = f"https://pypi.org/pypi/{PYPI_NAME}/json"
 
 
-def _version_key(version: str) -> tuple[int, ...] | None:
-    """`1.24.9` -> (1, 24, 9). None for anything that is not plain numbers
-    (a pre-release or local build): then we do not claim it is older."""
-    parts = version.strip().split(".")
-    if not parts or not all(p.isdigit() for p in parts):
+# PEP 440 public versions (the forms PyPI accepts), normalised spellings
+# included; a local part (+abc) is accepted and ignored. The `packaging`
+# library is not a dependency of the base install, so this is its ordering
+# in miniature: 1.0.dev1 < 1.0a1.dev1 < 1.0a1 < 1.0rc1 < 1.0 < 1.0.post1.
+_PEP440 = re.compile(
+    r"^v?(?:\d+!)?(?P<release>\d+(?:\.\d+)*)"
+    r"(?:[-_.]?(?P<pre>a|b|c|rc|alpha|beta|pre|preview)[-_.]?(?P<pre_n>\d*))?"
+    r"(?:-(?P<post_implicit>\d+)|[-_.]?(?:post|rev|r)[-_.]?(?P<post_n>\d*))?"
+    r"(?:[-_.]?(?P<dev>dev)[-_.]?(?P<dev_n>\d*))?"
+    r"(?:\+[a-z0-9]+(?:[-_.][a-z0-9]+)*)?$",
+    re.IGNORECASE,
+)
+_PRE_RANK = {"a": 0, "alpha": 0, "b": 1, "beta": 1, "c": 2, "rc": 2, "pre": 2, "preview": 2}
+
+
+def _version_key(version: str) -> tuple | None:
+    """A sort key in PEP 440 order (`1.25.0` == `1.25.0.0`, `1.25.0.post1` is
+    newer, `1.25.0rc1` older). None for a string that isn't a version: then
+    we claim nothing about it."""
+    m = _PEP440.match(version.strip())
+    if m is None:
         return None
-    return tuple(int(p) for p in parts)
+    release = [int(p) for p in m["release"].split(".")]
+    while len(release) > 1 and release[-1] == 0:
+        release.pop()
+    is_post = m["post_implicit"] is not None or m["post_n"] is not None
+    if m["pre"]:
+        pre = (_PRE_RANK[m["pre"].lower()], int(m["pre_n"] or 0))
+    elif m["dev"] and not is_post:
+        pre = (-1, 0)        # 1.0.dev1 sorts before 1.0a1
+    else:
+        pre = (3, 0)         # a final release
+    post = int(m["post_implicit"] or m["post_n"] or 0) if is_post else -1
+    dev = int(m["dev_n"] or 0) if m["dev"] else float("inf")
+    return (tuple(release), pre, post, dev)
 
 
 def latest_version(timeout: float = 5.0) -> str | None:
@@ -48,7 +77,9 @@ def update_status(current: str, latest: str | None) -> str:
     if latest is None:
         return "Could not reach PyPI to check for a newer version."
     cur, new = _version_key(current), _version_key(latest)
-    if cur is not None and new is not None and new > cur:
+    if cur is None or new is None:
+        return f"Could not compare versions: you have {current}, PyPI has {latest}."
+    if new > cur:
         return f"voiceio {latest} is available (you have {current})."
     return f"voiceio {current} is up to date."
 
