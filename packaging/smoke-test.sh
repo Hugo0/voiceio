@@ -11,7 +11,13 @@ bundle=/usr/lib/voiceio
 site=$(ls -d "$bundle"/lib/python3.*/site-packages)
 
 echo "== voiceio --version"
-voiceio --version
+ver=$(voiceio --version | awk '{print $NF}')
+echo "voiceio $ver"
+# EXPECT_VERSION (a tag such as v1.25.1): the package must be that release,
+# not whatever "latest" was when the test fetched it.
+if [[ -n ${EXPECT_VERSION:-} && $ver != "${EXPECT_VERSION#v}" ]]; then
+    echo "installed voiceio $ver, but this test is for ${EXPECT_VERSION}"; exit 1
+fi
 command -v voiceio-toggle
 
 echo "== bundled libraries"
@@ -43,15 +49,19 @@ voiceio doctor --report 2>&1 | tail -n 12 || true   # no tty: prints, never post
 # install (whisper small, ~500 MB: the bundle has no sherpa-onnx or torch) loads
 # and transcribes the bundled LibriSpeech clip. Exit 0 = model + transcribe
 # passed; the type stage can only say "not verified" here. Releases before
-# --selftest skip it (package-test.yml can test an older tag on demand).
+# 1.25.0 have no --selftest and skip it (package-test.yml can test an older
+# tag on demand); from 1.25.0 on a missing --selftest is a failure.
 echo "== voiceio doctor --selftest"
 doctor_help=$(voiceio doctor --help)   # not piped: grep -q + pipefail would SIGPIPE it
+oldest=$(printf '%s\n' 1.25.0 "$ver" | sort -V | head -n1)
 if grep -q -- --selftest <<<"$doctor_help"; then
     out=$(voiceio doctor --selftest </dev/null 2>&1) || { echo "$out"; echo "selftest FAILED"; exit 1; }
     echo "$out"
     grep -q "^✓ transcribe" <<<"$out"
+elif [[ $oldest == 1.25.0 ]]; then
+    echo "voiceio $ver should have doctor --selftest (1.25.0+), but it doesn't"; exit 1
 else
-    echo "this release has no doctor --selftest; skipped"
+    echo "voiceio $ver predates doctor --selftest (1.25.0); skipped"
 fi
 
 echo "smoke test passed"

@@ -81,6 +81,47 @@ jobs:
         run: |
           echo "::error title=.rpm build failed::The release, PyPI and the .deb are out; the release has no .rpm. See the failed step above."
 
+  rpm-test:
+    # The built .rpm installs and passes the smoke test (doctor --selftest
+    # included) on a clean Fedora BEFORE rpm-release attaches it: install.sh
+    # hands the release's .rpm to every Fedora/openSUSE user, so a broken one
+    # must never get there. continue-on-error like the build: a failure here
+    # only keeps the .rpm off the release; PyPI and the .deb publish as usual.
+    # rpm-release reads this job's `ok` output (set by the last step only),
+    # not its result, so a failure can't look like a pass.
+    needs: rpm
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    outputs:
+      ok: ${{ steps.done.outputs.ok }}
+    env:
+      EXPECT_VERSION: ${{ github.ref_name }}
+    steps:
+      # actions/checkout needs tar (for smoke-test.sh); the test needs python3.
+      - name: Install tools
+        run: dnf -y install tar gzip python3
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: rpm
+          path: rpm
+      - name: Install
+        run: |
+          dnf -y install rpm/*.x86_64.rpm
+          test "$(voiceio --version | awk '{print $NF}')" = "${GITHUB_REF_NAME#v}"
+      - name: Smoke test
+        run: packaging/smoke-test.sh
+      - name: Remove
+        run: dnf -y remove voiceio && test ! -e /usr/bin/voiceio && test ! -e /usr/lib/voiceio
+      - name: Passed
+        id: done
+        run: echo "ok=true" >> "$GITHUB_OUTPUT"
+      - name: Report a failed .rpm test
+        if: failure()
+        run: |
+          echo "::error title=.rpm test failed::The .rpm did not pass its install test, so it was NOT attached to the release. PyPI and the .deb are out. See the failed step above."
+
   publish:
     needs: test
     runs-on: ubuntu-latest
@@ -163,9 +204,10 @@ jobs:
 
   rpm-release:
     # After deb-release, whatever its outcome: both rewrite the release notes,
-    # and run together one would drop the other's checksums.
-    needs: [publish, rpm, deb-release]
-    if: always() && needs.publish.result == 'success' && needs.rpm.result == 'success'
+    # and run together one would drop the other's checksums. Only an .rpm that
+    # passed rpm-test is attached.
+    needs: [publish, rpm, rpm-test, deb-release]
+    if: always() && needs.publish.result == 'success' && needs.rpm-test.outputs.ok == 'true'
     continue-on-error: true
     runs-on: ubuntu-latest
     permissions:

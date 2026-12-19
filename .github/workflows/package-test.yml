@@ -6,6 +6,12 @@ name: Package test
 # must transcribe the bundled clip; typing is not verified headless, and
 # GNOME/IBus injection is untested here). Runs after every release
 # (once the .deb and .rpm are attached) and on demand.
+#
+# Every job tests the release that triggered it: on workflow_run that is the
+# tag the "Publish to PyPI" run was for (workflow_run.head_branch holds the
+# tag name for a tag push), never /releases/latest, which a newer release
+# could already have replaced. The checkout is that tag too, and
+# smoke-test.sh checks the installed `voiceio --version` against it.
 on:
   workflow_run:
     workflows: ["Publish to PyPI"]
@@ -17,8 +23,42 @@ on:
         required: false
 
 jobs:
-  deb:
+  release:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+      rpm: ${{ steps.pick.outputs.rpm }}
+      pkgbuild: ${{ steps.pick.outputs.pkgbuild }}
+    steps:
+      - name: Which release
+        id: pick
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          RUN_TAG: ${{ github.event.workflow_run.head_branch }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then tag=$RUN_TAG; else tag=$INPUT_TAG; fi
+          [ -n "$tag" ] || tag=$(gh api "repos/$GH_REPO/releases/latest" -q .tag_name)
+          case $tag in
+            v[0-9]*) ;;
+            *) echo "::error title=Not a release tag::'$tag'"; exit 1 ;;
+          esac
+          case $tag in *[!A-Za-z0-9._-]*) echo "::error title=Not a release tag::'$tag'"; exit 1 ;; esac
+          assets=$(gh api "repos/$GH_REPO/releases/tags/$tag" -q '.assets[].name')
+          echo "$assets"
+          rpm=false; pkgbuild=false
+          if printf '%s\n' "$assets" | grep -q '\.x86_64\.rpm$'; then rpm=true; fi
+          if printf '%s\n' "$assets" | grep -qx PKGBUILD; then pkgbuild=true; fi
+          # Releases before the first .rpm (1.24.x) have none: their rpm tests skip.
+          [ "$rpm" = true ] || echo "::notice title=No .rpm::$tag has no .rpm; the rpm tests are skipped"
+          { echo "tag=$tag"; echo "rpm=$rpm"; echo "pkgbuild=$pkgbuild"; } >> "$GITHUB_OUTPUT"
+
+  deb:
+    needs: release
     strategy:
       fail-fast: false
       matrix:
@@ -27,30 +67,36 @@ jobs:
     container: ${{ matrix.image }}
     permissions:
       contents: read
+    env:
+      TAG: ${{ needs.release.outputs.tag }}
+      EXPECT_VERSION: ${{ needs.release.outputs.tag }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.release.outputs.tag }}
       - name: Download the .deb
         env:
-          TAG: ${{ inputs.tag }}
           # Authenticated: the shared-runner anonymous API limit returned 403 on 2026-11-20.
           GH_TOKEN: ${{ github.token }}
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl ca-certificates python3
-          api=https://api.github.com/repos/${{ github.repository }}/releases
-          if [ -n "$TAG" ]; then api="$api/tags/$TAG"; else api="$api/latest"; fi
+          api=https://api.github.com/repos/${{ github.repository }}/releases/tags/$TAG
           url=$(curl -fsS --retry 3 --retry-all-errors -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$api" | python3 -c "import json,sys; print(next(a['browser_download_url'] for a in json.load(sys.stdin)['assets'] if a['name'].endswith('.deb')))")
           echo "$url"
           curl -fL --retry 3 --retry-all-errors -o /tmp/voiceio.deb "$url"
       - name: Install
-        run: DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/voiceio.deb
+        run: |
+          DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/voiceio.deb
+          test "$(voiceio --version | awk '{print $NF}')" = "${TAG#v}"
       - name: Smoke test
         run: packaging/smoke-test.sh
       - name: Remove
         run: apt-get remove -y voiceio && test ! -e /usr/bin/voiceio && test ! -e /usr/lib/voiceio
 
   rpm:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    needs: release
+    if: needs.release.outputs.rpm == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -67,23 +113,28 @@ jobs:
     container: ${{ matrix.image }}
     permissions:
       contents: read
+    env:
+      TAG: ${{ needs.release.outputs.tag }}
+      EXPECT_VERSION: ${{ needs.release.outputs.tag }}
     steps:
       # actions/checkout needs tar; the download needs curl and python3.
       - name: Install tools
         run: ${{ matrix.prep }}
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.release.outputs.tag }}
       - name: Download the .rpm
         env:
-          TAG: ${{ inputs.tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          api=https://api.github.com/repos/${{ github.repository }}/releases
-          if [ -n "$TAG" ]; then api="$api/tags/$TAG"; else api="$api/latest"; fi
+          api=https://api.github.com/repos/${{ github.repository }}/releases/tags/$TAG
           url=$(curl -fsS --retry 3 --retry-all-errors -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$api" | python3 -c "import json,sys; print(next(a['browser_download_url'] for a in json.load(sys.stdin)['assets'] if a['name'].endswith('.x86_64.rpm')))")
           echo "$url"
           curl -fL --retry 3 --retry-all-errors -o /tmp/voiceio.rpm "$url"
       - name: Install
-        run: ${{ matrix.install }}
+        run: |
+          ${{ matrix.install }}
+          test "$(voiceio --version | awk '{print $NF}')" = "${TAG#v}"
       - name: Smoke test
         run: packaging/smoke-test.sh
       - name: Remove
@@ -94,56 +145,104 @@ jobs:
     # containers: it must pick the .deb or .rpm, verify it, install it, and
     # leave a working voiceio. Root in a container, so no sudo; stdout is not
     # a terminal, so it ends with "Now run: voiceio setup" instead of setup.
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    # The script and smoke test are main's (the site serves main's install.sh,
+    # which users run against this release); the Fedora leg skips a release
+    # with no .rpm.
+    needs: release
     strategy:
       fail-fast: false
       matrix:
         include:
           - image: ubuntu:24.04
             prep: apt-get update && apt-get install -y curl ca-certificates tar gzip
+            rpm: false
           - image: debian:12
             prep: apt-get update && apt-get install -y curl ca-certificates tar gzip
+            rpm: false
           - image: fedora:latest
             prep: dnf -y install curl tar gzip
+            rpm: true
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
     permissions:
       contents: read
+    env:
+      TAG: ${{ needs.release.outputs.tag }}
+      EXPECT_VERSION: ${{ needs.release.outputs.tag }}
+      RUN_IT: ${{ !matrix.rpm || needs.release.outputs.rpm == 'true' }}
     steps:
+      - name: Skipped (this release has no .rpm)
+        if: env.RUN_IT != 'true'
+        run: echo "::notice title=Skipped::$TAG has no .rpm for install.sh to pick on Fedora"
       - name: Install tools
+        if: env.RUN_IT == 'true'
         run: ${{ matrix.prep }}
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: env.RUN_IT == 'true'
       - name: Release to install
+        if: env.RUN_IT == 'true'
         env:
-          TAG: ${{ inputs.tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          api=https://api.github.com/repos/${{ github.repository }}/releases
-          if [ -n "$TAG" ]; then api="$api/tags/$TAG"; else api="$api/latest"; fi
+          api=https://api.github.com/repos/${{ github.repository }}/releases/tags/$TAG
           curl -fsS --retry 3 --retry-all-errors -H "Authorization: Bearer $GH_TOKEN" -o /tmp/release.json "$api"
       - name: Dry run
+        if: env.RUN_IT == 'true'
         run: VOICEIO_TEST_HOOKS=1 VOICEIO_RELEASE_JSON=/tmp/release.json sh site/install.sh --dry-run
       - name: Install
-        run: VOICEIO_TEST_HOOKS=1 VOICEIO_RELEASE_JSON=/tmp/release.json sh site/install.sh
+        if: env.RUN_IT == 'true'
+        run: |
+          VOICEIO_TEST_HOOKS=1 VOICEIO_RELEASE_JSON=/tmp/release.json sh site/install.sh
+          test "$(voiceio --version | awk '{print $NF}')" = "${TAG#v}"
       - name: Smoke test
+        if: env.RUN_IT == 'true'
         run: test "$(cd "$(dirname "$(command -v voiceio)")" && pwd -P)" = /usr/bin && packaging/smoke-test.sh
 
   aur:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    # The release's own PKGBUILD (publish.yml's aur job attaches it), which is
+    # what the AUR gets; the PKGBUILD on main lags behind (update.sh runs on the
+    # release runner, not in a commit). A release without one (that job failed)
+    # gets one made here by update.sh, from the tag's checkout.
+    needs: release
     runs-on: ubuntu-latest
     container: archlinux:base-devel
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ needs.release.outputs.tag }}
+      EXPECT_VERSION: ${{ needs.release.outputs.tag }}
     steps:
-      # The PKGBUILD on main is the one for the latest release.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Install build and runtime dependencies
         run: |
-          pacman -Syu --noconfirm --needed git uv ibus python-gobject portaudio
+          pacman -Syu --noconfirm --needed git uv ibus python-gobject portaudio python github-cli
+      # The tag's checkout: build-bundle.sh must be the file the PKGBUILD's
+      # checksum was taken from.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.release.outputs.tag }}
+      - name: The release's PKGBUILD
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HAS_PKGBUILD: ${{ needs.release.outputs.pkgbuild }}
+        run: |
+          cd packaging/aur
+          if [ "$HAS_PKGBUILD" = true ]; then
+            gh release download "$TAG" -p PKGBUILD -p SRCINFO --clobber
+            mv SRCINFO .SRCINFO
+          else
+            echo "::warning title=No PKGBUILD on the release::$TAG has none; making it with update.sh"
+            ./update.sh "${TAG#v}"
+          fi
+          grep -qx "pkgver=${TAG#v}" PKGBUILD || { echo "PKGBUILD is not for $TAG"; grep '^pkgver=' PKGBUILD; exit 1; }
       - name: Build with makepkg (as a normal user, as AUR helpers do)
         run: |
           useradd -m builder
           cp -rL packaging/aur /home/builder/pkg && chown -R builder /home/builder/pkg
           su builder -c "cd ~/pkg && makepkg --noconfirm"
       - name: Install
-        run: pacman -U --noconfirm /home/builder/pkg/voiceio-*.pkg.tar.zst
+        run: |
+          pacman -U --noconfirm /home/builder/pkg/voiceio-*.pkg.tar.zst
+          test "$(voiceio --version | awk '{print $NF}')" = "${TAG#v}"
       - name: Smoke test
         run: packaging/smoke-test.sh
