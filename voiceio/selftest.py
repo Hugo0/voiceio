@@ -329,7 +329,10 @@ def offer_report(result: Result, *, yes: bool = False, force: bool = False,
     from voiceio.report import _ask, _interactive
     if result.passed and not force:
         return
-    if not force and not yes:
+    # `--yes` means "post without asking" only together with --report (force):
+    # a bare `doctor --selftest -y` must never post to the public board.
+    yes = yes and force
+    if not force:
         if not _interactive():
             print(f"\nTo report this: {REPORT_CMD}")
             return

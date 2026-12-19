@@ -302,3 +302,25 @@ def test_after_setup_never_raises(monkeypatch, capsys):
     monkeypatch.setattr(selftest, "run", crash)
     r = selftest.after_setup(interactive=False)
     assert not r.passed and "boom" in capsys.readouterr().out
+
+
+def test_bare_yes_never_posts_without_report_flag(monkeypatch):
+    """security M1: `doctor --selftest -y` must not post with no question."""
+    from voiceio import selftest
+    calls = []
+    monkeypatch.setattr(selftest, "share_report", lambda r, **kw: calls.append(kw))
+    monkeypatch.setattr("voiceio.report._interactive", lambda: False)
+    failed = selftest.Result(stages=[selftest.Stage("model", False, "boom")])
+    selftest.offer_report(failed, yes=True, force=False)
+    assert calls == []
+    selftest.offer_report(failed, yes=True, force=True)
+    assert calls == [{"yes": True, "comment": ""}]
+
+
+def test_selftest_report_line_hides_paths_and_escapes():
+    from voiceio.report import _clean_answer, _scrub_paths
+    line = "FAILED at model: cannot load /opt/models/my-finetune/model.bin \x1b[31mred"
+    out = _clean_answer(_scrub_paths(line))
+    assert "/opt/models" not in out and "<local path>" in out and "\x1b" not in out
+    assert out.endswith("red")
+    assert "https://voiceio.dev/install.sh" in _scrub_paths("see https://voiceio.dev/install.sh")

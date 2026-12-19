@@ -113,6 +113,16 @@ def _short(text: str) -> str:
     return text if len(text) <= MAX_DETAIL else text[: MAX_DETAIL - 1] + "…"
 
 
+_ABS_PATH = re.compile(r"(?<![\w:/~])(?:/[\w.+@-]+){2,}/?")
+
+
+def _scrub_paths(text: str) -> str:
+    """For text built from local state (the selftest line): the usual scrub,
+    then any absolute path still left (a model outside $HOME) says only that
+    it is one."""
+    return _ABS_PATH.sub("<local path>", scrub(text))
+
+
 def _model_label(name: str) -> str:
     """The model's catalog name; a local path says only that it is one."""
     if name.startswith(("/", "~", ".")) or (os.sep in name and Path(name).expanduser().exists()):
@@ -202,7 +212,7 @@ def build_report(
     if warned:
         lines.append("warnings: " + "; ".join(warned))
     if selftest:
-        lines.append(f"selftest: {_clip(' '.join(selftest.split()), 200)}")
+        lines.append(f"selftest: {_clip(_clean_answer(_scrub_paths(selftest)), 200)}")
     if last_error:
         lines.append(f"last error: {_short(last_error)}")
     comment = "".join(c if c.isprintable() else " " for c in _ESCAPE.sub("", comment))
