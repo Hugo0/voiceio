@@ -463,14 +463,22 @@ def _snapshot(tmp_path, files):
     return d
 
 
+_PROC = {"preprocessor_config.json": "{}", "tokenizer.json": "{}"}
+
+
 @pytest.mark.parametrize("files, complete", [
     ({}, False),
     ({"config.json": "{}"}, False),
-    ({"config.json": "{}", "model.safetensors": "w"}, True),
-    ({"config.json": "{}", "model.safetensors.index.json":
+    ({"config.json": "{}", "model.safetensors": "w"}, False),   # no processor
+    ({"config.json": "{}", "model.safetensors": "w", **_PROC}, True),
+    ({"config.json": "{}", "model.safetensors": "w", "processor_config.json": "{}",
+      "tokenizer.model": "t"}, True),
+    ({"config.json": "{}", "model.safetensors": "w", "tokenizer.json": "{}"}, False),
+    ({"config.json": "{}", "model.safetensors": "w", "preprocessor_config.json": "{}"}, False),
+    ({"config.json": "{}", **_PROC, "model.safetensors.index.json":
       '{"weight_map": {"a": "model-00001.safetensors", "b": "model-00002.safetensors"}}',
       "model-00001.safetensors": "w"}, False),
-    ({"config.json": "{}", "model.safetensors.index.json":
+    ({"config.json": "{}", **_PROC, "model.safetensors.index.json":
       '{"weight_map": {"a": "model-00001.safetensors"}}', "model-00001.safetensors": "w"}, True),
 ])
 def test_a_partial_hf_snapshot_is_not_cached(monkeypatch, tmp_path, files, complete):
@@ -491,7 +499,7 @@ def test_a_local_lora_adapter_needs_its_base_cached(monkeypatch, tmp_path):
         raise OSError("not cached")
     monkeypatch.setattr(huggingface_hub, "snapshot_download", missing)
     assert selftest._hf_cached(f"cohere:{adapter}") is False
-    snap = _snapshot(tmp_path, {"config.json": "{}", "model.safetensors": "w"})
+    snap = _snapshot(tmp_path, {"config.json": "{}", "model.safetensors": "w", **_PROC})
     monkeypatch.setattr(huggingface_hub, "snapshot_download", lambda *a, **k: str(snap))
     assert selftest._hf_cached(f"cohere:{adapter}") is True
 

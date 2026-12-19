@@ -96,8 +96,11 @@ class Transcriber:
         max_bias_tokens=HOTWORDS_TOKEN_BUDGET,
     )
 
-    def __init__(self, cfg: ModelConfig):
+    def __init__(self, cfg: ModelConfig, *, local_files_only: bool = False):
         self._cfg = cfg
+        # Downloads off: the worker (and every restart of it) loads only
+        # what is cached, never fetching a missing model.
+        self._local_only = local_files_only
         self.name = f"faster-whisper:{cfg.name}"
         if cfg.beam_size != 5:   # scored separately from the default
             self.name += f"@beam{cfg.beam_size}"
@@ -122,6 +125,7 @@ class Transcriber:
             "compute_type": self._cfg.compute_type,
             "cpu_threads": self._cfg.cpu_threads,
             "language": language,
+            "local_files_only": self._local_only,
         })
         from voiceio.config import LOG_DIR, private_dir
         private_dir(LOG_DIR)

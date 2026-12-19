@@ -88,11 +88,11 @@ def build_decoder(model_cfg, lanes: int | None = None) -> Decoder:
 
         from voiceio.core.decoders.faster_whisper.worker import auto_cpu_threads
         model_cfg = dataclasses.replace(model_cfg, cpu_threads=auto_cpu_threads(lanes))
-    final = Transcriber(model_cfg)
+    final = Transcriber(model_cfg, local_files_only=_LOCAL_ONLY)
     if lanes < 2:
         return final
     try:
-        draft = Transcriber(model_cfg)
+        draft = Transcriber(model_cfg, local_files_only=_LOCAL_ONLY)
     except Exception:  # noqa: BLE001 — e.g. no memory for a second copy
         import logging
         logging.getLogger(__name__).warning(
@@ -142,6 +142,8 @@ def _sherpa(model_cfg) -> Decoder:
         if (model_dir.parent / "train.json").is_file():
             hotwords_score = FINETUNE_HOTWORDS_SCORE
     else:  # a catalog model: fetched on first use, like Whisper's
+        if _LOCAL_ONLY and not fetch.is_downloaded(name):
+            raise DecodeError(f"model {name} is not downloaded and downloads are off")
         try:
             model_dir = fetch.download(name)
         except OSError as e:

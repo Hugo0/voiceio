@@ -283,23 +283,41 @@ def _app_missing_accessibility(monkeypatch):
                      Permission("Microphone", None)]))
 
 
-@pytest.mark.parametrize("cached, started", [(True, True), (False, False), (None, False)])
-def test_noninteractive_without_downloads_starts_no_service_that_would_fetch(
-        cfg_paths, monkeypatch, capsys, cached, started):
-    """review: download_model=false must not start a daemon that downloads."""
+def _selftest_result(model_ok, transcribe_ok=None):
+    from voiceio.selftest import Result, Stage
+    stages = [] if model_ok == "crash" else [Stage("model", model_ok, "x")]
+    if transcribe_ok is not None:
+        stages.append(Stage("transcribe", transcribe_ok, "x"))
+    return Result(stages, skipped="not downloaded" if model_ok is None else "")
+
+
+@pytest.mark.parametrize("selftest, started", [
+    (lambda: _selftest_result(True, True), True),
+    (lambda: _selftest_result(True, False), True),   # loaded offline: no fetch
+    (lambda: _selftest_result(False), False),        # e.g. a missing processor file
+    (lambda: _selftest_result(None), False),         # skipped: not on disk
+    (lambda: _selftest_result("crash"), False),
+    (lambda: None, False),
+])
+def test_noninteractive_without_downloads_needs_an_offline_load_to_start(
+        cfg_paths, monkeypatch, capsys, selftest, started):
+    """review: download_model=false starts (and enables at login) the daemon
+    only after the selftest loaded the model offline."""
     _patch_noninteractive(monkeypatch)
     monkeypatch.setattr(noninteractive, "_download_model", lambda *a, **k: pytest.fail("downloaded"))
     monkeypatch.setattr("voiceio.service.has_systemd", lambda: True)
-    monkeypatch.setattr("voiceio.service.install_service", lambda: True)
     calls = []
+    monkeypatch.setattr("voiceio.service.install_service",
+                        lambda: calls.append("install") or True)
     monkeypatch.setattr("voiceio.service.restart_service", lambda: calls.append("restart") or True)
-    monkeypatch.setattr("voiceio.selftest.model_downloaded", lambda name: cached)
-    monkeypatch.setattr("voiceio.selftest.after_setup", lambda **kw: None)
+    result = selftest()
+    monkeypatch.setattr("voiceio.selftest.after_setup", lambda **kw: result)
     assert noninteractive.run_setup_noninteractive({"download_model": False}) == 0
     out = capsys.readouterr().out
-    assert calls == (["restart"] if started else [])
+    assert calls == (["install", "restart"] if started else [])
     if not started:
-        assert "step=service status=not-started" in out and "voiceio service restart" in out
+        assert "step=service status=not-started" in out
+        assert "voiceio models use small" in out and "voiceio service install" in out
 
 
 def test_noninteractive_with_downloads_still_starts_the_service(cfg_paths, monkeypatch):

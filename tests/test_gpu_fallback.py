@@ -77,3 +77,55 @@ def test_daemon_accepts_the_fallback_handshake_and_logs_it(caplog):
          caplog.at_level("WARNING"):
         Transcriber(ModelConfig())
     assert "decoding on CPU instead: libcublas.so.12 missing" in caplog.text
+
+
+def test_local_only_load_never_retries_online():
+    """review: downloads off, a partial cache must fail, not be fetched."""
+    calls = []
+
+    def fake_model(name, **kw):
+        calls.append(kw.get("local_files_only", False))
+        if kw.get("local_files_only"):
+            raise OSError("not fully cached")
+        return "model"
+    with patch.object(worker, "WhisperModel", fake_model):
+        with pytest.raises(OSError):
+            worker.load_model("small", local_only=True)
+        assert calls == [True]
+        calls.clear()
+        assert worker.load_model("small") == "model"   # downloads allowed: unchanged
+        assert calls == [True, False]
+
+
+def test_worker_args_carry_local_only():
+    from unittest.mock import MagicMock
+    calls = []
+    model = MagicMock()
+    model.transcribe.return_value = ([], None)
+    with patch.object(worker, "load_model", lambda *a, **k: calls.append(k) or model):
+        worker._load_and_warm({**ARGS, "local_files_only": True}, "cpu")
+        worker._load_and_warm(dict(ARGS), "cpu")
+    assert [c["local_only"] for c in calls] == [True, False]
+
+
+def test_build_decoder_tells_the_worker_downloads_are_off(monkeypatch):
+    import json
+    from unittest.mock import MagicMock
+
+    from voiceio.config import ModelConfig
+    from voiceio.core import decoders
+    from voiceio.core.decoders import faster_whisper as fw
+    sent = []
+
+    def popen(argv, **kw):
+        sent.append(json.loads(argv[-1])["local_files_only"])
+        proc = MagicMock()
+        proc.stdout.readline.return_value = "READY\n"
+        proc.poll.return_value = None
+        return proc
+    monkeypatch.setattr(fw.subprocess, "Popen", popen)
+    with decoders.local_files_only():
+        t = decoders.build_decoder(ModelConfig(name="small"), lanes=1)
+    t._start_worker()   # a restart after the block keeps the setting
+    decoders.build_decoder(ModelConfig(name="small"), lanes=1)
+    assert sent == [True, True, False]

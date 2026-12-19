@@ -67,6 +67,11 @@ class Result:
         return need.get("model") is True and need.get("transcribe") is True
 
     @property
+    def model_loaded(self) -> bool:
+        """The model stage ran and loaded the model (setup's selftest: offline)."""
+        return any(s.name == "model" and s.ok is True for s in self.stages)
+
+    @property
     def failed(self) -> Stage | None:
         return next((s for s in self.stages if s.ok is False
                      and s.name in ("model", "transcribe")), None)
@@ -183,11 +188,23 @@ def _hf_cached(name: str) -> bool | None:
     return _weights_complete(Path(snap))
 
 
+# What CohereDecoder's AutoProcessor.from_pretrained reads besides the
+# weights: the feature-extractor config (transformers 5 folds it into
+# processor_config.json) and the tokenizer's vocabulary.
+_PROCESSOR_CONFIGS = ("preprocessor_config.json", "processor_config.json")
+_TOKENIZER_FILES = ("tokenizer.json", "tokenizer.model", "spiece.model", "vocab.json")
+
+
 def _weights_complete(d: Path) -> bool:
-    """A transformers model directory with its config and all its weights:
-    every shard an index names, or else at least one weight file."""
+    """A transformers model directory a Cohere load can use offline: its
+    config, the processor's files (feature extractor + tokenizer), and all
+    its weights: every shard an index names, or else at least one weight file."""
     import json
     if not (d / "config.json").is_file():
+        return False
+    if not any((d / f).is_file() for f in _PROCESSOR_CONFIGS):
+        return False
+    if not any((d / f).is_file() for f in _TOKENIZER_FILES):
         return False
     indexes = sorted(d.glob("*.index.json"))
     if indexes:

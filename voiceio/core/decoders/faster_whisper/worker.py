@@ -41,6 +41,7 @@ def auto_cpu_threads(lanes: int = 1) -> int:
 
 def load_model(
     name: str, *, device: str = "cpu", compute_type: str = "int8", cpu_threads: int = 0,
+    local_only: bool = False,
 ) -> WhisperModel:
     """Load a whisper model, preferring the local cache.
 
@@ -52,11 +53,17 @@ def load_model(
 
     Shared by every whisper load in the codebase: the worker, the teacher audit
     and the wizard. A cached model must never depend on the network.
+
+    `local_only`: the caller switched downloads off (setup's selftest with
+    `download_model = false`), so a model that isn't fully cached fails
+    instead of being fetched.
     """
     kwargs = dict(
         device=device, compute_type=compute_type,
         cpu_threads=cpu_threads or auto_cpu_threads(),
     )
+    if local_only:
+        return WhisperModel(name, local_files_only=True, **kwargs)
     try:
         return WhisperModel(name, local_files_only=True, **kwargs)
     except Exception:
@@ -139,6 +146,7 @@ def _load_and_warm(args: dict, device: str) -> WhisperModel:
     model = load_model(
         args["model"], device=device, compute_type=args["compute_type"],
         cpu_threads=int(args.get("cpu_threads") or 0),
+        local_only=bool(args.get("local_files_only")),
     )
     # Warmup: the first transcription is always slow. It also runs the first
     # encode, where a CUDA build missing libcublas/libcudnn actually fails.

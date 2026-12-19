@@ -195,7 +195,11 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
     from voiceio.selftest import after_setup
     from voiceio.setup.speech import release_cached_model
     release_cached_model()   # the download step's copy: one model at a time
-    after_setup(interactive=False, progress=_progress)
+    selftest = after_setup(interactive=False, progress=_progress)
+    downloads = bool(answers.get("download_model", True))
+    # Downloads off: only a model the selftest loaded offline may be started
+    # (or set to start at login); anything else would fetch it on start.
+    model_ready = downloads or bool(getattr(selftest, "model_loaded", False))
 
     # ── IBus engine component (best-effort) ─────────────────────────────
     if (checks["is_linux"] and checks["ibus"] and checks["ibus_gi"]
@@ -218,7 +222,13 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
 
     # ── Autostart service ───────────────────────────────────────────────
     autostart = False
-    if answers.get("install_service", True) and system_error is None:
+    if answers.get("install_service", True) and system_error is None and not model_ready:
+        # Neither started nor enabled: the daemon would fetch the model.
+        _progress("service", status="not-started",
+                  reason=repr(f"model '{model}' did not load offline and downloads are off"),
+                  run=repr(f"voiceio models use {model} && voiceio doctor --selftest "
+                           "&& voiceio service install && voiceio service restart"))
+    elif answers.get("install_service", True) and system_error is None:
         from voiceio.service import has_systemd, install_service, restart_service
         if checks["is_windows"] or checks["is_mac"] or has_systemd():
             autostart = install_service()
@@ -231,20 +241,7 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
             if not app_ok:
                 _progress("permissions", status="missing", app=repr(str(macos_launcher.APP)),
                           missing=repr(", ".join(p.name for p in st.missing) or st.problem))
-        # Downloads switched off and the model not (fully) on disk: the
-        # daemon would fetch it on start, so leave starting it to the user.
-        model_ready = True
-        if autostart and not answers.get("download_model", True):
-            from voiceio.selftest import model_downloaded
-            try:
-                model_ready = model_downloaded(model) is True
-            except Exception:  # noqa: BLE001 — can't tell: don't start a download
-                model_ready = False
-            if not model_ready:
-                _progress("service", status="not-started",
-                          reason=repr(f"model '{model}' is not downloaded and downloads are off"),
-                          run=repr("voiceio doctor --selftest && voiceio service restart"))
-        if autostart and not checks["is_windows"] and app_ok and model_ready:
+        if autostart and not checks["is_windows"] and app_ok:
             restart_service()
 
     if system_error is not None:
