@@ -35,7 +35,7 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates git gcc libc6-dev linux-libc-dev binutils libportaudio2
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Build wheel
         run: uv build --wheel --out-dir dist
       - name: Build .deb
@@ -66,7 +66,7 @@ jobs:
           dnf -y install git tar gzip findutils gcc glibc-devel kernel-headers \
             binutils rpm-build portaudio
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Build wheel
         run: uv build --wheel --out-dir dist
       - name: Build .rpm
