@@ -503,22 +503,6 @@ def test_a_first_read_that_hangs_ends_at_the_deadline(env, shell):
     assert _elapsed(env) <= 120, _log(env)
 
 
-def test_wget_reads_are_bounded_as_a_whole(env):
-    """GNU wget's -T bounds each network wait, not the transfer: timeout(1) does."""
-    extra = _clocked(env, appear_at=None)
-    (env.tmp / "bin" / "curl").unlink()
-    _script(env.tmp / "bin" / "wget",
-            '[ "$1" = --help ] && { echo "  --https-only"; exit 0; }\n'
-            f'echo "wget $*" >> "{env.tmp}/log"\ncat "{env.tmp}/empty.json"\n')
-    _script(env.tmp / "bin" / "timeout",
-            f'echo "timeout $1" >> "{env.tmp}/log"\nshift; exec "$@"\n')
-    r = env("ubuntu", args=(), stubs=["apt-get", "sudo"], extra=extra)
-    assert r.returncode == 1 and "has no .deb" in r.stderr
-    log = _log(env)
-    assert "timeout 105" in log and any("-T 105 -t 1" in x for x in log)
-    assert not log[0].startswith("timeout")     # the first read has no deadline
-
-
 def test_an_old_release_without_an_rpm_does_not_wait(env):
     r = env("fedora", stubs=["pipx", "sleep"], args=())
     assert r.returncode == 0, r.stderr
@@ -526,14 +510,31 @@ def test_an_old_release_without_an_rpm_does_not_wait(env):
     assert "sleep" not in calls and "pipx install" in calls
 
 
-def test_arch_with_a_wget_that_cannot_ask_the_aur_says_so(env):
-    """A refused wget means "couldn't ask", never "not on the AUR"."""
+@pytest.mark.parametrize("help_text", ["Usage: wget [-cqS] [-O FILE] URL", "  --https-only"])
+def test_arch_with_only_wget_cannot_ask_the_aur_and_says_so(env, help_text):
+    """No curl means "couldn't ask", never "not on the AUR"."""
     (env.tmp / "bin" / "curl").unlink()
-    _script(env.tmp / "bin" / "wget", 'echo "Usage: wget [-cqS] [-O FILE] URL"\n')
+    _script(env.tmp / "bin" / "wget", f'echo "{help_text}"\n')
     r = env("arch", stubs=["yay", "pipx"])
     assert r.returncode == 0, r.stderr
     assert "could not ask the AUR" in r.stdout and "no curl" in r.stdout
     assert "no voiceio package on the AUR" not in r.stdout and "yay -S voiceio" in r.stdout
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("body", [
+    '{"resultcount":0,"results":[],"type":"error","version":5,"error":"Incorrect request type specified."}',
+    '{"version": 5, "type": "error", "resultcount": 0, "results": [], "error": "Too many requests"}',
+])
+def test_arch_with_an_aur_rpc_error_says_it_could_not_ask(env, shell, body):
+    """review: an RPC error carries "resultcount":0 and read as "not on the AUR"."""
+    aur = env.tmp / "aur.json"
+    aur.write_text(body)
+    r = env("arch", stubs=["yay", "pipx"], extra={"VOICEIO_AUR_JSON": str(aur)},
+            shell=_sh(shell))
+    assert r.returncode == 0, r.stderr
+    assert "could not ask the AUR whether it has voiceio (the lookup failed)" in r.stdout
+    assert "no voiceio package on the AUR" not in r.stdout
 
 
 def test_arch_with_a_failed_aur_lookup_says_so(env):
@@ -556,14 +557,17 @@ def test_an_existing_install_and_a_different_pin(env, have, ok):
         assert "uv tool install --python '>=3.11,<3.15' 'python-voiceio[desktop]==1.24.8'" in r.stderr
 
 
-def test_a_wget_without_https_only_is_refused(env):
-    """BusyBox wget rejects --https-only: ask for curl instead of failing oddly."""
+@pytest.mark.parametrize("help_text", ["Usage: wget [-cqS] [-O FILE] URL", "  --https-only"])
+def test_wget_is_refused_for_curl(env, help_text):
+    """Neither BusyBox wget nor GNU wget (--https-only covers recursive
+    downloads only, not a redirect) can be held to HTTPS: ask for curl."""
     (env.tmp / "bin" / "curl").unlink()
-    wget = env.tmp / "bin" / "wget"
-    wget.write_text('#!/bin/sh\necho "Usage: wget [-cqS] [-O FILE] URL"\n')
-    wget.chmod(0o755)
+    _script(env.tmp / "bin" / "wget",
+            f'[ "$1" = --help ] && {{ echo "{help_text}"; exit 0; }}\n'
+            f'echo "wget $*" >> "{env.tmp}/calls"\n')
     r = env("ubuntu", extra={"VOICEIO_RELEASE_JSON": ""})
     assert r.returncode == 1 and "install curl" in r.stderr
+    assert not (env.tmp / "calls").exists()
 
 
 @pytest.mark.parametrize("shell", SHELLS)
@@ -601,5 +605,6 @@ def test_a_truncated_download_runs_nothing(tmp_path):
 
 def test_downloads_are_https_only():
     text = SCRIPT.read_text()
-    assert text.count('--proto "$PROTO" --tlsv1.2') == 2 and "--https-only" in text
+    assert text.count('--proto "$PROTO" --tlsv1.2') == 2
+    assert "wget -" not in text and "timeout " not in text   # curl is the only client
     assert "  PROTO='=https'\n" in text

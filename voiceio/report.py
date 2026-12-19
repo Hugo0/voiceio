@@ -327,7 +327,10 @@ def _interactive() -> bool:
 # `[5~`) and a lone `[A`-`[D`/`[F`/`[H` not followed by a letter or digit go.
 _ESC_SEQ = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1bO[A-Za-z]")
 _BARE_SEQ = re.compile(r"\[[0-9]+(?:;[0-9]+)*[A-DFH~]|\[[A-DFH](?![A-Za-z0-9])")
-_BRACKETED = re.compile(r"\[[^\[\]\x00-\x1f\x7f]*\]")
+# Innermost first; a held inner pair is a \x00N\x01 token, so the pair
+# around it ("[C++ [lib]]") is held as well.
+_BRACKETED = re.compile(r"\[(?:[^\[\]\x00-\x1f\x7f]|\x00\d+\x01)*\]")
+_HELD = re.compile(r"\x00(\d+)\x01")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
@@ -339,8 +342,12 @@ def _clean_answer(text: str) -> str:
     def hold(m: re.Match) -> str:
         kept.append(m.group(0))
         return f"\x00{len(kept) - 1}\x01"
-    text = _BARE_SEQ.sub("", _BRACKETED.sub(hold, text.replace("\x00", "").replace("\x01", "")))
-    text = re.sub(r"\x00(\d+)\x01", lambda m: kept[int(m.group(1))], text)
+    text = text.replace("\x00", "").replace("\x01", "")
+    while (held := _BRACKETED.sub(hold, text)) != text:
+        text = held
+    text = _BARE_SEQ.sub("", text)
+    while (restored := _HELD.sub(lambda m: kept[int(m.group(1))], text)) != text:
+        text = restored
     return " ".join(_CONTROL.sub("", text).split())
 
 

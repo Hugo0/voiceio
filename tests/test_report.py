@@ -406,6 +406,10 @@ def test_answers_drop_terminal_key_sequences():
     assert _clean_answer("[Ctrl+Alt+V] does nothing") == "[Ctrl+Alt+V] does nothing"
     assert _clean_answer("pick [A] or [B], see [Help]") == "pick [A] or [B], see [Help]"
     assert _clean_answer("dictate[D[C into Slack[A") == "dictate into Slack"
+    # Nested pairs are kept whole (third review, LOW).
+    assert _clean_answer("[C++ [lib]]") == "[C++ [lib]]"
+    assert _clean_answer("use [A [B [C]]] now[A") == "use [A [B [C]]] now"
+    assert _clean_answer("[[x]] and [D-pad [1]]") == "[[x]] and [D-pad [1]]"
 
 
 @pytest.mark.parametrize("text", ["[C++]", "[A-Z]", "[3D audio]", "[F-keys]", "[Ctrl+Alt+V]",

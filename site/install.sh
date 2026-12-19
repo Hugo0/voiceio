@@ -80,32 +80,26 @@ run() {
   [ "$DRY" = 1 ] || "$@" </dev/null
 }
 
-# Which download client can be used: curl, or a GNU wget (one that has
-# --https-only); empty when neither. BusyBox wget has no --https-only and
-# can't be held to HTTPS, so it doesn't count.
+# Which download client can be used: curl, or empty. Not wget: GNU wget's
+# --https-only applies to recursive downloads only, so a redirect could still
+# drop to plain HTTP, and BusyBox wget has no such option at all. curl's
+# --proto holds every hop, redirects included, to HTTPS.
 fetch_client() {
-  if command -v curl >/dev/null 2>&1; then echo curl
-  elif command -v wget >/dev/null 2>&1 && wget --help 2>&1 | grep -q -- --https-only; then echo wget
-  fi
+  if command -v curl >/dev/null 2>&1; then echo curl; fi
 }
 
 # fetch URL [FILE]. With $FETCH_MAX set (seconds), one attempt is cut off
-# after about that long: curl's --max-time bounds the whole transfer; wget's
-# -T only each network wait, so timeout(1), where there is one, bounds it.
+# after that long (curl --max-time: the whole transfer).
 fetch() {
   case $(fetch_client) in
     curl)
       if [ $# -gt 1 ]; then curl -fsSL --proto "$PROTO" --tlsv1.2 ${FETCH_MAX:+--max-time "$FETCH_MAX"} -o "$2" "$1"
       else curl -fsSL --proto "$PROTO" --tlsv1.2 ${FETCH_MAX:+--max-time "$FETCH_MAX"} "$1"; fi ;;
-    wget)
-      if [ -n "${FETCH_MAX:-}" ] && command -v timeout >/dev/null 2>&1; then
-        timeout "$FETCH_MAX" wget -q --https-only -T "$FETCH_MAX" -t 1 -O "${2:--}" "$1"
-      else wget -q --https-only ${FETCH_MAX:+-T "$FETCH_MAX" -t 1} -O "${2:--}" "$1"; fi ;;
     *)
       if command -v wget >/dev/null 2>&1; then
-        die "this wget can't be limited to HTTPS (BusyBox?); install curl and run this again"
+        die "wget can't be held to HTTPS across redirects; install curl and run this again"
       fi
-      die "needs curl or wget" ;;
+      die "needs curl; install it and run this again" ;;
   esac
 }
 
@@ -266,8 +260,9 @@ install_asset() {
   fi
 }
 
-# Does the AUR have voiceio? Sets $aur to yes, no, or unknown (no usable
-# download client, or the query failed): "unknown" is never reported as "no".
+# Does the AUR have voiceio? Sets $aur to yes, no, or unknown (no curl, the
+# query failed, or the RPC answered with an error, which also carries
+# "resultcount":0): "unknown" is never reported as "no".
 aur_lookup() {
   if [ -n "${VOICEIO_AUR_JSON:-}" ]; then aur_json=$(cat "$VOICEIO_AUR_JSON") || aur_json=
   elif [ -n "$(fetch_client)" ]; then
@@ -275,6 +270,7 @@ aur_lookup() {
   else
     aur_json=
   fi
+  if printf '%s\n' "$aur_json" | grep -q '"type": *"error"'; then aur=unknown; return 0; fi
   case $aur_json in
     *'"resultcount":'*)
       if printf '%s\n' "$aur_json" | grep -q '"resultcount": *[1-9]'; then aur=yes; else aur=no; fi ;;
@@ -351,7 +347,7 @@ case $family in
       printf '  $ %s -S voiceio\n' "$helper"
       [ "$DRY" = 1 ] || "$helper" -S voiceio </dev/tty
     elif [ -n "$helper" ] && [ "$aur" = unknown ]; then
-      if [ -z "$(fetch_client)" ]; then why="no curl (or wget that can be held to HTTPS) to ask it with"
+      if [ -z "$(fetch_client)" ]; then why="no curl to ask it with"
       else why="the lookup failed"; fi
       say "could not ask the AUR whether it has voiceio ($why); using the Python package instead"
       say "(for the AUR package instead, run: $helper -S voiceio)"
