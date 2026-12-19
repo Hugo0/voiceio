@@ -65,7 +65,7 @@ trap 'exit 130' INT TERM
 # ---- what machine is this -------------------------------------------------
 OS=${VOICEIO_UNAME_S:-$(uname -s)}
 ARCH=${VOICEIO_UNAME_M:-$(uname -m)}
-ID= ID_LIKE= pm=
+ID='' ID_LIKE='' pm=''
 OSREL=${VOICEIO_OS_RELEASE:-/etc/os-release}
 if [ "$OS" = Linux ] && [ -r "$OSREL" ]; then
   ID=$(sed -n 's/^ID=//p' "$OSREL" | tr -d '"' | head -n1)
@@ -84,7 +84,7 @@ if [ "$OS" = Linux ]; then
     esac
   done
 fi
-[ "$ARCH" = x86_64 ] || [ "$family" = arch ] || family=other
+[ "$ARCH" = x86_64 ] || family=other  # the .deb, .rpm and AUR package are x86_64 only
 
 # ---- release files --------------------------------------------------------
 release_json() {
@@ -144,8 +144,14 @@ install_asset() {
       say "sha256 ok: $got"
     fi
   fi
-  say "installing $file (sudo, because the system package manager needs root)"
-  run $SUDO "$@" "${TMP:-.}/$file"
+  if [ "$(id -u)" = 0 ]; then
+    say "installing $file"
+    run "$@" "${TMP:-.}/$file"
+  else
+    command -v sudo >/dev/null 2>&1 || [ "$DRY" = 1 ] || die "needs sudo (or root) to install $file"
+    say "installing $file (with sudo, because the system package manager needs root)"
+    run sudo "$@" "${TMP:-.}/$file"
+  fi
 }
 
 aur_has_voiceio() {
@@ -183,13 +189,7 @@ EOF
   return 0
 }
 
-# ---- sudo, and an existing install ----------------------------------------
-SUDO=
-if [ "$family" != other ] && [ "$(id -u)" != 0 ]; then
-  if command -v sudo >/dev/null 2>&1; then SUDO=sudo
-  elif [ "$DRY" != 1 ]; then die "needs sudo (or run as root) to install the system package"; fi
-fi
-
+# ---- an existing install -------------------------------------------------
 if existing=$(command -v voiceio 2>/dev/null); then
   case $family:$existing in
     deb:/usr/bin/voiceio|rpm:/usr/bin/voiceio) say "upgrading the packaged voiceio at $existing" ;;

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -154,10 +153,11 @@ def test_unknown_distro_uses_pipx(env):
     assert "pipx install 'python-voiceio[desktop]'" in r.stdout
 
 
-def test_non_x86_debian_uses_python(env):
-    r = env("ubuntu", stubs=["pipx"], extra={"VOICEIO_UNAME_M": "aarch64"})
+@pytest.mark.parametrize("distro", ["ubuntu", "arch"])
+def test_non_x86_uses_python(env, distro):
+    r = env(distro, stubs=["pipx", "yay"], extra={"VOICEIO_UNAME_M": "aarch64"})
     assert r.returncode == 0, r.stderr
-    assert "apt-get" not in r.stdout and "pipx install" in r.stdout
+    assert "apt-get" not in r.stdout and "yay" not in r.stdout and "pipx install" in r.stdout
 
 
 def test_no_uv_no_pipx_prints_both_and_stops(env):
@@ -181,7 +181,6 @@ def test_existing_pipx_install_is_left_alone(env):
     assert "already installed" in r.stdout and "apt-get" not in r.stdout
 
 
-@pytest.mark.skipif(os.geteuid() != 0, reason="checks the no-sudo path, which runs as root")
 @pytest.mark.parametrize("good", [True, False])
 def test_real_run_verifies_the_download(env, good):
     """Not a dry run: download over file://, check sha256, then a stub apt-get."""
@@ -190,7 +189,7 @@ def test_real_run_verifies_the_download(env, good):
     (pkg_dir / DEB).write_bytes(b"not really a deb")
     digest = hashlib.sha256(b"not really a deb").hexdigest() if good else "0" * 64
     rel = _release({DEB: "sha256:" + digest}, base=f"file://{pkg_dir}/")
-    r = env("ubuntu", release=rel, args=(), stubs=["apt-get"])
+    r = env("ubuntu", release=rel, args=(), stubs=["apt-get", "sudo"])  # root: apt-get, else sudo
     calls = (env.tmp / "calls").read_text() if (env.tmp / "calls").exists() else ""
     if good:
         assert r.returncode == 0, r.stderr
