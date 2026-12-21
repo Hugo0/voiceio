@@ -292,3 +292,24 @@ def test_report_on_macos_asks_launchd(monkeypatch, tmp_path):
     out = summary.build(NOW, config.Config(), log_paths=[tmp_path / "missing.log"])
     assert out["learn_scheduled"] is True and out["learn_last_result"] == "running"
     assert "learn_scheduled" not in out["unavailable"]
+
+
+def test_a_learning_run_stopped_by_sigterm_records_stopped_not_unfinished(monkeypatch):
+    """systemd stops the unit with SIGTERM; the record must say 'stopped'
+    (the weekly report showed 'unfinished' for such a run)."""
+    import os
+    import signal
+
+    import pytest
+
+    from voiceio.learn import lastrun
+    monkeypatch.setattr(lastrun, "_label_count", lambda: 0)
+    monkeypatch.setattr(lastrun, "_scheduled", lambda: True)
+    before = signal.getsignal(signal.SIGTERM)
+    with pytest.raises(SystemExit) as e:
+        with lastrun.recording():
+            os.kill(os.getpid(), signal.SIGTERM)
+            signal.pause() if hasattr(signal, "pause") else None
+    assert e.value.code == 143
+    assert lastrun.read()["outcome"] == "stopped"
+    assert signal.getsignal(signal.SIGTERM) is before

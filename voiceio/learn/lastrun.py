@@ -67,6 +67,34 @@ def mark_retrained() -> None:
         _write({**rec, "retrained": True})
 
 
+class _Terminated(BaseException):
+    """SIGTERM arrived while a run was being recorded."""
+
+
+def _on_sigterm_raise():
+    import signal
+    import threading
+    if threading.current_thread() is not threading.main_thread():
+        return None
+
+    def handler(signum, frame):  # noqa: ARG001
+        raise _Terminated()
+    try:
+        return signal.signal(signal.SIGTERM, handler)
+    except (ValueError, OSError):
+        return None
+
+
+def _restore_sigterm(previous) -> None:
+    if previous is None:
+        return
+    import signal
+    try:
+        signal.signal(signal.SIGTERM, previous)
+    except (ValueError, OSError):
+        pass
+
+
 @contextlib.contextmanager
 def recording() -> Iterator[None]:
     """Record the run inside this block. Clips labelled are counted from the
@@ -75,6 +103,10 @@ def recording() -> Iterator[None]:
     _write({"started": time.time(), "ended": None, "outcome": "running",
             "scheduled": _scheduled()})
     outcome: str | None = "failed"
+    # systemd stops the unit with SIGTERM (suspend, shutdown, a time limit).
+    # By default that ends Python without running `finally`, leaving the
+    # record at "running", which `learn report` then shows as "unfinished".
+    previous = _on_sigterm_raise()
     try:
         yield
         outcome = None
@@ -84,7 +116,11 @@ def recording() -> Iterator[None]:
     except KeyboardInterrupt:
         outcome = "stopped"
         raise
+    except _Terminated:
+        outcome = "stopped"
+        raise SystemExit(128 + 15) from None   # the usual exit status for SIGTERM
     finally:
+        _restore_sigterm(previous)
         rec = read() or {"started": time.time(), "scheduled": False}
         labelled = max(0, _label_count() - before)
         if outcome is None:
