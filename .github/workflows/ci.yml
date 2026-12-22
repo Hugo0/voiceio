@@ -3,6 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
+    # A release tag gets its own run, so publish.yml's ci-gate always finds
+    # one for the tagged commit, even one never pushed to main.
+    tags: ["v*"]
   pull_request:
     branches: [main]
 
