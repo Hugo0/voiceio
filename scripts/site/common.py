@@ -246,7 +246,7 @@ def page(*, path: str, og: str, title: str, desc: str, crumbs, body: str, faq=No
 
 
 def cta(heading="Try voiceio", text=None) -> str:
-    text = text or ("Free and MIT licensed. Install it with pipx on Linux or macOS, or try the dictation in your browser first: "
+    text = text or ("Free and MIT licensed. One line installs it on Linux or macOS. Or try dictation in your browser first: "
                     "the demo on the home page runs a small speech model inside the tab.")
     return f"""<section class="band" aria-labelledby="cta-h">
   <span class="label">// get it</span>
@@ -255,7 +255,7 @@ def cta(heading="Try voiceio", text=None) -> str:
   <div class="cta">
     <a class="pill solid" href="/#install"><span class="d" aria-hidden="true">◇</span>Install voiceio</a>
     <a class="pill" href="/"><span class="d" aria-hidden="true">▸</span>Try it in your browser</a>
-    <a class="pill" href="{REPO}" title="{stars_title()}"><span class="d" aria-hidden="true">★</span>★ Star on GitHub · {FACTS["github_stars"]}</a>
+    <a class="pill" href="{REPO}" title="{stars_title()}"><span class="d" aria-hidden="true">★</span>Star on GitHub · {FACTS["github_stars"]}</a>
   </div>
 </section>"""
 
