@@ -167,41 +167,31 @@ def test_cloud_engines_is_declared():
     assert CLOUD_ENGINES <= set(_ENGINES)
 
 
-def test_auto_select_skips_cloud_when_offline():
-    """A caller that promised its user nothing leaves the box must not be
-    handed edge-tts just because it probed OK."""
+@pytest.mark.parametrize("allow_network", [True, False])
+def test_auto_never_picks_a_cloud_engine(allow_network):
+    """"auto" is the default: whoever left it there never chose to send the
+    text to be read aloud to Microsoft, even when nothing local works."""
     from voiceio.tts import chain
-
     tried = []
 
     def fake_create(name, cfg):
         tried.append(name)
         engine = MagicMock()
-        engine.name = name
-        # piper unavailable, so auto would otherwise fall through to edge-tts
-        engine.probe.return_value = ProbeResult(ok=(name == "espeak"))
+        engine.probe.return_value = ProbeResult(ok=name in chain.CLOUD_ENGINES)
         return engine
 
     with patch.object(chain, "_create", fake_create):
-        engine = chain.select(TTSConfig(engine="auto"), allow_network=False)
+        assert chain.select(TTSConfig(engine="auto"), allow_network=allow_network) is None
+        assert not chain.CLOUD_ENGINES & {name for name, _ in chain.probe_all(TTSConfig())}
+    assert tried and not chain.CLOUD_ENGINES & set(tried)
 
-    assert "edge-tts" not in tried
-    assert engine.name == "espeak"
 
-
-def test_auto_select_allows_cloud_by_default():
+def test_a_cloud_engine_named_in_the_config_is_used():
     from voiceio.tts import chain
-
-    def fake_create(name, cfg):
-        engine = MagicMock()
-        engine.name = name
-        engine.probe.return_value = ProbeResult(ok=(name == "edge-tts"))
-        return engine
-
-    with patch.object(chain, "_create", fake_create):
-        engine = chain.select(TTSConfig(engine="auto"))
-
-    assert engine.name == "edge-tts"
+    engine = MagicMock()
+    engine.probe.return_value = ProbeResult(ok=True)
+    with patch.object(chain, "_create", return_value=engine):
+        assert chain.select(TTSConfig(engine="edge-tts")) is engine
 
 
 def test_explicit_cloud_engine_is_refused_not_downgraded_when_offline():
@@ -521,7 +511,7 @@ def test_chain_passes_language_to_supertonic():
 # ── no engine installed: the default config stays quiet ─────────────
 
 def _no_engines(cfg):
-    names = ["piper", "supertonic", "edge-tts", "espeak"] if cfg.engine == "auto" else [cfg.engine]
+    names = ["piper", "supertonic", "espeak"] if cfg.engine == "auto" else [cfg.engine]
     return [(n, ProbeResult(ok=False, reason=f"{n} not installed")) for n in names]
 
 

@@ -68,9 +68,8 @@ class ServerConfig:
     tts_voice: str = ""
     tts_speed: float = 1.0
     tts_model: str = ""
-    # Cloud TTS is opt-in. Auto-selection prefers piper, but edge-tts probes OK
-    # anywhere there is a network — so an unattended server could start posting
-    # its user's text to Microsoft without anyone choosing that.
+    # Cloud TTS takes two choices here: tts_engine naming the engine ("auto"
+    # never picks one) and this switch.
     tts_allow_network: bool = False
 
     # ── misc ─────────────────────────────────────────────────────────────

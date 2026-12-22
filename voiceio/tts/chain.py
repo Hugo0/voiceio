@@ -18,14 +18,12 @@ _ENGINES = {
     "openai": "voiceio.tts.openai_engine:OpenAITTSEngine",
 }
 
-# Preference order when engine = "auto"
-_AUTO_ORDER = ["piper", "supertonic", "pocket", "edge-tts", "espeak"]
+# Preference order when engine = "auto". Engines on this machine only: "auto"
+# is the default, and nobody who left it there chose to send text anywhere.
+_AUTO_ORDER = ["piper", "supertonic", "pocket", "espeak"]
 
-# Engines that send the text off this machine to be synthesized. Auto-selection
-# can silently land on one (edge-tts needs no install, so it probes OK wherever
-# there is a network), which is fine on a desktop that opted in and wrong for a
-# caller that promised its user nothing leaves the box. `allow_network=False`
-# makes that promise keepable — see `select`.
+# Engines that send the text off this machine to be synthesized. Used only when
+# named in `[tts] engine`; `allow_network=False` refuses even that (see `select`).
 CLOUD_ENGINES = frozenset({"edge-tts"})
 
 
@@ -68,10 +66,9 @@ def select(cfg: TTSConfig, allow_network: bool = True):
 
     Returns the engine instance, or None if none available.
 
-    `allow_network=False` removes cloud engines (`CLOUD_ENGINES`) from
-    consideration, so an offline caller cannot be silently upgraded to one by
-    auto-selection. An *explicit* request for a cloud engine is refused rather
-    than quietly downgraded: a caller who named edge-tts and got espeak would
+    "auto" only ever picks an engine that runs on this machine. With
+    `allow_network=False` an *explicit* request for a cloud engine is refused
+    rather than quietly downgraded: a caller who named edge-tts and got espeak would
     ship the wrong voice without knowing.
     """
     if cfg.engine != "auto":
@@ -95,10 +92,7 @@ def select(cfg: TTSConfig, allow_network: bool = True):
         log.warning("TTS: %s unavailable: %s", cfg.engine, probe.reason)
         return None
 
-    order = _AUTO_ORDER if allow_network else [
-        n for n in _AUTO_ORDER if n not in CLOUD_ENGINES
-    ]
-    for name in order:
+    for name in _AUTO_ORDER:
         try:
             engine = _create(name, cfg)
             probe = engine.probe()
