@@ -135,3 +135,30 @@ def test_the_app_gives_memory_back_only_once():
     """Never after a dictation: it would hold up the open mic."""
     from voiceio import app
     assert inspect.getsource(app).count("give_back") == 1
+
+
+def _worker_env() -> dict[str, str]:
+    from voiceio.config import ModelConfig
+    from voiceio.core.decoders import faster_whisper
+
+    class Started(Exception):
+        pass
+
+    with patch.object(faster_whisper.subprocess, "Popen", side_effect=Started) as popen, \
+            pytest.raises(Started):
+        faster_whisper.Transcriber(ModelConfig())
+    return popen.call_args.kwargs["env"]
+
+
+def test_the_whisper_worker_gets_the_limit_and_the_rest_of_the_environment(monkeypatch):
+    monkeypatch.delenv("MALLOC_ARENA_MAX", raising=False)
+    monkeypatch.delenv("GLIBC_TUNABLES", raising=False)
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "1")
+    env = _worker_env()
+    assert env["MALLOC_ARENA_MAX"] == "2"
+    assert env["CUDA_VISIBLE_DEVICES"] == "1"
+
+
+def test_the_whisper_worker_keeps_a_limit_set_by_the_user(monkeypatch):
+    monkeypatch.setenv("MALLOC_ARENA_MAX", "8")
+    assert _worker_env()["MALLOC_ARENA_MAX"] == "8"

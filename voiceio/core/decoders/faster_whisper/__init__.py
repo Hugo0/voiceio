@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from voiceio import memory
 from voiceio.core.decoders.base import (
     Bias,
     BiasMode,
@@ -140,6 +141,7 @@ class Transcriber:
             stdout=subprocess.PIPE,
             stderr=self._stderr_file,
             text=True,
+            env=memory.child_env(),
         )
 
         t0 = time.monotonic()

@@ -25,13 +25,25 @@ def _libc_function(name: str):
         return None
 
 
+def _user_set_a_limit() -> bool:
+    return "MALLOC_ARENA_MAX" in os.environ or "arena_max" in os.environ.get("GLIBC_TUNABLES", "")
+
+
 def limit_pools() -> bool:
     """Use at most two memory pools. Call it before anything starts threads:
     pools that exist stay. A limit set by the user stays too."""
-    if "MALLOC_ARENA_MAX" in os.environ or "arena_max" in os.environ.get("GLIBC_TUNABLES", ""):
+    if _user_set_a_limit():
         return False
     mallopt = _libc_function("mallopt")
     return mallopt is not None and mallopt(_M_ARENA_MAX, _POOLS) == 1
+
+
+def child_env() -> dict[str, str]:
+    """The environment for a process of ours that decodes: the same limit, which
+    a new program does not inherit from mallopt()."""
+    if _user_set_a_limit():
+        return dict(os.environ)
+    return {**os.environ, "MALLOC_ARENA_MAX": str(_POOLS)}
 
 
 def give_back() -> None:
