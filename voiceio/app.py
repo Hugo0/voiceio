@@ -12,7 +12,7 @@ from collections.abc import Callable
 
 import numpy as np
 
-from voiceio import bubble, config, platform as plat, tray
+from voiceio import bubble, config, memory, platform as plat, tray
 from voiceio.audio_source import SpeechSpans, speech_of
 from voiceio.commands import CommandProcessor
 from voiceio.core.decoders.base import Bias
@@ -277,6 +277,8 @@ class VoiceIO:
         print(f"Loading model '{cfg.model.name}'...", end="", flush=True)
         t0 = time.monotonic()
         self.decoder = build_decoder(cfg.model)
+        # What loading (and merging a LoRA) left behind. Now, before the mic opens.
+        memory.give_back()
         print(f" ready ({time.monotonic() - t0:.1f}s)")
 
         # VAD, vocabulary, commands

@@ -252,8 +252,9 @@ def _quantize_linear_low_ram(model, torch):
     startup (cuts peak RSS from ~3.5-4.3 GB down to ~2.1 GB so the decoder fits
     comfortably inside 4 GB cgroup / low-RAM servers).
     """
-    import ctypes
     import gc
+
+    from voiceio import memory
 
     q_ao = getattr(torch, "ao", None)
     q_mod = getattr(getattr(q_ao, "nn", None), "quantized", None)
@@ -287,10 +288,7 @@ def _quantize_linear_low_ram(model, torch):
 
     _replace(model)
     gc.collect()
-    try:
-        ctypes.CDLL("libc.so.6").malloc_trim(0)
-    except Exception:  # noqa: BLE001 — Linux glibc only
-        pass
+    memory.give_back()
     return model
 
 

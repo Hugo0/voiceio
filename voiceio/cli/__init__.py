@@ -126,7 +126,8 @@ def _refuse_sudo(argv: list[str]) -> None:
 
 def _cmd_run(args: argparse.Namespace) -> None:
     """Run the voiceio daemon (default command)."""
-    from voiceio import config
+    from voiceio import config, memory
+    memory.limit_pools()    # before NumPy and the decoder start threads
     cfg = config.load(path=Path(args.config) if args.config else None)
     if args.verbose:
         cfg.daemon.log_level = "DEBUG"

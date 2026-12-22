@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import argparse
+from typing import TYPE_CHECKING
 
-from voiceio.core.decoders.base import BiasMode
+if TYPE_CHECKING:
+    from voiceio.core.decoders.base import BiasMode     # brings NumPy: not at start-up
 
 
 def register(sub: argparse._SubParsersAction) -> None:
@@ -32,6 +34,7 @@ def register(sub: argparse._SubParsersAction) -> None:
 
 
 def _bias_label(bias: BiasMode) -> str:
+    from voiceio.core.decoders.base import BiasMode
     if bias & BiasMode.UNBOUNDED:
         return "unlimited terms"
     parts = []

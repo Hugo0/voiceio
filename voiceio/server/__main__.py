@@ -42,6 +42,9 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return 1
 
+    from voiceio import memory
+    memory.limit_pools()    # before NumPy and the decoder start threads
+
     from voiceio.server.app import run
 
     run(cfg)
