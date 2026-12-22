@@ -221,6 +221,8 @@ def _patch_noninteractive(monkeypatch):
     monkeypatch.setattr("voiceio.platform.check_system_deps", lambda: [])
     monkeypatch.setattr("voiceio.service.has_systemd", lambda: False)
     monkeypatch.setattr("voiceio.service.install_service", lambda: False)
+    # Loads a real model (10 s) where one is on disk; test_selftest.py covers it.
+    monkeypatch.setattr("voiceio.selftest.after_setup", lambda **kw: _selftest_result(True, True))
 
 
 def test_noninteractive_defaults_no_tty(cfg_paths, monkeypatch, capsys):
