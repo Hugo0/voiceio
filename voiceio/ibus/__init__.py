@@ -4,11 +4,14 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-SOCKET_PATH = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "voiceio-ibus.sock"
-READY_PATH = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "voiceio-ibus.ready"
+from voiceio import runtime_dir
+
+RUNTIME_DIR = runtime_dir.find()
+SOCKET_PATH = RUNTIME_DIR / "voiceio-ibus.sock"
+READY_PATH = RUNTIME_DIR / "voiceio-ibus.ready"
 # Held for the engine's lifetime so exactly one process ever owns the command
 # socket — see acquire_singleton_lock().
-LOCK_PATH = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "voiceio-ibus.lock"
+LOCK_PATH = RUNTIME_DIR / "voiceio-ibus.lock"
 
 
 def acquire_singleton_lock() -> int | None:
@@ -30,6 +33,7 @@ def acquire_singleton_lock() -> int | None:
     """
     import fcntl
 
+    runtime_dir.ensure(LOCK_PATH.parent)
     fd = os.open(str(LOCK_PATH), os.O_CREAT | os.O_RDWR, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)

@@ -142,7 +142,8 @@ def scrub_lines(lines: list[str]) -> tuple[list[str], int]:
 
 def _runtime_dirs() -> list[Path]:
     """Where the IBus engine writes voiceio-ibus-engine.log (ibus/engine.py)."""
-    return [Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp"), Path("/tmp")]
+    from voiceio import runtime_dir
+    return [runtime_dir.find(), Path("/tmp")]   # /tmp: up to 1.26.1, without the variable
 
 
 def log_files() -> list[Path]:

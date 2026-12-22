@@ -1,6 +1,6 @@
 """Socket-based hotkey backend: DE shortcut fires voiceio-toggle.
 
-On Linux/macOS: uses a Unix datagram socket at $XDG_RUNTIME_DIR/voiceio.sock.
+On Linux/macOS: uses a Unix datagram socket, voiceio.sock in runtime_dir.find().
 On Windows: uses a UDP socket on localhost (127.0.0.1:19384).
 """
 from __future__ import annotations
@@ -11,9 +11,9 @@ import socket
 import sys
 import threading
 import time
-from pathlib import Path
 from typing import Callable
 
+from voiceio import runtime_dir
 from voiceio.backends import ProbeResult
 from voiceio.hotkeys.base import DEBOUNCE_SECS
 
@@ -21,7 +21,7 @@ log = logging.getLogger(__name__)
 
 _IS_WINDOWS = sys.platform == "win32"
 _UDP_PORT = 19384
-SOCKET_PATH = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "voiceio.sock"
+SOCKET_PATH = runtime_dir.find() / "voiceio.sock"
 MAX_MESSAGE = 16384   # one datagram: a command, or a `say:` payload
 
 
@@ -76,6 +76,7 @@ class SocketHotkey:
         else:
             SOCKET_PATH.unlink(missing_ok=True)
             self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            runtime_dir.ensure(SOCKET_PATH.parent)
             self._sock.bind(str(SOCKET_PATH))
             self._sock.settimeout(1.0)
             log.debug("Socket listener started at %s", SOCKET_PATH)

@@ -10,6 +10,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from voiceio import runtime_dir
+
 log = logging.getLogger(__name__)
 
 PYPI_NAME = "python-voiceio"
@@ -39,7 +41,7 @@ LOG_PATH = LOG_DIR / "voiceio.log"
 PID_PATH = LOG_DIR / "voiceio.pid"
 # The daemon's state (idle/recording/finalizing), so `voiceio service
 # restart` can wait for a dictation to finish instead of killing it.
-STATE_PATH = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "voiceio.state"
+STATE_PATH = runtime_dir.find() / "voiceio.state"
 # STATE_PATH while the daemon shuts down: a daemon that starts meanwhile
 # waits for the PID lock instead of quitting as "already running".
 STATE_STOPPING = "stopping"

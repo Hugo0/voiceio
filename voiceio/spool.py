@@ -27,11 +27,12 @@ import logging
 import os
 import queue
 import re
-import stat
 import threading
 from pathlib import Path
 
 import numpy as np
+
+from voiceio import runtime_dir
 
 log = logging.getLogger(__name__)
 
@@ -44,33 +45,15 @@ MAX_ORPHAN_BYTES = 512 * 1024 * 1024
 
 
 def spool_dir() -> Path:
-    base = os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/voiceio-{os.getuid()}"
-    return Path(base) / "voiceio-spool"
+    return runtime_dir.find() / "voiceio-spool"
 
 
 def _ensure_private(d: Path) -> None:
-    """Create `d` as ours alone, or raise PermissionError. $XDG_RUNTIME_DIR is
-    private already; the /tmp fallback is not: another user can make the
-    folder first and read, swap or plant recordings in it."""
-    d.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    d.mkdir(mode=0o700, exist_ok=True)
-    if not _is_private(d):
+    """Create `d` as ours alone, or raise PermissionError: in a folder others
+    can enter, a recording could be read, swapped or planted."""
+    runtime_dir.ensure(d)
+    if not runtime_dir.is_private(d):
         raise PermissionError(errno.EPERM, "spool folder is not private to this user", str(d))
-
-
-def _is_private(d: Path) -> bool:
-    checked = [d]
-    if d.parent.parent == Path("/tmp"):   # the fallback's own top folder
-        checked.append(d.parent)
-    for p in checked:
-        try:
-            st = os.lstat(p)
-        except OSError:
-            return False
-        if (not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid()
-                or stat.S_IMODE(st.st_mode) & 0o077):
-            return False
-    return True
 
 
 class Spool:
@@ -174,7 +157,7 @@ def orphans(directory: Path | None = None) -> list[tuple[Path, np.ndarray, int]]
     d = directory or spool_dir()
     dead = []
     # Not ours alone: a file there may be someone else's, not a dictation.
-    for p in sorted(d.glob("recording-*.f32")) if _is_private(d) else []:
+    for p in sorted(d.glob("recording-*.f32")) if runtime_dir.is_private(d) else []:
         m = _NAME.match(p.name)
         if m is None:
             continue

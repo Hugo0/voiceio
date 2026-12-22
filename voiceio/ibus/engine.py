@@ -17,15 +17,16 @@ import os
 import socket
 import sys
 import threading
-from pathlib import Path
 
 import gi
 
 gi.require_version("IBus", "1.0")
 from gi.repository import GLib, GObject, IBus
 
+from voiceio import runtime_dir
 from voiceio.ibus import (
     READY_PATH,
+    RUNTIME_DIR,
     SOCKET_PATH,
     acquire_singleton_lock,
 )
@@ -290,7 +291,7 @@ def _handle_command(msg: str) -> bool:
 
 def main() -> None:
     # Log to file so we can debug when IBus spawns us
-    log_path = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "voiceio-ibus-engine.log"
+    log_path = runtime_dir.ensure(RUNTIME_DIR) / "voiceio-ibus-engine.log"
     logging.basicConfig(
         level=logging.DEBUG,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
