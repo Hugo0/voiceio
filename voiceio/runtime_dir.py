@@ -5,17 +5,21 @@ environment lacks the variable (an IBus-spawned engine, ssh, cron). Without
 either (macOS, no systemd): voiceio's own state folder. Never /tmp: another
 user there can bind the socket's name first and be sent the dictated text, or
 send commands. Standard library only, and no voiceio imports: the IBus engine
-runs under the distro's python3, which may be older than voiceio's.
+runs under the distro's python3, which may be older than voiceio's. pathlib
+only where a Path is asked for: `voiceio toggle` runs on every key press.
 """
 from __future__ import annotations
 
 import os
 import stat
 import sys
-from pathlib import Path
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
-def is_private(d: Path) -> bool:
+def is_private(d: Path | str) -> bool:
     """A real folder of this user that nobody else can enter."""
     try:
         st = os.lstat(d)
@@ -25,24 +29,31 @@ def is_private(d: Path) -> bool:
             and not stat.S_IMODE(st.st_mode) & 0o077)
 
 
-def _state_dir() -> Path:
+def _state_dir() -> str:
     # The same folder as config.LOG_DIR.
+    home = os.path.expanduser("~")
     if sys.platform == "win32":
-        return Path(os.environ.get("LOCALAPPDATA", Path.home())) / "voiceio" / "logs"
+        return os.path.join(os.environ.get("LOCALAPPDATA", home), "voiceio", "logs")
     value = os.environ.get("XDG_STATE_HOME", "")
-    base = Path(value) if os.path.isabs(value) else Path.home() / ".local" / "state"
-    return base / "voiceio"
+    base = value if os.path.isabs(value) else os.path.join(home, ".local", "state")
+    return os.path.join(base, "voiceio")
 
 
-def find() -> Path:
+def folder() -> str:
     value = os.environ.get("XDG_RUNTIME_DIR", "")
     if os.path.isabs(value):
-        return Path(value)
+        return value
     if sys.platform == "linux":
-        usual = Path(f"/run/user/{os.getuid()}")
+        usual = f"/run/user/{os.getuid()}"
         if is_private(usual):
             return usual
     return _state_dir()
+
+
+def find() -> Path:
+    """folder(), as a Path."""
+    from pathlib import Path
+    return Path(folder())
 
 
 def ensure(d: Path) -> Path:

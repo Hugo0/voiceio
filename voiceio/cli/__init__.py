@@ -1,17 +1,22 @@
-"""CLI entry point with subcommands."""
+"""CLI entry point with subcommands.
+
+Imports nothing heavy here: `voiceio toggle` is answered before main() (see
+_entry_point), and every module this one loads is time the user already speaks.
+"""
 from __future__ import annotations
 
-import argparse
-import logging
 import os
-import signal
 import sys
-from pathlib import Path
 
-log = logging.getLogger(__name__)
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    import argparse
+
 
 def main() -> None:
     """voiceio COMMAND [options] — see `voiceio --help`."""
+    import argparse
+
     from voiceio import __version__
     from voiceio.cli import (
         configcmd, corrections, doctor, history, learn, models, replies, servicecmd, uninstall,
@@ -126,6 +131,10 @@ def _refuse_sudo(argv: list[str]) -> None:
 
 def _cmd_run(args: argparse.Namespace) -> None:
     """Run the voiceio daemon (default command)."""
+    import logging
+    import signal
+    from pathlib import Path
+
     from voiceio import config, memory
     memory.limit_pools()    # before NumPy and the decoder start threads
     cfg = config.load(path=Path(args.config) if args.config else None)
@@ -258,6 +267,9 @@ def _cmd_toggle() -> None:
 def _entry_point() -> None:
     """Console-script entry: run the CLI, and leave a crash log behind if it
     dies before logging is configured."""
+    from voiceio import control
+    if control.send_command_line(sys.argv[1:]):
+        return
     try:
         main()
     except (SystemExit, KeyboardInterrupt):

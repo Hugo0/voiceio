@@ -13,15 +13,15 @@ import threading
 import time
 from typing import Callable
 
-from voiceio import runtime_dir
+from voiceio import control, runtime_dir
 from voiceio.backends import ProbeResult
+from voiceio.control import UDP_PORT as _UDP_PORT
 from voiceio.hotkeys.base import DEBOUNCE_SECS
 
 log = logging.getLogger(__name__)
 
 _IS_WINDOWS = sys.platform == "win32"
-_UDP_PORT = 19384
-SOCKET_PATH = runtime_dir.find() / "voiceio.sock"
+SOCKET_PATH = runtime_dir.find() / control.SOCKET_NAME
 MAX_MESSAGE = 16384   # one datagram: a command, or a `say:` payload
 
 
@@ -127,15 +127,8 @@ class SocketHotkey:
 def send_command(command: str = "toggle") -> bool:
     """Send a command to the running daemon."""
     try:
-        if _IS_WINDOWS:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            sock.sendto(command.encode(), ("127.0.0.1", _UDP_PORT))
-            sock.close()
-        else:
-            sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-            sock.sendto(command.encode(), str(SOCKET_PATH))
-            sock.close()
+        control.send(command, ("127.0.0.1", _UDP_PORT) if _IS_WINDOWS else str(SOCKET_PATH))
         return True
-    except (ConnectionRefusedError, FileNotFoundError, OSError) as e:
+    except OSError as e:
         log.error("Could not reach voiceio daemon: %s", e)
         return False
