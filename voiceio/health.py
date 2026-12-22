@@ -754,6 +754,13 @@ def usage_findings(cfg=None) -> list[tuple[bool, str, str]]:
                     f"stack dumps of hung decodes: {config.LOG_DIR / 'worker.log'}"))
 
     try:
+        from voiceio import logscrub
+        if finding := logscrub.doctor_finding():
+            out.append(finding)
+    except Exception:  # noqa: BLE001 — a diagnostic must not crash doctor
+        pass
+
+    try:
         from voiceio.core.bias import BiasProvider
         from voiceio.core.decoders import BiasMode, capabilities_of
         from voiceio.vocabulary import VocabularyLoader

@@ -150,6 +150,12 @@ def _cmd_run(args: argparse.Namespace) -> None:
     from voiceio.config import LOG_DIR, LOG_PATH, private_dir
     from logging.handlers import RotatingFileHandler
     private_dir(LOG_DIR)
+    # Before the handler opens voiceio.log: the cleanup replaces the file.
+    from voiceio import logscrub
+    try:
+        scrubbed = logscrub.scrub_once()
+    except Exception:  # noqa: BLE001 — a cleanup must never stop the daemon
+        scrubbed = None
     file_handler = RotatingFileHandler(
         str(LOG_PATH), maxBytes=2_000_000, backupCount=2,
     )
@@ -172,6 +178,8 @@ def _cmd_run(args: argparse.Namespace) -> None:
     from voiceio.config import CONFIG_PATH as _default_cfg
     log.info("Config: %s", args.config or _default_cfg)
     log.info("Logs: %s", LOG_PATH)
+    if scrubbed is not None:
+        log.info("Old log cleanup: %s", scrubbed.summary())
 
     from voiceio import service
     if service.CORRECT_TIMER_PATH.exists():  # pre-1.0 cloud-mining timer
