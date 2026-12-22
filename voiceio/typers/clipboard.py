@@ -172,9 +172,7 @@ class ClipboardTyper(KeystrokeTyper):
         self._resolve_tools()
 
         if sys.platform == "darwin":
-            subprocess.run(["pbcopy"], input=text.encode(), check=True,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           timeout=COPY_TIMEOUT_SECS)
+            _copy(["pbcopy"], text)
             macos_keys.paste()
             return
 
@@ -197,9 +195,7 @@ class ClipboardTyper(KeystrokeTyper):
         # selection and inherits stdout/stderr, so a captured pipe never
         # reaches EOF and run() blocked until something else was copied —
         # nothing got pasted (found by packaging/ci/typing_e2e.py).
-        subprocess.run(self._copy_cmd, input=text.encode(), check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       timeout=COPY_TIMEOUT_SECS)
+        _copy(self._copy_cmd, text)
         if self._paste_tool:
             paste.press(self._paste_tool, *self._keys.for_focus())
 
@@ -220,3 +216,19 @@ class ClipboardTyper(KeystrokeTyper):
                 kb.tap(Key.backspace)
         elif sys.platform == "darwin":
             macos_keys.backspace(n)
+
+
+def _copy(cmd: list[str], text: str) -> None:
+    """Put text on the clipboard with a copy tool. Output goes to DEVNULL,
+    never a captured pipe: xclip and wl-copy fork a child that holds the
+    selection and would keep the pipe open. Failures raise HelperError,
+    which carries only the tool name, never the text."""
+    from voiceio.typers.base import HelperError
+    try:
+        subprocess.run(cmd, input=text.encode(), check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=COPY_TIMEOUT_SECS)
+    except subprocess.CalledProcessError as e:
+        raise HelperError(cmd[0], "copy", e.returncode) from None
+    except subprocess.TimeoutExpired:
+        raise HelperError(cmd[0], "copy", None) from None
