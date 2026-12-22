@@ -1,6 +1,6 @@
 # voiceio
 
-> Local, open-source voice dictation for Linux and macOS that fine-tunes itself on your voice. Press a hotkey, speak, and text streams into the focused app (IBus on Wayland/X11; native launcher & recording bubble on macOS). Speech is decoded locally with NVIDIA Parakeet-TDT (sherpa-onnx, ~0.7 s stop latency, unlimited proper-noun hotwords), Cohere Transcribe 2.0 Nano (456M, Apache 2.0, 14 languages, built-in disfluency removal, ~20x realtime on CPU in native bfloat16), or Whisper (faster-whisper); nothing is uploaded and there is no telemetry unless you opt in to one anonymous weekly count. Optionally, voiceio keeps the user's recordings and trains a LoRA fine-tune on them on CPU or GPU, switching only when it beats the current model on held-out clips. MIT licensed, Python 3.11+, PyPI package `python-voiceio`, CLI `voiceio`.
+> Free, open-source voice dictation for Linux and macOS that types into any app, including the terminal where a coding agent runs, and can fine-tune itself on your voice. Source: https://github.com/Hugo0/voiceio. Press a hotkey, speak, and text goes into the focused app (live preview through IBus on Wayland/X11; launcher and recording bubble on macOS, best effort). Speech is decoded locally with NVIDIA Parakeet-TDT (sherpa-onnx, about 13x realtime, any number of hotwords), Cohere Transcribe 2.0 Nano (456M, Apache 2.0, 14 languages, leaves out filler words, about 22x realtime), or Whisper small (faster-whisper, about 6x realtime), all measured on a Ryzen 9 7940HS laptop CPU; nothing is uploaded and there is no telemetry unless you opt in to one anonymous weekly count. Optionally, voiceio keeps the user's recordings and trains a LoRA fine-tune on them on CPU or GPU, switching only when it beats the current model on held-out clips. MIT licensed, Python 3.11+, PyPI package `python-voiceio`, CLI `voiceio`.
 
 ## Install it for a user (agent runbook)
 
@@ -44,13 +44,13 @@ The full runbook, with every `--answers` key and a troubleshooting tree keyed on
 - [Best voice dictation tools compared (2026)](https://voiceio.dev/vs/): side-by-side 2026 comparison table (voiceio, Voxtype, Wispr Flow, Superwhisper, Aqua Voice, Dragon, nerd-dictation, Talon, Whisper) with sources
 - [voiceio vs Voxtype](https://voiceio.dev/vs/voxtype/): two local, MIT-licensed Linux dictation tools
 - [voiceio vs Aqua Voice](https://voiceio.dev/vs/aqua-voice/): cloud app for Mac, Windows and phones vs local Linux dictation
-- [voiceio vs Wispr Flow](https://voiceio.dev/vs/wispr-flow/): Wispr Flow has no Linux app and transcribes in the cloud
-- [voiceio vs Superwhisper](https://voiceio.dev/vs/superwhisper/): local/cloud models on Apple platforms and Windows, Linux preview for Omarchy
+- [voiceio vs Wispr Flow](https://voiceio.dev/vs/wispr-flow/): both run on Linux; Wispr Flow transcribes in the cloud, voiceio on your computer
+- [voiceio vs Superwhisper](https://voiceio.dev/vs/superwhisper/): both run on Linux; Superwhisper is closed source and needs Wayland, voiceio is MIT and also runs on X11
 - [voiceio vs Dragon](https://voiceio.dev/vs/dragon/): Windows speech recognition and voice control vs Linux dictation
-- [voiceio vs nerd-dictation](https://voiceio.dev/vs/nerd-dictation/): VOSK single-file script vs Whisper-based tool
+- [voiceio vs nerd-dictation](https://voiceio.dev/vs/nerd-dictation/): VOSK single-file script vs a background service with newer models
 - [voiceio vs Talon](https://voiceio.dev/vs/talon/): hands-free computer control (X11 only on Linux) vs dictation
-- [voiceio and Whisper](https://voiceio.dev/vs/whisper/): voiceio is built on Whisper; what it adds
-- [Fine-tune Cohere Transcribe 2.0 Nano on your voice](https://voiceio.dev/fine-tune-cohere/): PEFT LoRA fine-tuning on local CPU, Apple Silicon MPS, or one-command Google Colab GPU (`--colab`), reaching 4.62% WER and 92.6% proper-noun recall at 22x RT
+- [voiceio and Whisper](https://voiceio.dev/vs/whisper/): Whisper is one of the models voiceio runs; what it adds
+- [Fine-tune Cohere Transcribe 2.0 Nano on your voice](https://voiceio.dev/fine-tune-cohere/): PEFT LoRA fine-tuning on local CPU, Apple Silicon MPS, or one-command Google Colab GPU (`--colab`), 4.62% WER, or 92.6% proper-noun recall at 4.83% WER with hotwords on, at 22x RT on a Ryzen 9 7940HS CPU (one speaker, 84 held-out clips)
 - [Fine-tune Parakeet-TDT-0.6b-v2 on your voice](https://voiceio.dev/fine-tune-parakeet/): LoRA fine-tuning on a 12–32 GB GPU and int8 CPU export via sherpa-onnx
 - [Fine-tune Qwen3-TTS & Pocket TTS on any voice](https://voiceio.dev/fine-tune-qwen3-tts/): True-ICL LoRA voice cloning for Qwen3-TTS 1.7B (GPU, 0.91 GE2E) and merged 219 MB FlowLM LoRA for Kyutai Pocket TTS 109M (2x RT offline laptop CPU, 0.84 GE2E) in voiceio
 - [Voice dictation on Linux](https://voiceio.dev/linux-voice-dictation/): setup guide for Wayland and X11

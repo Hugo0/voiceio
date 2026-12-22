@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>voiceio vs Superwhisper: dictation on Linux compared</title>
-<meta name="description" content="Superwhisper vs voiceio: Whisper dictation for Mac, Windows and phones (Linux preview for Omarchy) vs open-source Linux dictation. Checked 2026-10-10.">
+<meta name="description" content="Superwhisper has a Linux app with free offline dictation. voiceio is open source, also runs on X11, and fine-tunes on your voice. Read 2026-12-23.">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#f5f6f8">
@@ -13,16 +13,16 @@
 <meta property="og:site_name" content="voiceio">
 <meta property="og:url" content="https://voiceio.dev/vs/superwhisper/">
 <meta property="og:title" content="voiceio vs Superwhisper: dictation on Linux compared">
-<meta property="og:description" content="Superwhisper vs voiceio: Whisper dictation for Mac, Windows and phones (Linux preview for Omarchy) vs open-source Linux dictation. Checked 2026-10-10.">
+<meta property="og:description" content="Superwhisper has a Linux app with free offline dictation. voiceio is open source, also runs on X11, and fine-tunes on your voice. Read 2026-12-23.">
 <meta property="og:image" content="https://voiceio.dev/og/superwhisper.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="voiceio vs Superwhisper: dictation on Linux compared">
-<meta name="twitter:description" content="Superwhisper vs voiceio: Whisper dictation for Mac, Windows and phones (Linux preview for Omarchy) vs open-source Linux dictation. Checked 2026-10-10.">
+<meta name="twitter:description" content="Superwhisper has a Linux app with free offline dictation. voiceio is open source, also runs on X11, and fine-tunes on your voice. Read 2026-12-23.">
 <meta name="twitter:image" content="https://voiceio.dev/og/superwhisper.png">
 <script type="application/ld+json">
-{"@context": "https://schema.org", "@graph": [{"@type": "Person", "@id": "https://voiceio.dev/#person", "name": "Hugo Montenegro", "url": "https://hugo0.com"}, {"@type": "Organization", "@id": "https://voiceio.dev/#organization", "name": "voiceio", "url": "https://voiceio.dev/", "logo": "https://voiceio.dev/og.png", "founder": {"@id": "https://voiceio.dev/#person"}, "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]}, {"@type": "WebSite", "@id": "https://voiceio.dev/#website", "name": "voiceio", "url": "https://voiceio.dev/", "publisher": {"@id": "https://voiceio.dev/#organization"}}, {"@type": "BreadcrumbList", "@id": "https://voiceio.dev/vs/superwhisper/#breadcrumb", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "voiceio", "item": "https://voiceio.dev/"}, {"@type": "ListItem", "position": 2, "name": "Compare", "item": "https://voiceio.dev/vs/"}, {"@type": "ListItem", "position": 3, "name": "voiceio vs Superwhisper", "item": "https://voiceio.dev/vs/superwhisper/"}]}, {"@type": "FAQPage", "@id": "https://voiceio.dev/vs/superwhisper/#faq", "mainEntity": [{"@type": "Question", "name": "Does Superwhisper work on Linux?", "acceptedAnswer": {"@type": "Answer", "text": "Partly. On 2026-10-09 Superwhisper published a prerelease Linux build that, per its README, \"targets x86-64 systems running Omarchy\". Its docs still list Linux as coming soon (checked 2026-10-10). voiceio supports GNOME, KDE, Hyprland, sway and i3 on Wayland and X11."}}, {"@type": "Question", "name": "Is there an open-source Superwhisper alternative?", "acceptedAnswer": {"@type": "Answer", "text": "voiceio is MIT licensed and, like Superwhisper's free tier, runs Whisper locally. Voxtype is another open-source option on Linux."}}, {"@type": "Question", "name": "Do both use Whisper?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, and both also support Cohere Transcribe and Parakeet. Superwhisper's free local models run via whisper.cpp; voiceio runs Cohere Transcribe 2.0 Nano (14 languages, unbounded trie hotwords), Parakeet-TDT (sherpa-onnx), and Whisper (faster-whisper / whisper.cpp) locally on Linux and macOS."}}, {"@type": "Question", "name": "How much does Superwhisper cost?", "acceptedAnswer": {"@type": "Answer", "text": "Its docs list a free plan with local Whisper models and Pro at $8.49 per month, $84.99 per year or $249.99 once (checked 2026-10-10). voiceio is free."}}]}]}
+{"@context": "https://schema.org", "@graph": [{"@type": "Person", "@id": "https://voiceio.dev/#person", "name": "Hugo Montenegro", "url": "https://hugo0.com"}, {"@type": "Organization", "@id": "https://voiceio.dev/#organization", "name": "voiceio", "url": "https://voiceio.dev/", "logo": "https://voiceio.dev/og.png", "founder": {"@id": "https://voiceio.dev/#person"}, "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]}, {"@type": "WebSite", "@id": "https://voiceio.dev/#website", "name": "voiceio", "url": "https://voiceio.dev/", "publisher": {"@id": "https://voiceio.dev/#organization"}}, {"@type": "BreadcrumbList", "@id": "https://voiceio.dev/vs/superwhisper/#breadcrumb", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "voiceio", "item": "https://voiceio.dev/"}, {"@type": "ListItem", "position": 2, "name": "Compare", "item": "https://voiceio.dev/vs/"}, {"@type": "ListItem", "position": 3, "name": "voiceio vs Superwhisper", "item": "https://voiceio.dev/vs/superwhisper/"}]}, {"@type": "FAQPage", "@id": "https://voiceio.dev/vs/superwhisper/#faq", "mainEntity": [{"@type": "Question", "name": "Does Superwhisper work on Linux?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Superwhisper has a Linux app for Omarchy, Arch, CachyOS, Ubuntu 24.04+, Linux Mint 22+, Debian 13+, Fedora 40+ and openSUSE Tumbleweed. It needs Wayland (Hyprland, KDE Plasma or GNOME) and systemd (read 2026-12-23). voiceio also runs on X11 and on sway and i3."}}, {"@type": "Question", "name": "Is there an open-source Superwhisper alternative?", "acceptedAnswer": {"@type": "Answer", "text": "voiceio is MIT licensed and runs its speech models on your computer. Voxtype is another open-source option on Linux."}}, {"@type": "Question", "name": "Do both use Whisper?", "acceptedAnswer": {"@type": "Answer", "text": "Both can, and both also support Cohere Transcribe and Parakeet. voiceio runs Parakeet through sherpa-onnx, Cohere Transcribe 2.0 Nano through PyTorch, and Whisper through faster-whisper or a whisper.cpp server."}}, {"@type": "Question", "name": "How much does Superwhisper cost?", "acceptedAnswer": {"@type": "Answer", "text": "Its docs list a free plan with local Whisper models and Pro at $8.49 per month, $84.99 per year or $249.99 once. Its Linux page says offline is free with no word limit and cloud is free for 10,000 words every 30 days (read 2026-12-23). voiceio is free."}}]}]}
 </script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%2384cc3a'/%3E%3Cpath d='M3 7h2v2H3zM6 4h2v8H6zM9 6h2v4H9zM12 7h1v2h-1z' fill='%23151820'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -40,7 +40,7 @@
       <a href="/vs/" aria-current="page">Compare</a>
       <a class="opt" href="/#install">Install</a>
     </nav>
-    <a class="gh" href="https://github.com/Hugo0/voiceio">GitHub <span aria-hidden="true">↗</span></a>
+    <a class="gh" href="https://github.com/Hugo0/voiceio" title="40 stars on 2026-12-23">GitHub <span class="stars" aria-label="40 stars">★ 40</span></a>
   </div>
 </header>
 
@@ -49,8 +49,8 @@
 <header class="head">
   <span class="label">// compare</span>
   <h1>voiceio vs Superwhisper</h1>
-  <p class="lede">Superwhisper is a commercial dictation app for macOS, Windows, iOS and Android that can run Whisper and other models locally or use cloud models, with AI "modes" that reformat what you say. On 2026-10-09 it published a prerelease Linux build that targets Omarchy on x86-64; its docs still list Linux as coming soon. voiceio is free, open-source dictation built for Linux, with a live in-app preview through IBus and fine-tuning on your own voice. Superwhisper has far more model choice and polish across platforms; voiceio is open source and Linux-first.</p>
-  <div class="meta"><span class="chip">both can run locally</span><span class="chip">Superwhisper: Linux preview</span><span class="chip">voiceio: MIT</span><span class="chip on">checked 2026-12-09</span></div>
+  <p class="lede">Superwhisper is a commercial dictation app for macOS, Windows, Linux, iOS and Android that can run speech models on your device or in the cloud, with AI "modes" that reformat what you say. Its Linux app needs Wayland, and offline use there is free. voiceio is free, open-source dictation for Linux and macOS, with a live preview inside the app through IBus, on Wayland and X11, and fine-tuning on your own voice. Superwhisper has more polish, more platforms and AI formatting; voiceio is code you can read and a model that becomes yours.</p>
+  <div class="meta"><span class="chip">both can run locally</span><span class="chip">Superwhisper: closed source</span><span class="chip">voiceio: MIT</span><span class="chip on">checked 2026-12-23</span></div>
 </header>
 
 <section class="part" aria-labelledby="choose">
@@ -61,20 +61,20 @@
       <span class="label">Superwhisper</span>
       <h3>Choose Superwhisper if…</h3>
       <ul>
-      <li>You use macOS, Windows, iPhone or Android, and want one license across them (a lifetime option exists).</li>
-      <li>You want a choice of local models (Whisper, Parakeet, Cohere) and cloud models (Deepgram, ElevenLabs, its own S1).</li>
+      <li>You want one license across Mac, Windows, Linux, iPhone and Android (a lifetime option exists).</li>
+      <li>You want cloud models (Deepgram, ElevenLabs, its own S1) as well as local ones.</li>
       <li>You want AI modes that turn speech into emails, messages or notes with custom prompts.</li>
-      <li>You need meeting recording, file transcription or 100+ languages.</li>
+      <li>You need meeting recording (macOS), file transcription or 100+ languages.</li>
       </ul>
     </div>
     <div class="us">
       <span class="label">voiceio</span>
       <h3>Choose voiceio if…</h3>
       <ul>
-      <li>You run a Linux desktop other than Omarchy, or want a stable rather than prerelease Linux build.</li>
       <li>You want open source: code you can read, audit and change.</li>
-      <li>You want words to appear in the app as you speak; Superwhisper's realtime preview shows in its own window and pastes the result at the end.</li>
-      <li>You want a model that learns your voice through fine-tuning.</li>
+      <li>You use X11 (i3, for example); Superwhisper's Linux app needs Wayland with Hyprland, KDE Plasma or GNOME.</li>
+      <li>You want words to appear in the app as you speak; Superwhisper shows its realtime preview in its recording window and pastes the result.</li>
+      <li>You want the model itself to learn your voice, by fine-tuning on your own recordings.</li>
       </ul>
     </div>
   </div>
@@ -84,21 +84,21 @@
   <span class="label">// side by side</span>
   <h2 id="features">Feature comparison</h2>
   <div class="table-scroll"><table class="cmp">
-    <caption class="label" style="text-align:left;padding:12px 14px 0">voiceio vs Superwhisper · checked 2026-12-09</caption>
+    <caption class="label" style="text-align:left;padding:12px 14px 0">voiceio vs Superwhisper · checked 2026-12-23</caption>
     <thead><tr><th scope="col">&nbsp;</th><th scope="col">voiceio 1.26.2</th><th scope="col">Superwhisper</th></tr></thead>
     <tbody>
-      <tr><th scope="row">Platforms</th><td class="us">Linux (Wayland &amp; X11: GNOME, KDE, Hyprland, sway, i3) and macOS (Apple Silicon: native launcher, recording bubble, launchd)</td><td>macOS 14+, Windows 10/11, iOS, Android. Linux: prerelease build for Omarchy (x86-64), 2026-10-09</td></tr>
-      <tr><th scope="row">Price</th><td class="us">Free, MIT</td><td>Free (local Whisper models); Pro $8.49/month, $84.99/year or $249.99 lifetime (docs plans page, 2026-10-10)</td></tr>
-      <tr><th scope="row">Where speech is decoded</th><td class="us">On your computer. Optional text-only cloud cleanup, off by default</td><td>Local or cloud, chosen per mode</td></tr>
-      <tr><th scope="row">Speech models</th><td class="us">Cohere Transcribe 2.0 Nano (default with [cohere], 14 languages, clean mode, ~20x RT on CPU/MPS), NVIDIA Parakeet-TDT-0.6b-v2/v3 (sherpa-onnx, ~0.7s stop latency), faster-whisper, whisper.cpp server</td><td>Local Whisper (whisper.cpp), Parakeet, Cohere Transcribe; cloud S1-Voice, Deepgram Nova, ElevenLabs Scribe; LLMs for formatting</td></tr>
+      <tr><th scope="row">Platforms</th><td class="us">Linux (Wayland and X11: GNOME, KDE, Hyprland, sway, i3); macOS on Apple Silicon, best effort</td><td>macOS, Windows, Linux (Wayland: Hyprland, KDE Plasma, GNOME; x86-64 and ARM), iOS, Android</td></tr>
+      <tr><th scope="row">Price</th><td class="us">Free, MIT</td><td>Free with local Whisper models, and on Linux with any offline model; Pro $8.49/month, $84.99/year or $249.99 once</td></tr>
+      <tr><th scope="row">Where speech is decoded</th><td class="us">On your computer. Optional text-only cloud cleanup, off by default</td><td>Local or cloud, your choice</td></tr>
+      <tr><th scope="row">Speech models</th><td class="us">Parakeet-TDT 0.6b (sherpa-onnx), Cohere Transcribe 2.0 Nano (PyTorch, 14 languages), Whisper (faster-whisper, or a whisper.cpp server)</td><td>Local Whisper (whisper.cpp), Parakeet, Cohere Transcribe; cloud S1-Voice, Deepgram Nova, ElevenLabs Scribe; LLMs for formatting</td></tr>
       <tr><th scope="row">Open source</th><td class="us">Yes (MIT)</td><td>No</td></tr>
-      <tr><th scope="row">Live typing into apps</th><td class="us">Yes: live underlined preview via IBus on Linux; live recording bubble + commit on macOS</td><td>Realtime preview (Pro, streaming models only) in the recording window; text pasted at the cursor after you stop</td></tr>
-      <tr><th scope="row">Custom vocabulary</th><td class="us">Unbounded proper-noun hotwords (trie LogitsProcessor on Cohere, Aho-Corasick on Parakeet; ranked ~35 on Whisper) plus find-and-replace corrections</td><td>Vocabulary hints and replacements (free and Pro)</td></tr>
-      <tr><th scope="row">Learns from you</th><td class="us">Yes: built-in LoRA fine-tuning on your own recordings (local CPU, Apple Silicon MPS, CUDA, or one-command Google Colab --colab), kept only if it wins on held-out clips</td><td>Not stated (manual vocabulary, modes, context awareness)</td></tr>
+      <tr><th scope="row">Live typing into apps</th><td class="us">Yes: underlined preview inside the app through IBus on Linux; a recording bubble on macOS, text typed when you stop</td><td>Realtime preview (Pro, streaming models only) in the recording window; the text is pasted after you stop</td></tr>
+      <tr><th scope="row">Custom vocabulary</th><td class="us">A word list that steers the model: any number of names on Parakeet and Cohere, about 35 terms on Whisper. Plus find-and-replace corrections</td><td>Vocabulary hints and replacements (free and Pro)</td></tr>
+      <tr><th scope="row">Learns from you</th><td class="us">Yes, opt-in: fine-tunes the model on your own recordings and switches only if it wins on held-out clips</td><td>The Linux app learns corrected words (&quot;It learns your vocabulary&quot;); training a model on your voice is not stated</td></tr>
       <tr><th scope="row">Voice commands</th><td class="us">Dictation commands only (&quot;new line&quot;, &quot;scratch that&quot;, &quot;correct that&quot;)</td><td>Not stated beyond shortcuts and modes</td></tr>
     </tbody>
   </table></div>
-  <p class="note">Superwhisper facts are from its official site, docs or repository, read on 2026-12-09 (sources below). Prices are as listed on that date and can change. voiceio facts are from its <a href="https://github.com/Hugo0/voiceio#readme">README</a>. Spotted something out of date? <a href="https://github.com/Hugo0/voiceio/issues/new">Open an issue</a>.</p>
+  <p class="note">Superwhisper facts are from its official site, docs or repository, read on 2026-12-23 (sources below). Prices are as listed on that date and can change. voiceio facts are from its <a href="https://github.com/Hugo0/voiceio/tree/main/docs">docs</a> and <a href="/fine-tune-cohere/">benchmark</a>. Spotted something out of date? <a href="https://github.com/Hugo0/voiceio/issues/new">Open an issue</a>.</p>
 </section>
 
 <section class="part" aria-labelledby="faq">
@@ -107,19 +107,19 @@
   <div class="faq">
 <details>
   <summary>Does Superwhisper work on Linux?</summary>
-  <p>Partly. On 2026-10-09 Superwhisper published a prerelease Linux build that, per its README, "targets x86-64 systems running Omarchy". Its docs still list Linux as coming soon (checked 2026-10-10). voiceio supports GNOME, KDE, Hyprland, sway and i3 on Wayland and X11.</p>
+  <p>Yes. Superwhisper has a Linux app for Omarchy, Arch, CachyOS, Ubuntu 24.04+, Linux Mint 22+, Debian 13+, Fedora 40+ and openSUSE Tumbleweed. It needs Wayland (Hyprland, KDE Plasma or GNOME) and systemd (read 2026-12-23). voiceio also runs on X11 and on sway and i3.</p>
 </details>
 <details>
   <summary>Is there an open-source Superwhisper alternative?</summary>
-  <p>voiceio is MIT licensed and, like Superwhisper's free tier, runs Whisper locally. <a href="/vs/voxtype/">Voxtype</a> is another open-source option on Linux.</p>
+  <p>voiceio is MIT licensed and runs its speech models on your computer. <a href="/vs/voxtype/">Voxtype</a> is another open-source option on Linux.</p>
 </details>
 <details>
   <summary>Do both use Whisper?</summary>
-  <p>Yes, and both also support Cohere Transcribe and Parakeet. Superwhisper's free local models run via whisper.cpp; voiceio runs Cohere Transcribe 2.0 Nano (14 languages, unbounded trie hotwords), Parakeet-TDT (sherpa-onnx), and Whisper (faster-whisper / whisper.cpp) locally on Linux and macOS.</p>
+  <p>Both can, and both also support Cohere Transcribe and Parakeet. voiceio runs Parakeet through sherpa-onnx, Cohere Transcribe 2.0 Nano through PyTorch, and Whisper through faster-whisper or a whisper.cpp server.</p>
 </details>
 <details>
   <summary>How much does Superwhisper cost?</summary>
-  <p>Its docs list a free plan with local Whisper models and Pro at $8.49 per month, $84.99 per year or $249.99 once (checked 2026-10-10). voiceio is free.</p>
+  <p>Its docs list a free plan with local Whisper models and Pro at $8.49 per month, $84.99 per year or $249.99 once. Its Linux page says offline is free with no word limit and cloud is free for 10,000 words every 30 days (read 2026-12-23). voiceio is free.</p>
 </details>
 </div>
 </section>
@@ -131,21 +131,21 @@
   <div class="cta">
     <a class="pill solid" href="/#install"><span class="d" aria-hidden="true">◇</span>Install voiceio</a>
     <a class="pill" href="/"><span class="d" aria-hidden="true">▸</span>Try it in your browser</a>
-    <a class="pill" href="/vs/"><span class="d" aria-hidden="true">≡</span>All comparisons</a>
+    <a class="pill" href="https://github.com/Hugo0/voiceio" title="40 stars on 2026-12-23"><span class="d" aria-hidden="true">★</span>★ Star on GitHub · 40</a>
   </div>
 </section>
 
 <section class="part sources" aria-labelledby="src">
-  <span class="label">// sources · last checked 2026-12-09</span>
+  <span class="label">// sources · last checked 2026-12-23</span>
   <h2 id="src" style="font-size:20px">Sources</h2>
   <ul>
+    <li><a href="https://superwhisper.com/linux" rel="nofollow">Superwhisper for Linux</a></li>
+    <li><a href="https://github.com/superultrainc/superwhisper-linux-releases" rel="nofollow">Linux releases repository</a></li>
     <li><a href="https://superwhisper.com/docs/get-started/introduction.md" rel="nofollow">Superwhisper docs: introduction</a></li>
     <li><a href="https://superwhisper.com/docs/billing/plans.md" rel="nofollow">Plans</a></li>
     <li><a href="https://superwhisper.com/docs/models/voice.md" rel="nofollow">Voice models</a></li>
     <li><a href="https://superwhisper.com/docs/common-issues/realtime.md" rel="nofollow">Realtime</a></li>
     <li><a href="https://superwhisper.com/docs/get-started/interface-vocabulary.md" rel="nofollow">Vocabulary</a></li>
-    <li><a href="https://github.com/superultrainc/superwhisper-linux-releases" rel="nofollow">Linux releases repo</a></li>
-    <li><a href="https://superwhisper.com" rel="nofollow">superwhisper.com</a></li>
   </ul>
 </section>
 

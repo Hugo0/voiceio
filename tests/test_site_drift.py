@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 from voiceio import __version__
@@ -20,6 +22,9 @@ _STALE_PHRASES = (
     "experimental Parakeet",
     "runs only on Linux",
     "voiceio 1.5",
+    "Wispr Flow has no Linux app",
+    "prerelease Linux build",
+    "4.62% WER and 92.6%",
 )
 
 _NON_GUIDE_DIRS = {"assets", "og", "sherpa", "vs"}
@@ -34,7 +39,7 @@ def test_vs_pages_match_current_minor_version():
         text = page.read_text(encoding="utf-8")
         assert expected_prefix in text, (
             f"{page.relative_to(ROOT)} is stale (missing {expected_prefix!r}); "
-            "run `python3 scripts/site/vs.py`"
+            "run `python3 scripts/site/build.py`"
         )
 
 
@@ -98,3 +103,27 @@ def test_og_template_blocked_and_dataset_csv_present():
     cohere_html = (SITE / "fine-tune-cohere" / "index.html").read_text(encoding="utf-8")
     assert '"@type": "Dataset"' in cohere_html
     assert "benchmarks.csv" in cohere_html
+
+
+def test_generated_pages_and_readme_are_current():
+    """A version bump, a new fact or a hand edit to generated output shows here."""
+    res = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/site/build.py"), "--check"],
+                         capture_output=True, text=True)
+    assert res.returncode == 0, f"run `python3 scripts/site/build.py`\n{res.stdout}{res.stderr}"
+
+
+def test_home_says_what_it_is_and_where_the_source_is():
+    """Without JavaScript, the hero has the install line, the repository, stars and version."""
+    home = (SITE / "index.html").read_text(encoding="utf-8")
+    hero = home[home.index('<section class="hero"'):home.index('id="try-slot"')]
+    stars = json.loads((ROOT / "scripts/site/facts.json").read_text())["github_stars"]
+    assert "curl -fsSL https://voiceio.dev/install.sh | sh" in hero
+    assert 'href="https://github.com/Hugo0/voiceio"' in hero
+    assert f"star on GitHub · {stars}" in hero
+    assert f"v{__version__} on PyPI" in hero
+
+
+def test_pages_never_call_github_from_the_browser():
+    for page in SITE.rglob("*.html"):
+        text = page.read_text(encoding="utf-8")
+        assert "api.github.com" not in text and "img.shields.io" not in text, page

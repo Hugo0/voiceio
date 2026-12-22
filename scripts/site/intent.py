@@ -1,15 +1,17 @@
 from common import page, write, cta, faq_html, esc
 
 INSTALL_STEPS = """<ol class="steps">
-  <li><b>Install the system packages</b> (a C toolchain, PortAudio, IBus). On Debian or Ubuntu:
+  <li><b>Install voiceio.</b> The installer picks the .deb, the .rpm, or <code>uv</code>/<code>pipx</code> for your system and checks the download's SHA-256. <a href="/install.sh">Read it first</a> if you like, or add <code>-s -- --dry-run</code> to see the steps:
+<pre><code><span class="p">$</span> curl -fsSL https://voiceio.dev/install.sh | sh</code></pre>
+  By hand, on Debian or Ubuntu (other distributions are in the <a href="https://github.com/Hugo0/voiceio#install">README</a>):
 <pre><code><span class="p">$</span> sudo apt install pipx build-essential python3-dev \\
-    portaudio19-dev ibus gir1.2-ibus-1.0 python3-gi</code></pre>
-  Fedora, Arch and NixOS commands are in the <a href="https://github.com/Hugo0/voiceio#install">README</a>.</li>
-  <li><b>Install voiceio</b> with the desktop extra (microphone, hotkeys, tray):
-<pre><code><span class="p">$</span> pipx install 'python-voiceio[desktop]'   <span class="c"># or: uv tool install 'python-voiceio[desktop]'</span></code></pre></li>
+    portaudio19-dev ibus gir1.2-ibus-1.0 python3-gi
+<span class="p">$</span> pipx install 'python-voiceio[desktop,sherpa]'</code></pre>
+  The .deb and .rpm come with Whisper. The <code>[sherpa]</code> and <code>[cohere]</code> extras add the faster Parakeet and Cohere Transcribe models, so pick pipx or uv if you want those.</li>
   <li><b>Run the guided setup.</b> It downloads the speech model, sets your hotkey and installs a systemd user service so voiceio starts on login:
 <pre><code><span class="p">$</span> voiceio setup</code></pre></li>
-  <li><b>Dictate.</b> Press the hotkey you picked during setup in any app, speak, and press it again. <code>voiceio doctor</code> shows what works; <code>voiceio doctor --fix</code> repairs what it can.</li>
+  <li><b>Dictate.</b> Press the hotkey you picked in any app, speak, and press it again.</li>
+  <li><b>If something is off,</b> <code>voiceio doctor</code> shows what works; <code>voiceio doctor --fix</code> repairs what it can.</li>
 </ol>"""
 
 OTHER_TOOLS = """<ul class="ticks">
@@ -18,7 +20,7 @@ OTHER_TOOLS = """<ul class="ticks">
   <li><a href="/vs/talon/">Talon</a>: hands-free computer control by voice; on Linux it runs on X11 only.</li>
   <li><a href="/vs/whisper/">Whisper, whisper.cpp, faster-whisper</a>: speech models and libraries that transcribe audio but do not type into apps by themselves.</li>
 </ul>
-<p class="muted">Aqua Voice, Wispr Flow and Dragon do not offer Linux apps, and Superwhisper has a prerelease Linux build for Omarchy only (all checked 2026-10-10). See the <a href="/vs/">comparison hub</a>.</p>"""
+<p class="muted">Two commercial apps also have Linux versions: <a href="/vs/wispr-flow/">Wispr Flow</a> (cloud, x86-64) and <a href="/vs/superwhisper/">Superwhisper</a> (local or cloud, Wayland). Aqua Voice and Dragon have none. All read {checked}; see the <a href="/vs/">comparison hub</a>.</p>"""
 
 
 def linux():
@@ -30,14 +32,14 @@ def linux():
         ("Does it need an internet connection?",
          "Only to download the speech model the first time. After that, speech is decoded on your own computer and nothing is uploaded. See <a href=\"/offline-speech-to-text/\">offline speech to text</a>."),
         ("Which Linux distributions are supported?",
-         "voiceio is a Python package (3.11+) installed with pipx. The README has package commands for Debian/Ubuntu, Fedora and Arch, and a flake for NixOS (not yet built, per the README)."),
+         "voiceio is a Python package (3.11+) installed with pipx. The README has package commands for Debian/Ubuntu, Fedora and Arch, and there is an untested flake for NixOS. The release page has a .deb and an .rpm for x86-64."),
         ("Can I dictate in languages other than English?",
-         "The default Whisper models are multilingual; set <code>model.language</code> to a language code or <code>auto</code>. Fine-tuning and the vocabulary tools have been tested mostly on English."),
+         "Yes. Parakeet v3 covers 25 European languages, Cohere Transcribe 2.0 Nano covers 14 languages and Whisper covers many more; set <code>model.language</code> to a language code or <code>auto</code>. Fine-tuning and the vocabulary tools have been tested mostly on English."),
     ]
     body = f"""<header class="head">
   <span class="label">// guide · linux</span>
   <h1>Voice dictation on Linux</h1>
-  <p class="lede">To dictate on Linux, install a speech-to-text tool that types into the focused window. voiceio does this on Wayland and X11: press a hotkey, speak, and the text streams into whatever app has focus, with a live underlined preview through IBus. Speech is decoded on your own computer with Whisper, so it works offline and nothing is uploaded. It is free and MIT licensed.</p>
+  <p class="lede">To dictate on Linux, install a speech-to-text tool that types into the focused window. voiceio does this on Wayland and X11: press a hotkey, speak, and the text streams into whatever app has focus, with a live underlined preview through IBus. Speech is decoded on your own computer with Parakeet, Cohere Transcribe or Whisper, so it works offline and nothing is uploaded. It is free and MIT licensed.</p>
   <div class="meta"><span class="chip on">Wayland + X11</span><span class="chip on">runs locally</span><span class="chip on">MIT</span><span class="chip">Python 3.11+</span></div>
 </header>
 
@@ -53,16 +55,15 @@ def linux():
   <span class="label">// desktops</span>
   <h2 id="desktops">What works where</h2>
   <div class="table-scroll"><table class="cmp">
-    <thead><tr><th scope="col">Desktop</th><th scope="col">Text injection</th><th scope="col">Live preview</th><th scope="col">Status (README)</th></tr></thead>
+    <thead><tr><th scope="col">Desktop</th><th scope="col">Text injection</th><th scope="col">Live preview</th><th scope="col">Hotkey</th></tr></thead>
     <tbody>
-      <tr><th scope="row">GNOME (Wayland)</th><td>IBus, ydotool fallback</td><td>Yes</td><td>Tested daily</td></tr>
-      <tr><th scope="row">GNOME (X11)</th><td>IBus, xdotool fallback</td><td>Yes</td><td>Supported</td></tr>
-      <tr><th scope="row">KDE Plasma (Wayland)</th><td>IBus, ydotool fallback</td><td>Yes, with IBus</td><td>Should work</td></tr>
-      <tr><th scope="row">Hyprland, sway</th><td>IBus, else wtype, then ydotool</td><td>Yes, with IBus</td><td>Should work</td></tr>
-      <tr><th scope="row">i3, other X11</th><td>IBus, xdotool</td><td>Yes, with IBus</td><td>Should work</td></tr>
+      <tr><th scope="row">GNOME (Wayland, X11)</th><td>IBus; ydotool or xdotool fallback</td><td>Yes</td><td>evdev, a GNOME shortcut, or pynput on X11</td></tr>
+      <tr><th scope="row">KDE Plasma (Wayland)</th><td>IBus (enable it under Virtual Keyboard); ydotool</td><td>Yes, with IBus</td><td>evdev</td></tr>
+      <tr><th scope="row">Hyprland, sway</th><td>IBus, else wtype, then ydotool</td><td>Yes, with IBus</td><td>evdev, or your compositor runs <code>voiceio toggle</code></td></tr>
+      <tr><th scope="row">i3, other X11</th><td>IBus, xdotool</td><td>Yes, with IBus</td><td>pynput, evdev</td></tr>
     </tbody>
   </table></div>
-  <p class="note">From the <a href="https://github.com/Hugo0/voiceio/blob/main/docs/linux.md">voiceio README</a>. If fcitx5 is your input method, voiceio leaves it alone and types the final text with wtype or ydotool.</p>
+  <p class="note">From <a href="https://github.com/Hugo0/voiceio/blob/main/docs/linux.md">docs/linux.md</a>, which also lists what CI tests: typing with xdotool, wtype and the clipboard, not IBus or ydotool. If fcitx5 is your input method, voiceio leaves it alone and types the final text with wtype or ydotool.</p>
 </section>
 
 <section class="part" aria-labelledby="names">
@@ -70,9 +71,9 @@ def linux():
   <h2 id="names">Getting names and jargon right</h2>
   <p>Most dictation errors are proper nouns: people, products, your stack. voiceio has three tools for them, from cheapest to strongest:</p>
   <ul class="ticks">
-    <li><b>Vocabulary.</b> <code>voiceio vocab add Kalshi</code> passes your terms to Whisper as hotwords, ranked by how often you use them. Whisper's hotword channel fits about 35 terms per decode.</li>
+    <li><b>Vocabulary.</b> <code>voiceio vocab add Kalshi</code> passes your terms to the model as hotwords. Parakeet and Cohere Transcribe take any number of names; Whisper fits about 35 terms per decode, ranked by how often you use them.</li>
     <li><b>Corrections.</b> Find-and-replace rules for words that still come out wrong, or say "correct that" right after a mistake.</li>
-    <li><b>Fine-tuning.</b> <code>voiceio learn</code> trains a LoRA fine-tune on your own kept recordings, on CPU, and switches to it only when it beats the current model on clips it never trained on. <code>voiceio learn schedule on</code> runs it when the machine is idle.</li>
+    <li><b>Fine-tuning.</b> <code>voiceio learn</code> trains a LoRA fine-tune on your own kept recordings and switches to it only when it beats the current model on clips it never trained on. <code>voiceio learn schedule on</code> runs it when the machine is idle.</li>
   </ul>
 </section>
 
@@ -92,7 +93,7 @@ def linux():
     write("/linux-voice-dictation/", page(
         path="/linux-voice-dictation/", og="linux-voice-dictation",
         title="Voice dictation on Linux (Wayland and X11) | voiceio",
-        desc="How to dictate into any Linux app on Wayland or X11 with voiceio: local Whisper speech to text, live preview through IBus, free and open source.",
+        desc="How to dictate into any Linux app on Wayland or X11 with voiceio: local speech to text, a live preview through IBus, free and open source.",
         crumbs=[("voiceio", "/"), ("Voice dictation on Linux", "/linux-voice-dictation/")],
         body=body, faq=faq, app_ld=True))
 
@@ -102,17 +103,17 @@ def offline():
         ("Can speech to text work without internet?",
          "Yes. Models such as Whisper run on an ordinary CPU. voiceio downloads the model once, from its own source, and then decodes everything on your computer."),
         ("Is offline dictation as accurate as cloud dictation?",
-         "It depends on the model and your speech. Larger local models (medium, large-v3-turbo) are more accurate but slower without a GPU. voiceio's answer for names and jargon is to fine-tune the local model on your own voice; <code>voiceio learn eval</code> measures the result on your clips."),
+         "It depends on the model and your speech. On the author's 84 held-out clips, stock Cohere Transcribe 2.0 Nano made 5.9% word errors and Parakeet 6.7%, on a laptop CPU (<a href=\"/fine-tune-cohere/\">benchmark</a>); we have not measured cloud services. voiceio's answer for names and jargon is to fine-tune the local model on your own voice; <code>voiceio learn eval</code> measures the result on your clips."),
         ("What does voiceio send over the network?",
-         "Nothing by default: no account, no telemetry, and audio never leaves the machine. Two optional, off-by-default features send text (never audio) to an LLM endpoint you configure."),
+         "The model download, once. After that nothing by default: no account, and your audio is not uploaded. Off by default and yours to turn on: a text cleanup pass that sends text (never audio) to an LLM endpoint you configure, a cloud voice for spoken replies, Colab training, and one anonymous weekly count."),
         ("Do I need a GPU?",
-         "No. The default <code>small</code> model runs at about 5x realtime on a laptop CPU, per the README, and fine-tuning runs on CPU too. A GPU makes <code>large-v3-turbo</code> practical."),
+         "No. On a Ryzen 9 7940HS laptop CPU, an 18-second clip takes about 1.1 s with Cohere Transcribe 2.0 Nano, 1.4 s with Parakeet and 3 s with Whisper small. Fine-tuning runs on CPU too, for Whisper and Cohere. A GPU makes <code>large-v3-turbo</code> practical."),
     ]
     body = f"""<header class="head">
   <span class="label">// guide · offline</span>
   <h1>Offline speech to text</h1>
-  <p class="lede">Offline speech to text means the speech model runs on your own computer, so audio never goes to a server and dictation works without a connection. On Linux, voiceio does this with Whisper: after a one-time model download it decodes your speech locally, types the text into the focused app, and has no account and no telemetry.</p>
-  <div class="meta"><span class="chip on">no upload</span><span class="chip on">no account</span><span class="chip on">no telemetry</span><span class="chip">CPU is enough</span></div>
+  <p class="lede">Offline speech to text means the speech model runs on your own computer, so audio never goes to a server and dictation works without a connection. On Linux and macOS, voiceio does this with Parakeet, Cohere Transcribe or Whisper: after a one-time model download it decodes your speech locally, types the text into the focused app, and has no account and no telemetry unless you opt in to one anonymous weekly count.</p>
+  <div class="meta"><span class="chip on">no upload</span><span class="chip on">no account</span><span class="chip on">telemetry off</span><span class="chip">CPU is enough</span></div>
 </header>
 
 <div class="prose">
@@ -122,24 +123,23 @@ def offline():
   {INSTALL_STEPS}
   <p>Once the model is downloaded, unplug the network and dictate: nothing changes. To pick a different local model:</p>
 <pre><code><span class="p">$</span> voiceio models list          <span class="c"># known models and which is active</span>
-<span class="p">$</span> voiceio models use medium    <span class="c"># better on names, about 2.5x slower</span></code></pre>
+<span class="p">$</span> voiceio models use parakeet-tdt-0.6b-v2   <span class="c"># fast, English</span></code></pre>
 </section>
 
 <section class="part" aria-labelledby="models">
   <span class="label">// models</span>
   <h2 id="models">Local models voiceio can use</h2>
   <div class="table-scroll"><table class="cmp">
-    <thead><tr><th scope="col">Model</th><th scope="col">Runtime</th><th scope="col">Notes (README)</th></tr></thead>
+    <thead><tr><th scope="col">Model</th><th scope="col">Runtime</th><th scope="col">Notes</th></tr></thead>
     <tbody>
-      <tr><th scope="row">small</th><td>faster-whisper</td><td>Default. About 5x realtime on a laptop CPU</td></tr>
-      <tr><th scope="row">medium</th><td>faster-whisper</td><td>Better on names, about 2.5x slower</td></tr>
-      <tr><th scope="row">large-v3-turbo</th><td>faster-whisper</td><td>Most accurate Whisper option for dictation; wants a GPU</td></tr>
-      <tr><th scope="row">distil-large-v3</th><td>faster-whisper</td><td>English only</td></tr>
-      <tr><th scope="row">Parakeet TDT 0.6b v3</th><td>sherpa-onnx</td><td>Experimental. Fast, no vocabulary biasing yet</td></tr>
+      <tr><th scope="row">Parakeet-TDT 0.6b v2, v3</th><td>sherpa-onnx</td><td>v2 English, v3 25 European languages. About 13x realtime (v2). The default for English once the <code>[sherpa]</code> extra is installed</td></tr>
+      <tr><th scope="row">Cohere Transcribe 2.0 Nano</th><td>PyTorch, the <code>[cohere]</code> extra</td><td>14 languages, leaves out filler words. About 22x realtime</td></tr>
+      <tr><th scope="row">Whisper small</th><td>faster-whisper</td><td>The fallback for every other language. About 6x realtime</td></tr>
+      <tr><th scope="row">Whisper medium, large-v3-turbo</th><td>faster-whisper</td><td>Better on names than small, and slower; large-v3-turbo wants a GPU</td></tr>
       <tr><th scope="row">whisper.cpp server</th><td>whisper.cpp</td><td>Experimental. E.g. a Vulkan build on an AMD iGPU</td></tr>
     </tbody>
   </table></div>
-  <p class="note">voiceio ships no model weights; each model downloads from its own source under its own license.</p>
+  <p class="note">Speeds are from the <a href="/fine-tune-cohere/">benchmark</a> on a Ryzen 9 7940HS laptop CPU; an older CPU is slower. voiceio ships no model weights; each model downloads from its own source under its own license.</p>
 </section>
 
 <section class="part" aria-labelledby="data">
@@ -164,8 +164,8 @@ def offline():
 {cta()}"""
     write("/offline-speech-to-text/", page(
         path="/offline-speech-to-text/", og="offline-speech-to-text",
-        title="Offline speech to text on Linux, no cloud | voiceio",
-        desc="Dictate offline on Linux: voiceio runs Whisper on your own CPU, types into any app, uploads nothing and has no telemetry. Setup steps and model choices.",
+        title="Offline speech to text on Linux and macOS | voiceio",
+        desc="Dictate offline on Linux or macOS: voiceio runs the speech model on your own CPU and types into any app. Setup steps, model choices and speeds.",
         crumbs=[("voiceio", "/"), ("Offline speech to text", "/offline-speech-to-text/")],
         body=body, faq=faq, app_ld=True))
 
@@ -184,7 +184,7 @@ def wayland():
     body = f"""<header class="head">
   <span class="label">// guide · wayland</span>
   <h1>Whisper dictation on Wayland</h1>
-  <p class="lede">To dictate with Whisper on Wayland, you need two pieces: a local Whisper decoder, and a way to put text into other apps that Wayland allows. voiceio uses faster-whisper for the first and an IBus input method for the second, so words appear in the focused app as an underlined live preview while you speak and are committed when you stop. It works on GNOME, KDE Plasma, Hyprland and sway, and on X11.</p>
+  <p class="lede">To dictate with Whisper on Wayland, you need two pieces: a local Whisper decoder, and a way to put text into other apps that Wayland allows. voiceio uses faster-whisper for the first (or a newer model, Parakeet or Cohere Transcribe) and an IBus input method for the second, so words appear in the focused app as an underlined live preview while you speak and are committed when you stop. It works on GNOME, KDE Plasma, Hyprland and sway, and on X11.</p>
   <div class="meta"><span class="chip on">IBus preedit</span><span class="chip on">faster-whisper</span><span class="chip">wtype · ydotool fallback</span></div>
 </header>
 
@@ -215,7 +215,7 @@ bindsym Ctrl+Alt+v exec voiceio toggle</code></pre>
 <section class="part" aria-labelledby="whisper">
   <span class="label">// the model</span>
   <h2 id="whisper">Which Whisper</h2>
-  <p>The default is Whisper <code>small</code> through faster-whisper, about 5x realtime on a laptop CPU. <code>medium</code> is better on names and slower; <code>large-v3-turbo</code> wants a GPU. Long dictations are finalized in pieces while you talk, so stopping a multi-minute note does not mean waiting for the whole recording to decode again. Read how voiceio relates to the model itself in <a href="/vs/whisper/">voiceio and Whisper</a>.</p>
+  <p>Whisper <code>small</code> through faster-whisper runs at about 6x realtime on a Ryzen 9 7940HS laptop CPU. The .deb and .rpm use it as they come. With the <code>[sherpa]</code> or <code>[cohere]</code> extra installed, voiceio picks Parakeet or Cohere Transcribe instead, which are faster; <code>voiceio models use small</code> keeps you on Whisper. <code>medium</code> is better on names and slower; <code>large-v3-turbo</code> wants a GPU. Long dictations are finalized in pieces while you talk, so stopping a multi-minute note does not mean waiting for the whole recording to decode again. Read how voiceio relates to the model itself in <a href="/vs/whisper/">voiceio and Whisper</a>.</p>
 </section>
 
 <section class="part" aria-labelledby="others">
@@ -239,5 +239,11 @@ bindsym Ctrl+Alt+v exec voiceio toggle</code></pre>
         body=body, faq=faq, app_ld=True))
 
 
+def main():
+    linux()
+    offline()
+    wayland()
+
+
 if __name__ == "__main__":
-    linux(); offline(); wayland()
+    main()

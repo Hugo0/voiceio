@@ -1,21 +1,29 @@
-"""Shared page shell for the voiceio.dev SEO pages (one-off generator; output is plain static HTML)."""
+"""Shared page shell for voiceio.dev (output is plain static HTML).
+
+`python3 scripts/site/build.py` writes everything; `--check` only says what is stale.
+"""
 import html
 import json
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / "site"
 ORIGIN = "https://voiceio.dev"
-CHECKED = "2026-12-09"
+CHECKED = "2026-12-23"  # the day every page under `sources` in vs.py was last read
+REPO = "https://github.com/Hugo0/voiceio"
 
 
 def _voiceio_version() -> str:
     m = re.search(r'__version__\s*=\s*"([^"]+)"', (ROOT / "voiceio" / "__init__.py").read_text())
-    return m.group(1) if m else "1.24"
+    assert m, "no __version__ in voiceio/__init__.py"
+    return m.group(1)
 
 
 VOICEIO_VERSION = _voiceio_version()
+# Written into the pages, so a visit asks GitHub nothing. `build.py --stars` refreshes it.
+FACTS = json.loads((Path(__file__).parent / "facts.json").read_text())
 
 FAVICON = ("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' "
            "fill='%2384cc3a'/%3E%3Cpath d='M3 7h2v2H3zM6 4h2v8H6zM9 6h2v4H9zM12 7h1v2h-1z' fill='%23151820'/%3E%3C/svg%3E")
@@ -41,6 +49,16 @@ def strip_tags(s: str) -> str:
     return html.unescape(re.sub(r"<[^>]+>", "", s)).strip()
 
 
+def stars_title() -> str:
+    return f'{FACTS["github_stars"]} stars on {FACTS["github_stars_read"]}'
+
+
+def gh_link() -> str:
+    n = FACTS["github_stars"]
+    return (f'<a class="gh" href="{REPO}" title="{stars_title()}">GitHub '
+            f'<span class="stars" aria-label="{n} stars">★ {n}</span></a>')
+
+
 def header(current: str = "") -> str:
     cur = ' aria-current="page"' if current == "compare" else ""
     return f"""<a class="skip" href="#main">Skip to content</a>
@@ -52,7 +70,7 @@ def header(current: str = "") -> str:
       <a href="/vs/"{cur}>Compare</a>
       <a class="opt" href="/#install">Install</a>
     </nav>
-    <a class="gh" href="https://github.com/Hugo0/voiceio">GitHub <span aria-hidden="true">↗</span></a>
+    {gh_link()}
   </div>
 </header>"""
 
@@ -94,12 +112,9 @@ def faq_html(faq) -> str:
     return '<div class="faq">\n' + "\n".join(out) + "\n</div>"
 
 
-def page(*, path: str, og: str, title: str, desc: str, crumbs, body: str, faq=None, app_ld=False, current="") -> str:
-    assert len(title) <= 60, (path, len(title), title)
-    assert len(desc) <= 155, (path, len(desc), desc)
-    url = ORIGIN + path
-    img = f"{ORIGIN}/og/{og}.png"
-    graph = [
+def entities() -> list[dict]:
+    """The author, the project and the site: the same three nodes on every page."""
+    return [
         {
             "@type": "Person",
             "@id": f"{ORIGIN}/#person",
@@ -113,10 +128,7 @@ def page(*, path: str, og: str, title: str, desc: str, crumbs, body: str, faq=No
             "url": ORIGIN + "/",
             "logo": f"{ORIGIN}/og.png",
             "founder": {"@id": f"{ORIGIN}/#person"},
-            "sameAs": [
-                "https://github.com/Hugo0/voiceio",
-                "https://pypi.org/project/python-voiceio/",
-            ],
+            "sameAs": [REPO, "https://pypi.org/project/python-voiceio/"],
         },
         {
             "@type": "WebSite",
@@ -125,6 +137,55 @@ def page(*, path: str, og: str, title: str, desc: str, crumbs, body: str, faq=No
             "url": ORIGIN + "/",
             "publisher": {"@id": f"{ORIGIN}/#organization"},
         },
+    ]
+
+
+def software_ld() -> dict:
+    return {
+        "@type": "SoftwareApplication",
+        "@id": f"{ORIGIN}/#software",
+        "name": "voiceio",
+        "softwareVersion": VOICEIO_VERSION,
+        "description": "Free, open-source voice dictation for Linux and macOS. Press a hotkey, speak, and the words are "
+                       "typed into the focused app. Speech is decoded on your own computer with Parakeet-TDT, "
+                       "Cohere Transcribe 2.0 Nano or Whisper, and the model can be fine-tuned on your voice.",
+        "url": ORIGIN + "/",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": "Linux, macOS",
+        "license": "https://opensource.org/licenses/MIT",
+        "isAccessibleForFree": True,
+        "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
+        "author": {"@id": f"{ORIGIN}/#person"},
+        "publisher": {"@id": f"{ORIGIN}/#organization"},
+        "downloadUrl": "https://pypi.org/project/python-voiceio/",
+        "releaseNotes": f"{REPO}/releases",
+        "sameAs": [REPO, "https://pypi.org/project/python-voiceio/"],
+    }
+
+
+def faq_ld(url: str, faq) -> dict:
+    return {
+        "@type": "FAQPage",
+        "@id": f"{url}#faq",
+        "mainEntity": [
+            {"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": strip_tags(a)}}
+            for q, a in faq
+        ],
+    }
+
+
+def ld_script(graph: list[dict]) -> str:
+    ld = {"@context": "https://schema.org", "@graph": graph}
+    return f'<script type="application/ld+json">\n{json.dumps(ld, ensure_ascii=False)}\n</script>'
+
+
+def page(*, path: str, og: str, title: str, desc: str, crumbs, body: str, faq=None, app_ld=False, current="") -> str:
+    assert len(title) <= 60, (path, len(title), title)
+    desc = desc.replace("{checked}", CHECKED)
+    assert len(desc) <= 155, (path, len(desc), desc)
+    url = ORIGIN + path
+    img = f"{ORIGIN}/og/{og}.png"
+    graph = entities() + [
         {
             "@type": "BreadcrumbList",
             "@id": f"{url}#breadcrumb",
@@ -135,37 +196,10 @@ def page(*, path: str, og: str, title: str, desc: str, crumbs, body: str, faq=No
         },
     ]
     if faq:
-        graph.append({
-            "@type": "FAQPage",
-            "@id": f"{url}#faq",
-            "mainEntity": [
-                {"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": strip_tags(a)}}
-                for q, a in faq
-            ],
-        })
+        graph.append(faq_ld(url, faq))
     if app_ld:
-        graph.append({
-            "@type": "SoftwareApplication",
-            "@id": f"{ORIGIN}/#software",
-            "name": "voiceio",
-            "softwareVersion": VOICEIO_VERSION,
-            "description": "Local, open-source voice dictation for Linux and macOS running Cohere Transcribe 2.0 Nano, Parakeet-TDT, or Whisper locally with personal LoRA fine-tuning.",
-            "url": ORIGIN + "/",
-            "applicationCategory": "UtilitiesApplication",
-            "operatingSystem": "Linux, macOS",
-            "license": "https://opensource.org/licenses/MIT",
-            "isAccessibleForFree": True,
-            "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
-            "author": {"@id": f"{ORIGIN}/#person"},
-            "publisher": {"@id": f"{ORIGIN}/#organization"},
-            "downloadUrl": "https://pypi.org/project/python-voiceio/",
-            "sameAs": [
-                "https://github.com/Hugo0/voiceio",
-                "https://pypi.org/project/python-voiceio/",
-            ],
-        })
-    ld_obj = {"@context": "https://schema.org", "@graph": graph}
-    ld_html = f'<script type="application/ld+json">\n{json.dumps(ld_obj, ensure_ascii=False)}\n</script>'
+        graph.append(software_ld())
+    ld_html = ld_script(graph)
     t, d = esc(title), esc(desc)
     return f"""<!doctype html>
 <html lang="en">
@@ -208,7 +242,7 @@ def page(*, path: str, og: str, title: str, desc: str, crumbs, body: str, faq=No
 {footer()}
 </body>
 </html>
-"""
+""".replace("{checked}", CHECKED)
 
 
 def cta(heading="Try voiceio", text=None) -> str:
@@ -221,13 +255,37 @@ def cta(heading="Try voiceio", text=None) -> str:
   <div class="cta">
     <a class="pill solid" href="/#install"><span class="d" aria-hidden="true">◇</span>Install voiceio</a>
     <a class="pill" href="/"><span class="d" aria-hidden="true">▸</span>Try it in your browser</a>
-    <a class="pill" href="/vs/"><span class="d" aria-hidden="true">≡</span>All comparisons</a>
+    <a class="pill" href="{REPO}" title="{stars_title()}"><span class="d" aria-hidden="true">★</span>★ Star on GitHub · {FACTS["github_stars"]}</a>
   </div>
 </section>"""
 
 
-def write(path: str, content: str):
-    out = SITE / path.strip("/") / "index.html"
+CHECK = "--check" in sys.argv
+STALE: list[str] = []
+
+
+def save(out: Path, content: str):
+    """Write one file, or with --check only note that it would change."""
+    if out.is_file() and out.read_text(encoding="utf-8") == content:
+        return
+    rel = str(out.relative_to(ROOT))
+    if CHECK:
+        STALE.append(rel)
+        return
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(content)
-    print("wrote", out.relative_to(SITE))
+    out.write_text(content, encoding="utf-8")
+    print("wrote", rel)
+
+
+def write(path: str, content: str):
+    save(SITE / path.strip("/") / "index.html", content)
+
+
+def fill(file: Path, regions: dict[str, str]):
+    """Replace what stands between `<!-- gen:NAME -->` and `<!-- /gen:NAME -->` in a hand-written file."""
+    text = file.read_text(encoding="utf-8")
+    for name, content in regions.items():
+        text, n = re.subn(rf"(<!-- gen:{name} -->).*?(<!-- /gen:{name} -->)",
+                          lambda m, c=content: m[1] + c + m[2], text, flags=re.S)
+        assert n == 1, f"{file.name}: {n} regions named gen:{name}, expected 1"
+    save(file, text)

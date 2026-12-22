@@ -22,7 +22,7 @@
 <meta name="twitter:description" content="Dictate with Whisper on Wayland: voiceio types into any app through IBus with a live preview, on GNOME, KDE, Hyprland and sway. Local and open source.">
 <meta name="twitter:image" content="https://voiceio.dev/og/whisper-dictation-wayland.png">
 <script type="application/ld+json">
-{"@context": "https://schema.org", "@graph": [{"@type": "Person", "@id": "https://voiceio.dev/#person", "name": "Hugo Montenegro", "url": "https://hugo0.com"}, {"@type": "Organization", "@id": "https://voiceio.dev/#organization", "name": "voiceio", "url": "https://voiceio.dev/", "logo": "https://voiceio.dev/og.png", "founder": {"@id": "https://voiceio.dev/#person"}, "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]}, {"@type": "WebSite", "@id": "https://voiceio.dev/#website", "name": "voiceio", "url": "https://voiceio.dev/", "publisher": {"@id": "https://voiceio.dev/#organization"}}, {"@type": "BreadcrumbList", "@id": "https://voiceio.dev/whisper-dictation-wayland/#breadcrumb", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "voiceio", "item": "https://voiceio.dev/"}, {"@type": "ListItem", "position": 2, "name": "Whisper dictation on Wayland", "item": "https://voiceio.dev/whisper-dictation-wayland/"}]}, {"@type": "FAQPage", "@id": "https://voiceio.dev/whisper-dictation-wayland/#faq", "mainEntity": [{"@type": "Question", "name": "Why is dictation hard on Wayland?", "acceptedAnswer": {"@type": "Answer", "text": "Wayland does not let one app type into another or read global hotkeys the way X11 did. Tools work around it with input methods (IBus, fcitx5), virtual keyboards (wtype, ydotool, dotool) or the compositor's own key bindings."}}, {"@type": "Question", "name": "Why IBus instead of ydotool or wtype?", "acceptedAnswer": {"@type": "Answer", "text": "An input method can show an underlined preview that is corrected in place and then committed. Keystroke tools can only type and backspace, which is slower and can drop characters on rapid corrections. voiceio uses IBus first and falls back to wtype or ydotool."}}, {"@type": "Question", "name": "Does it work with fcitx5 (Omarchy)?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. If fcitx5 is your input method, voiceio leaves it alone and types the words with wtype or ydotool as you speak, without the in-place preview."}}, {"@type": "Question", "name": "How do I bind the hotkey on Hyprland or sway?", "acceptedAnswer": {"@type": "Answer", "text": "Use the built-in evdev hotkey, or bind voiceio toggle in your compositor, e.g. bind = CTRL ALT, V, exec, voiceio toggle on Hyprland."}}]}, {"@type": "SoftwareApplication", "@id": "https://voiceio.dev/#software", "name": "voiceio", "softwareVersion": "1.24.3", "description": "Local, open-source voice dictation for Linux and macOS running Cohere Transcribe 2.0 Nano, Parakeet-TDT, or Whisper locally with personal LoRA fine-tuning.", "url": "https://voiceio.dev/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Linux, macOS", "license": "https://opensource.org/licenses/MIT", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "author": {"@id": "https://voiceio.dev/#person"}, "publisher": {"@id": "https://voiceio.dev/#organization"}, "downloadUrl": "https://pypi.org/project/python-voiceio/", "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]}]}
+{"@context": "https://schema.org", "@graph": [{"@type": "Person", "@id": "https://voiceio.dev/#person", "name": "Hugo Montenegro", "url": "https://hugo0.com"}, {"@type": "Organization", "@id": "https://voiceio.dev/#organization", "name": "voiceio", "url": "https://voiceio.dev/", "logo": "https://voiceio.dev/og.png", "founder": {"@id": "https://voiceio.dev/#person"}, "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]}, {"@type": "WebSite", "@id": "https://voiceio.dev/#website", "name": "voiceio", "url": "https://voiceio.dev/", "publisher": {"@id": "https://voiceio.dev/#organization"}}, {"@type": "BreadcrumbList", "@id": "https://voiceio.dev/whisper-dictation-wayland/#breadcrumb", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "voiceio", "item": "https://voiceio.dev/"}, {"@type": "ListItem", "position": 2, "name": "Whisper dictation on Wayland", "item": "https://voiceio.dev/whisper-dictation-wayland/"}]}, {"@type": "FAQPage", "@id": "https://voiceio.dev/whisper-dictation-wayland/#faq", "mainEntity": [{"@type": "Question", "name": "Why is dictation hard on Wayland?", "acceptedAnswer": {"@type": "Answer", "text": "Wayland does not let one app type into another or read global hotkeys the way X11 did. Tools work around it with input methods (IBus, fcitx5), virtual keyboards (wtype, ydotool, dotool) or the compositor's own key bindings."}}, {"@type": "Question", "name": "Why IBus instead of ydotool or wtype?", "acceptedAnswer": {"@type": "Answer", "text": "An input method can show an underlined preview that is corrected in place and then committed. Keystroke tools can only type and backspace, which is slower and can drop characters on rapid corrections. voiceio uses IBus first and falls back to wtype or ydotool."}}, {"@type": "Question", "name": "Does it work with fcitx5 (Omarchy)?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. If fcitx5 is your input method, voiceio leaves it alone and types the words with wtype or ydotool as you speak, without the in-place preview."}}, {"@type": "Question", "name": "How do I bind the hotkey on Hyprland or sway?", "acceptedAnswer": {"@type": "Answer", "text": "Use the built-in evdev hotkey, or bind voiceio toggle in your compositor, e.g. bind = CTRL ALT, V, exec, voiceio toggle on Hyprland."}}]}, {"@type": "SoftwareApplication", "@id": "https://voiceio.dev/#software", "name": "voiceio", "softwareVersion": "1.26.2", "description": "Free, open-source voice dictation for Linux and macOS. Press a hotkey, speak, and the words are typed into the focused app. Speech is decoded on your own computer with Parakeet-TDT, Cohere Transcribe 2.0 Nano or Whisper, and the model can be fine-tuned on your voice.", "url": "https://voiceio.dev/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Linux, macOS", "license": "https://opensource.org/licenses/MIT", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "author": {"@id": "https://voiceio.dev/#person"}, "publisher": {"@id": "https://voiceio.dev/#organization"}, "downloadUrl": "https://pypi.org/project/python-voiceio/", "releaseNotes": "https://github.com/Hugo0/voiceio/releases", "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]}]}
 </script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%2384cc3a'/%3E%3Cpath d='M3 7h2v2H3zM6 4h2v8H6zM9 6h2v4H9zM12 7h1v2h-1z' fill='%23151820'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -40,7 +40,7 @@
       <a href="/vs/">Compare</a>
       <a class="opt" href="/#install">Install</a>
     </nav>
-    <a class="gh" href="https://github.com/Hugo0/voiceio">GitHub <span aria-hidden="true">↗</span></a>
+    <a class="gh" href="https://github.com/Hugo0/voiceio" title="40 stars on 2026-12-23">GitHub <span class="stars" aria-label="40 stars">★ 40</span></a>
   </div>
 </header>
 
@@ -49,7 +49,7 @@
 <header class="head">
   <span class="label">// guide · wayland</span>
   <h1>Whisper dictation on Wayland</h1>
-  <p class="lede">To dictate with Whisper on Wayland, you need two pieces: a local Whisper decoder, and a way to put text into other apps that Wayland allows. voiceio uses faster-whisper for the first and an IBus input method for the second, so words appear in the focused app as an underlined live preview while you speak and are committed when you stop. It works on GNOME, KDE Plasma, Hyprland and sway, and on X11.</p>
+  <p class="lede">To dictate with Whisper on Wayland, you need two pieces: a local Whisper decoder, and a way to put text into other apps that Wayland allows. voiceio uses faster-whisper for the first (or a newer model, Parakeet or Cohere Transcribe) and an IBus input method for the second, so words appear in the focused app as an underlined live preview while you speak and are committed when you stop. It works on GNOME, KDE Plasma, Hyprland and sway, and on X11.</p>
   <div class="meta"><span class="chip on">IBus preedit</span><span class="chip on">faster-whisper</span><span class="chip">wtype · ydotool fallback</span></div>
 </header>
 
@@ -58,15 +58,17 @@
   <span class="label">// how to</span>
   <h2 id="how">Set it up</h2>
   <ol class="steps">
-  <li><b>Install the system packages</b> (a C toolchain, PortAudio, IBus). On Debian or Ubuntu:
+  <li><b>Install voiceio.</b> The installer picks the .deb, the .rpm, or <code>uv</code>/<code>pipx</code> for your system and checks the download's SHA-256. <a href="/install.sh">Read it first</a> if you like, or add <code>-s -- --dry-run</code> to see the steps:
+<pre><code><span class="p">$</span> curl -fsSL https://voiceio.dev/install.sh | sh</code></pre>
+  By hand, on Debian or Ubuntu (other distributions are in the <a href="https://github.com/Hugo0/voiceio#install">README</a>):
 <pre><code><span class="p">$</span> sudo apt install pipx build-essential python3-dev \
-    portaudio19-dev ibus gir1.2-ibus-1.0 python3-gi</code></pre>
-  Fedora, Arch and NixOS commands are in the <a href="https://github.com/Hugo0/voiceio#install">README</a>.</li>
-  <li><b>Install voiceio</b> with the desktop extra (microphone, hotkeys, tray):
-<pre><code><span class="p">$</span> pipx install 'python-voiceio[desktop]'   <span class="c"># or: uv tool install 'python-voiceio[desktop]'</span></code></pre></li>
+    portaudio19-dev ibus gir1.2-ibus-1.0 python3-gi
+<span class="p">$</span> pipx install 'python-voiceio[desktop,sherpa]'</code></pre>
+  The .deb and .rpm come with Whisper. The <code>[sherpa]</code> and <code>[cohere]</code> extras add the faster Parakeet and Cohere Transcribe models, so pick pipx or uv if you want those.</li>
   <li><b>Run the guided setup.</b> It downloads the speech model, sets your hotkey and installs a systemd user service so voiceio starts on login:
 <pre><code><span class="p">$</span> voiceio setup</code></pre></li>
-  <li><b>Dictate.</b> Press the hotkey you picked during setup in any app, speak, and press it again. <code>voiceio doctor</code> shows what works; <code>voiceio doctor --fix</code> repairs what it can.</li>
+  <li><b>Dictate.</b> Press the hotkey you picked in any app, speak, and press it again.</li>
+  <li><b>If something is off,</b> <code>voiceio doctor</code> shows what works; <code>voiceio doctor --fix</code> repairs what it can.</li>
 </ol>
   <h3>Hotkeys on Wayland</h3>
   <p>The evdev backend reads the keyboard directly. <code>voiceio doctor --fix</code> installs a udev rule that gives the logged-in user access, with no logout needed. On GNOME, setup can add a shortcut instead. On Hyprland or sway, bind <code>voiceio toggle</code>:</p>
@@ -90,7 +92,7 @@ bindsym Ctrl+Alt+v exec voiceio toggle</code></pre>
 <section class="part" aria-labelledby="whisper">
   <span class="label">// the model</span>
   <h2 id="whisper">Which Whisper</h2>
-  <p>The default is Whisper <code>small</code> through faster-whisper, about 5x realtime on a laptop CPU. <code>medium</code> is better on names and slower; <code>large-v3-turbo</code> wants a GPU. Long dictations are finalized in pieces while you talk, so stopping a multi-minute note does not mean waiting for the whole recording to decode again. Read how voiceio relates to the model itself in <a href="/vs/whisper/">voiceio and Whisper</a>.</p>
+  <p>Whisper <code>small</code> through faster-whisper runs at about 6x realtime on a Ryzen 9 7940HS laptop CPU. The .deb and .rpm use it as they come. With the <code>[sherpa]</code> or <code>[cohere]</code> extra installed, voiceio picks Parakeet or Cohere Transcribe instead, which are faster; <code>voiceio models use small</code> keeps you on Whisper. <code>medium</code> is better on names and slower; <code>large-v3-turbo</code> wants a GPU. Long dictations are finalized in pieces while you talk, so stopping a multi-minute note does not mean waiting for the whole recording to decode again. Read how voiceio relates to the model itself in <a href="/vs/whisper/">voiceio and Whisper</a>.</p>
 </section>
 
 <section class="part" aria-labelledby="others">
@@ -129,7 +131,7 @@ bindsym Ctrl+Alt+v exec voiceio toggle</code></pre>
   <div class="cta">
     <a class="pill solid" href="/#install"><span class="d" aria-hidden="true">◇</span>Install voiceio</a>
     <a class="pill" href="/"><span class="d" aria-hidden="true">▸</span>Try it in your browser</a>
-    <a class="pill" href="/vs/"><span class="d" aria-hidden="true">≡</span>All comparisons</a>
+    <a class="pill" href="https://github.com/Hugo0/voiceio" title="40 stars on 2026-12-23"><span class="d" aria-hidden="true">★</span>★ Star on GitHub · 40</a>
   </div>
 </section>
 </main>

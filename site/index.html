@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>voiceio — Local Offline Dictation for Linux &amp; macOS</title>
-<meta name="description" content="Free, MIT-licensed voice dictation for Linux and macOS. Runs Cohere Transcribe 2.0 Nano, Parakeet-TDT, or Whisper locally at 15–22x RT, and learns you.">
+<title>voiceio: local voice dictation for Linux and macOS</title>
+<meta name="description" content="Free, open-source dictation that types into any app, terminals and coding agents included. Runs on your own computer, offline, and can learn your voice.">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#f5f6f8">
@@ -13,36 +13,20 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="voiceio">
 <meta property="og:url" content="https://voiceio.dev/">
-<meta property="og:title" content="voiceio — Local Offline Dictation for Linux &amp; macOS">
-<meta property="og:description" content="Free, MIT-licensed voice dictation for Linux and macOS. Runs Cohere Transcribe 2.0 Nano, Parakeet-TDT, or Whisper locally at 15–22x RT, and learns you.">
+<meta property="og:title" content="voiceio: local voice dictation for Linux and macOS">
+<meta property="og:description" content="Free, open-source dictation that types into any app, terminals and coding agents included. Runs on your own computer, offline, and can learn your voice.">
 <meta property="og:image" content="https://voiceio.dev/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="voiceio — Local Offline Dictation for Linux &amp; macOS">
-<meta name="twitter:description" content="Free, MIT-licensed voice dictation for Linux and macOS. Runs Cohere Transcribe 2.0 Nano, Parakeet-TDT, or Whisper locally at 15–22x RT, and learns you.">
+<meta name="twitter:title" content="voiceio: local voice dictation for Linux and macOS">
+<meta name="twitter:description" content="Free, open-source dictation that types into any app, terminals and coding agents included. Runs on your own computer, offline, and can learn your voice.">
 <meta name="twitter:image" content="https://voiceio.dev/og.png">
+<!-- gen:ld -->
 <script type="application/ld+json">
-{"@context": "https://schema.org", "@graph": [
-  {"@type": "Person", "@id": "https://voiceio.dev/#person", "name": "Hugo Montenegro", "url": "https://hugo0.com"},
-  {"@type": "Organization", "@id": "https://voiceio.dev/#organization", "name": "voiceio", "url": "https://voiceio.dev/", "logo": "https://voiceio.dev/og.png", "founder": {"@id": "https://voiceio.dev/#person"}, "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]},
-  {"@type": "WebSite", "@id": "https://voiceio.dev/#website", "name": "voiceio", "url": "https://voiceio.dev/", "publisher": {"@id": "https://voiceio.dev/#organization"}, "description": "Local, open-source voice dictation for Linux and macOS that learns your voice."},
-  {"@type": "SoftwareApplication", "@id": "https://voiceio.dev/#software", "name": "voiceio", "softwareVersion": "1.24.3",
-   "description": "Local, open-source voice dictation for Linux and macOS running Cohere Transcribe 2.0 Nano, Parakeet-TDT, or Whisper locally with unbounded proper-noun hotwords and personal LoRA fine-tuning.",
-   "url": "https://voiceio.dev/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Linux, macOS",
-   "license": "https://opensource.org/licenses/MIT", "isAccessibleForFree": true,
-   "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
-   "author": {"@id": "https://voiceio.dev/#person"},
-   "publisher": {"@id": "https://voiceio.dev/#organization"},
-   "downloadUrl": "https://pypi.org/project/python-voiceio/",
-   "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]},
-  {"@type": "FAQPage", "@id": "https://voiceio.dev/#faq", "mainEntity": [
-    {"@type": "Question", "name": "Does voiceio run completely offline on Linux and macOS?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. After a one-time speech model download, voiceio decodes speech locally on CPU or Apple Silicon using Cohere Transcribe 2.0 Nano, NVIDIA Parakeet-TDT-0.6b-v2, or Whisper (faster-whisper), with no account and no audio upload."}},
-    {"@type": "Question", "name": "Does voiceio work on Wayland and macOS?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. On Linux, voiceio installs its own IBus input-method engine for live underlined preview and commit on GNOME, KDE Plasma, Hyprland, sway, and X11. On macOS, it runs as a native launchd app with a live recording pill and Accessibility typing."}},
-    {"@type": "Question", "name": "Can voiceio fine-tune on my own voice and vocabulary?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. voiceio supports unbounded proper-noun trie and Aho-Corasick hotwords plus built-in LoRA fine-tuning on your own retained recordings for Cohere Transcribe 2.0 Nano (CPU, Apple Silicon MPS, CUDA, or one-command Colab), Parakeet-TDT-0.6b-v2, and Whisper."}}
-  ]}
-]}
+{"@context": "https://schema.org", "@graph": [{"@type": "Person", "@id": "https://voiceio.dev/#person", "name": "Hugo Montenegro", "url": "https://hugo0.com"}, {"@type": "Organization", "@id": "https://voiceio.dev/#organization", "name": "voiceio", "url": "https://voiceio.dev/", "logo": "https://voiceio.dev/og.png", "founder": {"@id": "https://voiceio.dev/#person"}, "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]}, {"@type": "WebSite", "@id": "https://voiceio.dev/#website", "name": "voiceio", "url": "https://voiceio.dev/", "publisher": {"@id": "https://voiceio.dev/#organization"}}, {"@type": "SoftwareApplication", "@id": "https://voiceio.dev/#software", "name": "voiceio", "softwareVersion": "1.26.2", "description": "Free, open-source voice dictation for Linux and macOS. Press a hotkey, speak, and the words are typed into the focused app. Speech is decoded on your own computer with Parakeet-TDT, Cohere Transcribe 2.0 Nano or Whisper, and the model can be fine-tuned on your voice.", "url": "https://voiceio.dev/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Linux, macOS", "license": "https://opensource.org/licenses/MIT", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "author": {"@id": "https://voiceio.dev/#person"}, "publisher": {"@id": "https://voiceio.dev/#organization"}, "downloadUrl": "https://pypi.org/project/python-voiceio/", "releaseNotes": "https://github.com/Hugo0/voiceio/releases", "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]}, {"@type": "FAQPage", "@id": "https://voiceio.dev/#faq", "mainEntity": [{"@type": "Question", "name": "Is it really free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. voiceio is MIT licensed, with no account, no paid tier and no word limit. The speech models are free too; each has its own license, listed in docs/models.md."}}, {"@type": "Question", "name": "Does it work offline?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. voiceio downloads a speech model once and then decodes your speech on your own computer, with no account and no audio upload. More about offline use."}}, {"@type": "Question", "name": "Can I dictate to Claude Code, Codex or another coding agent?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. voiceio types into the focused app, terminals included, and you can add your project's names with voiceio vocab add so they are spelled right. An agent can also speak back to you with voiceio say."}}, {"@type": "Question", "name": "Does it work on Wayland?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, and on X11. On GNOME, KDE Plasma, Hyprland, sway and i3 it uses its own IBus input method to show an underlined preview in the app, with wtype, ydotool and xdotool as fallbacks. How that works."}}, {"@type": "Question", "name": "And on macOS?", "acceptedAnswer": {"@type": "Answer", "text": "On Apple Silicon, as a best effort: Linux comes first. It runs as a login item, shows a recording bubble and types the text when you stop. Install it with pipx."}}, {"@type": "Question", "name": "Can it learn my voice and vocabulary?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Words you add help at once. If you choose to keep your recordings, voiceio learn fine-tunes the model on them and switches only when the new one does better on clips it never trained on. See the measurements."}}]}]}
 </script>
+<!-- /gen:ld -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%2384cc3a'/%3E%3Cpath d='M3 7h2v2H3zM6 4h2v8H6zM9 6h2v4H9zM12 7h1v2h-1z' fill='%23151820'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -123,9 +107,8 @@ code { white-space: nowrap; font-family: var(--mono); font-size: 0.95em; backgro
 .hero-in { position: relative; z-index: 2; min-height: min(92vh, 900px); display: flex; flex-direction: column; justify-content: center; padding-block: 72px 96px; }
 .hero h1 { font-size: clamp(42px, 8vw, 108px); line-height: 0.94; margin-top: 26px; max-width: 15ch; min-height: 1.88em; font-weight: 800; }
 .hero h1 .pre { text-decoration: underline; text-decoration-thickness: 0.05em; text-underline-offset: 0.1em; text-decoration-color: var(--faint); color: color-mix(in oklch, var(--ink) 72%, var(--bg)); }
-.lede { max-width: 52ch; min-height: 5em; font-size: 15px; color: var(--muted); transition: color .2s var(--ease-quart); }
-.lede.on { color: var(--ink); }
-.cta { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 26px; align-items: center; }
+.lede { max-width: 52ch; font-size: 15px; color: var(--ink); }
+.cta { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 20px; align-items: center; }
 .pill { display: inline-flex; align-items: center; gap: 9px; padding: 8px 14px 8px 12px; border: 1px solid var(--line-strong); border-radius: 999px;
         font-size: 12px; color: var(--muted); background: color-mix(in oklch, var(--bg) 70%, transparent); transition: color .2s var(--ease-quart), border-color .2s var(--ease-quart); }
 .pill:hover { color: var(--ink); border-color: var(--ink); }
@@ -135,6 +118,17 @@ code { white-space: nowrap; font-family: var(--mono); font-size: 0.95em; backgro
 button.pill { cursor: pointer; font-family: var(--mono); }
 #handoff .d { color: var(--ink); }
 #handoff.done { border-color: var(--gain); color: var(--gain); }
+/* the install line and where to look before running it */
+.oneline { display: flex; align-items: stretch; max-width: 460px; margin-top: 24px; border-radius: 10px; background: var(--ink); color: var(--surface); overflow: hidden; }
+.oneline pre { flex: 1; min-width: 0; margin: 0; padding: 14px 0 14px 16px; overflow-x: auto; scrollbar-width: none; font: 500 12.5px/1.5 var(--mono); }
+.oneline pre .p { color: var(--signal); }
+.oneline .copy { position: static; flex: none; border: 0; color: inherit; padding: 0 16px; opacity: .8; }
+.oneline .copy:hover { color: inherit; opacity: 1; }
+.facts { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 14px; font-size: 12.5px; color: var(--ink); }
+.facts a { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
+.facts a:hover { text-decoration-color: var(--ink); }
+.pill.star { background: var(--signal); border-color: var(--signal); color: var(--dark); font-weight: 600; }
+.pill.star:hover { background: var(--ink); border-color: var(--ink); color: var(--surface); }
 /* the promises: tabs above the headline that cycle on their own, so a first
    visit sees the headline rewrite itself; hover or tap takes over */
 .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -223,12 +217,10 @@ button.pill { cursor: pointer; font-family: var(--mono); }
 .scroll-hint { display: block; position: absolute; bottom: 20px; left: 0; right: 0; text-align: center; z-index: 2; }
 
 @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
-@keyframes swap { from { opacity: 0; transform: translateY(9px); filter: blur(3px); } to { opacity: 1; transform: none; filter: blur(0); } }
 @keyframes blink { 0%, 48% { opacity: 1; } 49%, 100% { opacity: 0; } }
 @keyframes flick { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
 @keyframes rec { 0%, 100% { box-shadow: 0 0 0 3px color-mix(in oklch, var(--miss) 24%, transparent); } 50% { box-shadow: 0 0 0 6px color-mix(in oklch, var(--miss) 6%, transparent); } }
 .rise { animation: rise .7s var(--ease-expo) both; }
-.swap { display: inline-block; animation: swap .42s var(--ease-quart) both; }
 .flick { animation: flick 1.4s steps(2) infinite; }
 .caret { display: inline-block; width: 0.07em; min-width: 3px; height: 0.74em; margin-left: 0.06em; vertical-align: -0.04em; background: currentColor; animation: blink .9s steps(1) infinite; }
 
@@ -287,6 +279,7 @@ h2 { font-size: clamp(30px, 5vw, 54px); max-width: 19ch; }
 .terms li::before { content: ""; position: absolute; left: 0; top: .62em; width: 6px; height: 6px; border-radius: 1px; background: var(--signal); }
 .terms b { color: var(--ink); font-weight: 600; }
 .fine code { white-space: normal; }
+.fine a { text-decoration: underline; text-underline-offset: 3px; }
 .big { font: 800 clamp(44px, 6vw, 64px)/1 var(--display); letter-spacing: -0.03em; margin-top: 18px; }
 .big small { font: 400 12px/1.4 var(--mono); letter-spacing: 0; color: var(--muted); display: block; margin-top: 8px; }
 .fine { margin-top: auto; padding-top: 18px; font-size: 11px; color: var(--faint); line-height: 1.6; }
@@ -301,6 +294,21 @@ h2 { font-size: clamp(30px, 5vw, 54px); max-width: 19ch; }
 .chip { font: 400 10px/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; border: 1px solid var(--line); border-radius: 999px; padding: 5px 10px; white-space: nowrap; color: var(--muted); display: inline-block; }
 .chip.on { border-color: color-mix(in oklch, var(--gain) 50%, var(--line)); color: var(--gain); background: color-mix(in oklch, var(--gain) 8%, var(--surface)); }
 .table-scroll { overflow-x: auto; }
+.cmp { min-width: 860px; table-layout: fixed; }
+.cmp thead th, .cmp thead th a { color: var(--ink); }
+.cmp tbody th { font: 500 13px/1.6 var(--mono); letter-spacing: 0; text-transform: none; color: var(--ink); }
+.cmp td, .cmp td:first-child { white-space: normal; font-weight: 400; color: var(--muted); }
+.cmp td.us { color: var(--ink); font-weight: 500; }
+.cmp a, .faq a { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
+
+/* faq */
+.faq { margin-top: 36px; border-top: 1px solid var(--line); max-width: 820px; }
+.faq details { border-bottom: 1px solid var(--line); }
+.faq summary { cursor: pointer; list-style: none; padding: 16px 28px 16px 0; position: relative; font: 600 17px/1.35 var(--display); }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::after { content: "+"; position: absolute; right: 4px; top: 15px; font: 400 18px/1 var(--mono); color: var(--faint); }
+.faq details[open] summary::after { content: "–"; }
+.faq p { margin: 0 0 18px; color: var(--muted); max-width: 72ch; }
 
 /* install */
 .cmds { margin-top: 52px; display: grid; gap: 1px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); background: var(--line); border: 1px solid var(--line); }
@@ -345,8 +353,14 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
   .bento { grid-template-columns: minmax(0, 1fr); }
   .hero, .hero-in { min-height: 0; }
   .hero-row { grid-template-columns: minmax(0, 1fr); gap: 28px; }
-  .tab { padding: 10px 11px 11px; font-size: 11px; }
-  .hero-in { padding-block: 56px 72px; }
+  .hero-in { padding-block: 36px 56px; }
+  .tabs, .lede br { display: none; }
+  .hero h1 { margin-top: 0; }
+  .hero-row { margin-top: 20px; }
+  .oneline { margin-top: 18px; }
+  .oneline pre { font-size: 10.8px; padding-left: 10px; }
+  .oneline pre .p { display: none; }
+  .oneline .copy { padding: 0 9px; letter-spacing: 0.04em; }
   .b-lg, .b-sm, .b-wide { grid-column: span 1; }
   .hero .scrim { background: linear-gradient(0deg, var(--bg), transparent 30%), color-mix(in oklch, var(--bg) 62%, transparent); }
   .transcript { font-size: 15px; }
@@ -376,7 +390,7 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
       <a href="/vs/">Compare</a>
       <a href="#feedback">Feedback</a>
     </nav>
-    <a class="gh" href="https://github.com/Hugo0/voiceio">GitHub <span aria-hidden="true">↗</span></a>
+    <!-- gen:gh --><a class="gh" href="https://github.com/Hugo0/voiceio" title="40 stars on 2026-12-23">GitHub <span class="stars" aria-label="40 stars">★ 40</span></a><!-- /gen:gh -->
   </div>
 </header>
 
@@ -393,12 +407,14 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
         <button class="tab" type="button" role="tab" data-k="open">open source</button>
         <button class="tab" type="button" role="tab" data-k="linux">linux</button>
       </div>
-      <h1 class="rise" style="animation-delay:80ms"><span id="h1">DICTATION THAT LEARNS YOU.</span><span class="caret" aria-hidden="true"></span></h1>
+      <h1 class="rise" style="animation-delay:80ms"><span id="h1">TALK. IT TYPES. IT LEARNS YOU.</span><span class="caret" aria-hidden="true"></span></h1>
       <div class="hero-row">
         <div>
-          <p class="lede rise" style="animation-delay:180ms"><span id="lede" class="swap" aria-live="polite"></span></p>
-          <div class="cta rise" style="animation-delay:250ms">
-            <a class="pill solid" href="#install"><span class="d" aria-hidden="true">◇</span>pipx install python-voiceio</a>
+          <p class="lede rise" style="animation-delay:180ms">Voice dictation that types into any app. <br>Talk to Claude Code and Codex. Skip the typing. <br>Linux and macOS. Free. Runs on your computer.</p>
+          <div class="oneline rise" style="animation-delay:220ms"><pre id="c-hero" tabindex="0" aria-label="Install command"><span class="p">$ </span>curl -fsSL https://voiceio.dev/install.sh | sh</pre><button type="button" class="copy" data-copy="c-hero">copy</button></div>
+          <div class="facts rise" style="animation-delay:240ms"><!-- gen:facts --><a href="https://pypi.org/project/python-voiceio/">v1.26.2 on PyPI</a><a href="https://github.com/Hugo0/voiceio/blob/main/LICENSE">MIT</a><!-- /gen:facts --></div>
+          <div class="cta rise" style="animation-delay:260ms">
+            <!-- gen:star --><a class="pill star" href="https://github.com/Hugo0/voiceio" title="40 stars on 2026-12-23">★ star on GitHub · 40</a><!-- /gen:star -->
             <button class="pill" id="handoff" type="button" title="Copies a prompt for Claude Code, Codex or any coding agent"><span class="d" aria-hidden="true">▸</span><span id="handoff-label">hand off to your agent</span></button>
           </div>
         </div>
@@ -424,19 +440,20 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
         <div class="cell-head"><span class="num">01</span><span class="label">speak</span></div>
         <div class="art"><canvas data-shape="wave" data-gap="4"></canvas></div>
         <h3>Words land where you type.</h3>
-        <p>Press your hotkey and talk. Text streams into the focused app — editor, browser, terminal — and commits the moment you stop.</p>
+        <p>Press a hotkey. Talk. Your words show up in your editor, your browser, your terminal, your coding agent. On Linux you watch them appear as you speak.</p>
       </article>
       <article class="cell scan">
         <div class="cell-head"><span class="num">02</span><span class="label">local</span></div>
         <div class="art"><canvas data-shape="signal" data-gap="4"></canvas></div>
-        <h3>The model runs on your computer.</h3>
-        <p>Cohere Transcribe 2.0 Nano (14 languages, ~20× realtime on CPU, built-in filler cleanup), NVIDIA's Parakeet (text lands ~0.7 s after you stop talking), or Whisper decodes your speech on your own machine. No account, no server, no upload: it works offline, and there is no telemetry unless you opt in to one anonymous weekly count.</p>
+        <h3>Fast, and all yours.</h3>
+        <p>18 seconds of speech, decoded in 1.1 s on a laptop CPU. No GPU. No account. No upload. Works offline.</p>
+        <p class="fine">Cohere Transcribe 2.0 Nano on a Ryzen 9 7940HS. Parakeet takes 1.4 s, Whisper small 3 s.</p>
       </article>
       <article class="cell scan">
         <div class="cell-head"><span class="num">03</span><span class="label">learn</span></div>
         <div class="art"><canvas data-shape="loop" data-gap="4"></canvas></div>
         <h3>It learns your words.</h3>
-        <p>Keep your recordings, on your disk, and voiceio fine-tunes its model on them while you sleep. Your names and jargon stop coming out wrong.</p>
+        <p>Your names, your stack, your jargon. Add a word and the model listens for it. Turn on learning and it trains on your own voice while you're away.</p>
       </article>
     </div>
   </section>
@@ -444,10 +461,10 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
   <section class="block wrap" id="learns">
     <div class="label kicker">// it learns you</div>
     <h2>A speech model that gets better at you.</h2>
-    <p class="sub">Stock models stumble on exactly the words you say most: people, products, your stack. Unbounded proper-noun hotwords help on day one. Fine-tuning on your own voice fixes them for good — in minutes on CPU, Apple Silicon MPS, or Colab GPU for <a href="/fine-tune-cohere/">Cohere Transcribe 2.0 Nano</a> (4.62% WER) or <a href="/fine-tune-parakeet/">Parakeet-TDT-0.6b-v2</a>.</p>
+    <p class="sub">Other dictation gets your words almost right. voiceio trains its speech model on your own voice, on your own recordings, until your names come out right. Works with <a href="/fine-tune-cohere/">Cohere Transcribe 2.0 Nano</a>, <a href="/fine-tune-parakeet/">Parakeet</a> or Whisper.</p>
     <div class="bento">
       <div class="cell b-lg scan">
-        <div class="cell-head"><span class="num">01</span><span class="label">same sentence, two models</span></div>
+        <div class="cell-head"><span class="num">01</span><span class="label">illustration: one sentence, two models</span></div>
         <figure class="pane" style="margin:22px 0 0" aria-label="One dictation, decoded by stock Whisper and by a model tuned on the speaker">
           <div class="pane-head">
             <span class="label"><span class="recdot" aria-hidden="true"></span>dictating</span>
@@ -460,18 +477,18 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
           <div class="pane-wave" aria-hidden="true"><canvas data-shape="wave" data-gap="3"></canvas></div>
           <div class="pane-foot" id="pane-note">Underlined text is the live preview; it commits when you stop.</div>
         </figure>
-        <h3 style="font-size:26px;margin-top:24px">Your names stop coming out wrong.</h3>
-        <p style="max-width:54ch">The fine-tune learns how you say them, from your own dictation, so it gets them right without a word list.</p>
+        <h3 style="font-size:26px;margin-top:24px">Your names come out right.</h3>
+        <p style="max-width:54ch">People, products, your whole stack. It learns how you say them, from your own dictation.</p>
       </div>
       <div class="cell b-sm scan">
-        <div class="cell-head"><span class="num">02</span><span class="label">one example</span></div>
-        <h3 style="font-size:21px;margin-top:20px">One night: 60% fewer errors.</h3>
+        <div class="cell-head"><span class="num">02</span><span class="label">measured</span></div>
+        <h3 style="font-size:21px;margin-top:20px">Names and terms it got right</h3>
         <div class="meter" id="meter">
-          <div><div class="row"><span>stock whisper-small</span><b>12.1%</b></div><div class="track"><div class="fill stock" data-w="60.5"></div></div></div>
-          <div><div class="row"><span>after one night</span><b>4.9%</b></div><div class="track"><div class="fill tuned" data-w="24.5"></div></div></div>
+          <div><div class="row"><span>stock Cohere Nano</span><b>50 of 68</b></div><div class="track"><div class="fill stock" data-w="73.5"></div></div></div>
+          <div><div class="row"><span>tuned, plus a word list</span><b>63 of 68</b></div><div class="track"><div class="fill tuned" data-w="92.6"></div></div></div>
         </div>
-        <div class="big">4.6×<small>faster than realtime on a laptop CPU, and quicker than stock (3.6×).</small></div>
-        <p class="fine">The author's dictation: 44 held-out clips (50 min), scored against a larger Whisper's transcripts. <code>voiceio learn eval</code> measures yours.</p>
+        <div class="big">22×<small>faster than realtime on a laptop CPU (Ryzen 9 7940HS), before and after tuning.</small></div>
+        <p class="fine">The author's own dictation: 84 held-out clips. Word errors went from 5.9% to 4.8%, after training on 21.7 hours of recordings on a Colab GPU. <a href="/fine-tune-cohere/">All results and the data</a>; <code>voiceio learn eval</code> measures yours.</p>
       </div>
       <div class="cell b-sm scan">
         <div class="cell-head"><span class="num">03</span><span class="label">on your terms</span></div>
@@ -509,6 +526,26 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
     </div>
   </section>
 
+  <section class="block wrap" id="compare">
+    <div class="label kicker">// compare</div>
+    <h2>How it stacks up.</h2>
+    <p class="sub">Local. Open source. Live preview. A model that learns your voice. Facts from each tool's own pages, read on <!-- gen:checked -->2026-12-23<!-- /gen:checked -->. Voxtype, Talon, Dragon and Aqua Voice are in the <a href="/vs/">full comparison</a>, with sources.</p>
+    <div class="table-scroll" style="margin-top:36px" tabindex="0" role="region" aria-label="Comparison table"><!-- gen:compare -->
+      <table class="ledger cmp">
+        <thead><tr><td></td><th scope="col">voiceio</th><th scope="col"><a href="/vs/wispr-flow/">Wispr Flow</a></th><th scope="col"><a href="/vs/superwhisper/">Superwhisper</a></th><th scope="col"><a href="/vs/nerd-dictation/">nerd-dictation</a></th></tr></thead>
+        <tbody>
+        <tr><th scope="row">Runs on</th><td class="us">Linux (Wayland, X11); macOS, best effort</td><td>macOS, Windows, Linux (x86-64), iOS, Android</td><td>macOS, Windows, Linux (Wayland), iOS, Android</td><td>Linux</td></tr>
+        <tr><th scope="row">Speech is decoded</th><td class="us">on your computer</td><td>in the cloud</td><td>on your computer or in the cloud</td><td>on your computer</td></tr>
+        <tr><th scope="row">Open source</th><td class="us">yes, MIT</td><td>no</td><td>no</td><td>yes, GPL-3.0</td></tr>
+        <tr><th scope="row">Price</th><td class="us">free</td><td>free with a weekly limit; Pro $15/month</td><td>free with local Whisper models; Pro $8.49/month</td><td>free</td></tr>
+        <tr><th scope="row">Words appear as you speak</th><td class="us">yes, inside the app (Linux)</td><td>no, inserted when you stop</td><td>in its own window (Pro), pasted when you stop</td><td>yes, typed as you speak</td></tr>
+        <tr><th scope="row">Learns from you</th><td class="us">fine-tunes the model on your recordings, opt-in</td><td>adds words you correct to its dictionary</td><td>learns corrected words (Linux app)</td><td>not stated</td></tr>
+        <tr><th scope="row">Better at</th><td class="us">privacy, live preview on Linux, your own names and jargon</td><td>AI cleanup, one account on every device</td><td>AI formatting modes, choice of cloud models</td><td>being tiny: one Python file, nothing in the background</td></tr>
+        </tbody>
+      </table>
+      <!-- /gen:compare --></div>
+  </section>
+
   <section class="block wrap" id="install">
     <div class="label kicker">// install</div>
     <h2>Let your agent install it.</h2>
@@ -522,17 +559,17 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
       <div class="cmd">
         <span class="label">prompt</span>
         <button type="button" class="copy" data-copy="agent-prompt">copy</button>
-<pre id="agent-prompt" class="prompt">Install voiceio, local voice dictation for Linux and macOS, on this machine. Follow the agent runbook at https://voiceio.dev/llms.txt: detect my OS/distro, install the system packages if needed, install python-voiceio[desktop] (or python-voiceio[desktop,cohere] if I want Cohere Transcribe 2.0 Nano) with pipx, and run the non-interactive setup. Before setup, ask me which hotkey I want, which model I want (Parakeet-TDT or Cohere Transcribe 2.0 Nano), and whether to keep my recordings on this computer so voiceio can learn my voice (they never leave my machine). Finish with voiceio doctor and fix whatever it reports.</pre>
+<pre id="agent-prompt" class="prompt">Install voiceio, local voice dictation for Linux and macOS, on this machine. Follow the agent runbook at https://voiceio.dev/llms.txt: detect my OS/distro, install the system packages if needed, install python-voiceio[desktop,sherpa] for Parakeet or python-voiceio[desktop,cohere] for Cohere Transcribe 2.0 Nano with pipx, and run the non-interactive setup. Before setup, ask me which hotkey I want, which model I want (Parakeet-TDT or Cohere Transcribe 2.0 Nano), and whether to keep my recordings on this computer so voiceio can learn my voice (they never leave my machine). Finish with voiceio doctor and fix whatever it reports.</pre>
       </div>
     </div>
     <div class="cmds" data-panel="script" hidden>
       <div class="cmd">
         <span class="label">linux / macos</span>
         <button type="button" class="copy" data-copy="c-script">copy</button>
-<pre id="c-script"><span class="c"># .deb on Debian/Ubuntu, .rpm or AUR where there is one, else uv/pipx</span>
+<pre id="c-script"><span class="c"># .deb on Debian/Ubuntu, .rpm on Fedora/openSUSE, else uv or pipx</span>
 <span class="p">$</span> curl -fsSL https://voiceio.dev/install.sh | sh</pre>
       </div>
-      <p class="after">It checks the download against GitHub's SHA-256, uses sudo only for the package manager, then runs <code>voiceio setup</code>. <a href="/install.sh">Read the script</a>, or see what it would do: <code>curl -fsSL https://voiceio.dev/install.sh | sh -s -- --dry-run</code></p>
+      <p class="after">It checks the download against GitHub's SHA-256, uses sudo only for the package manager, then runs <code>voiceio setup</code>. <a href="/install.sh">Read the script</a>, or see what it would do: <code>curl -fsSL https://voiceio.dev/install.sh | sh -s -- --dry-run</code>. The .deb and .rpm come with Whisper; for Parakeet or Cohere Transcribe, install by hand.</p>
     </div>
     <div class="cmds" data-panel="hand" hidden>
       <div class="cmd">
@@ -541,7 +578,7 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
 <pre id="c1"><span class="c"># system packages, then voiceio</span>
 <span class="p">$</span> sudo apt install pipx build-essential python3-dev \
     portaudio19-dev ibus gir1.2-ibus-1.0 python3-gi
-<span class="p">$</span> pipx install 'python-voiceio[desktop]'   <span class="c"># or: uv tool install</span>
+<span class="p">$</span> pipx install 'python-voiceio[desktop,sherpa]'   <span class="c"># Parakeet; or [desktop,cohere]</span>
 <span class="p">$</span> voiceio setup</pre>
       </div>
       <div class="cmd">
@@ -550,24 +587,56 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
 <pre id="c-mac"><span class="c"># macOS + Cohere Transcribe 2.0 Nano (14 languages, fully local)</span>
 <span class="p">$</span> brew install pipx
 <span class="p">$</span> pipx install 'python-voiceio[desktop,cohere]'
-<span class="p">$</span> voiceio setup &amp;&amp; voiceio models use cohere-transcribe-2.0-nano</pre>
+<span class="p">$</span> voiceio setup</pre>
       </div>
       <div class="cmd">
         <span class="label">then</span>
         <button type="button" class="copy" data-copy="c2">copy</button>
 <pre id="c2"><span class="c"># setup asks for your hotkey: press it, speak, press again</span>
-<span class="p">$</span> voiceio models use cohere-transcribe-2.0-nano   <span class="c"># or parakeet-tdt-0.6b-v2</span>
 <span class="p">$</span> voiceio vocab add Kalshi     <span class="c"># a name, right away</span>
-<span class="p">$</span> voiceio learn schedule on    <span class="c"># learn every night</span>
+<span class="p">$</span> voiceio learn schedule on    <span class="c"># learn when idle, if you keep recordings</span>
 <span class="p">$</span> voiceio doctor               <span class="c"># what works, what doesn't</span></pre>
       </div>
     </div>
     <p class="after">Wayland and X11: GNOME, KDE, Hyprland, sway, i3. Fedora, Arch and NixOS: see the <a href="https://github.com/Hugo0/voiceio#install">README</a>. Python 3.11+. MIT licensed.</p>
 
     <a class="banner scan" href="https://github.com/Hugo0/voiceio">
-      <span class="label" style="color:var(--ink)">◇ star voiceio on github · issues and ideas welcome</span>
+      <span class="label" style="color:var(--ink)">★ Like it? Star voiceio on GitHub</span>
       <span class="label">open ↗</span>
     </a>
+  </section>
+
+  <section class="block wrap" id="faq">
+    <div class="label kicker">// faq</div>
+    <h2>Questions people ask first.</h2>
+    <!-- gen:faq -->
+<div class="faq">
+<details>
+  <summary>Is it really free?</summary>
+  <p>Yes. voiceio is MIT licensed, with no account, no paid tier and no word limit. The speech models are free too; each has its own license, listed in <a href="https://github.com/Hugo0/voiceio/blob/main/docs/models.md">docs/models.md</a>.</p>
+</details>
+<details>
+  <summary>Does it work offline?</summary>
+  <p>Yes. voiceio downloads a speech model once and then decodes your speech on your own computer, with no account and no audio upload. <a href="/offline-speech-to-text/">More about offline use</a>.</p>
+</details>
+<details>
+  <summary>Can I dictate to Claude Code, Codex or another coding agent?</summary>
+  <p>Yes. voiceio types into the focused app, terminals included, and you can add your project's names with <code>voiceio vocab add</code> so they are spelled right. An agent can also speak back to you with <code>voiceio say</code>.</p>
+</details>
+<details>
+  <summary>Does it work on Wayland?</summary>
+  <p>Yes, and on X11. On GNOME, KDE Plasma, Hyprland, sway and i3 it uses its own IBus input method to show an underlined preview in the app, with wtype, ydotool and xdotool as fallbacks. <a href="/whisper-dictation-wayland/">How that works</a>.</p>
+</details>
+<details>
+  <summary>And on macOS?</summary>
+  <p>On Apple Silicon, as a best effort: Linux comes first. It runs as a login item, shows a recording bubble and types the text when you stop. Install it with pipx.</p>
+</details>
+<details>
+  <summary>Can it learn my voice and vocabulary?</summary>
+  <p>Yes. Words you add help at once. If you choose to keep your recordings, <code>voiceio learn</code> fine-tunes the model on them and switches only when the new one does better on clips it never trained on. <a href="/fine-tune-cohere/">See the measurements</a>.</p>
+</details>
+</div>
+<!-- /gen:faq -->
   </section>
 
   <section class="block wrap" id="feedback">
@@ -584,7 +653,7 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
   <div class="wrap">
     <span class="brand" style="color:var(--faint);font-size:14px">VOICE<span class="io">IO</span></span>
     <span class="label">local · private · learns you · made with ♥ by <a href="https://hugo0.com">hugo0.com</a></span>
-    <nav class="label" aria-label="Compare" style="flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px 16px"><a href="/vs/">Compare (2026)</a><a href="/vs/voxtype/">vs Voxtype</a><a href="/vs/aqua-voice/">vs Aqua Voice</a><a href="/vs/wispr-flow/">vs Wispr Flow</a><a href="/vs/superwhisper/">vs Superwhisper</a><a href="/vs/dragon/">vs Dragon</a><a href="/vs/nerd-dictation/">vs nerd-dictation</a><a href="/vs/talon/">vs Talon</a><a href="/vs/whisper/">and Whisper</a></nav>
+    <nav class="label" aria-label="Comparisons" style="flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px 16px"><a href="/vs/">Compare (2026)</a><a href="/vs/voxtype/">vs Voxtype</a><a href="/vs/aqua-voice/">vs Aqua Voice</a><a href="/vs/wispr-flow/">vs Wispr Flow</a><a href="/vs/superwhisper/">vs Superwhisper</a><a href="/vs/dragon/">vs Dragon</a><a href="/vs/nerd-dictation/">vs nerd-dictation</a><a href="/vs/talon/">vs Talon</a><a href="/vs/whisper/">and Whisper</a></nav>
     <nav class="label" aria-label="Guides" style="flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px 16px"><a href="/fine-tune-cohere/">Fine-tune Cohere 2.0</a><a href="/fine-tune-parakeet/">Fine-tune Parakeet</a><a href="/fine-tune-qwen3-tts/">Fine-tune Qwen3-TTS</a><a href="/linux-voice-dictation/">Linux dictation</a><a href="/offline-speech-to-text/">Offline speech to text</a><a href="/whisper-dictation-wayland/">Wayland dictation</a></nav>
   </div>
 </footer>
@@ -594,20 +663,15 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   // ---------------------------------------------------------------- hero copy
+  // Only the headline cycles; the sentence that says what voiceio is stays put.
   const COPY = {
-    default: ["DICTATION THAT LEARNS YOU.",
-      "Press your hotkey, speak, and your words appear in any Linux app. It runs entirely on your machine, and every night it trains on your own voice, so it gets your names right."],
-    local: ["NOTHING LEAVES THIS MACHINE.",
-      "Whisper or Parakeet runs on your own CPU. No account, no server, no upload — it works on a plane."],
-    private: ["YOUR VOICE STAYS YOURS.",
-      "No telemetry unless you opt in to one anonymous weekly count. Logs keep timings, never words. Recordings are off until you choose, and they're plain files you can read and delete."],
-    open: ["READ EVERY LINE.",
-      "MIT licensed Python on GitHub and PyPI. The training, the eval, the privacy rules — all in the open."],
-    linux: ["BUILT FOR LINUX FIRST.",
-      "Wayland and X11, GNOME to sway. Streams through IBus into any app, with a live preview as you speak."],
+    default: "TALK. IT TYPES. IT LEARNS YOU.",
+    local: "NOTHING LEAVES THIS MACHINE.",
+    private: "YOUR VOICE STAYS YOURS.",
+    open: "READ EVERY LINE.",
+    linux: "BUILT FOR LINUX FIRST.",
   };
   const h1 = document.getElementById("h1");
-  const lede = document.getElementById("lede");
   const tabs = [...document.querySelectorAll(".tab")];
   const tablist = document.querySelector(".tabs");
   const CYCLE_MS = 6000;
@@ -617,11 +681,8 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
   function say(key) {
     if (key === current) return;
     current = key;
-    const [head, body] = COPY[key];
+    const head = COPY[key];
     tabs.forEach((b) => b.setAttribute("aria-selected", String(b.dataset.k === key)));
-    lede.parentElement.classList.toggle("on", key !== "default");
-    lede.classList.remove("swap"); void lede.offsetWidth; lede.classList.add("swap");
-    lede.textContent = body;
     clearInterval(typing);
     if (still || !h1.textContent) { h1.textContent = head; return; }
     let i = 0;
@@ -649,25 +710,21 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
     }, CYCLE_MS);
   }
   function hold(key) { clearTimeout(cycle); tablist.classList.add("held"); say(key); }
-  // Reserve the tallest headline and paragraph across all promises, so the
-  // cycling copy never shifts the page (on phones it wraps to different
-  // heights and moved the demo button under your finger).
-  function reserveHeights() {
-    for (const [el, idx] of [[h1.parentElement, 0], [lede.parentElement, 1]]) {
-      const probe = el.cloneNode(false);
-      Object.assign(probe.style, { position: "absolute", visibility: "hidden", minHeight: "0", width: el.getBoundingClientRect().width + "px", left: "-9999px", animation: "none" });
-      el.parentElement.appendChild(probe);
-      let tallest = 0;
-      for (const variant of Object.values(COPY)) { probe.textContent = variant[idx]; tallest = Math.max(tallest, probe.getBoundingClientRect().height); }
-      probe.remove();
-      el.style.minHeight = Math.ceil(tallest) + "px";
-    }
+  // Reserve the tallest headline, so the cycling copy never shifts the page.
+  function reserveHeight() {
+    const el = h1.parentElement, probe = el.cloneNode(false);
+    Object.assign(probe.style, { position: "absolute", visibility: "hidden", minHeight: "0", width: el.getBoundingClientRect().width + "px", left: "-9999px", animation: "none" });
+    el.parentElement.appendChild(probe);
+    let tallest = 0;
+    for (const head of Object.values(COPY)) { probe.textContent = head; tallest = Math.max(tallest, probe.getBoundingClientRect().height); }
+    probe.remove();
+    el.style.minHeight = Math.ceil(tallest) + "px";
   }
   h1.textContent = "";
   say("default");
-  reserveHeights();
-  document.fonts?.ready.then(reserveHeights);
-  addEventListener("resize", reserveHeights);
+  reserveHeight();
+  document.fonts?.ready.then(reserveHeight);
+  addEventListener("resize", reserveHeight);
   autoplay();
   tabs.forEach((b) => {
     b.addEventListener("mouseenter", () => hold(b.dataset.k));
@@ -1334,8 +1391,8 @@ void main(){
     [" alert, and rerun the ", ""], ["Kalshi|kalchi", "t"], [" backtest on ", ""], ["Hetzner|Hertzner", "t"], [".", ""],
   ];
   const NOTES = {
-    tuned: "Tuned on you: every name right, first try.",
-    stock: "Stock Whisper: close — and wrong on every name you care about.",
+    tuned: "Tuned on you: the names come out right.",
+    stock: "Stock Whisper: close, but wrong on the names.",
   };
   const pane = document.getElementById("transcript");
   const note = document.getElementById("pane-note");

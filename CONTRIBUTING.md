@@ -41,7 +41,8 @@ Extras: `desktop`, `server`, `tts`, `sherpa`, `cohere`, `train`, `dev`. The base
 
 ```bash
 # Optional distro matrix check (Docker): SOURCES=source scripts/install_matrix.sh
-# Bump version in pyproject.toml + voiceio/__init__.py
+# Bump version in pyproject.toml + voiceio/__init__.py, then rebuild the site and README parts that show it:
+python3 scripts/site/build.py          # add --stars to refresh the GitHub star count
 git commit -am "chore: bump version to X.Y.Z"
 git tag vX.Y.Z
 git push && git push --tags   # CI publishes to PyPI, GitHub Release, .deb, .rpm, AUR
