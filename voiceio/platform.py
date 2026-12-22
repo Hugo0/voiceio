@@ -5,6 +5,7 @@ import logging
 import os
 import shutil
 import sys
+import time
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -855,9 +856,15 @@ _GRAPHICAL_ENV_VARS = (
 )
 
 _graphical_env_complete = False
+# Some variables never come: WAYLAND_DISPLAY on X11, XAUTHORITY on wlroots
+# compositors. With a display known, the health loop asks for the rest less
+# and less often, up to this many seconds apart.
+_ENV_RETRY_MAX_SECS = 600.0
+_env_retry_secs = 10.0
+_env_next_check = 0.0
 
 
-def import_graphical_env() -> None:
+def import_graphical_env(*, periodic: bool = False) -> None:
     """Pull graphical session env vars from the systemd user manager.
 
     When started as a systemd user service, the process may launch before
@@ -865,18 +872,24 @@ def import_graphical_env() -> None:
     ``systemctl --user show-environment`` to pick them up after the fact.
 
     Once all expected vars are present, sets ``_graphical_env_complete``
-    and becomes a free no-op so callers in the health loop don't spawn
-    a subprocess every 10s.
+    and becomes a free no-op. ``periodic`` (the 10 s health loop) backs off
+    while a display is known and only some variables are missing.
     """
     import subprocess
 
-    global _graphical_env_complete
+    global _graphical_env_complete, _env_retry_secs, _env_next_check
     if _graphical_env_complete:
         return
     missing = [v for v in _GRAPHICAL_ENV_VARS if v not in os.environ]
     if not missing:
         _graphical_env_complete = True
         return
+    if periodic and ("DISPLAY" in os.environ or "WAYLAND_DISPLAY" in os.environ):
+        now = time.monotonic()
+        if now < _env_next_check:
+            return
+        _env_next_check = now + _env_retry_secs
+        _env_retry_secs = min(2 * _env_retry_secs, _ENV_RETRY_MAX_SECS)
     try:
         out = subprocess.check_output(
             ["systemctl", "--user", "show-environment"],

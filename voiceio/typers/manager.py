@@ -57,6 +57,7 @@ class TyperManager:
         self._options = options or {}   # typers.typer_options(cfg)
         self._upgrade_lock = threading.Lock()
         self._upgrading = False
+        self._last_outcome: tuple = ()   # what the last upgrade attempt found
         self._demoted: dict[str, float] = {}   # name -> monotonic expiry
         self._demoted_lock = threading.Lock()
 
@@ -289,34 +290,34 @@ class TyperManager:
             "Upgrade attempt (%s): current=%s (idx %d) chain=%s",
             reason, self.typer.name, current_idx, chain,
         )
-        if current_idx == 0:
+        if current_idx == 0 or self._method == self.typer.name:
             log.debug("Upgrade (%s) skipped: already on best backend in chain", reason)
-            return False  # already on the best backend
+            return False  # already on the best backend, or the one the user chose
 
         # Reset clipboard tool cache so re-probe sees updated env
         from voiceio.typers.clipboard import ClipboardTyper
         if isinstance(self.typer, ClipboardTyper):
             self.typer.reset_tools()
 
-        # Log all probe results so we can diagnose why upgrade failed
+        # Probe only what ranks above the current typer: the watchdog comes here
+        # every 10 s while a fallback is in use, and probes start processes.
         try:
-            results = typer_chain.resolve(self.platform, self._method, **self._options)
+            results = typer_chain.resolve(
+                self.platform, self._method,
+                exclude=self._excluded() | set(chain[current_idx:]), **self._options)
         except Exception:
             log.exception("Upgrade (%s): typer resolve failed", reason)
             return False
-        for name, _backend, probe in results:
-            status = "OK" if probe.ok else f"FAIL: {probe.reason}"
-            log.info("Upgrade (%s): probe %s -> %s", reason, name, status)
+        # Why it stayed on the fallback, once per answer, not once per check.
+        outcome = tuple((name, probe.ok or probe.reason) for name, _backend, probe in results)
+        level = logging.DEBUG if outcome == self._last_outcome else logging.INFO
+        self._last_outcome = outcome
+        for name, result in outcome:
+            log.log(level, "Upgrade (%s): probe %s -> %s", reason, name,
+                    "OK" if result is True else f"FAIL: {result}")
 
-        try:
-            new_typer = typer_chain.select(self.platform, self._method,
-                                           exclude=self._excluded(), **self._options)
-        except RuntimeError as e:
-            log.warning("Upgrade (%s) select failed: %s", reason, e)
-            return False
-
-        new_idx = chain.index(new_typer.name) if new_typer.name in chain else len(chain)
-        if new_idx < current_idx:
+        new_typer = next((b for _name, b, probe in results if probe.ok and b is not None), None)
+        if new_typer is not None:
             # Apply the swap under the lock (IDLE-gated); if it didn't apply
             # (state left IDLE), don't start the engine.
             if not self.swap_typer(new_typer, reason):
@@ -329,10 +330,8 @@ class TyperManager:
                     log.exception("Upgrade (%s): failed to start IBus engine", reason)
             return True
 
-        log.info(
-            "Upgrade (%s): no better backend available (stayed on %s)",
-            reason, new_typer.name,
-        )
+        log.log(level, "Upgrade (%s): no better backend available (stayed on %s)",
+                reason, self.typer.name)
         # Even if same backend, re-resolve tools (e.g. clipboard switching
         # from xclip to wl-copy after env vars change)
         if isinstance(self.typer, ClipboardTyper):
@@ -347,7 +346,7 @@ class TyperManager:
         Runs the expensive probing outside the hotkey lock; the platform and
         typer field mutations go through the lock-guarded swap helpers.
         """
-        plat.import_graphical_env()
+        plat.import_graphical_env(periodic=True)
         old_desktop = self.platform.desktop
         new_platform = plat.redetect()
         if new_platform.desktop != old_desktop:
