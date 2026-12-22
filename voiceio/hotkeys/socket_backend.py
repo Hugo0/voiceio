@@ -87,24 +87,33 @@ class SocketHotkey:
         while self._running:
             try:
                 command = self._sock.recv(MAX_MESSAGE).decode(errors="replace")
-                name, sep, payload = command.partition(":")
-                if sep and name in self._payload_handlers:
-                    self._payload_handlers[name](payload)
-                    continue
-                fn = self._handlers.get(command)
-                if fn is None:
-                    continue
-                group = self._DEBOUNCED.get(command)
-                if group is not None:
-                    now = time.monotonic()
-                    if now - self._last_trigger.get(group, -DEBOUNCE_SECS) < DEBOUNCE_SECS:
-                        continue
-                    self._last_trigger[group] = now
-                fn()
             except socket.timeout:
                 continue
             except OSError:
                 break
+            # A handler that raises must not end the listener (every later
+            # `voiceio toggle` would then go unheard).
+            try:
+                self._dispatch(command)
+            except Exception:
+                log.exception("Control socket: handler for %r failed",
+                              command.partition(":")[0][:32])
+
+    def _dispatch(self, command: str) -> None:
+        name, sep, payload = command.partition(":")
+        if sep and name in self._payload_handlers:
+            self._payload_handlers[name](payload)
+            return
+        fn = self._handlers.get(command)
+        if fn is None:
+            return
+        group = self._DEBOUNCED.get(command)
+        if group is not None:
+            now = time.monotonic()
+            if now - self._last_trigger.get(group, -DEBOUNCE_SECS) < DEBOUNCE_SECS:
+                return
+            self._last_trigger[group] = now
+        fn()
 
     def stop(self) -> None:
         self._running = False

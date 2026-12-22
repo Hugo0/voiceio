@@ -38,3 +38,18 @@ def daemon_alive(path) -> bool:
             return False
     except OSError:
         return False
+
+
+def is_current_file(fd, path) -> bool:
+    """Whether the open file `fd` is still the file at `path`.
+
+    A stopping daemon unlinks its PID file while it holds the lock; a daemon
+    that opened the old file just before can then lock that unlinked inode,
+    and a third one locks the new file at the path: two owners. A lock only
+    counts on the inode the path names now."""
+    import os
+    try:
+        held, named = os.fstat(fd.fileno()), os.stat(path)
+    except OSError:
+        return False
+    return (held.st_dev, held.st_ino) == (named.st_dev, named.st_ino)
