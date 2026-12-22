@@ -74,6 +74,41 @@ jobs:
           print("headless install OK")
           PY
 
+  typing-e2e:
+    # Each typer types into a real window on a headless display server and
+    # the window's text must match exactly (packaging/ci/typing_e2e.py).
+    # IBus and GNOME/KDE (ydotool) are not covered: see docs/linux.md.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [x11, wayland]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+
+      - name: Install display server and typing tools
+        run: |
+          if [ "${{ matrix.leg }}" = x11 ]; then
+            pkgs="xvfb xdotool xclip python3-tk"
+          else
+            pkgs="sway foot wtype wl-clipboard"
+          fi
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends $pkgs
+
+      - name: Install package
+        run: pip install -e .
+
+      - name: Type into a real window
+        env:
+          PYTHON: python
+        run: packaging/ci/typing-e2e.sh ${{ matrix.leg }}
+
   lint:
     runs-on: ubuntu-latest
     steps:

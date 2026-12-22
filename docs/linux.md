@@ -14,6 +14,20 @@
 - **evdev / ydotool permissions:** `voiceio doctor --fix` installs `/etc/udev/rules.d/60-voiceio-uaccess.rules` (works immediately without re-login). Fallback: `sudo usermod -aG input $USER`.
 - **Tap vs hold:** `[hotkey] mode = "auto"` taps to toggle and holds (`>= hold_ms`, 1s) for push-to-talk. For Bluetooth/KVM latency, set `audio.input_latency_ms` (up to 5000).
 
+## Typers tested in CI
+
+The `typing-e2e` CI job types a mixed string (ASCII punctuation, a leading `-`, shell characters, `é ñ ü`, an em dash, `中文`) into a real window and requires the exact text, then a streaming-style correction (BackSpace, retype). Run it locally with `packaging/ci/typing-e2e.sh x11|wayland`.
+
+| Backend | Tested in CI | How |
+|---|---|---|
+| xdotool | Yes, ASCII exact | Xvfb, Tk text field; also the automatic X11 choice. Characters not on the keyboard layout (`é`, `中`) are typed by remapping a spare key, and about 1 in 400 is lost when the app reads the key after xdotool unmaps it; the test tolerates exactly that |
+| clipboard (X11: xclip + xdotool Ctrl+V) | Yes | Xvfb, Tk text field |
+| wtype | Yes | headless sway, foot terminal; also the automatic sway choice |
+| clipboard (Wayland: wl-copy + wtype) | Yes | headless sway, foot; the terminal is detected and pasted with Ctrl+Shift+V |
+| ydotool | No | needs `/dev/uinput` and ydotoold; GNOME/KDE Wayland only |
+| IBus, fcitx5 bridge | No | needs a running IM daemon and a GNOME/KDE session |
+| Hyprland, niri, KDE, GNOME focus detection | No | only sway's is exercised |
+
 ## Distro packages & NixOS
 
 `.deb` and `.rpm` are attached to every [GitHub release](https://github.com/Hugo0/voiceio/releases/latest) (bundle Python in `/usr/lib/voiceio`; run `voiceio setup` as your user, never `sudo`). NixOS exposes `nixosModules.default` (`programs.voiceio.enable = true`) and `homeManagerModules.default` (`services.voiceio.enable = true`).
