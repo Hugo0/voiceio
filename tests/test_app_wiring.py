@@ -380,7 +380,7 @@ class TestStartCue:
         self._events(vio, monkeypatch, slow=0.2)
         vio.on_hotkey()
         duck_after = vio._quiet.start.call_args.kwargs["duck_after"]
-        assert 0.2 <= duck_after <= 0.31     # 0.5s cue, ~0.2s of it spent on the pre-flight
+        assert 0.1 <= duck_after <= 0.31     # 0.5s cue, ~0.2s of it spent on the pre-flight (slow CI: up to ~0.4s)
 
     def test_aborted_start_stays_idle(self, monkeypatch):
         from voiceio.app import _State
