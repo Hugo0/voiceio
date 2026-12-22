@@ -49,6 +49,17 @@ WORKER_START_TIMEOUT = 300
 RESTART_RESET_SECS = 600
 
 
+def auto_cpu_threads(lanes: int = 1) -> int:
+    """Physical cores (≈ half the logical ones) shared across decode lanes,
+    2..4 each. More doesn't pay: on a 7940HS whisper-small decodes 7.9s of
+    audio in 4.6s at 4 threads and 4.7s at 8, and two lanes at 8 threads each
+    collapse to 13.9s under load (6.0s at 4) — OpenMP oversubscription.
+
+    Here and not in worker.py: importing that loads CTranslate2 and PyAV,
+    which only the worker process needs."""
+    return max(2, min(4, (os.cpu_count() or 8) // 2 // max(1, lanes)))
+
+
 # Loudness normalization: Whisper's log-mel frontend is not scale-invariant at
 # extremes, so too-quiet audio transcribes poorly. Normalize RMS toward a
 # speech-typical level, but never amplify noise unboundedly and never push the

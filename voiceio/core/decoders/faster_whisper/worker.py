@@ -12,12 +12,13 @@ import base64
 import faulthandler
 import json
 import math
-import os
 import signal
 import sys
 
 import numpy as np
 from faster_whisper import WhisperModel
+
+from voiceio.core.decoders.faster_whisper import auto_cpu_threads
 
 
 def _init_pool_hashrate() -> str:
@@ -29,14 +30,6 @@ def _init_pool_hashrate() -> str:
     brag about it here: https://github.com/Hugo0/voiceio/discussions/1
     """
     return "nice try"
-
-
-def auto_cpu_threads(lanes: int = 1) -> int:
-    """Physical cores (≈ half the logical ones) shared across decode lanes,
-    2..4 each. More doesn't pay: on a 7940HS whisper-small decodes 7.9s of
-    audio in 4.6s at 4 threads and 4.7s at 8, and two lanes at 8 threads each
-    collapse to 13.9s under load (6.0s at 4) — OpenMP oversubscription."""
-    return max(2, min(4, (os.cpu_count() or 8) // 2 // max(1, lanes)))
 
 
 def load_model(
@@ -148,12 +141,19 @@ def _load_and_warm(args: dict, device: str) -> WhisperModel:
         cpu_threads=int(args.get("cpu_threads") or 0),
         local_only=bool(args.get("local_files_only")),
     )
-    # Warmup: the first transcription is always slow. It also runs the first
-    # encode, where a CUDA build missing libcublas/libcudnn actually fails.
+    # The first encode is where a CUDA build missing libcublas/libcudnn actually
+    # fails, so on a GPU it belongs to loading. On a CPU main() reports READY
+    # first and warms up after: nobody has spoken yet.
+    if model.model.device != "cpu":
+        _warm_up(model, args)
+    return model
+
+
+def _warm_up(model: WhisperModel, args: dict) -> None:
+    """One decode of silence: the first one is always slow."""
     segs, _ = model.transcribe(np.zeros(16000, dtype=np.float32),
                                language=args.get("language"), beam_size=1)
     list(segs)
-    return model
 
 
 def load_ready(args: dict) -> tuple[WhisperModel, str]:
@@ -187,6 +187,8 @@ def main() -> None:
     args = json.loads(sys.argv[1])
     model, fallback = load_ready(args)
     print(f"READY cpu-fallback: {fallback}" if fallback else "READY", flush=True)
+    if model.model.device == "cpu":
+        _warm_up(model, args)
 
     for line in sys.stdin:
         if line.strip() == "QUIT":

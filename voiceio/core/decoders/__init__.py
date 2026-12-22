@@ -81,24 +81,44 @@ def build_decoder(model_cfg, lanes: int | None = None) -> Decoder:
     if rt == "cohere":
         return _cohere(model_cfg)
 
-    from voiceio.core.decoders.faster_whisper import Transcriber
+    from voiceio.core.decoders.faster_whisper import Transcriber, auto_cpu_threads
     lanes = model_cfg.decode_lanes if lanes is None else lanes
     if not model_cfg.cpu_threads:
         import dataclasses
-
-        from voiceio.core.decoders.faster_whisper.worker import auto_cpu_threads
         model_cfg = dataclasses.replace(model_cfg, cpu_threads=auto_cpu_threads(lanes))
-    final = Transcriber(model_cfg, local_files_only=_LOCAL_ONLY)
     if lanes < 2:
-        return final
-    try:
-        draft = Transcriber(model_cfg, local_files_only=_LOCAL_ONLY)
-    except Exception:  # noqa: BLE001 — e.g. no memory for a second copy
-        import logging
-        logging.getLogger(__name__).warning(
-            "Could not start a second decoder process; using one lane", exc_info=True)
-        return final
+        return Transcriber(model_cfg, local_files_only=_LOCAL_ONLY)
+    return _two_lanes(model_cfg)
+
+
+def _two_lanes(model_cfg) -> Decoder:
+    """Both processes load at the same time. The draft one only from disk: on
+    a first run the final one downloads the model, and the draft one is
+    started again after that."""
+    import logging
+    from concurrent.futures import ThreadPoolExecutor
+
+    from voiceio.core.decoders.faster_whisper import Transcriber
     from voiceio.core.decoders.lanes import DualLane
+    log = logging.getLogger(__name__)
+    with ThreadPoolExecutor(1, thread_name_prefix="draft-lane") as pool:
+        early = pool.submit(Transcriber, model_cfg, local_files_only=True)
+        try:
+            final = Transcriber(model_cfg, local_files_only=_LOCAL_ONLY)
+        except BaseException:
+            if early.exception() is None:
+                early.result().close()
+            raise
+        try:
+            draft = early.result()
+        except Exception as e:  # noqa: BLE001 — not on disk yet, usually
+            log.debug("Draft decoder did not start beside the final one: %s", e)
+            try:
+                draft = Transcriber(model_cfg, local_files_only=_LOCAL_ONLY)
+            except Exception:  # noqa: BLE001 — e.g. no memory for a second copy
+                log.warning("Could not start a second decoder process; using one lane",
+                            exc_info=True)
+                return final
     return DualLane(draft=draft, final=final)
 
 
