@@ -41,7 +41,7 @@ class WtypeTyper(KeystrokeTyper):
 
     def _type(self, text: str) -> None:
         subprocess.run(
-            ["wtype", "--", text],
+            ["wtype", *paste.WTYPE_SETTLE, "--", text],
             check=True, capture_output=True,
         )
 

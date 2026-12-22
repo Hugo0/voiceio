@@ -18,6 +18,9 @@ log = logging.getLogger(__name__)
 # Long enough for the target app to have read the clipboard after the paste
 # keystroke; each further paste of a streaming burst restarts the wait.
 RESTORE_DELAY_SECS = 0.5
+# A copy tool that hangs must fail the paste (and trigger the typer
+# fallback), not stall the dictation.
+COPY_TIMEOUT_SECS = 3
 
 
 class ClipboardTyper(KeystrokeTyper):
@@ -173,7 +176,13 @@ class ClipboardTyper(KeystrokeTyper):
         if self._copy_cmd is None:
             raise RuntimeError("No clipboard tools available")
 
-        subprocess.run(self._copy_cmd, input=text.encode(), check=True, capture_output=True)
+        # No captured pipes: xclip and wl-copy fork a child that keeps the
+        # selection and inherits stdout/stderr, so a captured pipe never
+        # reaches EOF and run() blocked until something else was copied —
+        # nothing got pasted (found by packaging/ci/typing_e2e.py).
+        subprocess.run(self._copy_cmd, input=text.encode(), check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=COPY_TIMEOUT_SECS)
         if self._paste_tool:
             paste.press(self._paste_tool, *self._keys.for_focus())
 

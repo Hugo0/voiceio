@@ -23,6 +23,12 @@ _KEYS = {
     "insert": (110, "Insert", "Insert"),
 }
 DEFAULT = (["ctrl"], "v")
+# Every wtype call creates a new virtual keyboard and uploads its keymap. Its
+# first key event can reach the focused app before that keymap does and is
+# dropped (19 of 20 back-to-back calls lost their first character in foot on
+# sway, packaging/ci/typing_e2e.py): text loses a letter, a paste chord loses
+# its ctrl, BackSpace runs delete one too few. A short sleep first fixes it.
+WTYPE_SETTLE = ("-s", "20")
 # One focus query per dictation, not per streamed word.
 _FOCUS_TTL = 1.0
 _focus_lock = threading.Lock()
@@ -49,7 +55,7 @@ def paste_command(tool: str, mods: list[str], key: str) -> list[str]:
                 *(f"{c}:0" for c in reversed(codes))]
     if tool == "wtype":
         names = [_MODIFIERS[m][1] for m in mods]
-        return ["wtype", *(a for n in names for a in ("-M", n)), "-k", _KEYS[key][1],
+        return ["wtype", *WTYPE_SETTLE, *(a for n in names for a in ("-M", n)), "-k", _KEYS[key][1],
                 *(a for n in reversed(names) for a in ("-m", n))]
     combo = [_MODIFIERS[m][2] for m in mods] + [_KEYS[key][2]]
     return ["xdotool", "key", "--clearmodifiers", "+".join(combo)]
@@ -72,7 +78,7 @@ def backspace_command(tool: str, n: int, *, ydotool_v1: bool = True) -> list[str
         args: list[str] = []
         for _ in range(n):
             args.extend(["-k", "BackSpace"])
-        return ["wtype", *args]
+        return ["wtype", *WTYPE_SETTLE, *args]
     raise ValueError(f"Unknown backspace tool: {tool!r}")
 
 

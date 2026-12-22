@@ -161,7 +161,7 @@ def test_backspace_command_per_tool():
         "ydotool", "key", "--key-delay", "2", "Backspace", "Backspace",
     ]
     assert backspace_command("wtype", 2) == [
-        "wtype", "-k", "BackSpace", "-k", "BackSpace",
+        "wtype", "-s", "20", "-k", "BackSpace", "-k", "BackSpace",
     ]
     with pytest.raises(ValueError):
         backspace_command("unknown", 1)
@@ -169,6 +169,21 @@ def test_backspace_command_per_tool():
         backspace_command("xdotool", 0)
     with pytest.raises(ValueError):
         backspace_command("wtype", -2)
+
+
+def test_every_wtype_call_settles_before_its_first_key(monkeypatch):
+    """A new wtype virtual keyboard's first key can arrive before its keymap
+    and be dropped (the first letter of each typed chunk, the ctrl of a
+    paste chord), so each call sleeps briefly before the first key."""
+    from unittest.mock import patch
+
+    from voiceio.typers import modifier_guard, paste, wtype as wtype_mod
+    monkeypatch.setattr(modifier_guard, "wait_for_release", lambda: None)
+    with patch.object(wtype_mod.subprocess, "run") as run:
+        wtype_mod.WtypeTyper().type_text("-n hi")
+    assert run.call_args.args[0] == ["wtype", "-s", "20", "--", "-n hi"]
+    assert paste.backspace_command("wtype", 1)[1:3] == ["-s", "20"]
+    assert paste.paste_command("wtype", ["ctrl"], "v")[1:3] == ["-s", "20"]
 
 
 def test_clipboard_typer_delete_uses_ydotool_v0_syntax_when_v0(monkeypatch):
