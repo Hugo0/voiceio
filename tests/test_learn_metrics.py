@@ -1,4 +1,4 @@
-from voiceio.learn.metrics import align, count_repetitions, term_hits, wer
+from voiceio.learn.metrics import align, count_repetitions, punctuation, term_hits, wer
 
 
 def test_align_counts_error_types():
@@ -36,3 +36,20 @@ def test_repetition_detects_long_period_loop():
     loop = "because it should not work out in the complex world " * 4
     assert count_repetitions(loop) == 1
     assert count_repetitions("no no that is fine") == 0
+
+
+def test_punctuation_scores_marks_and_capitals_on_the_shared_words():
+    ref = "Well, he left. Did you see him?"
+    assert punctuation(ref, ref).f1 == 1.0
+    assert punctuation(ref, ref).casing == 1.0
+    flat = punctuation(ref, "well he left did you see him")
+    assert (flat.f1, flat.words) == (0.0, 7)
+    assert flat.casing == 5 / 7
+    # "." for "?" is wrong, ";" for "," is taste, a missed word does not count
+    near = punctuation(ref, "Well; he left. Did you see.")
+    assert (near.both, near.in_ref, near.in_hyp) == (2, 2, 3)
+
+
+def test_punctuation_adds_up_over_clips():
+    a = punctuation("One. Two.", "One. Two") + punctuation("Three.", "Three.")
+    assert (a.both, a.in_ref, a.in_hyp) == (2, 3, 2)

@@ -1,0 +1,57 @@
+{"kind": "filler", "said": "Um, I think we should wait.", "want": "I think we should wait."}
+{"kind": "filler", "said": "I think, uh, we should wait.", "want": "I think we should wait."}
+{"kind": "filler", "said": "It works. Um. So we ship it.", "want": "It works. So we ship it."}
+{"kind": "filler", "said": "Mm-hmm. Let me check.", "want": "Let me check."}
+{"kind": "filler", "said": "The ER was full.", "want": "The ER was full."}
+{"kind": "filler", "said": "Send it to the UM office.", "want": "Send it to the UM office."}
+{"kind": "filler", "said": "No. No. Stop it.", "want": "No. No. Stop it."}
+{"kind": "filler", "said": "She had had enough.", "want": "She had had enough."}
+{"kind": "filler", "said": "We need to go to the store. We need to go to the store.", "want": "We need to go to the store."}
+{"kind": "segment", "said": "The button is a bit bigger. and remove the latch.", "want": "The button is a bit bigger, and remove the latch."}
+{"kind": "segment", "said": "I went home... and slept.", "want": "I went home... and slept."}
+{"kind": "segment", "said": "open claude.ai and check roadmap.md", "want": "Open claude.ai and check roadmap.md"}
+{"kind": "segment", "said": "We need apples, pears, etc. and some bread.", "want": "We need apples, pears, etc. and some bread."}
+{"kind": "segment", "said": "Is it ready?yes it is.", "want": "Is it ready? Yes it is."}
+{"kind": "segment", "said": "Hello , world .", "want": "Hello, world."}
+{"kind": "segment", "said": "Dr. Smith is here.", "want": "Dr. Smith is here."}
+{"kind": "number", "said": "I have twenty five apples.", "want": "I have 25 apples."}
+{"kind": "number", "said": "It costs three hundred forty two dollars.", "want": "It costs 342 dollars."}
+{"kind": "number", "said": "About two thousand five hundred people came.", "want": "About 2500 people came."}
+{"kind": "number", "said": "No one knows.", "want": "No one knows."}
+{"kind": "number", "said": "Wait a second.", "want": "Wait a second."}
+{"kind": "number", "said": "It grew by fifty percent.", "want": "It grew by 50%."}
+{"kind": "number", "said": "The population is three million.", "want": "The population is 3 million."}
+{"kind": "number", "said": "There are five of us.", "want": "There are five of us."}
+{"kind": "number", "said": "It is the twenty first century.", "want": "It is the 21st century."}
+{"kind": "number", "said": "One or two of them.", "want": "One or two of them."}
+{"kind": "number", "said": "Between ten and twenty people came.", "want": "Between 10 and 20 people came."}
+{"kind": "number", "said": "I was born in nineteen eighty four.", "want": "I was born in 1984."}
+{"kind": "number", "said": "We met in twenty twenty six.", "want": "We met in 2026."}
+{"kind": "number", "said": "Version two point five is out.", "want": "Version 2.5 is out."}
+{"kind": "number", "said": "Call me at ten thirty.", "want": "Call me at 10:30."}
+{"kind": "command", "said": "hello comma how are you question mark", "want": "Hello, how are you?"}
+{"kind": "command", "said": "That is all period", "want": "That is all."}
+{"kind": "command", "said": "First item new line second item", "want": "First item\nsecond item"}
+{"kind": "command", "said": "That is the end. New paragraph. Now the next part.", "want": "That is the end.\n\nNow the next part."}
+{"kind": "command", "said": "He said open quote hello close quote and left", "want": "He said \"hello\" and left"}
+{"kind": "command", "said": "the options are open paren a or b close paren", "want": "The options are (a or b)"}
+{"kind": "command", "said": "Dear John comma new line thank you period", "want": "Dear John,\nthank you."}
+{"kind": "command", "said": "wait exclamation mark", "want": "Wait!"}
+{"kind": "word", "said": "It happened over a period of time.", "want": "It happened over a period of time."}
+{"kind": "word", "said": "The trial period ends on Monday.", "want": "The trial period ends on Monday."}
+{"kind": "word", "said": "There is a grace period for late payments.", "want": "There is a grace period for late payments."}
+{"kind": "word", "said": "During that period we lost money.", "want": "During that period we lost money."}
+{"kind": "word", "said": "He was treated for colon cancer.", "want": "He was treated for colon cancer."}
+{"kind": "word", "said": "Export it as a comma separated file.", "want": "Export it as a comma separated file."}
+{"kind": "word", "said": "We had to dash to the station.", "want": "We had to dash to the station."}
+{"kind": "word", "said": "She ran the hundred meter dash.", "want": "She ran the hundred meter dash."}
+{"kind": "word", "said": "That is a big question mark for us.", "want": "That is a big question mark for us."}
+{"kind": "word", "said": "The company opened a new line of products.", "want": "The company opened a new line of products."}
+{"kind": "word", "said": "There is a new line at the counter.", "want": "There is a new line at the counter."}
+{"kind": "word", "said": "This period was hard for everyone.", "want": "This period was hard for everyone."}
+{"kind": "word", "said": "He played in every period of the game.", "want": "He played in every period of the game."}
+{"kind": "word", "said": "Check the notice period in the contract.", "want": "Check the notice period in the contract."}
+{"kind": "keep", "said": "The quick brown fox jumps over the lazy dog.", "want": "The quick brown fox jumps over the lazy dog."}
+{"kind": "keep", "said": "Can you send me the file by Friday?", "want": "Can you send me the file by Friday?"}
+{"kind": "keep", "said": "It's fine, really.", "want": "It's fine, really."}
+{"kind": "keep", "said": "The server runs on localhost:8080.", "want": "The server runs on localhost:8080."}

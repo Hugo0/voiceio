@@ -10,6 +10,7 @@ General WER barely moves when a model learns "Kalshi"; recall does.
 """
 from __future__ import annotations
 
+import difflib
 import re
 from dataclasses import dataclass
 
@@ -89,6 +90,57 @@ def align(ref: str, hyp: str) -> Alignment:
 
 def wer(ref: str, hyp: str) -> float:
     return align(ref, hyp).wer
+
+
+_MARK = re.compile(r"[^\w']*?([.,?!;:])")
+_CLASS = {";": ",", ":": ",", "!": "."}   # where a pause or an end goes; the exact mark is taste
+
+
+@dataclass(frozen=True)
+class PunctuationScore:
+    """Marks and capitals, compared on the words both texts have: WER sees
+    neither, and they are what is left to fix by hand once the words are right."""
+    both: int = 0           # same kind of mark after the same word
+    in_ref: int = 0
+    in_hyp: int = 0
+    words: int = 0          # words the two texts share
+    same_case: int = 0      # ... that start with the same case
+
+    def __add__(self, o: PunctuationScore) -> PunctuationScore:
+        return PunctuationScore(self.both + o.both, self.in_ref + o.in_ref, self.in_hyp + o.in_hyp,
+                                self.words + o.words, self.same_case + o.same_case)
+
+    @property
+    def f1(self) -> float:
+        total = self.in_ref + self.in_hyp
+        return 2 * self.both / total if total else 1.0
+
+    @property
+    def casing(self) -> float:
+        return self.same_case / self.words if self.words else 1.0
+
+
+def _marked_words(text: str) -> list[tuple[str, str, bool]]:
+    """(lowercase word, "." "," "?" or "" after it, starts with a capital)."""
+    out = []
+    for m in re.finditer(r"[\w']+", text):
+        mark = _MARK.match(text, m.end())
+        kind = mark.group(1) if mark else ""
+        out.append((m.group().lower(), _CLASS.get(kind, kind), m.group()[0].isupper()))
+    return out
+
+
+def punctuation(ref: str, hyp: str) -> PunctuationScore:
+    """Score `hyp`'s punctuation and capitals against `ref`'s."""
+    r, h = _marked_words(ref), _marked_words(hyp)
+    pairs = [(r[b.a + k], h[b.b + k])
+             for b in difflib.SequenceMatcher(None, [w[0] for w in r], [w[0] for w in h],
+                                              autojunk=False).get_matching_blocks()
+             for k in range(b.size)]
+    return PunctuationScore(
+        both=sum(bool(a[1]) and a[1] == b[1] for a, b in pairs),
+        in_ref=sum(bool(a[1]) for a, _ in pairs), in_hyp=sum(bool(b[1]) for _, b in pairs),
+        words=len(pairs), same_case=sum(a[2] == b[2] for a, b in pairs))
 
 
 def _count_term(text_words: list[str], term_words: list[str]) -> int:
