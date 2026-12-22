@@ -4,7 +4,10 @@ errors the service hits on its own.
 Logs and crash tracebacks can quote dictated text (an exception message, an
 argv), so nothing here ever copies a message. A report gets the exception
 type, the innermost voiceio `file:line` and how long ago; a notification
-says only that something failed.
+says only that something failed. An error logged without a traceback names
+its logger and, where that module declares them (_categories), which of its
+fixed failure phrases the message starts with: our own constant text, never
+anything copied from the message.
 """
 from __future__ import annotations
 
@@ -42,8 +45,10 @@ def last_error(log_path: Path | None = None, crash_path: Path | None = None,
     recent = [e for e in found if now - e[0] <= MAX_AGE]
     if not recent:
         return ""
-    when, exc, where = max(recent, key=lambda e: e[0])
+    when, exc, where, category = max(recent, key=lambda e: e[0])
     what = f"{exc} at {where}" if exc and where else exc or f"logged by {where}"
+    if category and not exc:
+        what = f"{what}: {category}"
     return f"{what} ({_age(now - when)})"
 
 
@@ -68,7 +73,22 @@ def _log_errors(lines: list[str]):
             tail.append(nxt)
         exc, where = _traceback(tail)
         logger = m.group(2) if _NAME.match(m.group(2)) else ""
-        yield _time(m.group(1)), exc, where or logger
+        yield _time(m.group(1)), exc, where or logger, _category(logger, line[m.end():])
+
+
+def _categories() -> dict[str, tuple[str, ...]]:
+    """Logger name -> the fixed phrases its ERROR messages start with."""
+    from voiceio import audio_devices
+    return {"voiceio.audio_devices": audio_devices.REPORT_CATEGORIES}
+
+
+def _category(logger: str, message: str) -> str:
+    """The declared phrase `message` starts with (followed by ':'), as our
+    own constant; '' when none matches."""
+    for phrase in _categories().get(logger, ()):
+        if message.startswith(phrase + ":"):
+            return phrase
+    return ""
 
 
 def _crash_errors(lines: list[str]):
@@ -78,7 +98,7 @@ def _crash_errors(lines: list[str]):
         end = starts[n + 1][0] if n + 1 < len(starts) else len(lines)
         when = _time(stamp)
         if when is not None:
-            yield (when, *_traceback(lines[i + 1:end]))
+            yield (when, *_traceback(lines[i + 1:end]), "")
 
 
 def _traceback(lines: list[str]) -> tuple[str, str]:

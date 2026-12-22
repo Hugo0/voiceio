@@ -331,7 +331,7 @@ def test_idle_audio_policy_matrix_is_consistent(mode, on_battery, can_close, par
         rec.is_open = True
 
     rec.park.side_effect = do_park
-    rec.open_stream.side_effect = do_open
+    rec.wake_stream.side_effect = do_open   # the cold open (idle_audio.ensure_open)
 
     idle = IdleAudio(
         mode, warm_minutes=5.0,
@@ -346,7 +346,7 @@ def test_idle_audio_policy_matrix_is_consistent(mode, on_battery, can_close, par
 
     if not can_close:
         rec.park.assert_not_called()
-        rec.open_stream.assert_not_called()
+        rec.wake_stream.assert_not_called()
         assert idle._last_activity == now[0]
         return
 
@@ -372,12 +372,14 @@ def test_idle_audio_unparked_dead_stream_and_lock_contention(monkeypatch):
     monkeypatch.setattr("voiceio.feedback.close_cue_stream", lambda: False)
     idle.tick()
     rec.open_stream.assert_not_called()
+    rec.wake_stream.assert_not_called()
     rec.park.assert_not_called()
 
     # Held lock -> tick skips without blocking
     with lock:
         idle.tick()
     rec.open_stream.assert_not_called()
+    rec.wake_stream.assert_not_called()
 
 
 # ── StreamingSession concurrent chaos ───────────────────────────────────

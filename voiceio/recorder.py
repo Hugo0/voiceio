@@ -1,6 +1,7 @@
 """Audio capture with pre-buffer ring to prevent clipping."""
 from __future__ import annotations
 
+import functools
 import logging
 import threading
 import time
@@ -27,6 +28,20 @@ _SIGNAL_FLOOR = 1e-4
 # node mid-recording): reopen it rather than record silence to the end.
 _DEAD_STREAM_SECS = 1.0
 _MAX_REVIVES = 2
+# Without a pre-buffer ring (prebuffer_secs = 0) live signal is judged over
+# this window instead: the same second the default ring holds.
+_LIVE_SIGNAL_SECS = 1.0
+# The decoder contract and the VAD are 16 kHz mono; capture runs at it (the
+# PortAudio host API, PipeWire or Pulse, resamples the device's own rate).
+CAPTURE_RATE = 16000
+# A recording that reaches this length is stopped and decoded like any other
+# (auto-stop reason "max_duration"): a hotkey left on in a room whose noise
+# never lets the silence or muted-mic auto-stops fire would otherwise grow
+# memory and the crash spool for as long as the daemon runs (~230 MB an hour).
+MAX_RECORDING_SECS = 30 * 60
+# Past the cap, audio keeps coming until the stop runs; this much more is
+# still kept, and only beyond it is new audio no longer appended.
+MAX_RECORDING_GRACE_SECS = 30
 
 
 class RingBuffer:
@@ -95,14 +110,25 @@ class AudioRecorder:
         on_speech_pause: Callable[[], None] | None = None,
         vad: VadBackend | None = None,
     ):
-        self.sample_rate = cfg.sample_rate
+        if cfg.sample_rate != CAPTURE_RATE:
+            log.warning("audio.sample_rate = %s is not supported: capturing at %d Hz "
+                        "(the decoders and the VAD need it)", cfg.sample_rate, CAPTURE_RATE)
+        self.sample_rate = CAPTURE_RATE
         self.device = None if cfg.device == "default" else cfg.device
         self.prebuffer_secs = cfg.prebuffer_secs
 
         self._ring = RingBuffer(int(self.prebuffer_secs * self.sample_rate))
         # Growable buffer: get_audio_so_far() is a view, not a re-concatenation
         # of every chunk (which made each interim pass O(recording length)).
-        self._audio = AudioBuffer(cfg.sample_rate * 60)
+        max_secs = getattr(cfg, "max_recording_secs", MAX_RECORDING_SECS)
+        if not isinstance(max_secs, (int, float)):   # a config without the field
+            max_secs = MAX_RECORDING_SECS
+        self._max_samples = int(max(0, max_secs) * self.sample_rate)
+        self._hard_max_samples = (self._max_samples + MAX_RECORDING_GRACE_SECS * self.sample_rate
+                                  if self._max_samples else 0)
+        self._audio = AudioBuffer(self.sample_rate * 60, max_samples=self._hard_max_samples or None)
+        self._max_fired = False
+        self._capped = False
         self._stream: sd.InputStream | None = None
         # Closed on purpose while idle (idle_audio.py): no stream is healthy
         # then, and the watchdog must not reopen it.
@@ -111,7 +137,18 @@ class AudioRecorder:
         # not a dead stream for the watchdog to reopen.
         self._opening = False
         self._lock = threading.Lock()
+        # The VAD's state is reset by start() while the audio thread runs it.
+        self._vad_lock = threading.Lock()
         self._recording = False
+        # Bumped by every start() and stop(): a callback that read the state of
+        # one recording never writes it into the next (under _lock).
+        self._session = 0
+        # Bumped at every stream open and before every close: callbacks carry
+        # the epoch of their stream, and a retired (closed or abandoned)
+        # stream's late callbacks are dropped before touching any state.
+        self._stream_epoch = 0
+        # When real signal (above _SIGNAL_FLOOR) last arrived, recording or not.
+        self._last_signal_time = 0.0
         self._tap: Callable[[np.ndarray], None] | None = None
 
         # VAD backend (Silero or RMS fallback)
@@ -144,6 +181,10 @@ class AudioRecorder:
         self._recording_callbacks = 0
         self._stream_was_stalled = False
         self._silent_signal_secs = 0.0
+        # A revive's start, and whether the new stream has delivered real
+        # signal since: until it does, the mic counts as silent since then.
+        self._revived_at = 0.0
+        self._signal_since_revive = False
         # Called with a reason: "silence" (spoke then paused) or "no_speech"
         # (nothing ever heard — a muted mic or a forgotten hotkey).
         self._on_auto_stop: Callable[[str], None] | None = None
@@ -173,6 +214,7 @@ class AudioRecorder:
                 return
             # A heartbeat left over from before a close would read as a stale stream.
             self._last_callback_time = 0.0
+            self._last_signal_time = 0.0
             from voiceio import audio_devices
             with audio_devices.stream_in_use():
                 self._opening = True
@@ -192,15 +234,29 @@ class AudioRecorder:
                 log.info("Mic open: %s", self._describe_device(self._stream))
             log.debug("Audio stream opened (prebuffer=%.1fs)", self.prebuffer_secs)
 
+    def wake_stream(self) -> None:
+        """Open a stream closed while idle (or never opened). PortAudio is
+        re-initialised first (audio_devices.refresh, rate-limited), as a
+        reopen does: a default input that changed while the mic was parked
+        (a USB mic plugged in) is the one opened, not the cached old one."""
+        with self._stream_lock:
+            if self._stream is None:
+                from voiceio import audio_devices
+                audio_devices.refresh()
+            self.open_stream()
+
     def _start_stream(self) -> sd.InputStream:
         # device=None is PortAudio's default input, a name is matched
         # against its device list: both resolved here, at every open.
+        with self._lock:
+            self._stream_epoch += 1
+            epoch = self._stream_epoch
         stream = sd.InputStream(
             samplerate=self.sample_rate,
             channels=1,
             dtype="float32",
             device=self.device,
-            callback=self._callback,
+            callback=functools.partial(self._callback, epoch=epoch),
         )
         from voiceio import portaudio_mac
         portaudio_mac.detach(stream)
@@ -224,6 +280,8 @@ class AudioRecorder:
     # Maximum seconds between callbacks before we consider the stream dead.
     # PortAudio typically fires every ~50-100ms; 5s covers long system sleeps.
     _HEARTBEAT_TIMEOUT = 5.0
+    # stream_health() waits at most this for an open/close in progress.
+    _HEALTH_LOCK_SECS = 1.0
 
     def stream_health(self) -> tuple[bool, str]:
         """Check audio stream health.  Returns (ok, reason).
@@ -237,15 +295,31 @@ class AudioRecorder:
         """
         if self._parked or self._opening:
             return True, ""
-        if self._stream is None:
-            return False, "stream is None"
-        if self._stream.closed:
-            return False, "stream closed"
-        if not self._stream.active:
-            return False, "stream not active"
-        if self._stream.stopped:
-            return False, "stream stopped"
-        ref_time = self._last_callback_time or self._opened_at
+        # Serialized with open/close/reopen: a stream replaced or closed
+        # between two reads, or queried while PortAudio closes it, is a race.
+        # Every holder of the lock is itself bounded (audio_devices); one
+        # still busy past this wait is an open or a close in progress, not a
+        # dead stream for the watchdog to reopen.
+        if not self._stream_lock.acquire(timeout=self._HEALTH_LOCK_SECS):
+            return True, ""
+        try:
+            if self._parked or self._opening:
+                return True, ""
+            stream = self._stream
+            if stream is None:
+                return False, "stream is None"
+            try:
+                if stream.closed:
+                    return False, "stream closed"
+                if not stream.active:
+                    return False, "stream not active"
+                if stream.stopped:
+                    return False, "stream stopped"
+            except Exception as e:   # noqa: BLE001 — PortAudio can't query it
+                return False, f"stream query failed ({type(e).__name__})"
+            ref_time = self._last_callback_time or self._opened_at
+        finally:
+            self._stream_lock.release()
         if ref_time > 0:
             stale = time.monotonic() - ref_time
             if stale > self._HEARTBEAT_TIMEOUT:
@@ -261,6 +335,14 @@ class AudioRecorder:
         while the capture node is gone. Distinct from a merely-empty ring
         (fresh stream) or a muted mic (noise floor > 0 on real hardware).
         """
+        if self._ring._max == 0:
+            # No ring (prebuffer_secs = 0): judge the live signal instead.
+            now = time.monotonic()
+            last_cb, opened = self._last_callback_time, self._opened_at
+            if (opened <= 0.0 or now - opened < _LIVE_SIGNAL_SECS
+                    or last_cb <= 0.0 or now - last_cb > _LIVE_SIGNAL_SECS):
+                return False   # too fresh, or not firing callbacks: can't judge
+            return not self.has_signal()
         if self._ring._filled < self._ring._max:
             return False  # ring not yet full — can't judge
         return not self.has_signal()
@@ -306,12 +388,15 @@ class AudioRecorder:
         Returns False if the ring is all zeros (mic muted, wrong device,
         or stream not delivering real data).
         """
+        if self._ring._max == 0:
+            last = self._last_signal_time
+            return last > 0.0 and time.monotonic() - last < _LIVE_SIGNAL_SECS
         buf = self._ring.get()
         if len(buf) == 0:
             return False
         # Check if peak amplitude is above a very low floor (~-80 dB).
         # Even "silence" from a working mic has some noise > 1e-4.
-        return float(np.max(np.abs(buf))) > 1e-4
+        return float(np.max(np.abs(buf))) > _SIGNAL_FLOOR
 
     def reopen_stream(self) -> None:
         """Close and reopen the audio stream (recovery from audio errors).
@@ -351,6 +436,12 @@ class AudioRecorder:
         stream lock (or the caller's daemon lock) longer than that."""
         with self._stream_lock:
             stream, self._stream = self._stream, None
+            # Retired before its stop: a stop that hangs (and is abandoned)
+            # can still deliver callbacks, and they must not reach the ring,
+            # a recording or the heartbeat of the stream opened after it.
+            with self._lock:
+                self._stream_epoch += 1
+                self._ring.clear()
             if stream is None:
                 return
             from voiceio import audio_devices
@@ -358,7 +449,6 @@ class AudioRecorder:
                 audio_devices.stop_and_close(stream, "mic")
             finally:
                 self._opened_at = 0.0
-                self._ring.clear()
 
     def park(self) -> None:
         """Close the stream while idle; the next open_stream() resumes it.
@@ -382,15 +472,17 @@ class AudioRecorder:
     def start(self, tap: Callable[[np.ndarray], None] | None = None) -> None:
         """Start recording. Grabs ring buffer contents as the beginning.
         `tap` also gets every chunk of this recording (the crash spool)."""
+        # Opened outside _lock: the new stream's callbacks take it.
+        if self._stream is None and not self._recording:
+            self.open_stream()
         with self._lock:
             if self._recording:
                 return
-            # Ensure stream is running
-            if self._stream is None:
-                self.open_stream()
             # Reset VAD state between sessions
-            self._vad.reset()
-            # Grab pre-buffer
+            with self._vad_lock:
+                self._vad.reset()
+            # Grab pre-buffer. Under the lock the callback appends to the
+            # ring under: every chunk is in the snapshot or in the recording.
             prebuf = self._ring.get()
             self._audio.clear()
             if len(prebuf) > 0:
@@ -408,22 +500,31 @@ class AudioRecorder:
             self._recording_callbacks = 0
             self._stream_was_stalled = False
             self._silent_signal_secs = 0.0
+            self._revived_at = 0.0
+            self._signal_since_revive = False
             self._revives = 0
             self._reviving = False
             self._pause_fired_at = 0
             self._meter_peak = 0.0
             self._meter_clipped = 0
             self._meter_samples = 0
+            self._max_fired = False
+            self._capped = False
+            self._session += 1
             self._recording = True
             prebuf_ms = len(prebuf) / self.sample_rate * 1000
             log.info("Recording started (%.0fms pre-buffer)", prebuf_ms)
 
     def stop(self) -> np.ndarray | None:
-        """Stop recording, return captured audio."""
+        """Stop recording, return captured audio. The pre-buffer ring is
+        emptied too: the next recording's pre-buffer holds only audio from
+        after this stop, never speech of this one (cancelled or not)."""
         with self._lock:
             if not self._recording:
                 return None
             self._recording = False
+            self._session += 1
+            self._ring.clear()
             self._tap = None
             heartbeat_stale = (
                 self._last_callback_time > 0.0
@@ -435,7 +536,10 @@ class AudioRecorder:
                 log.warning("No audio captured")
                 return None
 
-            audio = self._audio.view().copy()
+            # No copy: clear() moves the buffer to a fresh array, so nothing
+            # writes into this one again (a second copy of an hour-long take
+            # is another 230 MB).
+            audio = self._audio.view()
             self._audio.clear()
             duration = len(audio) / self.sample_rate
             if duration < 0.3:
@@ -479,16 +583,27 @@ class AudioRecorder:
 
     @property
     def silent_signal_secs(self) -> float:
-        """Seconds of exact zeros since the last real audio (dead-mic check)."""
-        return self._silent_signal_secs
+        """Seconds of exact zeros since the last real audio (dead-mic check).
+        After a revive, until the new stream delivers real signal, at least
+        the time since the revive: a reopen that failed, or a new stream
+        that sends no callbacks at all (an unplugged mic), is not recovered."""
+        secs = self._silent_signal_secs
+        revived = self._revived_at
+        if revived > 0.0 and not self._signal_since_revive:
+            secs = max(secs, time.monotonic() - revived)
+        return secs
 
     def revive_stream(self) -> None:
         """Reopen a stream that died mid-recording; the recording goes on in
         the new stream. Raises if the device can't be opened."""
+        with self._lock:
+            self._revived_at = time.monotonic()
+            self._signal_since_revive = False
         try:
             self._reopen()
+            with self._lock:
+                self._silent_signal_secs = 0.0
         finally:
-            self._silent_signal_secs = 0.0
             self._reviving = False
 
     def set_on_auto_stop(self, callback: Callable[[str], None] | None) -> None:
@@ -509,109 +624,146 @@ class AudioRecorder:
         return self._recording
 
     def _callback(
-        self, indata: np.ndarray, frames: int, time_info: object, status: object
+        self, indata: np.ndarray, frames: int, time_info: object, status: object,
+        epoch: int | None = None,
     ) -> None:
-        self._last_callback_time = time.monotonic()
-
+        # A retired stream (closed, or abandoned to a stop that hangs): its
+        # late callbacks touch nothing, not even the heartbeat. epoch=None is
+        # the current stream (a direct call).
+        if epoch is not None and epoch != self._stream_epoch:
+            return
+        now = time.monotonic()
+        chunk = np.array(indata, dtype=np.float32, copy=True)
+        abs_chunk = np.abs(chunk.ravel())
+        chunk_peak = float(abs_chunk.max(initial=0.0))
         if status:
             log.warning("Audio stream status: %s", status)
 
-        # Always feed ring buffer
-        self._ring.append(indata)
-
-        # Only collect chunks when recording
-        if not self._recording:
-            return
-
-        self._recording_callbacks += 1
-        chunk = indata.copy()
+        revive = pause = auto_stop = None
+        reason = ""
         with self._lock:
-            self._audio.append(chunk)
-            tap = self._tap
+            if epoch is not None and epoch != self._stream_epoch:
+                return
+            self._last_callback_time = now
+            if chunk_peak > _SIGNAL_FLOOR:
+                self._last_signal_time = now
+            # Always feed ring buffer; under the lock start() snapshots it
+            # under, so the hand-over to a recording loses and repeats nothing.
+            self._ring.append(chunk)
+            if not self._recording:
+                return
+            session = self._session
+            self._recording_callbacks += 1
+            tap = None
+            if self._hard_max_samples and len(self._audio) >= self._hard_max_samples:
+                if not self._capped:
+                    self._capped = True
+                    log.warning("Recording past its %.0f min limit and not stopped: "
+                                "audio from here on is not kept",
+                                self._max_samples / self.sample_rate / 60)
+            else:
+                self._audio.append(chunk)
+                tap = self._tap
+            chunk_start = self._total_samples
+            self._total_samples += chunk.shape[0]
+
+            # Level metering
+            self._meter_peak = max(self._meter_peak, chunk_peak)
+            self._meter_samples += len(abs_chunk)
+
+            # Raw-signal presence, independent of the VAD. A muted mic delivers
+            # digital zeros; real audio (even speech the VAD fails to classify)
+            # sits well above the floor. This — NOT the VAD — gates the muted-mic
+            # auto-stop, so a recording is never cut while real audio is coming in.
+            if chunk_peak > _SIGNAL_FLOOR:
+                self._heard_signal = True
+                self._signal_since_revive = True
+                self._silent_signal_secs = 0.0
+            else:
+                self._silent_signal_secs += frames / self.sample_rate
+                if (self._heard_signal and self._silent_signal_secs >= _DEAD_STREAM_SECS
+                        and self._on_dead_stream is not None and not self._reviving
+                        and self._revives < _MAX_REVIVES):
+                    self._reviving = True
+                    self._revives += 1
+                    revive = self._on_dead_stream
+            pinned = abs_chunk >= 0.99
+            if np.count_nonzero(pinned) >= 4:
+                runs = np.convolve(pinned.astype(np.int8), np.ones(4, dtype=np.int8), "valid")
+                if np.any(runs >= 4):
+                    self._meter_clipped += int(np.count_nonzero(pinned))
+
         if tap is not None:
             tap(chunk)
-        chunk_start = self._total_samples
-        self._total_samples += chunk.shape[0]
+        if revive is not None:
+            # Never from the audio thread: closing the stream waits on it.
+            threading.Thread(target=revive, daemon=True, name="revive-mic").start()
 
-        # Level metering
-        abs_chunk = np.abs(chunk.ravel())
-        chunk_peak = float(abs_chunk.max(initial=0.0))
-        self._meter_peak = max(self._meter_peak, chunk_peak)
-        self._meter_samples += len(abs_chunk)
-
-        # Raw-signal presence, independent of the VAD. A muted mic delivers
-        # digital zeros; real audio (even speech the VAD fails to classify)
-        # sits well above the floor. This — NOT the VAD — gates the muted-mic
-        # auto-stop, so a recording is never cut while real audio is coming in.
-        if chunk_peak > _SIGNAL_FLOOR:
-            self._heard_signal = True
-            self._silent_signal_secs = 0.0
-        else:
-            self._silent_signal_secs += frames / self.sample_rate
-            if (self._heard_signal and self._silent_signal_secs >= _DEAD_STREAM_SECS
-                    and self._on_dead_stream is not None and not self._reviving
-                    and self._revives < _MAX_REVIVES):
-                self._reviving = True
-                self._revives += 1
-                # Never from the audio thread: closing the stream waits on it.
-                threading.Thread(target=self._on_dead_stream, daemon=True,
-                                 name="revive-mic").start()
-        pinned = abs_chunk >= 0.99
-        if np.count_nonzero(pinned) >= 4:
-            runs = np.convolve(pinned.astype(np.int8), np.ones(4, dtype=np.int8), "valid")
-            if np.any(runs >= 4):
-                self._meter_clipped += int(np.count_nonzero(pinned))
-
-        # Silence detection via VAD backend
+        # Silence detection via VAD backend (outside _lock: Silero takes ms)
         chunk_secs = frames / self.sample_rate
-        is_silent = not self._vad.is_speech(indata)
+        with self._vad_lock:
+            is_silent = not self._vad.is_speech(indata)
+
         with self._lock:
-            self._speech.mark(chunk_start, self._total_samples, not is_silent)
+            if not self._recording or self._session != session:
+                return   # stopped (or a newer recording began) meanwhile
+            self._speech.mark(chunk_start, chunk_start + chunk.shape[0], not is_silent)
 
-        if is_silent:
-            self._silent_chunks += chunk_secs
-            self._sustained_silence += chunk_secs
-        else:
-            self._silent_chunks = 0.0
-            self._sustained_silence = 0.0
-            self._heard_speech = True
-
-        # Streaming VAD: trigger transcription on speech pause, but only once
-        # at least ~1s of new audio has accumulated since the last fire. The
-        # high-water mark is session-local (reset in start()), so it can never
-        # leak across recordings.
-        if self._on_speech_pause is not None:
-            has_new = self._total_samples > self._pause_fired_at + self.sample_rate
-            if self._silent_chunks >= self._silence_duration and has_new:
+            if is_silent:
+                self._silent_chunks += chunk_secs
+                self._sustained_silence += chunk_secs
+            else:
                 self._silent_chunks = 0.0
-                self._pause_fired_at = self._total_samples
-                self._on_speech_pause()
+                self._sustained_silence = 0.0
+                self._heard_speech = True
 
-        # Auto-stop after sustained silence (only after hearing speech)
-        if (self._on_auto_stop is not None
-                and self._auto_stop_secs > 0
-                and self._heard_speech
-                and self._sustained_silence >= self._auto_stop_secs):
-            # Capture and clear callback before firing to prevent
-            # the next audio chunk from re-triggering (single-fire)
-            cb = self._on_auto_stop
-            self._on_auto_stop = None
-            self._sustained_silence = 0.0
-            log.info("Auto-stopping after %.0fs of silence", self._auto_stop_secs)
-            cb("silence")
+            # Streaming VAD: trigger transcription on speech pause, but only once
+            # at least ~1s of new audio has accumulated since the last fire. The
+            # high-water mark is session-local (reset in start()), so it can never
+            # leak across recordings.
+            if self._on_speech_pause is not None:
+                has_new = self._total_samples > self._pause_fired_at + self.sample_rate
+                if self._silent_chunks >= self._silence_duration and has_new:
+                    self._silent_chunks = 0.0
+                    self._pause_fired_at = self._total_samples
+                    pause = self._on_speech_pause
 
-        # Safety net for a dead mic: NO raw audio signal at all for a long
-        # time — the mic is muted / unplugged / delivering zeros, never merely
-        # that the VAD didn't flag speech (that would cut real dictation off
-        # mid-sentence). _heard_signal latches on the first non-zero chunk, so
-        # this only fires for a mic that was silent from the very start.
-        elif (self._on_auto_stop is not None
-                and self._no_speech_secs > 0
-                and not self._heard_signal
-                and self._silent_signal_secs >= self._no_speech_secs):
-            cb = self._on_auto_stop
-            self._on_auto_stop = None
-            self._silent_signal_secs = 0.0
-            log.info("Auto-stopping: no mic signal in %.0fs (muted?)",
-                     self._no_speech_secs)
-            cb("no_speech")
+            # Each auto-stop takes and clears the callback before it fires, so
+            # the next audio chunk cannot re-trigger it (single-fire).
+            if self._on_auto_stop is None:
+                pass
+            # The length cap: a recording neither auto-stop below ends (steady
+            # room noise: signal, but never speech) still ends, and is decoded.
+            elif (self._max_samples and not self._max_fired
+                    and self._total_samples >= self._max_samples):
+                self._max_fired = True
+                auto_stop, reason = self._on_auto_stop, "max_duration"
+                self._on_auto_stop = None
+                log.info("Auto-stopping: recording reached its %.0f min limit",
+                         self._max_samples / self.sample_rate / 60)
+            # Auto-stop after sustained silence (only after hearing speech)
+            elif (self._auto_stop_secs > 0
+                    and self._heard_speech
+                    and self._sustained_silence >= self._auto_stop_secs):
+                auto_stop, reason = self._on_auto_stop, "silence"
+                self._on_auto_stop = None
+                self._sustained_silence = 0.0
+                log.info("Auto-stopping after %.0fs of silence", self._auto_stop_secs)
+            # Safety net for a dead mic: NO raw audio signal at all for a long
+            # time — the mic is muted / unplugged / delivering zeros, never merely
+            # that the VAD didn't flag speech (that would cut real dictation off
+            # mid-sentence). _heard_signal latches on the first non-zero chunk, so
+            # this only fires for a mic that was silent from the very start.
+            elif (self._no_speech_secs > 0
+                    and not self._heard_signal
+                    and self._silent_signal_secs >= self._no_speech_secs):
+                auto_stop, reason = self._on_auto_stop, "no_speech"
+                self._on_auto_stop = None
+                self._silent_signal_secs = 0.0
+                log.info("Auto-stopping: no mic signal in %.0fs (muted?)",
+                         self._no_speech_secs)
+
+        if pause is not None:
+            pause()
+        if auto_stop is not None:
+            auto_stop(reason)

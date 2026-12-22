@@ -279,7 +279,7 @@ def test_a_mic_that_cannot_open_after_a_stuck_stop_restarts_the_daemon(coreaudio
     FakeStream.fail_open = True
     with caplog.at_level(logging.CRITICAL), pytest.raises(Restarted):
         rec.open_stream()                            # the next hotkey
-    assert "Audio stack stuck" in caplog.text
+    assert "audio stack wedged, restarting:" in caplog.text
 
 
 def test_an_open_failure_after_a_stop_stuck_briefly_is_an_ordinary_error(coreaudio):
@@ -419,7 +419,7 @@ def test_a_failing_cleanup_does_not_stop_the_restart(caplog):
     audio_devices.set_before_restart(fail)
     with caplog.at_level(logging.ERROR), pytest.raises(Restarted):
         audio_devices.restart_daemon("test")
-    assert "Cleanup before the restart failed" in caplog.text
+    assert "cleanup before restart failed:" in caplog.text
 
 
 def test_a_hung_cleanup_does_not_stop_the_restart(monkeypatch):
@@ -476,7 +476,7 @@ def test_a_wedged_stop_during_shutdown_still_restores_ibus_and_the_pid_file(
     with caplog.at_level(logging.ERROR, logger="voiceio"):
         vio.run()
     audio_devices._stuck.remove(wedge)
-    assert "Audio stack stuck during shutdown" in caplog.text
+    assert "audio stack wedged during shutdown:" in caplog.text
     vio._ibus.shutdown.assert_called_once()
     assert not (tmp_path / "pid").exists()
     assert exits == [0]                              # still stuck: no atexit

@@ -144,8 +144,13 @@ class AudioBuffer:
     audio callback keeps writing. Not thread-safe by itself; callers lock.
     """
 
-    def __init__(self, initial_samples: int = SAMPLE_RATE * 60):
-        self._buf = np.empty(max(1, initial_samples), dtype=np.float32)
+    def __init__(self, initial_samples: int = SAMPLE_RATE * 60,
+                 max_samples: int | None = None):
+        self._initial = max(1, initial_samples)
+        # Growth never allocates past this (a caller that caps its length
+        # gets no doubling to twice the cap); appends past it still fit.
+        self._max = max_samples
+        self._buf = np.empty(self._initial, dtype=np.float32)
         self._n = 0
 
     def __len__(self) -> int:
@@ -155,7 +160,10 @@ class AudioBuffer:
         samples = np.asarray(samples, dtype=np.float32).reshape(-1)
         end = self._n + len(samples)
         if end > len(self._buf):
-            grown = np.empty(max(end, 2 * len(self._buf)), dtype=np.float32)
+            size = max(end, 2 * len(self._buf))
+            if self._max is not None:
+                size = max(end, min(size, self._max))
+            grown = np.empty(size, dtype=np.float32)
             grown[:self._n] = self._buf[:self._n]
             self._buf = grown
         self._buf[self._n:end] = samples
@@ -166,8 +174,9 @@ class AudioBuffer:
 
     def clear(self) -> None:
         self._n = 0
-        # Fresh array: a view handed out earlier must not see overwrites.
-        self._buf = np.empty(len(self._buf), dtype=np.float32)
+        # Fresh array: a view handed out earlier must not see overwrites. At
+        # the initial size: a long take's grown buffer is not kept for good.
+        self._buf = np.empty(self._initial, dtype=np.float32)
 
 
 def pcm16_to_float32(data: bytes) -> np.ndarray:
