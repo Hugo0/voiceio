@@ -157,8 +157,8 @@ def _ibus_typer(monkeypatch, tools, wayland=True, **kwargs) -> IBusTyper:
     else:
         monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     typer = IBusTyper(**kwargs)
-    monkeypatch.setattr(typer, "_send", lambda msg: None)
-    monkeypatch.setattr(typer, "_copy_to_clipboard", lambda text: None)
+    monkeypatch.setattr(typer, "_send", lambda msg: True)
+    monkeypatch.setattr(typer, "_copy_to_clipboard", lambda text: True)
     monkeypatch.setattr(typer, "_engine_has_focus", lambda: False)
     return typer
 
@@ -202,7 +202,7 @@ def test_ibus_failed_ydotool_paste_releases_modifiers(monkeypatch):
 
     with patch.object(paste.subprocess, "run", side_effect=run) as mock_run:
         typer.commit_text("hello")     # logged, never raised into the session
-    assert mock_run.call_args.args[0] == ["ydotool", "key", "29:0", "42:0"]
+    assert mock_run.call_args.args[0] == ["ydotool", "key", "47:0", "42:0", "29:0"]
 
 
 def test_options_reach_the_ibus_typer(linux_wayland_gnome):

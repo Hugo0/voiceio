@@ -121,8 +121,11 @@ def _no_real_desktop_tools(monkeypatch):
         return real(args, *a, **k)
 
     monkeypatch.setattr(subprocess, "run", guarded)
-    from voiceio.typers import paste
+    from voiceio.typers import keymap, paste
     monkeypatch.setattr(paste, "_focus_cache", (float("-inf"), False))
+    # The developer's keyboard layout (gsettings, kxkbrc, localectl) must
+    # not decide whether ydotool types or pastes in a test.
+    monkeypatch.setattr(keymap, "layout", lambda: None)
 
 
 @pytest.fixture(autouse=True)

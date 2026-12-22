@@ -36,13 +36,18 @@ _focus_cache: tuple[float, bool] = (float("-inf"), False)
 
 
 def parse_paste_keys(spec: str) -> tuple[list[str], str]:
-    """``"ctrl+shift+v"`` → (["ctrl", "shift"], "v"); ctrl+v if not understood."""
+    """``"ctrl+shift+v"`` → (["ctrl", "shift"], "v"); ctrl+v if not understood.
+
+    A chord needs at least one modifier: a bare ``v`` would type a literal
+    v into the focused app on every paste, and a bare ``insert`` toggles
+    overwrite mode; neither pastes.
+    """
     *mods, key = [part.strip().lower() for part in spec.split("+")]
-    if key in _KEYS and len(set(mods)) == len(mods) \
+    if key in _KEYS and mods and len(set(mods)) == len(mods) \
             and all(m in _MODIFIERS for m in mods):
         return mods, key
-    log.warning("output.paste_keys %r not understood (modifiers: %s; keys: %s), "
-                "using ctrl+v", spec, ", ".join(_MODIFIERS), ", ".join(_KEYS))
+    log.warning("output.paste_keys %r not understood (needs a modifier: %s; "
+                "keys: %s), using ctrl+v", spec, ", ".join(_MODIFIERS), ", ".join(_KEYS))
     return list(DEFAULT[0]), DEFAULT[1]
 
 
@@ -114,23 +119,51 @@ class PasteKeys:
         return self.mods, self.key
 
 
-def release_modifiers(tool: str, mods: list[str]) -> None:
-    """Force-release modifiers a half-executed ydotool may have left down.
+def release_command(tool: str, mods: list[str], key: str) -> list[str] | None:
+    """argv that releases a chord a failed press may have left down: the key
+    first, then the modifiers in reverse order (the order a completed press
+    releases them). None where nothing can stay down.
 
-    `ydotool key 29:1 … 29:0` emits press and release as separate uinput
-    events. Dying between them (timeout, ydotoold gone) leaves Ctrl held
-    BELOW the compositor — every app, every keystroke, until the user taps
-    Ctrl. Releasing an already-released key is a no-op, so this is always safe.
+    ydotool's keys are ydotoold's uinput keyboard and xdotool's the X
+    server's XTEST keyboard: both outlive the helper, so a helper killed
+    between a key-down and its key-up leaves that key held for every app.
+    wtype's virtual keyboard dies with the wtype process, and the compositor
+    releases its keys then.
     """
-    if tool != "ydotool" or not mods:
-        return
+    if tool == "ydotool":
+        return ["ydotool", "key", f"{_KEYS[key][0]}:0",
+                *(f"{_MODIFIERS[m][0]}:0" for m in reversed(mods))]
+    if tool == "xdotool":
+        return ["xdotool", "keyup", _KEYS[key][2],
+                *(_MODIFIERS[m][2] for m in reversed(mods))]
+    return None
+
+
+def release_keys(tool: str, mods: list[str], key: str) -> bool:
+    """Force-release what a half-executed paste may have left down.
+
+    `ydotool key 29:1 47:1 47:0 29:0` emits each press and release as a
+    separate uinput event. Dying after `47:1` (timeout, ydotoold gone)
+    leaves V held BELOW the compositor, which then auto-repeats it into the
+    focused app (vvvvvvv), and Ctrl held for every keystroke after. The key
+    goes up first, so a still-held modifier never meets a fresh V repeat.
+    Releasing an already-released key is a no-op, so this is always safe.
+    Returns whether the release went through.
+    """
+    cmd = release_command(tool, mods, key)
+    if cmd is None:
+        return True
     try:
-        subprocess.run(["ydotool", "key", *(f"{_MODIFIERS[m][0]}:0" for m in mods)],
-                       capture_output=True, timeout=2)
-        log.debug("Released modifiers after failed ydotool paste")
+        result = subprocess.run(cmd, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=2)
     except (OSError, subprocess.TimeoutExpired):
-        log.warning("Could not release modifiers after a failed ydotool "
-                    "paste — if Ctrl seems stuck, tap it once to clear")
+        result = None
+    if result is not None and result.returncode == 0:
+        log.debug("Released the paste keys after a failed %s paste", tool)
+        return True
+    log.warning("Could not release the paste keys after a failed %s paste — "
+                "if a key seems stuck or repeats, tap it (and Ctrl) once", tool)
+    return False
 
 
 def press(tool: str, mods: list[str], key: str) -> None:
@@ -139,6 +172,6 @@ def press(tool: str, mods: list[str], key: str) -> None:
         subprocess.run(paste_command(tool, mods, key), check=True,
                        capture_output=True, timeout=3)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-        # A non-zero exit can still have emitted the press.
-        release_modifiers(tool, mods)
+        # A non-zero exit or a kill can come after any key-down went out.
+        release_keys(tool, mods, key)
         raise

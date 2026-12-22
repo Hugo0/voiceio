@@ -3,11 +3,10 @@ from __future__ import annotations
 
 import logging
 import shutil
-import subprocess
 
 from voiceio.backends import ProbeResult
 from voiceio.typers import paste
-from voiceio.typers.base import KeystrokeTyper
+from voiceio.typers.base import KeystrokeTyper, run_helper
 
 log = logging.getLogger(__name__)
 
@@ -32,13 +31,10 @@ class XdotoolTyper(KeystrokeTyper):
         return ProbeResult(ok=True)
 
     def _type(self, text: str) -> None:
-        subprocess.run(
-            ["xdotool", "type", "--clearmodifiers", "--delay", "12", "--", text],
-            check=True, capture_output=True,
-        )
+        # The text goes over stdin, never argv: argv is readable by every
+        # user in /proc and lands in a failed call's exception.
+        run_helper(["xdotool", "type", "--clearmodifiers", "--delay", "12", "--file", "-"],
+                   "type", input=text.encode())
 
     def _delete(self, n: int) -> None:
-        subprocess.run(
-            paste.backspace_command("xdotool", n),
-            check=True, capture_output=True,
-        )
+        run_helper(paste.backspace_command("xdotool", n), "delete")

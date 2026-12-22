@@ -11,7 +11,7 @@ import threading
 from voiceio import clipboard_read
 from voiceio.backends import ProbeResult
 from voiceio.typers import macos_keys, paste
-from voiceio.typers.base import KeystrokeTyper
+from voiceio.typers.base import KeystrokeTyper, run_helper
 
 log = logging.getLogger(__name__)
 
@@ -35,7 +35,8 @@ class ClipboardTyper(KeystrokeTyper):
     name = "clipboard"
 
     def __init__(self, platform=None, paste_keys: str = "ctrl+v",
-                 terminal_paste_keys: str = "", restore_clipboard: bool = False):
+                 terminal_paste_keys: str = "", restore_clipboard: bool = False,
+                 paste_tool: str | None = None):
         self._keys = paste.PasteKeys(paste_keys, terminal_paste_keys)
         self._paste_mods, self._paste_key = self._keys.mods, self._keys.key
         self._restore_clipboard = restore_clipboard
@@ -49,6 +50,9 @@ class ClipboardTyper(KeystrokeTyper):
         self._delete_tool: list[str] | None = None
         self._tools_resolved = False
         self._pynput_kb = None  # cached pynput Controller for Windows
+        # Wayland: only this paste tool (the ydotool typer pasting text it
+        # cannot type), instead of the first usable one.
+        self._only_tool = paste_tool
 
     def _resolve_tools(self) -> None:
         """Detect available tools once and cache."""
@@ -73,6 +77,12 @@ class ClipboardTyper(KeystrokeTyper):
             if shutil.which("wl-copy"):
                 self._copy_cmd = ["wl-copy", "--"]
                 for tool in ("ydotool", "wtype"):
+                    if self._only_tool not in (None, tool):
+                        continue
+                    if tool == "ydotool" and not self._ydotool_usable():
+                        # An installed ydotool without its daemon (or
+                        # /dev/uinput) fails every paste; wtype may work.
+                        continue
                     if shutil.which(tool):
                         self._paste_tool = tool
                         self._delete_tool = [tool]
@@ -82,6 +92,11 @@ class ClipboardTyper(KeystrokeTyper):
                 self._copy_cmd = ["xclip", "-selection", "clipboard"]
                 self._paste_tool = "xdotool"
                 self._delete_tool = ["xdotool"]
+
+    @staticmethod
+    def _ydotool_usable() -> bool:
+        from voiceio.typers import ydotool
+        return ydotool.usable()
 
     def _get_pynput_kb(self):
         """Return a cached pynput keyboard Controller (Windows/macOS)."""
@@ -157,7 +172,9 @@ class ClipboardTyper(KeystrokeTyper):
         self._resolve_tools()
 
         if sys.platform == "darwin":
-            subprocess.run(["pbcopy"], input=text.encode(), check=True, capture_output=True)
+            subprocess.run(["pbcopy"], input=text.encode(), check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=COPY_TIMEOUT_SECS)
             macos_keys.paste()
             return
 
@@ -195,10 +212,7 @@ class ClipboardTyper(KeystrokeTyper):
             if tool == "ydotool":
                 from voiceio.typers.ydotool import _needs_daemon
                 ydotool_v1 = _needs_daemon()
-            subprocess.run(
-                paste.backspace_command(tool, n, ydotool_v1=ydotool_v1),
-                check=True, capture_output=True,
-            )
+            run_helper(paste.backspace_command(tool, n, ydotool_v1=ydotool_v1), "delete")
         elif tool == "win32_pynput":
             from pynput.keyboard import Key
             kb = self._get_pynput_kb()

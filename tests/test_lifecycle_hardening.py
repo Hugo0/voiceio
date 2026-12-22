@@ -179,9 +179,10 @@ def test_every_wtype_call_settles_before_its_first_key(monkeypatch):
 
     from voiceio.typers import modifier_guard, paste, wtype as wtype_mod
     monkeypatch.setattr(modifier_guard, "wait_for_release", lambda: None)
-    with patch.object(wtype_mod.subprocess, "run") as run:
+    with patch("subprocess.run") as run:
         wtype_mod.WtypeTyper().type_text("-n hi")
-    assert run.call_args.args[0] == ["wtype", "-s", "20", "--", "-n hi"]
+    assert run.call_args.args[0] == ["wtype", "-s", "20", "-"]
+    assert run.call_args.kwargs["input"] == b"-n hi"
     assert paste.backspace_command("wtype", 1)[1:3] == ["-s", "20"]
     assert paste.paste_command("wtype", ["ctrl"], "v")[1:3] == ["-s", "20"]
 
@@ -196,6 +197,7 @@ def test_clipboard_typer_delete_uses_ydotool_v0_syntax_when_v0(monkeypatch):
         lambda name: f"/usr/bin/{name}" if name in {"wl-copy", "ydotool"} else None,
     )
     monkeypatch.setattr(ydotool_mod, "_needs_daemon", lambda: False)
+    monkeypatch.setattr(ydotool_mod, "_has_uinput_access", lambda: True)
     typer = clip_mod.ClipboardTyper()
     with patch.object(clip_mod.subprocess, "run") as run:
         typer._delete(3)

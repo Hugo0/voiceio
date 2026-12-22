@@ -3,11 +3,10 @@ from __future__ import annotations
 
 import logging
 import shutil
-import subprocess
 
 from voiceio.backends import ProbeResult
 from voiceio.typers import paste
-from voiceio.typers.base import KeystrokeTyper
+from voiceio.typers.base import KeystrokeTyper, run_helper
 
 log = logging.getLogger(__name__)
 
@@ -40,13 +39,9 @@ class WtypeTyper(KeystrokeTyper):
         return ProbeResult(ok=True)
 
     def _type(self, text: str) -> None:
-        subprocess.run(
-            ["wtype", *paste.WTYPE_SETTLE, "--", text],
-            check=True, capture_output=True,
-        )
+        # "-" reads the text from stdin: argv is readable by every user in
+        # /proc and lands in a failed call's exception.
+        run_helper(["wtype", *paste.WTYPE_SETTLE, "-"], "type", input=text.encode())
 
     def _delete(self, n: int) -> None:
-        subprocess.run(
-            paste.backspace_command("wtype", n),
-            check=True, capture_output=True,
-        )
+        run_helper(paste.backspace_command("wtype", n), "delete")

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
 from typing import TYPE_CHECKING
 
 from voiceio.backends import ProbeResult
@@ -53,8 +54,11 @@ def _get_chain(platform: Platform) -> list[str]:
     return chain
 
 
-def resolve(platform: Platform, override: str | None = None, **kwargs) -> list[tuple[str, TyperBackend | None, ProbeResult]]:
-    """Probe backends in preference order."""
+def resolve(platform: Platform, override: str | None = None, *,
+            exclude: Collection[str] = (), **kwargs,
+            ) -> list[tuple[str, TyperBackend | None, ProbeResult]]:
+    """Probe backends in preference order, skipping ``exclude`` (backends
+    that failed at runtime). An explicit ``override`` is never skipped."""
     from voiceio.typers import create_typer_backend
 
     if override and override != "auto":
@@ -62,7 +66,7 @@ def resolve(platform: Platform, override: str | None = None, **kwargs) -> list[t
         result = backend.probe()
         return [(override, backend, result)]
 
-    chain = _get_chain(platform)
+    chain = [name for name in _get_chain(platform) if name not in exclude]
     results = []
     for name in chain:
         try:
@@ -76,12 +80,13 @@ def resolve(platform: Platform, override: str | None = None, **kwargs) -> list[t
     return results
 
 
-def select(platform: Platform, override: str | None = None, **kwargs) -> TyperBackend:
-    """Select the first working typer backend.
+def select(platform: Platform, override: str | None = None, *,
+           exclude: Collection[str] = (), **kwargs) -> TyperBackend:
+    """Select the first working typer backend not in ``exclude``.
 
     Raises RuntimeError if none work.
     """
-    results = resolve(platform, override, **kwargs)
+    results = resolve(platform, override, exclude=exclude, **kwargs)
 
     for name, backend, probe in results:
         if probe.ok and backend is not None:

@@ -141,50 +141,73 @@ class IBusTyper:
         self._commit(text)
 
     def _commit(self, text: str) -> None:
-        self._send(f"commit:{text}")
-        self._copy_to_clipboard(text)
-        if not self._engine_has_focus():
-            self._simulate_paste()
+        """Deliver ``text`` exactly once: by IBus commit when the engine has
+        focus, else by pasting it from the clipboard.
+
+        Focus is asked BEFORE anything is sent and only one route is taken.
+        The engine answers focus queries from its socket thread but commits
+        on its GLib loop later, so asking after the commit could not tell
+        whether it landed: a commit that reached window A followed by a
+        focus change to B used to paste the same text into B as well.
+        And the paste happens only if the copy did: otherwise the chord
+        pastes whatever was on the clipboard before.
+        """
+        copied = self._copy_to_clipboard(text)
+        if self._engine_has_focus() and self._send(f"commit:{text}"):
+            # A long note goes out in timed chunks; returning early would let
+            # the caller restore the input source while the tail is pending.
+            time.sleep(commit_secs(text))
             return
-        # A long note goes out in timed chunks; returning early would let the
-        # caller restore the input source while the tail is still pending.
-        time.sleep(commit_secs(text))
+        if not copied:
+            # No paste, so a commit cannot double up: try it anyway, in
+            # case the focus answer was wrong (engine slow to reply).
+            log.warning("IBus engine has no focus and the clipboard copy "
+                        "failed: not pasting (it would paste older clipboard text)")
+            self._send(f"commit:{text}")
+            return
+        self._send("clear")   # no preview left behind
+        self._simulate_paste()
 
     def clear_preedit(self) -> None:
         self._send("clear")
 
-    def _send(self, msg: str) -> None:
-        """Send a command to the IBus engine via Unix DGRAM socket."""
+    def _send(self, msg: str) -> bool:
+        """Send a command to the IBus engine via Unix DGRAM socket. False if
+        it could not be sent (the engine never got it)."""
         try:
             if self._sock is None:
                 self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
             self._sock.sendto(msg.encode("utf-8"), str(SOCKET_PATH))
+            return True
         except OSError as e:
             log.warning("IBus engine not reachable: %s", e)
             # Reset socket on error so next call retries
             if self._sock is not None:
                 self._sock.close()
                 self._sock = None
+            return False
 
     def _engine_has_focus(self) -> bool:
         """Ask the IBus engine whether it has input focus in the active window."""
+        sock = None
         try:
             sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
             sock.settimeout(0.5)
             sock.bind("")  # autobind for receiving reply
             sock.sendto(b"focus?", str(SOCKET_PATH))
             data, _ = sock.recvfrom(64)
-            sock.close()
             focused = data == b"focused"
             log.debug("IBus engine focus: %s", data.decode(errors="replace"))
             return focused
         except (OSError, socket.timeout):
-            # Engine not responding — assume NOT focused so we fall back
-            # to clipboard paste. Worst case: a redundant Ctrl+V that
-            # pastes over IBus-committed text. Better than silently losing
-            # the text entirely.
+            # Engine not responding: assume NOT focused, so the text is
+            # pasted rather than lost. No commit is sent on that route
+            # (_commit), so a slow engine cannot also commit it.
             log.warning("IBus engine not responding to focus query, assuming unfocused")
             return False
+        finally:
+            if sock is not None:
+                sock.close()
 
     def _paste_tool(self) -> str | None:
         if self._ydotool and ydotoold_running():
@@ -211,7 +234,7 @@ class IBusTyper:
         except (subprocess.TimeoutExpired, OSError) as e:
             log.warning("Paste simulation failed: %s", e)
 
-    def _copy_to_clipboard(self, text: str) -> None:
+    def _copy_to_clipboard(self, text: str) -> bool:
         """Copy text to clipboard as backup for non-IBus apps (terminals).
 
         Routed through clipboard_read.copy_text (xclip / XWayland bridge
@@ -228,3 +251,5 @@ class IBusTyper:
         from voiceio import clipboard_read
         if not clipboard_read.copy_text(text):
             log.debug("Clipboard copy failed (no working tool)")
+            return False
+        return True

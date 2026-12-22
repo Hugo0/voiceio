@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Callable
 
 from voiceio import platform as plat
 from voiceio.typers import chain as typer_chain
+from voiceio.typers.base import describe_error
 
 if TYPE_CHECKING:
     from voiceio.ibus.session import IBusSession
@@ -15,6 +16,11 @@ if TYPE_CHECKING:
     from voiceio.typers.base import TyperBackend
 
 log = logging.getLogger("voiceio")
+
+# A backend that failed at runtime sits out selection this long, so upkeep
+# does not swap straight back to it because its probe still passes (an
+# installed tool whose daemon or display is gone types nothing).
+DEMOTE_SECS = 300.0
 
 
 class TyperManager:
@@ -51,6 +57,8 @@ class TyperManager:
         self._options = options or {}   # typers.typer_options(cfg)
         self._upgrade_lock = threading.Lock()
         self._upgrading = False
+        self._demoted: dict[str, float] = {}   # name -> monotonic expiry
+        self._demoted_lock = threading.Lock()
 
     # ── Daemon start ────────────────────────────────────────────────────
 
@@ -133,20 +141,31 @@ class TyperManager:
         except Exception as e:
             if not self._auto_fallback:
                 raise
-            log.warning("Typer '%s' failed: %s, trying fallback", self.typer.name, e)
-            probe = self.typer.probe()
+            failed = self.typer
+            log.warning("Typer '%s' failed: %s, trying fallback",
+                        failed.name, describe_error(e))
+            self._demote(failed.name)
+            probe = failed.probe()
             if not probe.ok:
-                log.warning("Typer '%s' no longer works: %s", self.typer.name, probe.reason)
+                log.warning("Typer '%s' no longer works: %s", failed.name, probe.reason)
             try:
-                new = typer_chain.select(self.platform, **self._options)   # probes: outside the lock
+                # probes: outside the lock; never the backend that just failed
+                new = typer_chain.select(self.platform, exclude=self._excluded(),
+                                         **self._options)
             except RuntimeError:
                 log.error("No working typer backend available")
                 return
+            swapped = False
             with self._lock:
                 cur_state = self._state()
-                if str(getattr(cur_state, "value", cur_state)).lower() == "idle":
+                if (str(getattr(cur_state, "value", cur_state)).lower() == "idle"
+                        and self.typer is failed):
                     self.typer = new
+                    swapped = True
                     log.info("Switched to typer: %s", new.name)
+            if not swapped:
+                # Busy (finalizing, the next recording): replace it once IDLE.
+                self.on_broken()
             new.type_text(text)
 
     def clipboard_fallback(self) -> TyperBackend | None:
@@ -167,8 +186,10 @@ class TyperManager:
         typer's behavior (char-level for clipboard vs preedit for ibus),
         and mid-stream swapping would leave stale or duplicated chars.
         The current recording is already broken — accept that, fix it
-        before the next one.
+        before the next one. The failing backend is demoted, so the swap can
+        go to a lower-ranked backend (an upgrade never would).
         """
+        self._demote(self.typer.name)
         with self._upgrade_lock:
             if self._upgrading:
                 return
@@ -207,7 +228,10 @@ class TyperManager:
                 "Typer broken: re-detected platform: display=%s desktop=%s",
                 self.platform.display_server, self.platform.desktop,
             )
-            self.try_upgrade(reason="streaming-failure")
+            if self.typer.name in self._excluded():
+                self.reselect(reason="streaming-failure")
+            else:
+                self.try_upgrade(reason="streaming-failure")
         finally:
             with self._upgrade_lock:
                 self._upgrading = False
@@ -285,7 +309,8 @@ class TyperManager:
             log.info("Upgrade (%s): probe %s -> %s", reason, name, status)
 
         try:
-            new_typer = typer_chain.select(self.platform, self._method, **self._options)
+            new_typer = typer_chain.select(self.platform, self._method,
+                                           exclude=self._excluded(), **self._options)
         except RuntimeError as e:
             log.warning("Upgrade (%s) select failed: %s", reason, e)
             return False
@@ -337,8 +362,50 @@ class TyperManager:
         if current_idx > 0:
             self.try_upgrade(reason="health-check")
 
-        # Re-probe current backend; re-select if it broke.
+        # Re-probe current backend; re-select if it broke. An upgrade alone
+        # cannot do that: a broken top-ranked backend has nothing above it.
         probe = self.typer.probe()
         if not probe.ok:
             log.warning("Typer '%s' probe failed: %s — re-selecting", self.typer.name, probe.reason)
-            self.try_upgrade(reason="probe-failed")
+            self._demote(self.typer.name)
+            self.reselect(reason="probe-failed")
+
+    # ── Failure-driven reselection ──────────────────────────────────────
+
+    def _demote(self, name: str) -> None:
+        with self._demoted_lock:
+            self._demoted[name] = time.monotonic() + DEMOTE_SECS
+
+    def _excluded(self) -> frozenset[str]:
+        """Backends demoted after a runtime failure, still sitting out."""
+        now = time.monotonic()
+        with self._demoted_lock:
+            for name in [n for n, until in self._demoted.items() if until <= now]:
+                del self._demoted[name]
+            return frozenset(self._demoted)
+
+    def reselect(self, reason: str = "") -> bool:
+        """Replace the current (broken) typer with the best working backend
+        other than it, whatever their ranks. IDLE-gated like every swap;
+        True if swapped."""
+        failing = self.typer.name
+        from voiceio.typers.clipboard import ClipboardTyper
+        if isinstance(self.typer, ClipboardTyper):
+            self.typer.reset_tools()
+        try:
+            new_typer = typer_chain.select(self.platform, self._method,
+                                           exclude=self._excluded() | {failing},
+                                           **self._options)
+        except RuntimeError as e:
+            log.warning("Reselect (%s): no other working typer: %s", reason, e)
+            return False
+        if new_typer.name == failing:   # output.method pins this backend
+            return False
+        if not self.swap_typer(new_typer, reason):
+            return False
+        if new_typer.name == "ibus" and not self._ibus.has_engine:
+            try:
+                self._ibus.ensure_engine(activate=False)
+            except Exception:
+                log.exception("Reselect (%s): failed to start IBus engine", reason)
+        return True
