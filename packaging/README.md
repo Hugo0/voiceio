@@ -1,6 +1,6 @@
 # Distro packages
 
-`build-bundle.sh` lays out `/usr/lib/voiceio` (standalone CPython via uv + `python-voiceio[desktop,tts]` + deps) plus `/usr/bin/voiceio` and `/usr/bin/voiceio-toggle`. `.deb`, `.rpm`, and AUR all wrap this tree so distro Python upgrades never break binary wheels; distro `python3` + PyGObject is used only for the IBus engine and tray.
+`build-bundle.sh` lays out `/usr/lib/voiceio` (standalone CPython via uv + `python-voiceio[desktop,tts,sherpa]` + deps) plus `/usr/bin/voiceio` and `/usr/bin/voiceio-toggle`. `.deb`, `.rpm`, and AUR all wrap this tree so distro Python upgrades never break binary wheels; distro `python3` + PyGObject is used only for the IBus engine and tray.
 
 `/usr/lib/voiceio/voiceio-packaged` (`deb`|`rpm`|`aur`) tells voiceio the package manager owns the install (no `~/.local/bin` symlinks, no pip upgrades).
 

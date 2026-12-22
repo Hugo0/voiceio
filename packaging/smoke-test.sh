@@ -38,6 +38,19 @@ print("ctranslate2", ctranslate2.__version__, "| faster-whisper", faster_whisper
       "| onnxruntime", onnxruntime.__version__, "| av", av.__version__)
 PY
 
+# From 1.27.0 the package carries sherpa-onnx, so a fresh install's default is
+# Parakeet; without it every package user silently gets the slower Whisper.
+if [[ $(printf '%s\n' 1.27.0 "$ver" | sort -V | head -n1) == 1.27.0 ]]; then
+    echo "== default model"
+    "$bundle/bin/python" - <<'PY'
+from voiceio.core.decoders.catalog import PARAKEET, PARAKEET_V3, default_model
+from voiceio.core.decoders.sherpa import features
+got = default_model("en"), default_model("de")
+print("sherpa-onnx", features(), "| default models", got)
+assert got == (PARAKEET, PARAKEET_V3), got
+PY
+fi
+
 echo "== whisper decode (tiny.en, one second of silence)"
 "$bundle/bin/python" - <<'PY'
 import numpy as np
@@ -61,7 +74,7 @@ voiceio doctor 2>&1 | tail -n 40 || true
 voiceio doctor --report 2>&1 | tail -n 12 || true   # no tty: prints, never posts
 
 # The first dictation without a mic or desktop: the default model of a fresh
-# install (whisper small, ~500 MB: the bundle has no sherpa-onnx or torch) loads
+# install (Parakeet, ~480 MB; Whisper small before 1.27.0) loads
 # and transcribes the bundled LibriSpeech clip. Exit 0 = model + transcribe
 # passed; the type stage can only say "not verified" here. Releases before
 # 1.25.0 have no --selftest and skip it (package-test.yml can test an older

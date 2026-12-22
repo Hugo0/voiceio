@@ -4,7 +4,7 @@
 #   packaging/build-bundle.sh DESTDIR WHEEL PACKAGER
 #
 # Lays out DESTDIR/usr/lib/voiceio: a standalone CPython (python-build-standalone,
-# fetched by uv) with voiceio[desktop,tts] and all its Python dependencies
+# fetched by uv) with voiceio[desktop,tts,sherpa] and all its Python dependencies
 # installed into it, plus /usr/bin/voiceio and /usr/bin/voiceio-toggle symlinks.
 #
 # Why bundle the interpreter instead of using the distro's python3: the heavy
@@ -22,7 +22,7 @@
 # installs into it, and "upgrade/uninstall with your package manager" hints).
 #
 # Needs: uv, a C compiler and kernel headers (evdev has no binary wheel).
-# Env: VOICEIO_PYTHON (default 3.12), VOICEIO_EXTRAS (default desktop,tts).
+# Env: VOICEIO_PYTHON (default 3.12), VOICEIO_EXTRAS (default desktop,tts,sherpa).
 set -euo pipefail
 
 if [[ $# -ne 3 ]]; then
@@ -35,7 +35,9 @@ packager=$3
 
 prefix=/usr/lib/voiceio
 pyver=${VOICEIO_PYTHON:-3.12}
-extras=${VOICEIO_EXTRAS:-desktop,tts}
+# sherpa: nothing can be pip-installed into a package later, and without it a
+# package only has Whisper, several times slower to put text down than Parakeet.
+extras=${VOICEIO_EXTRAS:-desktop,tts,sherpa}
 root="$dest$prefix"
 
 work=$(mktemp -d)
@@ -88,4 +90,4 @@ if leaked=$(grep -rlF -e "$dest" -e "$(dirname "$wheel")" -e "$UV_CACHE_DIR" "$r
     echo "$leaked" >&2
     exit 1
 fi
-"$py" -c "import voiceio, faster_whisper, sounddevice, evdev; print('voiceio', voiceio.__version__, 'bundle ok')"
+"$py" -c "import voiceio, faster_whisper, sherpa_onnx, sounddevice, evdev; print('voiceio', voiceio.__version__, 'bundle ok')"
