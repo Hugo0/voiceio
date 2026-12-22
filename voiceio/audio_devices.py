@@ -77,6 +77,25 @@ _clock: Callable[[], float] = time.monotonic
 _before_restart: Callable[[], object] | None = None
 # The daemon is shutting down: restart_daemon raises instead (shutting_down).
 _shutting_down = False
+# PortAudio calls in progress that are not stops (a cue write), by token:
+# when each began (under _cond). One past CLOSE_TIMEOUT_SECS counts as stuck.
+_in_flight: dict[int, float] = {}
+_next_token = 0
+
+# Each ERROR/CRITICAL this module logs starts with one of these fixed phrases
+# and a colon. errorlog.last_error() reports the phrase (never the rest of the
+# message) so that "logged by voiceio.audio_devices" says which failure it was.
+# Fixed text only: no device names (they can name a person: "Hugo's AirPods").
+CATEGORY_CLOSE_TIMEOUT = "stream close timed out"
+CATEGORY_BUSY_TIMEOUT = "stream busy, close timed out"
+CATEGORY_WEDGED = "audio stack wedged, restarting"
+CATEGORY_WEDGED_SHUTDOWN = "audio stack wedged during shutdown"
+CATEGORY_CLEANUP_FAILED = "cleanup before restart failed"
+CATEGORY_CLEANUP_TIMEOUT = "cleanup before restart timed out"
+REPORT_CATEGORIES = (
+    CATEGORY_CLOSE_TIMEOUT, CATEGORY_BUSY_TIMEOUT, CATEGORY_WEDGED,
+    CATEGORY_WEDGED_SHUTDOWN, CATEGORY_CLEANUP_FAILED, CATEGORY_CLEANUP_TIMEOUT,
+)
 
 
 class AudioStackWedged(RuntimeError):
@@ -85,18 +104,56 @@ class AudioStackWedged(RuntimeError):
 T = TypeVar("T")
 
 
+def _stuck_since() -> list[float]:
+    """When each stuck call began: abandoned stops, and other calls in
+    flight for longer than CLOSE_TIMEOUT_SECS (under _cond)."""
+    now = _clock()
+    return [*_stuck, *(t for t in _in_flight.values() if now - t >= CLOSE_TIMEOUT_SECS)]
+
+
 def stuck() -> bool:
-    """A stream stop or close was abandoned and has not returned: the audio
-    stack may be wedged, and a PortAudio re-init would free the stream that
-    call still uses."""
-    return bool(_stuck)
+    """A stream stop or close was abandoned and has not returned (or another
+    PortAudio call, in_flight(), is overdue): the audio stack may be wedged,
+    and a PortAudio re-init would free the stream that call still uses."""
+    with _cond:
+        return bool(_stuck_since())
 
 
 def wedged() -> bool:
     """A stop has been stuck for WEDGED_AFTER_SECS or more: not a slow device
     but a wedged audio stack, which only a new process recovers from."""
     with _cond:
-        return bool(_stuck) and _clock() - min(_stuck) >= WEDGED_AFTER_SECS
+        since = _stuck_since()
+        return bool(since) and _clock() - min(since) >= WEDGED_AFTER_SECS
+
+
+@contextmanager
+def in_flight(what: str) -> Iterator[None]:
+    """Hold around a blocking PortAudio call other than a stop (a cue
+    stream's write): one that has not returned after CLOSE_TIMEOUT_SECS
+    counts as stuck() (no re-init frees its stream), after WEDGED_AFTER_SECS
+    as wedged()."""
+    global _next_token
+    with _cond:
+        _next_token += 1
+        token = _next_token
+        _in_flight[token] = _clock()
+    try:
+        yield
+    finally:
+        with _cond:
+            _in_flight.pop(token, None)
+
+
+def acquire_bounded(lock: threading.Lock, what: str) -> bool:
+    """Take a stream's lock, waiting at most CLOSE_TIMEOUT_SECS: its holder
+    can be inside a PortAudio call that never returns (a cue write). False,
+    logged, when it could not: the caller leaves that stream alone."""
+    if lock.acquire(timeout=CLOSE_TIMEOUT_SECS):
+        return True
+    log.error("%s: the %s stream is still busy after %.0fs (audio stack "
+              "deadlock?): left open", CATEGORY_BUSY_TIMEOUT, what, CLOSE_TIMEOUT_SECS)
+    return False
 
 
 def set_before_restart(fn: Callable[[], object] | None) -> None:
@@ -144,8 +201,9 @@ def stop_and_close(stream, what: str) -> bool:
                 _stuck.append(began)
             count = len(_stuck)
         if abandoned:
-            log.error("The %s stream stop has not returned after %.0fs (audio stack "
-                      "deadlock?): stream abandoned", what, CLOSE_TIMEOUT_SECS)
+            log.error("%s: the %s stream stop has not returned after %.0fs (audio "
+                      "stack deadlock?): stream abandoned", CATEGORY_CLOSE_TIMEOUT, what,
+                      CLOSE_TIMEOUT_SECS)
             if count > 1 and wedged():
                 restart_daemon(f"{count} stream stops never returned")
             return False
@@ -192,10 +250,10 @@ def restart_daemon(why: str) -> NoReturn:
     During shutdown (shutting_down()) it raises AudioStackWedged instead: the
     shutdown exits anyway and still runs its last steps."""
     if _shutting_down:
-        log.error("Audio stack stuck during shutdown (%s)", why)
+        log.error("%s: %s", CATEGORY_WEDGED_SHUTDOWN, why)
         raise AudioStackWedged(why)
-    log.critical("Audio stack stuck (%s): exiting so that the service restarts voiceio",
-                 why)
+    log.critical("%s: %s; exiting so that the service restarts voiceio",
+                 CATEGORY_WEDGED, why)
     try:
         faulthandler.dump_traceback(all_threads=True)   # to stderr: the service log
     except Exception:   # noqa: BLE001 — no stderr file (pythonw): exit anyway
@@ -217,14 +275,14 @@ def _run_before_restart() -> None:
         try:
             fn()
         except Exception:  # noqa: BLE001 — exiting anyway
-            log.exception("Cleanup before the restart failed")
+            log.exception("%s: an exception", CATEGORY_CLEANUP_FAILED)
 
     try:
         t = threading.Thread(target=run, daemon=True, name="before-restart")
         t.start()
         t.join(BEFORE_RESTART_TIMEOUT_SECS)
         if t.is_alive():
-            log.error("Cleanup before the restart has not returned after %.0fs",
+            log.error("%s: no return after %.0fs", CATEGORY_CLEANUP_TIMEOUT,
                       BEFORE_RESTART_TIMEOUT_SECS)
     except Exception:  # noqa: BLE001 — exiting anyway
         pass
@@ -261,10 +319,11 @@ def refresh(close: Callable[[], None] | None = None, *,
     global _refreshing, _last_refresh
     with _cond:
         now = clock()
-        if (_refreshing or _users or _stuck
+        stuck_now = bool(_stuck_since())
+        if (_refreshing or _users or stuck_now
                 or now - _last_refresh < REFRESH_MIN_INTERVAL_SECS):
             skip = ("in use" if _users else "running" if _refreshing
-                    else "a stream stop is stuck" if _stuck else "backoff")
+                    else "a stream stop is stuck" if stuck_now else "backoff")
         else:
             skip = ""
             _refreshing = True
@@ -286,8 +345,10 @@ def refresh(close: Callable[[], None] | None = None, *,
             ok = False
         else:
             try:
-                _reinitialize()
+                _reinitialize_bounded()
                 ok = True
+            except AudioStackWedged:
+                raise
             except Exception:
                 log.warning("PortAudio re-init failed", exc_info=True)
                 ok = False
@@ -299,6 +360,30 @@ def refresh(close: Callable[[], None] | None = None, *,
         from voiceio import feedback
         feedback.open_cue_stream()
     return ok
+
+
+def _reinitialize_bounded() -> None:
+    """_reinitialize() on a helper thread, waited for at most
+    OPEN_TIMEOUT_SECS: a Pa_Terminate or Pa_Initialize that never returns
+    would leave every stream user waiting on the refresh. Past it the
+    process cannot recover: restart_daemon()."""
+    done = threading.Event()
+    errors: list[Exception] = []
+
+    def run() -> None:
+        try:
+            _reinitialize()
+        except Exception as e:
+            errors.append(e)
+        finally:
+            done.set()
+
+    threading.Thread(target=run, daemon=True, name="portaudio-reinit").start()
+    if not done.wait(OPEN_TIMEOUT_SECS):
+        restart_daemon(f"the PortAudio re-init has not returned after "
+                       f"{OPEN_TIMEOUT_SECS:.0f}s")
+    if errors:
+        raise errors[0]
 
 
 def _reinitialize() -> None:

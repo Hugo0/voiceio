@@ -126,7 +126,9 @@ class IdleAudio:
             return False
         t0 = time.monotonic()
         try:
-            self._recorder.open_stream()
+            # Not open_stream(): re-resolves the default input first, which
+            # may have changed while the mic was parked (a USB mic plugged in).
+            self._recorder.wake_stream()
         except Exception:
             log.warning("Opening the mic failed", exc_info=True)
         t_mic = time.monotonic()

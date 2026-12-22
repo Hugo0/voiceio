@@ -94,12 +94,18 @@ def open_cue_stream() -> bool:
     from voiceio import audio_devices
     # Gate first, then the lock: audio_devices.refresh() takes the lock (to
     # close this stream) while it holds the gate.
-    with audio_devices.stream_in_use(), _stream_lock:
-        if _stream is not None:
-            return True
-        _load_sounds()
-        _stream = audio_devices.open_bounded(_start_cue_stream, "cue")
-        return _stream is not None
+    with audio_devices.stream_in_use():
+        # Bounded: a write stuck in PortAudio holds the lock for good.
+        if not audio_devices.acquire_bounded(_stream_lock, "cue"):
+            return False
+        try:
+            if _stream is not None:
+                return True
+            _load_sounds()
+            _stream = audio_devices.open_bounded(_start_cue_stream, "cue")
+            return _stream is not None
+        finally:
+            _stream_lock.release()
 
 
 def _start_cue_stream() -> sd.OutputStream | None:
@@ -119,10 +125,15 @@ def _start_cue_stream() -> sd.OutputStream | None:
 def close_cue_stream() -> bool:
     """Close the cue stream (idle policy, PortAudio re-init). A cue still
     playing finishes first: the lock waits for its write, and stop() drains
-    the buffer. True when a stream was open."""
+    the buffer. True when a stream was open. A write that has not returned
+    after audio_devices.CLOSE_TIMEOUT_SECS (PortAudio stuck in it) leaves
+    the stream open and returns False: the caller, which may hold the
+    daemon's state lock, never waits on it longer than that."""
     global _stream
     from voiceio import audio_devices
-    with _stream_lock:
+    if not audio_devices.acquire_bounded(_stream_lock, "cue"):
+        return False
+    try:
         stream, _stream = _stream, None
         if stream is None:
             return False
@@ -130,6 +141,8 @@ def close_cue_stream() -> bool:
             audio_devices.stop_and_close(stream, "cue")
         except Exception:
             log.debug("Closing the cue stream failed", exc_info=True)
+    finally:
+        _stream_lock.release()
     log.debug("Cue stream closed")
     return True
 
@@ -184,10 +197,12 @@ def _play(name: str) -> None:
 def _play_sync(name: str) -> None:
     data = _sounds[name]
     try:
+        from voiceio import audio_devices
         with _stream_lock:
             if _stream is None:   # closed by the idle policy meanwhile
                 return
-            _stream.write(data)
+            with audio_devices.in_flight("cue write"):
+                _stream.write(data)
     except Exception:
         log.debug("Playback failed for %s", name, exc_info=True)
 
