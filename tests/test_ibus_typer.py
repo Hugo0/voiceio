@@ -61,19 +61,20 @@ def mock_socket(tmp_path):
     thread = threading.Thread(target=listener, daemon=True)
     thread.start()
 
-    with patch("voiceio.typers.ibus.SOCKET_PATH", sock_path):
+    # The mock socket doesn't answer focus queries. Say the engine has focus,
+    # else the typer pastes instead of committing (and on macOS pbcopy works,
+    # so the commit these tests wait for never comes).
+    with patch("voiceio.typers.ibus.SOCKET_PATH", sock_path), \
+            patch("voiceio.typers.ibus.IBusTyper._engine_has_focus", return_value=True):
         yield messages, sock_path, wait_for
 
     sock.close()
 
 
 class TestIBusTyper:
-    def test_type_text_sends_commit(self, mock_socket, monkeypatch):
+    def test_type_text_sends_commit(self, mock_socket):
         messages, _, wait_for = mock_socket
         typer = IBusTyper()
-        # The mock socket doesn't answer focus queries: say the engine has
-        # focus, else the typer pastes (and on macOS pbcopy succeeds).
-        monkeypatch.setattr(typer, "_engine_has_focus", lambda: True)
         typer.type_text("Hello world")
         assert wait_for("commit:Hello world")
         assert "commit:Hello world" in messages
