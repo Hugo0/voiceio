@@ -1,4 +1,4 @@
-from common import page, write, cta, faq_html, esc
+from common import page, write, cta, faq_html
 
 INSTALL_STEPS = """<ol class="steps">
   <li><b>Install voiceio.</b> The installer picks the .deb, the .rpm, or <code>uv</code>/<code>pipx</code> for your system and checks the download's SHA-256. <a href="/install.sh">Read it first</a> if you like, or add <code>-s -- --dry-run</code> to see the steps:
