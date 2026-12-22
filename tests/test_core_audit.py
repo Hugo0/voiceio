@@ -679,3 +679,56 @@ def test_f7_flags_pair_up_in_sequence():
     from voiceio.display import grapheme_len
     assert grapheme_len("\U0001F1EA\U0001F1F8\U0001F1EB\U0001F1F7") == 2
     assert grapheme_len("a\r\nb") == 3
+
+
+# ── F34: each final post-processes with its own recording's context ────
+
+def test_f34_overlapping_finals_keep_their_own_context():
+    from voiceio.config import Config
+    from voiceio.core.engine import Engine
+    pc = MagicMock()
+    eng = Engine.from_config(Config(), decoder=FakeDecoder(), postcorrect=pc)
+    seen = []
+    inside, release = threading.Event(), threading.Event()
+
+    def final_a():
+        with eng.final_pass("window A"):
+            inside.set()
+            release.wait(5)
+            seen.append(pc.set_context.call_args.kwargs["title"])
+
+    def final_b():
+        with eng.final_pass("window B"):
+            seen.append(pc.set_context.call_args.kwargs["title"])
+
+    a = threading.Thread(target=final_a)
+    a.start()
+    assert inside.wait(2)
+    b = threading.Thread(target=final_b)
+    b.start()
+    time.sleep(0.1)                           # B's final wants its context now
+    release.set()
+    a.join(5)
+    b.join(5)
+    assert seen == ["window A", "window B"]
+
+
+def test_f34_streaming_final_pipeline_runs_inside_the_context():
+    order = []
+
+    class Ctx:
+        def __enter__(self):
+            order.append("enter")
+
+        def __exit__(self, *a):
+            order.append("exit")
+
+    class Pipe:
+        def __call__(self, text, final=False):
+            order.append("pipeline")
+            return MagicMock(text=text, abort=False, timings={})
+
+    s = _session("words", pipeline=Pipe())
+    s.set_final_context(Ctx)
+    s.stop(np.full(32000, 0.1, np.float32))
+    assert order == ["enter", "pipeline", "exit"]

@@ -1025,9 +1025,6 @@ class VoiceIO:
             ("tray", lambda: tray.set_recording(False)),
             ("idle audio", self._idle_audio.touch),
             ("input level", lambda: self._check_input_level(time.monotonic() - self._record_start)),
-            # Optional personalization (vocabulary file, LLM context): a
-            # failure costs that, never the dictation.
-            ("final context", lambda: self.engine.prepare_final(title=context_title)),
         ):
             try:
                 step()
@@ -1202,6 +1199,9 @@ class VoiceIO:
                 extra["stop_press_sample"] = speech.press
             if self.cfg.data.capture_context:
                 extra["context"] = context_title
+            # This recording's context for its post-processing, set when its
+            # final pipeline runs, never one a newer stop set meanwhile.
+            session.set_final_context(lambda: self.engine.final_pass(context_title))
             final_text = session.stop(audio, speech)
             with self._hotkey_lock:
                 if self._finalizing is session:
@@ -1303,7 +1303,8 @@ class VoiceIO:
             if not len(voiced):
                 log.info("No speech heard: nothing typed")
                 return
-            result = self.engine.transcribe(voiced, bias=bias)
+            with self.engine.final_pass(context_title):
+                result = self.engine.transcribe(voiced, bias=bias)
             # Superseded by a newer recording, cancelled, or a voice command
             # discarded it: do not touch the typer.
             with self._hotkey_lock:

@@ -8,7 +8,9 @@ vocabulary, no corrections and no prompt while the desktop had all three.
 """
 from __future__ import annotations
 
+import contextlib
 import logging
+import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -63,6 +65,9 @@ class Engine:
         self._prefix = prefix
         self._postcorrect = postcorrect
         self._llm = llm
+        # Held across one final pass's post-processing, with that
+        # recording's context set (see final_pass).
+        self._final_lock = threading.Lock()
 
     @classmethod
     def from_config(
@@ -140,6 +145,23 @@ class Engine:
             self._postcorrect.set_context(vocabulary=vocab, recent=recent, title=title)
         if self._llm is not None and hasattr(self._llm, "set_context"):
             self._llm.set_context(vocabulary=vocab, recent=recent, title=title)
+
+    @contextlib.contextmanager
+    def final_pass(self, title: str | None = None):
+        """One recording's final post-processing, with ITS context.
+
+        The post-correctors keep their context as state; two finals that
+        overlap (a slow decode, a newer recording stopped meanwhile) would
+        otherwise run with whichever context was set last. Holds a lock
+        from setting the context to the end of the block. A context that
+        cannot be built (a vocabulary file that fails to load) costs the
+        context, never the dictation."""
+        with self._final_lock:
+            try:
+                self.prepare_final(title=title)
+            except Exception:
+                log.exception("Final post-processing context unavailable")
+            yield
 
     # ── transcription ────────────────────────────────────────────────────
     def transcribe(self, audio: np.ndarray, *, bias: Bias | None = None) -> Transcript:

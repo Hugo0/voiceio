@@ -6,6 +6,7 @@ when the user stops. What reaches the screen, and how, is display.TypedText.
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 import subprocess
@@ -228,6 +229,9 @@ class StreamingSession:
         # The final text as decoded and processed, whether or not it reached
         # the screen (a failed injection must not lose it: history keeps it).
         self._result: str | None = None
+        # Per-recording post-processing context for the final pass (see
+        # Engine.final_pass); None: whatever the pipeline holds.
+        self._final_context: Callable[[], contextlib.AbstractContextManager] | None = None
         self.delivery_failed = False
         self._worker_thread: threading.Thread | None = None
         self._final_audio: np.ndarray | None = None  # set on stop
@@ -278,6 +282,11 @@ class StreamingSession:
         deletes back from the end of what IT typed, so it must never run
         after this session typed past that."""
         self._after = prior
+
+    def set_final_context(self, factory) -> None:
+        """`factory()` gives the context manager the final pipeline runs
+        in: this recording's title and vocabulary, set atomically."""
+        self._final_context = factory
 
     def finish_output(self) -> None:
         """This session types nothing more (stopped, cancelled, or its
@@ -715,7 +724,9 @@ class StreamingSession:
         if not raw:
             return
         t1 = time.monotonic()
-        with self._pipeline_lock:
+        context = (self._final_context() if final and self._final_context is not None
+                   else contextlib.nullcontext())
+        with self._pipeline_lock, context:
             if self._cancelled or (not final and self._stop_event.is_set()):
                 return
             processed = self._pipeline(raw, final=final)
