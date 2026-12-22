@@ -28,7 +28,7 @@ def create_typer_backend(name: str, platform: Platform, **kwargs) -> TyperBacken
         return XdotoolTyper()
     if name == "ydotool":
         from voiceio.typers.ydotool import YdotoolTyper
-        return YdotoolTyper()
+        return YdotoolTyper(platform, **kwargs)
     if name == "wtype":
         from voiceio.typers.wtype import WtypeTyper
         return WtypeTyper()

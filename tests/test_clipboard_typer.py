@@ -21,7 +21,9 @@ def test_parse_paste_keys(spec, expected):
     assert parse_paste_keys(spec) == expected
 
 
-@pytest.mark.parametrize("spec", ["ctrl+q", "hyper+v", "ctrl+ctrl+v", ""])
+@pytest.mark.parametrize("spec", ["ctrl+q", "hyper+v", "ctrl+ctrl+v", "",
+                                  # no modifier: a literal v, or overwrite mode
+                                  "v", "V", "insert", " Insert "])
 def test_unknown_paste_keys_fall_back_to_ctrl_v(spec, caplog):
     assert parse_paste_keys(spec) == (["ctrl"], "v")
     assert "paste_keys" in caplog.text
@@ -45,6 +47,7 @@ def _wayland_typer(monkeypatch, tool="ydotool", **kwargs) -> ClipboardTyper:
     available = {"wl-copy", tool}
     monkeypatch.setattr(clip_mod.shutil, "which",
                         lambda name: f"/usr/bin/{name}" if name in available else None)
+    monkeypatch.setattr(ClipboardTyper, "_ydotool_usable", staticmethod(lambda: True))
     return ClipboardTyper(**kwargs)
 
 
@@ -67,18 +70,81 @@ def test_default_paste_is_ctrl_v(monkeypatch):
     assert run.call_args_list[1].args[0] == ["ydotool", "key", "29:1", "47:1", "47:0", "29:0"]
 
 
-def test_failed_paste_releases_the_configured_modifiers(monkeypatch):
+def _key_downs(cmd):
+    return [a for a in cmd[2:] if a.endswith(":1")]
+
+
+@pytest.mark.parametrize("keys", ["ctrl+v", "ctrl+shift+v", "shift+insert",
+                                  "ctrl+alt+shift+v"])
+def test_interrupted_ydotool_paste_releases_key_then_modifiers(monkeypatch, keys):
+    """Killed after any of its key-downs, the chord is released trigger key
+    first, then modifiers in reverse: a V left down auto-repeats (vvvv)."""
+    mods, key = parse_paste_keys(keys)
+    downs = _key_downs(paste_command("ydotool", mods, key))
+    expected = ["ydotool", "key", downs[-1][:-2] + ":0",
+                *(d[:-2] + ":0" for d in reversed(downs[:-1]))]
+    for emitted in range(1, len(downs) + 1):
+        typer = _wayland_typer(monkeypatch, paste_keys=keys)
+        calls = []
+
+        def run(cmd, **kwargs):
+            calls.append(cmd)
+            if cmd[:2] == ["ydotool", "key"] and _key_downs(cmd):
+                # the helper died after some of its key-downs went out
+                raise subprocess.TimeoutExpired(cmd, 3)
+            return MagicMock(returncode=0)
+
+        with patch.object(clip_mod.subprocess, "run", side_effect=run), \
+             pytest.raises(subprocess.TimeoutExpired):
+            typer.type_text("hello")
+        # Whichever key-down it died after, every key the chord can have
+        # pressed is released, the trigger first.
+        assert calls[-1] == expected, (keys, emitted)
+
+
+@pytest.mark.parametrize("error", [
+    subprocess.TimeoutExpired(["ydotool"], 3),
+    subprocess.CalledProcessError(1, ["ydotool"]),
+])
+def test_failed_paste_releases_the_configured_chord(monkeypatch, error):
     typer = _wayland_typer(monkeypatch, paste_keys="ctrl+shift+v")
 
     def run(cmd, **kwargs):
         if cmd[:2] == ["ydotool", "key"] and cmd[2].endswith(":1"):
-            raise subprocess.TimeoutExpired(cmd, 3)
+            raise error
         return MagicMock(returncode=0)
 
     with patch.object(clip_mod.subprocess, "run", side_effect=run) as mock_run, \
-         pytest.raises(subprocess.TimeoutExpired):
+         pytest.raises(type(error)):
         typer.type_text("hello")
-    assert mock_run.call_args.args[0] == ["ydotool", "key", "29:0", "42:0"]
+    assert mock_run.call_args.args[0] == ["ydotool", "key", "47:0", "42:0", "29:0"]
+
+
+def test_failed_release_is_reported(caplog):
+    from voiceio.typers import paste
+    with patch.object(paste.subprocess, "run", return_value=MagicMock(returncode=2)):
+        assert paste.release_keys("ydotool", ["ctrl"], "v") is False
+    assert "Could not release" in caplog.text
+
+
+def test_xdotool_release_and_wtype_needs_none():
+    from voiceio.typers.paste import release_command
+    assert release_command("xdotool", ["ctrl", "shift"], "v") == \
+        ["xdotool", "keyup", "v", "shift", "ctrl"]
+    # wtype's virtual keyboard goes away with the process
+    assert release_command("wtype", ["ctrl"], "v") is None
+
+
+def test_unusable_ydotool_is_not_the_paste_tool(monkeypatch):
+    """An installed ydotool without ydotoold fails every paste: wtype instead."""
+    monkeypatch.setattr(clip_mod.sys, "platform", "linux")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.setattr(clip_mod.shutil, "which", lambda name: f"/usr/bin/{name}"
+                        if name in {"wl-copy", "ydotool", "wtype"} else None)
+    monkeypatch.setattr(ClipboardTyper, "_ydotool_usable", staticmethod(lambda: False))
+    typer = ClipboardTyper()
+    assert typer.probe().ok
+    assert typer._paste_tool == "wtype"
 
 
 class FakeClipboard:

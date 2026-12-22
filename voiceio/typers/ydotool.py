@@ -9,8 +9,8 @@ import shutil
 import subprocess
 
 from voiceio.backends import ProbeResult
-from voiceio.typers import paste
-from voiceio.typers.base import KeystrokeTyper
+from voiceio.typers import keymap, paste
+from voiceio.typers.base import KeystrokeTyper, run_helper
 
 log = logging.getLogger(__name__)
 
@@ -53,9 +53,17 @@ def uinput_manual_instructions() -> str:
 
 @functools.lru_cache(maxsize=1)
 def _get_ydotool_version() -> tuple[int, ...]:
-    """Get ydotool major version. Returns (0,) on failure. Cached."""
+    """ydotool's major version: (1,) for the 1.x client that talks to
+    ydotoold, (0,) for 0.x or when unknown. Cached.
+
+    Upstream 1.0.4 has no ``--version`` ("Unknown command", exit 1), so
+    asking for it read every 1.x install as 0.x: deletes went out in 0.x
+    syntax (sent as key 0, nothing deleted) and the probe skipped the
+    ydotoold check. Its ``help`` needs no daemon and names YDOTOOL_SOCKET,
+    which 0.x never had. ``--version`` is still read first, for builds
+    that do answer it.
+    """
     try:
-        # v1.x prints version, v0.x doesn't support --version
         result = subprocess.run(
             ["ydotool", "--version"], capture_output=True, text=True, timeout=2,
         )
@@ -63,7 +71,15 @@ def _get_ydotool_version() -> tuple[int, ...]:
             # e.g. "ydotool 1.0.4"
             parts = result.stdout.strip().split()[-1].split(".")
             return tuple(int(p) for p in parts)
-    except (FileNotFoundError, subprocess.TimeoutExpired, ValueError):
+    except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
+        pass
+    try:
+        result = subprocess.run(
+            ["ydotool", "help"], capture_output=True, text=True, timeout=2,
+        )
+        if "YDOTOOL_SOCKET" in (result.stdout or "") + (result.stderr or ""):
+            return (1,)
+    except (OSError, subprocess.TimeoutExpired):
         pass
     return (0,)
 
@@ -82,6 +98,14 @@ def ydotoold_running() -> bool:
         return True  # can't check, assume ok
     except subprocess.TimeoutExpired:
         return False
+
+
+def usable() -> bool:
+    """ydotool is installed and can reach its keyboard: ydotoold for 1.x,
+    /dev/uinput for 0.x. An installed client alone types nothing."""
+    if not shutil.which("ydotool"):
+        return False
+    return ydotoold_running() if _needs_daemon() else _has_uinput_access()
 
 
 def _has_uinput_access() -> bool:
@@ -141,17 +165,40 @@ class YdotoolTyper(KeystrokeTyper):
 
         return ProbeResult(ok=True)
 
-    def __init__(self) -> None:
+    def __init__(self, platform=None, **options) -> None:
         self._v1 = _get_ydotool_version() >= (1,)
+        self._platform = platform
+        self._options = options   # typer_options(): for the clipboard route
+        self._clipboard = None
 
     def _type(self, text: str) -> None:
-        subprocess.run(
-            ["ydotool", "type", "--delay", "10", "--key-delay", "2", "--", text],
-            check=True, capture_output=True,
-        )
+        if not keymap.ydotool_can_type(text):
+            # ydotool presses keys by US-QWERTY position from an ASCII table:
+            # "é" becomes garbage keycodes and "y" a "z" on a German layout.
+            # Paste such text instead, with the same ydotool for the chord.
+            self._paste(text)
+            return
+        if self._v1:
+            # 1.x: no --delay (an unknown option there, and its value got
+            # typed: "10abc"); stdin, where escapes are off by default
+            # (argv would turn a literal backslash-n into Return) and the
+            # text stays out of argv, which /proc shows every user.
+            run_helper(["ydotool", "type", "--key-delay", "2", "--escape", "0",
+                        "--file", "-"], "type", input=text.encode())
+        else:
+            run_helper(["ydotool", "type", "--delay", "10", "--key-delay", "2", "--", text],
+                       "type")
+
+    def _paste(self, text: str) -> None:
+        if self._clipboard is None:
+            from voiceio.typers.clipboard import ClipboardTyper
+            self._clipboard = ClipboardTyper(self._platform, paste_tool="ydotool",
+                                             **self._options)
+        if not self._clipboard.probe().ok:
+            from voiceio.typers.base import HelperError
+            raise HelperError("ydotool", "type (no clipboard tool for non-ASCII text)", 1)
+        log.debug("ydotool cannot type this text on this keymap, pasting it")
+        self._clipboard._type(text)
 
     def _delete(self, n: int) -> None:
-        subprocess.run(
-            paste.backspace_command("ydotool", n, ydotool_v1=self._v1),
-            check=True, capture_output=True,
-        )
+        run_helper(paste.backspace_command("ydotool", n, ydotool_v1=self._v1), "delete")

@@ -1,12 +1,74 @@
 """Base protocol and types for text injection backends."""
 from __future__ import annotations
 
+import subprocess
 from typing import Protocol, runtime_checkable
 
 from voiceio.backends import ProbeResult
 from voiceio.typers import modifier_guard
 
-__all__ = ["ProbeResult", "TyperBackend", "StreamingTyper", "KeystrokeTyper"]
+__all__ = ["ProbeResult", "TyperBackend", "StreamingTyper", "KeystrokeTyper",
+           "HelperError", "describe_error", "run_helper"]
+
+
+class HelperError(subprocess.CalledProcessError):
+    """A typing helper failed. Names the tool, the operation and the exit
+    status, and nothing else: no argv, no stdin, no output, which can hold
+    the dictated text and end up in a log line or a traceback.
+
+    A CalledProcessError, so callers that count helper failures (the
+    streaming session) still see one; ``returncode`` is None on a timeout.
+    """
+
+    def __init__(self, tool: str, op: str, returncode: int | None):
+        super().__init__(returncode if returncode is not None else -1, [tool, op])
+        self.returncode = returncode
+        self.tool, self.op = tool, op
+
+    def __str__(self) -> str:
+        if self.returncode is None:
+            return f"{self.tool} {self.op} timed out"
+        return f"{self.tool} {self.op} failed (exit status {self.returncode})"
+
+
+def describe_error(e: BaseException) -> str:
+    """An exception from a typer, safe to log: no argv, input or output.
+
+    A raw CalledProcessError or TimeoutExpired prints its whole argv, which
+    is the dictated text for a helper that takes it as an argument.
+    """
+    if isinstance(e, HelperError):
+        return str(e)
+    if isinstance(e, subprocess.CalledProcessError):
+        return f"{_tool(e.cmd)} failed (exit status {e.returncode})"
+    if isinstance(e, subprocess.TimeoutExpired):
+        return f"{_tool(e.cmd)} timed out"
+    if isinstance(e, OSError):
+        return f"{type(e).__name__} (errno {e.errno})"
+    return type(e).__name__
+
+
+def _tool(cmd) -> str:
+    if isinstance(cmd, (list, tuple)) and cmd:
+        return str(cmd[0])
+    return str(cmd).split(" ", 1)[0] if cmd else "helper"
+
+
+def run_helper(cmd: list[str], op: str, *, input: bytes | None = None,
+               timeout: float | None = None) -> None:
+    """Run a typing helper; on failure raise a HelperError with nothing in
+    it that came from ``cmd`` past the tool name, or from ``input``.
+
+    ``from None``: the original exception, which carries the full argv,
+    would otherwise be printed as the context of every logged traceback.
+    """
+    try:
+        subprocess.run(cmd, input=input, check=True, capture_output=True,
+                       timeout=timeout)
+    except subprocess.CalledProcessError as e:
+        raise HelperError(cmd[0], op, e.returncode) from None
+    except subprocess.TimeoutExpired:
+        raise HelperError(cmd[0], op, None) from None
 
 
 @runtime_checkable
