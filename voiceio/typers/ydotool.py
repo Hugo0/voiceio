@@ -162,6 +162,18 @@ class YdotoolTyper(KeystrokeTyper):
                     ),
                     fix_cmd=uinput_udev_install_cmd(),
                 )
+            # 0.x pastes everything (see _type), so it needs a copy tool;
+            # looked up again each probe, so installing one is picked up.
+            clipboard = self._clipboard_typer()
+            clipboard.reset_tools()
+            if not clipboard.probe().ok:
+                from voiceio.platform import pkg_install
+                return ProbeResult(
+                    ok=False,
+                    reason="ydotool 0.x needs wl-clipboard to paste (it would put "
+                           "the text in its command line)",
+                    fix_hint=pkg_install("wl-clipboard") + " — or upgrade to ydotool 1.x",
+                )
 
         return ProbeResult(ok=True)
 
@@ -172,33 +184,40 @@ class YdotoolTyper(KeystrokeTyper):
         self._clipboard = None
 
     def _type(self, text: str) -> None:
+        if not self._v1:
+            # 0.x takes the text only as arguments, and argv is readable by
+            # every user in /proc and lands in a failed call's exception.
+            # Paste it instead: the copy tool reads it from stdin, ydotool
+            # presses only the paste chord.
+            self._paste(text, "ydotool 0.x types only from argv")
+            return
         if not keymap.ydotool_can_type(text):
             # ydotool presses keys by US-QWERTY position from an ASCII table:
             # "é" becomes garbage keycodes and "y" a "z" on a German layout.
             # Paste such text instead, with the same ydotool for the chord.
-            self._paste(text)
+            self._paste(text, "ydotool cannot type this text on this keymap")
             return
-        if self._v1:
-            # 1.x: no --delay (an unknown option there, and its value got
-            # typed: "10abc"); stdin, where escapes are off by default
-            # (argv would turn a literal backslash-n into Return) and the
-            # text stays out of argv, which /proc shows every user.
-            run_helper(["ydotool", "type", "--key-delay", "2", "--escape", "0",
-                        "--file", "-"], "type", input=text.encode())
-        else:
-            run_helper(["ydotool", "type", "--delay", "10", "--key-delay", "2", "--", text],
-                       "type")
+        # 1.x: no --delay (an unknown option there, and its value got
+        # typed: "10abc"); stdin, where escapes are off by default (argv
+        # would turn a literal backslash-n into Return) and the text stays
+        # out of argv.
+        run_helper(["ydotool", "type", "--key-delay", "2", "--escape", "0",
+                    "--file", "-"], "type", input=text.encode())
 
-    def _paste(self, text: str) -> None:
+    def _clipboard_typer(self):
         if self._clipboard is None:
             from voiceio.typers.clipboard import ClipboardTyper
             self._clipboard = ClipboardTyper(self._platform, paste_tool="ydotool",
                                              **self._options)
-        if not self._clipboard.probe().ok:
+        return self._clipboard
+
+    def _paste(self, text: str, why: str) -> None:
+        clipboard = self._clipboard_typer()
+        if not clipboard.probe().ok:
             from voiceio.typers.base import HelperError
-            raise HelperError("ydotool", "type (no clipboard tool for non-ASCII text)", 1)
-        log.debug("ydotool cannot type this text on this keymap, pasting it")
-        self._clipboard._type(text)
+            raise HelperError("ydotool", "type (no clipboard tool to paste with)", 1)
+        log.debug("%s, pasting it", why)
+        clipboard._type(text)
 
     def _delete(self, n: int) -> None:
         run_helper(paste.backspace_command("ydotool", n, ydotool_v1=self._v1), "delete")

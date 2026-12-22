@@ -88,12 +88,17 @@ def test_ydotool_1x_deletes_with_keycodes(monkeypatch):
     assert run.call_args.args[0] == ["ydotool", "key", "14:1", "14:0", "14:1", "14:0"]
 
 
-def test_ydotool_0x_command_unchanged(monkeypatch):
+def test_ydotool_0x_pastes_instead_of_typing_from_argv(monkeypatch):
+    """0.x reads the text only from its arguments, which /proc shows every
+    user: it pastes everything (tests/test_typer_argv.py checks the argv)."""
     typer = _ydotool_typer(monkeypatch, v1=False)
+    clip = MagicMock()
+    clip.probe.return_value = MagicMock(ok=True)
+    typer._clipboard = clip
     with patch.object(ydotool_mod.subprocess, "run") as run:
         typer.type_text("abc")
-    assert run.call_args.args[0] == ["ydotool", "type", "--delay", "10", "--key-delay", "2",
-                                     "--", "abc"]
+    run.assert_not_called()
+    clip._type.assert_called_once_with("abc")
 
 
 @pytest.mark.parametrize("text,layout,typed", [
