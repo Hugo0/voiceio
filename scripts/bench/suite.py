@@ -235,6 +235,19 @@ class Sandbox:
                 stub.chmod(0o755)
             self.env.update(SESSIONS[session]["env"], PATH=str(tools))
 
+    def python(self, *args: str, env: dict | None = None, **popen) -> subprocess.Popen:
+        """Python with this arm's voiceio. Started in the sandbox, never in a
+        checkout: `-c` and `-m` import from the current directory first."""
+        return subprocess.Popen([sys.executable, *args], cwd=self.dir,
+                                env={**self.env, **(env or {})}, **popen)
+
+    def check_tree(self) -> None:
+        p = self.python("-c", "import voiceio; print(voiceio.__file__)", stdout=subprocess.PIPE,
+                        text=True)
+        got = Path(p.communicate()[0].strip()).resolve()
+        if not got.is_relative_to(self.arm.tree.resolve()):
+            raise SystemExit(f"arm {self.arm.label} would run {got}, not {self.arm.tree}")
+
     @property
     def socket(self) -> Path:
         return self.run / "voiceio.sock"
@@ -257,12 +270,12 @@ class Daemon:
         self.box = box
         self.events_path = box.dir / f"events-{time.monotonic_ns()}.jsonl"
         self.events_path.touch()
-        env = {**box.env, **({"BENCH_TYPER": typer} if typer else {})}
         self.log = open(box.dir / "daemon.log", "a")
         self.t0 = time.monotonic()
-        self.proc = subprocess.Popen(
-            [sys.executable, str(HERE / "probe.py"), "daemon", str(self.events_path)],
-            stdin=subprocess.PIPE, stdout=self.log, stderr=self.log, env=env, text=True)
+        self.proc = box.python(
+            str(HERE / "probe.py"), "daemon", str(self.events_path),
+            stdin=subprocess.PIPE, stdout=self.log, stderr=self.log, text=True,
+            env={"BENCH_TYPER": typer} if typer else None)
 
     def events(self) -> list[dict]:
         text = self.events_path.read_text(encoding="utf-8")
@@ -409,7 +422,7 @@ def suite_toggle(arms: list[Arm], a) -> dict:
             s.bind(str(box.socket))
             s.settimeout(30)
             t0 = time.monotonic()
-            p = subprocess.Popen([sys.executable, "-c", code], env=box.env)
+            p = box.python("-c", code)
             assert s.recv(64) == b"toggle"
             heard = time.monotonic() - t0
             p.wait()
@@ -419,7 +432,7 @@ def suite_toggle(arms: list[Arm], a) -> dict:
     floor = []
     for _ in range(a.clients):
         t0 = time.monotonic()
-        subprocess.run([sys.executable, "-c", "pass"], env=boxes[arms[0].label].env, check=True)
+        boxes[arms[0].label].python("-c", "pass").wait()
         floor.append(time.monotonic() - t0)
     for box in boxes.values():
         box.close()
@@ -539,8 +552,8 @@ def _probe(arm: Arm, a, mode: str, *args: str) -> list[dict]:
     box = Sandbox(arm, a.model)
     try:
         out = box.dir / "out.jsonl"
-        subprocess.run([sys.executable, str(HERE / "probe.py"), mode, str(out), *args],
-                       env=box.env, check=True)
+        if box.python(str(HERE / "probe.py"), mode, str(out), *args).wait():
+            raise RuntimeError(f"{arm.label}: probe.py {mode} failed")
         return [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
     finally:
         box.close()
@@ -591,11 +604,9 @@ def suite_server(arms: list[Arm], a) -> dict:
 
     async def one_arm(arm: Arm, port: int) -> dict:
         box = Sandbox(arm, a.model)
-        proc = subprocess.Popen(
-            [sys.executable, "-m", "voiceio.server"], stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env={**box.env, "VOICE_PORT": str(port), "VOICE_MODEL": a.model,
-                 "VOICE_TTS_ENGINE": a.tts})
+        proc = box.python(
+            "-m", "voiceio.server", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env={"VOICE_PORT": str(port), "VOICE_MODEL": a.model, "VOICE_TTS_ENGINE": a.tts})
         base = f"http://127.0.0.1:{port}"
         waits, first = [], []
         try:
@@ -700,6 +711,10 @@ def run(a) -> None:
     work = Path(tempfile.mkdtemp(prefix="vio-arms-"))
     try:
         arms = [Arm(spec, work) for spec in a.arm or ["new=WORKTREE"]]
+        for arm in arms:
+            box = Sandbox(arm, a.model)
+            box.check_tree()
+            box.close()
         result = {"machine": machine(), "model": a.model, "date": time.strftime("%Y-%m-%d"),
                   "arms": {arm.label: arm.describe() for arm in arms}, "suites": {}}
         for name in a.suite or DEFAULT_SUITES:
