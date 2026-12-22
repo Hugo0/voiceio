@@ -161,13 +161,20 @@ def _replay(decoder: Decoder, audio, bias: Bias, freeze_secs: float,
     return text, time.monotonic() - t0
 
 
-def save(result: EvalResult) -> Path:
-    runs = config.private_dir(learn_dir() / "runs")
-    path = runs / f"eval-{time.strftime('%Y%m%d-%H%M%S')}.json"
+def as_dict(result: EvalResult) -> dict:
+    """What `save` writes and `latest` reads back; `promotion_verdict` takes
+    this too, so a run judged right away has the same evidence as a saved one."""
     data = asdict(result) | {"wer": result.wer, "term_recall": result.term_recall,
                              "rtf": result.rtf, "metrics": metrics.METRICS_VERSION}
     if result.waits:
         data["stop_to_text_median"] = statistics.median(result.waits)
+    return data
+
+
+def save(result: EvalResult) -> Path:
+    runs = config.private_dir(learn_dir() / "runs")
+    path = runs / f"eval-{time.strftime('%Y%m%d-%H%M%S')}.json"
+    data = as_dict(result)
     tmp = path.with_name(f".{path.name}.tmp")   # whole or not at all: runs are reused
     tmp.write_text(json.dumps(data, indent=2) + "\n")
     os.replace(tmp, path)
@@ -177,7 +184,7 @@ def save(result: EvalResult) -> Path:
 def latest(model: str, dataset: str, mode: str = "offline", beam: int = 5) -> dict | None:
     """The newest saved run of `model` (a `[model] name`) on `dataset` scored
     by the current metrics, or None. `beam` is Whisper's beam width; a
-    sherpa-onnx model has one decode setting."""
+    sherpa-onnx or Cohere model has one decode setting."""
     found = latest_run(model, dataset, mode, beam)
     return found[1] if found else None
 
@@ -187,8 +194,12 @@ def latest_run(model: str, dataset: str, mode: str = "offline",
     """`latest()` with the file it came from (its name holds the run's time)."""
     from voiceio.core.decoders.catalog import runtime_of, sherpa_label
     runs = learn_dir() / "runs"
-    if runtime_of(model) == "sherpa-onnx":
+    runtime = runtime_of(model)
+    if runtime == "sherpa-onnx":
         want = "sherpa:" + sherpa_label(model)
+    elif runtime == "cohere":
+        from voiceio.core.decoders.cohere import resolve_source
+        want = resolve_source(model)[1]
     else:
         want = f"faster-whisper:{model}" + (f"@beam{beam}" if beam != 5 else "")
     for path in sorted(runs.glob("eval-*.json"), reverse=True) if runs.exists() else []:

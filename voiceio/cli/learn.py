@@ -804,12 +804,12 @@ def _maintain(args: argparse.Namespace, learn_cfg) -> None:
     # Scores already saved for this dataset are reused: a resumed run doesn't
     # spend its time again on evals it finished before it was stopped.
     beam = _cfg().model.beam_size
-    current = evaluate.latest(_cfg().model.name, ds.name, beam=beam) or _scores(_run_eval(None, ds))
+    current = evaluate.latest(_cfg().model.name, ds.name, beam=beam) or evaluate.as_dict(_run_eval(None, ds))
     run = _finished_run(ds, base) or _train(ds, base=base, epochs=learn_cfg.epochs)
     from voiceio.learn import lastrun
     lastrun.mark_retrained()
     model = _run_spec(run) or str(run / "ct2")
-    candidate = evaluate.latest(model, ds.name, beam=beam) or _scores(_run_eval(model, ds))
+    candidate = evaluate.latest(model, ds.name, beam=beam) or evaluate.as_dict(_run_eval(model, ds))
     with quiet.hold():   # from here on: seconds of work that must not be torn
         _set_pending(None)
         _decide(args, run, ds, candidate, current)
@@ -966,11 +966,6 @@ def cmd_schedule(args: argparse.Namespace) -> None:
         print("off")
     else:
         print(_schedule_state())
-
-
-def _scores(result) -> dict:
-    return {"wer": result.wer, "term_recall": result.term_recall,
-            "repetitions": result.repetitions, "per_clip": result.per_clip}
 
 
 def cmd_promote(args: argparse.Namespace) -> None:

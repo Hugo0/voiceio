@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import json
 import wave
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -41,7 +40,7 @@ def _fake_work(monkeypatch, train_fn):
 
     def run_eval(model, ds):
         evals.append(model)
-        return SimpleNamespace(wer=0.1, term_recall=0.5, repetitions=0, per_clip=[])
+        return evaluate.EvalResult("fake", ds.name)
     monkeypatch.setattr(cli, "_run_eval", run_eval)
     monkeypatch.setattr(cli, "_train", lambda ds, **k: trained.append(ds.name) or train_fn(ds))
     monkeypatch.setattr(evaluate, "promotion_verdict", lambda c, b: (False, "table"))

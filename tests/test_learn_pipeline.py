@@ -381,7 +381,6 @@ def test_wait_summary_p90_never_exceeds_max():
 
 def test_maintain_auto_promote_switches_restarts_and_says_how_to_undo(monkeypatch):
     import argparse
-    from types import SimpleNamespace
 
     from voiceio import feedback, service
     from voiceio.cli import learn as cli
@@ -394,8 +393,7 @@ def test_maintain_auto_promote_switches_restarts_and_says_how_to_undo(monkeypatc
     monkeypatch.setattr(cli, "cmd_label", lambda a: None)
     monkeypatch.setattr(cli, "_announce_learning", lambda min_new: None)
     monkeypatch.setattr(train, "missing_train_deps", lambda: [])
-    monkeypatch.setattr(cli, "_run_eval", lambda *a, **k: SimpleNamespace(
-        wer=0.1, term_recall=0.5, repetitions=0, per_clip=[]))
+    monkeypatch.setattr(cli, "_run_eval", lambda *a, **k: evaluate.EvalResult("fake", "v0001"))
     monkeypatch.setattr(cli, "_train", lambda *a, **k: run)
     monkeypatch.setattr(evaluate, "promotion_verdict", lambda c, b: (True, "table"))
     monkeypatch.setattr(cli, "cmd_promote", lambda a: calls.append(("promote", a.run)))
@@ -418,6 +416,60 @@ def test_maintain_auto_promote_switches_restarts_and_says_how_to_undo(monkeypatc
     assert calls == []
 
 
+@pytest.mark.parametrize("current, run_spec", [
+    ("small", "ct2"), ("parakeet-tdt-0.6b-v2", "sherpa"), ("cohere-transcribe-2.0-nano", "cohere")])
+@pytest.mark.parametrize("better", [True, False])
+def test_maintain_judges_a_fresh_run_by_the_real_gate(monkeypatch, current, run_spec, better):
+    """Nothing about the verdict or the promotion is faked. From 2026-10-10 on
+    the verdict never saw how many clips a fresh run had, so a scheduled
+    retrain could not win; and a Cohere run's saved scores were never found."""
+    import argparse
+    import itertools
+
+    from voiceio import feedback, service
+    from voiceio.cli import learn as cli
+    from voiceio.core.decoders.catalog import runtime_of, sherpa_label
+    from voiceio.core.decoders.cohere import resolve_source
+    for i in range(3):
+        _clip(f"{i}.wav", 3, "x")
+        store.add_label(f"{i}.wav", [Segment(0, 3, "hello there")], "teacher:fake")
+    config.set_value("model", "name", current)
+    run = store.learn_dir() / "models" / "v0001-x"
+
+    def fake_train(ds, **k):
+        d = run / run_spec
+        d.mkdir(parents=True)
+        for name in ("model.bin", "encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx",
+                     "tokens.txt", "adapter_config.json"):
+            (d / name).write_text("x")
+        return run
+
+    def label(model):   # the name each decoder gives itself
+        rt = runtime_of(model)
+        return ("sherpa:" + sherpa_label(model) if rt == "sherpa-onnx" else
+                resolve_source(model)[1] if rt == "cohere" else f"faster-whisper:{model}")
+
+    def run_eval(model, ds):
+        res = evaluate.EvalResult(label(model or current), ds.name, clips=8, ref_words=100,
+                                  errors=10 if model is None else 5 if better else 30)
+        evaluate.save(res)
+        return res
+    stamps = itertools.count()
+    monkeypatch.setattr(evaluate.time, "strftime", lambda fmt: f"{next(stamps):04d}")
+    monkeypatch.setattr(cli, "cmd_label", lambda a: None)
+    monkeypatch.setattr(cli, "_announce_learning", lambda min_new: None)
+    monkeypatch.setattr(cli, "_missing_train_deps", lambda base: ([], ""))
+    monkeypatch.setattr(cli, "_retrain_base", lambda c: "small")
+    monkeypatch.setattr(cli, "_train", fake_train)
+    monkeypatch.setattr(cli, "_run_eval", run_eval)
+    monkeypatch.setattr(service, "is_installed", lambda: False)
+    monkeypatch.setattr(service, "restart_when_idle", lambda: True)
+    monkeypatch.setattr(feedback, "notify", lambda *a, **k: None)
+
+    cli.cmd_maintain(argparse.Namespace(min_new=1, base="small", epochs=1, auto_promote=True))
+    assert (config.load().model.name == cli._run_spec(run)) is better
+
+
 def test_promote_and_rollback_run_on_promote_with_the_model(monkeypatch, tmp_path):
     import argparse
 
@@ -436,7 +488,6 @@ def test_promote_and_rollback_run_on_promote_with_the_model(monkeypatch, tmp_pat
 
 def _maintain_calls(monkeypatch, min_new_clips: int = 3) -> dict:
     """Run-ready maintain with labeling/training/eval faked; records what they got."""
-    from types import SimpleNamespace
 
     from voiceio.cli import learn as cli
     for i in range(min_new_clips):
@@ -446,8 +497,7 @@ def _maintain_calls(monkeypatch, min_new_clips: int = 3) -> dict:
     monkeypatch.setattr(cli, "cmd_label", lambda a: got.update(teacher=a.teacher))
     monkeypatch.setattr(cli, "_announce_learning", lambda min_new: got.update(announced=min_new))
     monkeypatch.setattr(train, "missing_train_deps", lambda: [])
-    monkeypatch.setattr(cli, "_run_eval", lambda *a, **k: SimpleNamespace(
-        wer=0.1, term_recall=0.5, repetitions=0, per_clip=[]))
+    monkeypatch.setattr(cli, "_run_eval", lambda *a, **k: evaluate.EvalResult("fake", "v0001"))
     monkeypatch.setattr(cli, "_train", lambda ds, **k: got.update(k) or store.learn_dir() / "r")
     monkeypatch.setattr(evaluate, "promotion_verdict", lambda c, b: (False, "table"))
     return got
@@ -456,7 +506,6 @@ def _maintain_calls(monkeypatch, min_new_clips: int = 3) -> dict:
 def _parakeet_maintain(monkeypatch, missing=()) -> tuple[dict, object]:
     """Run-ready maintain while Parakeet dictates, labeling, training and eval
     faked; returns (what they got, the run training writes)."""
-    from types import SimpleNamespace
 
     from voiceio.cli import learn as cli
     from voiceio.learn import parakeet
@@ -481,7 +530,7 @@ def _parakeet_maintain(monkeypatch, missing=()) -> tuple[dict, object]:
                         lambda python=None: got.update(python=python) or list(missing))
     monkeypatch.setattr(cli, "_train", fake_train)
     monkeypatch.setattr(cli, "_run_eval", lambda model, ds: got["evals"].append(model)
-                        or SimpleNamespace(wer=0.1, term_recall=0.5, repetitions=0, per_clip=[]))
+                        or evaluate.EvalResult("fake", ds.name))
     monkeypatch.setattr(evaluate, "promotion_verdict", lambda c, b: (True, "table"))
     monkeypatch.setattr(cli, "cmd_promote", lambda a: got.update(promoted=a.run))
     monkeypatch.setattr(cli, "_train_accelerator", lambda: True)
