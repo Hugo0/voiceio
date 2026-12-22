@@ -673,10 +673,15 @@ class VoiceIO:
             from voiceio import retention
             retention.discard_audio(extra["audio"])
 
+    # Decoded text that reached neither the app nor (history off, disk full)
+    # maybe the history file. In memory only, until a later dictation is
+    # delivered: the notification promises that paste-last types it.
+    _undelivered: str = ""
+
     def paste_last(self) -> None:
         """Type the last dictation again (`voiceio paste-last`)."""
         from voiceio import history
-        text = history.last_text()
+        text = self._undelivered or history.last_text()
         if not text:
             log.info("paste-last: no dictation in history")
             return
@@ -1241,7 +1246,10 @@ class VoiceIO:
                 return
             if session.delivery_failed and final_text:
                 extra["delivery_failed"] = True
+                self._undelivered = final_text
                 self._notify_delivery_failed()
+            elif final_text:
+                self._undelivered = ""
             if final_text:
                 self._copy_result_async(final_text)
                 self._play_feedback(final_text)
@@ -1350,10 +1358,12 @@ class VoiceIO:
                 log.error("Typing the dictation failed (%s); kept in history",
                           type(e).__name__)
                 extra["delivery_failed"] = True
+                self._undelivered = result.text
                 self.engine.commit(result.text, raw=result.raw, segments=result.segments,
                                    duration=len(audio) / self.recorder.sample_rate, extra=extra)
                 self._notify_delivery_failed()
                 return
+            self._undelivered = ""
             self._copy_result_async(result.text)
             self._play_feedback(result.text)
             self.engine.commit(result.text, raw=result.raw, segments=result.segments,
@@ -1440,10 +1450,11 @@ class VoiceIO:
                 continue
             text = (result.text or "").strip()
             if text:
-                history.append(text, raw=result.raw, duration=secs,
-                               extra={"recovered": True}, cfg=self.cfg.history)
+                if not history.append(text, raw=result.raw, duration=secs,
+                                      extra={"recovered": True}, cfg=self.cfg.history):
+                    self._undelivered = text   # history off or unwritable
                 feedback.notify("VoiceIO recovered a dictation",
-                                f"{secs:.0f}s cut off when voiceio stopped: \"{text[:120]}\" "
+                                f"{secs:.0f}s cut off when voiceio stopped, {feedback.words(text)} "
                                 "— `voiceio paste-last` types it", urgent=True)
                 log.info("spool: recovered %.0fs into history", secs)
             path.unlink(missing_ok=True)

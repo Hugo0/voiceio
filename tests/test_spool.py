@@ -85,3 +85,35 @@ def test_daemon_recovers_an_orphan_into_history(tmp_path, monkeypatch):
     assert saved[0][1]["extra"] == {"recovered": True}
     assert "paste-last" in told[0]
     assert not orphan.exists()
+
+
+def test_a_folder_others_can_open_is_not_used(tmp_path, monkeypatch):
+    """The /tmp fallback: someone else may have made the folder first."""
+    shared = tmp_path / "spool"
+    shared.mkdir()
+    shared.chmod(0o755)
+    (shared / "recording-999999-3-16000.f32").write_bytes(np.zeros(32000, np.float32).tobytes())
+    monkeypatch.setattr(spool, "_alive", lambda pid: False)
+    assert spool.orphans(shared) == []                   # a planted file is not decoded
+    s = spool.Spool(shared)
+    s.begin(7, 16000, prebuffer=np.ones(160, np.float32))
+    _wait(s)
+    assert not s.path(7, 16000).exists()                 # and nothing is written there
+
+
+def test_a_symlinked_folder_is_not_used(tmp_path):
+    real = tmp_path / "real"
+    real.mkdir(mode=0o700)
+    (tmp_path / "spool").symlink_to(real)
+    s = spool.Spool(tmp_path / "spool")
+    s.begin(7, 16000, prebuffer=np.ones(160, np.float32))
+    _wait(s)
+    assert list(real.iterdir()) == []
+
+
+def test_a_new_folder_is_private(tmp_path):
+    s = spool.Spool(tmp_path / "new" / "spool")
+    s.begin(7, 16000, prebuffer=np.ones(160, np.float32))
+    _wait(s)
+    assert s.path(7, 16000).exists()
+    assert oct((tmp_path / "new" / "spool").stat().st_mode & 0o777) == "0o700"

@@ -30,8 +30,9 @@ def append(
     duration: float | None = None,
     extra: dict | None = None,
     cfg: HistoryConfig | None = None,
-) -> None:
-    """Append a transcription entry to the history file.
+) -> bool:
+    """Append a transcription entry to the history file. True if it is there
+    now; False when history is off, the text is empty or the write failed.
 
     `text` is the final post-processed output. `raw` is the unprocessed
     Whisper text and `segments` its per-segment confidence metadata — kept
@@ -43,10 +44,10 @@ def append(
     """
     global _append_count
     if not text or not text.strip():
-        return
+        return False
     hc = _history_cfg(cfg)
     if not hc.enabled:
-        return
+        return False
     p = path or HISTORY_PATH
     try:
         config.private_dir(p.parent)
@@ -71,11 +72,12 @@ def append(
             config._chmod(p, config._SECURE_FILE)
     except OSError as e:
         log.warning("Failed to write history: %s", e)
-        return
+        return False
 
     _append_count += 1
     if (hc.max_entries or hc.max_age_days) and _append_count % _PRUNE_EVERY == 0:
         prune(hc, path=p)
+    return True
 
 
 def prune(cfg: HistoryConfig | None = None, path: Path | None = None) -> int:

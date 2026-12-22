@@ -181,6 +181,8 @@ def main() -> None:
     # dumps every thread's stack to stderr (worker.log) so hangs are diagnosable.
     faulthandler.enable()
     faulthandler.register(signal.SIGUSR1, all_threads=True)
+    from voiceio.safelog import install_stderr_hook
+    install_stderr_hook()
 
     args = json.loads(sys.argv[1])
     model, fallback = load_ready(args)

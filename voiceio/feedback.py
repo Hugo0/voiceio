@@ -218,9 +218,16 @@ def notify(title: str, body: str, *, urgent: bool = False) -> None:
     ).start()
 
 
+def words(text: str) -> str:
+    n = len(text.split())
+    return f"{n} word" if n == 1 else f"{n} words"
+
+
 def notify_clipboard(text: str) -> None:
-    preview = text[:80] + ("\u2026" if len(text) > 80 else "")
-    notify("VoiceIO: copied to clipboard", preview)
+    """Never the text itself: notify-send and osascript take it as an argument
+    (the process list), and desktops keep notifications in a history and may
+    show them on the lock screen."""
+    notify("VoiceIO: copied to clipboard", words(text))
 
 
 def _send_notification(title: str, body: str, urgent: bool = False) -> None:

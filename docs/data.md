@@ -1,6 +1,6 @@
 # Your data
 
-All files are local (`0600` files, `0700` dirs) under standard XDG paths. Recordings, traces, and window titles are **opt-in**; logs never record transcripts.
+All files are local (`0600` files, `0700` dirs) under standard XDG paths. Recordings, traces, and window titles are **opt-in**; logs and notifications never contain transcripts (an error whose message could quote one is logged with its type and location only).
 
 | Path | Contents |
 |---|---|
@@ -9,6 +9,6 @@ All files are local (`0600` files, `0700` dirs) under standard XDG paths. Record
 | `~/.local/share/voiceio/learn/` | `labels.jsonl`, `augment/`, `datasets/`, `exports/`, `models/`, `runs/` |
 
 - **Recording length:** `[audio] max_recording_secs` (default `1800`, 30 min; `0` = no limit). A recording that long stops, is transcribed like any other, and a notification says why. The audio is in memory and the crash spool until then (about 230 MB an hour).
-- **Old logs:** versions up to 1.25.4 could write dictated text into voiceio's logs (the command line of a failed `xdotool`/`wtype`/`ydotool type`; before 1.0, debug lines too). The daemon removes those lines once at start (`voiceio doctor --fix` too) and records only how many in `log-scrub.json`; `voiceio doctor` shows the count. The systemd journal is not rewritten.
+- **Old logs:** versions up to 1.25.4 could write dictated text into voiceio's logs (the command line of a failed `xdotool`/`wtype`/`ydotool type`; before 1.0, debug lines too). Up to 1.26.0, `crash.log` also kept the text of a crashed `voiceio say`. The daemon removes those lines and arguments once at start (`voiceio doctor --fix` too) and records only how many in `log-scrub.json`; `voiceio doctor` shows the count. The systemd journal is not rewritten.
 - **Mic keep-warm:** `[audio] keep_warm` (`"auto"` = mains or within `warm_minutes` on battery; `"always"`; `"never"`). 1s in-memory pre-buffer is discarded unless dictation starts.
 - **Opt-in weekly ping (`[telemetry] ping = true`):** off by default. Sends at most once per 7 days to `https://ping.voiceio.dev/ping` with 5 fields (`v`, `distro`, `desktop`, `session`, `decoder`) — no ID, IP, or text. Totals are public at `/ping/stats`.

@@ -9,11 +9,14 @@ engine logged the first 80 characters of every message it got.
 ``scrub_once()`` runs at daemon start and from ``voiceio doctor --fix``. It
 removes the lines matching those known formats from voiceio's own log files,
 records how many in ``log-scrub.json`` and reports only that count, never a
-line. A marker scheme number guards it: bump ``SCHEME`` when a pattern is
+line. Up to 1.26.0 crash.log also kept the whole command line of a crashed
+command (``voiceio say <text>``): those entries stay, trace included, with
+the arguments after the command cut. A marker scheme number guards it: bump ``SCHEME`` when a pattern is
 added, and every install scans again once.
 """
 from __future__ import annotations
 
+import ast
 import dataclasses
 import json
 import logging
@@ -26,7 +29,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-SCHEME = 1
+SCHEME = 2   # 2: crash.log arguments
 MARKER_NAME = "log-scrub.json"
 
 # describe_transcript()'s output: the safe form of the same log lines today.
@@ -65,6 +68,10 @@ ANYWHERE_PATTERNS: tuple[str, ...] = (
     r"Command '(?:\S*/)?" + _TOOLS + r"\s",                       # a shell string
 )
 
+# crash.log's "argv: [...]" line (cli._entry_point). Written by nothing else.
+_CRASH_ARGV = re.compile(r"^argv: (\[.*\])$")
+_ARGV_CUT = "argv: {} (arguments removed)"
+
 _LEVEL = r"(?:DEBUG|INFO|WARNING|ERROR|CRITICAL)"
 # A log record's first line, in the three formats voiceio writes:
 #   daemon file   "2026-10-01 12:00:00,123 voiceio.app INFO <msg>"
@@ -86,18 +93,31 @@ _RUNTIME_LOGS = ("voiceio-ibus-engine.log", "voiceio-ibus-engine.log.*")
 
 @dataclasses.dataclass
 class Result:
-    lines: int = 0      # lines removed
+    lines: int = 0      # lines removed, or cut (crash.log arguments)
     files: int = 0      # files that had any
     scanned: int = 0    # files read
     failed: int = 0     # files that could not be read or rewritten
 
     def summary(self) -> str:
-        return (f"removed {self.lines} log line(s) that could contain dictated text "
+        return (f"removed or cut {self.lines} log line(s) that could contain dictated text "
                 f"from {self.files} file(s)")
 
 
+def _cut_argv(line: str) -> str:
+    """crash.log's argv line with only the program and command left; the same
+    line if it has nothing more."""
+    m = _CRASH_ARGV.match(line)
+    if m is None:
+        return line
+    try:
+        argv = ast.literal_eval(m.group(1))
+    except (ValueError, SyntaxError):
+        return _ARGV_CUT.format("[]")
+    return line if len(argv) <= 2 else _ARGV_CUT.format(argv[:2])
+
+
 def scrub_lines(lines: list[str]) -> tuple[list[str], int]:
-    """(lines kept, number removed). ``lines`` without their newlines."""
+    """(lines kept, number removed or cut). ``lines`` without their newlines."""
     kept: list[str] = []
     removed = 0
     dropping = False      # inside the continuation of a removed record
@@ -114,7 +134,9 @@ def scrub_lines(lines: list[str]) -> tuple[list[str], int]:
         if _ANYWHERE.search(line):
             removed += 1
             continue
-        kept.append(line)
+        cut = _cut_argv(line)
+        removed += cut != line
+        kept.append(cut)
     return kept, removed
 
 
@@ -251,5 +273,5 @@ def doctor_finding() -> tuple[bool, str, str] | None:
                 "voiceio doctor --fix (with the daemon stopped), or restart the daemon")
     lines, files = data.get("lines", 0), data.get("files", 0)
     when = f" ({data['at']})" if data.get("at") else ""
-    return (True, f"logs: cleanup removed {lines} line(s) that could contain dictated "
+    return (True, f"logs: cleanup removed or cut {lines} line(s) that could contain dictated "
                   f"text from {files} file(s){when}", "")

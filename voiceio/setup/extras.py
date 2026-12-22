@@ -188,7 +188,7 @@ def _run_advanced_options(checks: dict, tray_ok: bool) -> dict:
 
     # Feedback
     print(f"\n  {BOLD}Feedback{RESET}")
-    print(f"  {DIM}Sound plays when recording starts/stops. Notifications show transcribed text.{RESET}\n")
+    print(f"  {DIM}Sound plays when recording starts/stops. Notifications say how many words were copied, never the text.{RESET}\n")
     feedback_options = [
         ("Sound only", "short chime on start/stop (default)"),
         ("Sound + notification", "also shows a desktop notification"),

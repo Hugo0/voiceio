@@ -14,6 +14,7 @@ from typing import Callable
 
 from voiceio.backends import ProbeResult
 from voiceio.hotkeys.base import DEBOUNCE_SECS
+from voiceio.safelog import SystemProblem
 
 log = logging.getLogger(__name__)
 
@@ -405,7 +406,7 @@ class EvdevHotkey:
         initial_count = scan_devices(initial=True)
         if initial_count == 0:
             self.stop()
-            raise RuntimeError("No keyboard devices accessible")
+            raise SystemProblem("No keyboard devices accessible")
 
         def rescan_loop() -> None:
             while not self._stop_event.wait(self._rescan_secs):

@@ -301,6 +301,9 @@ def main() -> None:
             ),
         ],
     )
+    from voiceio.safelog import SafeFormatter
+    for handler in logging.getLogger().handlers:
+        handler.setFormatter(SafeFormatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
 
     # Refuse to double-run, race-free. ibus-daemon exec-spawns its own copy of
     # this engine (component XML) when something activates the voiceio source

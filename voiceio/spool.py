@@ -22,10 +22,12 @@ Bounded, since $XDG_RUNTIME_DIR is RAM (a tmpfs of ~10 % of it):
 """
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import queue
 import re
+import stat
 import threading
 from pathlib import Path
 
@@ -44,6 +46,31 @@ MAX_ORPHAN_BYTES = 512 * 1024 * 1024
 def spool_dir() -> Path:
     base = os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/voiceio-{os.getuid()}"
     return Path(base) / "voiceio-spool"
+
+
+def _ensure_private(d: Path) -> None:
+    """Create `d` as ours alone, or raise PermissionError. $XDG_RUNTIME_DIR is
+    private already; the /tmp fallback is not: another user can make the
+    folder first and read, swap or plant recordings in it."""
+    d.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    d.mkdir(mode=0o700, exist_ok=True)
+    if not _is_private(d):
+        raise PermissionError(errno.EPERM, "spool folder is not private to this user", str(d))
+
+
+def _is_private(d: Path) -> bool:
+    checked = [d]
+    if d.parent.parent == Path("/tmp"):   # the fallback's own top folder
+        checked.append(d.parent)
+    for p in checked:
+        try:
+            st = os.lstat(p)
+        except OSError:
+            return False
+        if (not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid()
+                or stat.S_IMODE(st.st_mode) & 0o077):
+            return False
+    return True
 
 
 class Spool:
@@ -105,9 +132,10 @@ class Spool:
                     self._pending -= int(getattr(arg, "nbytes", 0))
             try:
                 if op == "begin":
-                    self._dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    _ensure_private(self._dir)
                     p = self.path(rid, arg)
-                    fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                    fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+                                 | getattr(os, "O_NOFOLLOW", 0), 0o600)
                     self._files[rid], paths[rid] = os.fdopen(fd, "wb", buffering=0), p
                     room[rid] = int(MAX_FILE_SECS * arg) * 4
                 elif op == "write" and rid in self._files:
@@ -145,7 +173,8 @@ def orphans(directory: Path | None = None) -> list[tuple[Path, np.ndarray, int]]
     Files of a process still alive are not orphans."""
     d = directory or spool_dir()
     dead = []
-    for p in sorted(d.glob("recording-*.f32")) if d.is_dir() else []:
+    # Not ours alone: a file there may be someone else's, not a dictation.
+    for p in sorted(d.glob("recording-*.f32")) if _is_private(d) else []:
         m = _NAME.match(p.name)
         if m is None:
             continue

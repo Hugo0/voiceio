@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from voiceio.backends import ProbeResult
 from voiceio.hotkeys.base import HotkeyBackend
+from voiceio.safelog import SystemProblem
 
 if TYPE_CHECKING:
     from voiceio.platform import Platform
@@ -81,4 +82,4 @@ def select(platform: Platform, override: str | None = None) -> HotkeyBackend:
     msg = "No working hotkey backend found:\n" + "\n".join(reasons)
     if hints:
         msg += "\n\nTo fix:\n" + "\n".join(f"  - {h}" for h in hints)
-    raise RuntimeError(msg)
+    raise SystemProblem(msg)

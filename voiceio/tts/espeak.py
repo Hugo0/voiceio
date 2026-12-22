@@ -31,9 +31,11 @@ class EspeakEngine:
             cmd.extend(["-v", voice])
         else:
             cmd.extend(["-v", "en"])
-        cmd.append(text)
+        # Over stdin: an argument shows in the process list, and one that
+        # starts with "-" was read as an option.
+        cmd.append("--stdin")
 
-        result = subprocess.run(cmd, capture_output=True, timeout=30)
+        result = subprocess.run(cmd, input=text.encode(), capture_output=True, timeout=30)
         if result.returncode != 0:
             raise RuntimeError(f"espeak-ng failed: {result.stderr.decode()[:200]}")
 

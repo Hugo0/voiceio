@@ -141,7 +141,8 @@ def _cmd_run(args: argparse.Namespace) -> None:
 
     # Console: show voiceio messages at configured level (visible in journalctl)
     console = logging.StreamHandler()
-    console.setFormatter(logging.Formatter(
+    from voiceio.safelog import SafeFormatter, install_thread_hook
+    console.setFormatter(SafeFormatter(
         "%(asctime)s %(name)s %(levelname)s %(message)s", datefmt="%H:%M:%S",
     ))
     console.setLevel(getattr(logging, cfg.daemon.log_level))
@@ -159,7 +160,7 @@ def _cmd_run(args: argparse.Namespace) -> None:
     file_handler = RotatingFileHandler(
         str(LOG_PATH), maxBytes=2_000_000, backupCount=2,
     )
-    file_handler.setFormatter(logging.Formatter(
+    file_handler.setFormatter(SafeFormatter(
         "%(asctime)s %(name)s %(levelname)s %(message)s",
     ))
     file_handler.setLevel(logging.DEBUG)
@@ -170,6 +171,7 @@ def _cmd_run(args: argparse.Namespace) -> None:
     logging.getLogger("voiceio").addHandler(RepeatedErrorNotifier())
 
     log = logging.getLogger("voiceio")
+    install_thread_hook(log)
     from voiceio import __version__, platform as plat
     p = plat.detect()
     log.info("=== voiceio v%s startup ===", __version__)
@@ -257,21 +259,25 @@ def _entry_point() -> None:
         main()
     except (SystemExit, KeyboardInterrupt):
         raise
-    except BaseException:
+    except BaseException as e:
         import datetime
         import traceback
-        tb = traceback.format_exc()
+        from voiceio.safelog import format_exception
+        safe_tb = format_exception(e)
         try:
             from voiceio.config import LOG_DIR, private_dir
             private_dir(LOG_DIR)
             with open(LOG_DIR / "crash.log", "a", encoding="utf-8") as f:
                 f.write(f"\n===== {datetime.datetime.now().isoformat()} =====\n"
-                        f"argv: {sys.argv}\n{tb}")
+                        # Program and command only: `voiceio say` takes the text.
+                        f"argv: {sys.argv[:2]}\n{safe_tb}")
             print(f"\n[voiceio crashed — traceback in {LOG_DIR / 'crash.log'}]\n"
                   "Report it: voiceio doctor --report", file=sys.stderr)
         except Exception:  # noqa: BLE001 — last resort
             pass
-        print(tb, file=sys.stderr)
+        # The person at the terminal sees the whole message; a service's
+        # stderr is the journal.
+        print(traceback.format_exc() if sys.stderr.isatty() else safe_tb, file=sys.stderr)
         sys.exit(1)
 
 

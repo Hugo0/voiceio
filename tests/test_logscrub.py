@@ -157,7 +157,7 @@ def test_scrub_once_cleans_every_log_and_reports_only_counts(tmp_path, capsys, c
     assert marker["scheme"] == logscrub.SCHEME and marker["lines"] == expected
     assert stat.S_IMODE(os.stat(config.LOG_DIR / logscrub.MARKER_NAME).st_mode) == 0o600
     assert W not in json.dumps(marker) and W not in result.summary()
-    assert result.summary() == (f"removed {expected} log line(s) that could contain "
+    assert result.summary() == (f"removed or cut {expected} log line(s) that could contain "
                                 f"dictated text from 4 file(s)")
     assert W not in capsys.readouterr().out + caplog.text
 
@@ -197,9 +197,9 @@ def test_doctor_shows_the_last_count(tmp_path):
     assert not ok and "not yet checked" in text
     n = logscrub.scrub_once(daemon_running=False).lines
     ok, text, _ = logscrub.doctor_finding()
-    assert ok and f"removed {n} line(s)" in text
+    assert ok and f"removed or cut {n} line(s)" in text
     from voiceio.health import usage_findings
-    assert any(f"removed {n} line(s)" in t for _, t, _ in usage_findings())
+    assert any(f"removed or cut {n} line(s)" in t for _, t, _ in usage_findings())
 
 
 def test_daemon_start_runs_the_cleanup_before_the_log_opens(tmp_path, monkeypatch, caplog):
@@ -247,3 +247,20 @@ def test_daemon_start_runs_the_cleanup_before_the_log_opens(tmp_path, monkeypatc
     assert opened_clean in ([], [True])
     assert W not in log_path.read_text()
     assert "Old log cleanup: removed" in caplog.text and W not in caplog.text
+
+
+def test_crash_log_arguments_are_cut_and_the_entry_stays(tmp_path):
+    crash = config.LOG_DIR / "crash.log"
+    entry = ["", "===== 2026-12-01T10:00:00 =====",
+             f"argv: ['/usr/bin/voiceio', 'say', \"it's {W}\", '--urgent']",
+             "Traceback (most recent call last):",
+             '  File "/x/voiceio/cli/__init__.py", line 9, in main', "ValueError: x"]
+    short = ["===== 2026-12-02T10:00:00 =====", "argv: ['/usr/bin/voiceio', 'doctor']", "KeyError: 1"]
+    broken = ["===== 2026-12-03T10:00:00 =====", f"argv: ['voiceio', '{W}]"]
+    _write(crash, entry + short + broken)
+    result = logscrub.scrub_once(daemon_running=False)
+    text = crash.read_text()
+    assert W not in text and result.lines == 2
+    assert "argv: ['/usr/bin/voiceio', 'say'] (arguments removed)" in text
+    assert text.splitlines()[3:6] == entry[3:]           # the trace stays
+    assert "\n".join(short) in text                      # nothing to cut: untouched

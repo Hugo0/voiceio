@@ -6,6 +6,7 @@ from collections.abc import Collection
 from typing import TYPE_CHECKING
 
 from voiceio.backends import ProbeResult
+from voiceio.safelog import SystemProblem
 from voiceio.typers.base import TyperBackend
 
 if TYPE_CHECKING:
@@ -99,4 +100,4 @@ def select(platform: Platform, override: str | None = None, *,
     msg = "No working typer backend found:\n" + "\n".join(reasons)
     if hints:
         msg += "\n\nTo fix:\n" + "\n".join(f"  - {h}" for h in hints)
-    raise RuntimeError(msg)
+    raise SystemProblem(msg)

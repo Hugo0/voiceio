@@ -434,6 +434,9 @@ def run(cfg: ServerConfig | None = None) -> None:
         level=cfg.log_level,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
+    from voiceio.safelog import SafeFormatter
+    for handler in logging.getLogger().handlers:
+        handler.setFormatter(SafeFormatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
     log.info("starting voiceio server on %s:%d", cfg.host, cfg.port)
     web.run_app(build_app(cfg), host=cfg.host, port=cfg.port, print=None,
                 access_log=None, shutdown_timeout=5)

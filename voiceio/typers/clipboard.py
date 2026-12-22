@@ -10,6 +10,7 @@ import threading
 
 from voiceio import clipboard_read
 from voiceio.backends import ProbeResult
+from voiceio.safelog import SystemProblem
 from voiceio.typers import macos_keys, paste
 from voiceio.typers.base import KeystrokeTyper, run_helper
 
@@ -189,7 +190,7 @@ class ClipboardTyper(KeystrokeTyper):
             return
 
         if self._copy_cmd is None:
-            raise RuntimeError("No clipboard tools available")
+            raise SystemProblem("No clipboard tools available")
 
         # No captured pipes: xclip and wl-copy fork a child that keeps the
         # selection and inherits stdout/stderr, so a captured pipe never
