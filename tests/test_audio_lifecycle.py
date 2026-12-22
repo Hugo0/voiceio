@@ -51,8 +51,8 @@ def test_steady_room_noise_still_ends_at_the_length_cap(monkeypatch):
     """Noise above the signal floor but below speech: neither the silence nor
     the muted-mic auto-stop can fire. The length cap does, and the take is
     kept (stopped and decoded like any other)."""
-    monkeypatch.setattr(recorder, "MAX_RECORDING_SECS", 2)
-    rec = _rec(auto_stop_silence_secs=1.0, auto_stop_no_speech_secs=1.0)
+    rec = _rec(auto_stop_silence_secs=1.0, auto_stop_no_speech_secs=1.0,
+               max_recording_secs=2)
     reasons = []
     rec.start()
     rec.set_on_auto_stop(reasons.append)
@@ -63,15 +63,64 @@ def test_steady_room_noise_still_ends_at_the_length_cap(monkeypatch):
 
 
 def test_audio_past_the_grace_is_neither_buffered_nor_spooled(monkeypatch):
-    monkeypatch.setattr(recorder, "MAX_RECORDING_SECS", 1)
     monkeypatch.setattr(recorder, "MAX_RECORDING_GRACE_SECS", 1)
-    rec = _rec(prebuffer_secs=0)
+    rec = _rec(prebuffer_secs=0, max_recording_secs=1)
     tapped = []
     rec.start(tap=lambda c: tapped.append(len(c)))
     _noise(rec, 60)            # 6 s, never stopped (no auto-stop callback)
     audio = rec.stop()
     assert len(audio) == 2 * SR
     assert sum(tapped) == 2 * SR
+
+
+def test_max_recording_secs_is_in_the_schema_and_validated(caplog):
+    assert AudioConfig().max_recording_secs == 1800
+    assert AudioConfig(max_recording_secs=0).max_recording_secs == 0     # no limit
+    with caplog.at_level(logging.WARNING):
+        assert AudioConfig(max_recording_secs=-5).max_recording_secs == 1800
+        assert AudioConfig(max_recording_secs="long").max_recording_secs == 1800
+    assert "audio.max_recording_secs" in caplog.text
+
+
+def test_max_recording_secs_is_read_from_config_toml(tmp_path):
+    from voiceio import config
+    path = tmp_path / "config.toml"
+    path.write_text("[audio]\nmax_recording_secs = 600\n")
+    cfg = config.load(path)
+    assert cfg.audio.max_recording_secs == 600
+    assert AudioRecorder(cfg.audio)._max_samples == 600 * SR
+
+
+def test_a_sample_rate_other_than_16k_is_refused_with_a_clear_message(caplog):
+    with caplog.at_level(logging.WARNING):
+        cfg = AudioConfig(sample_rate=44100)
+    assert cfg.sample_rate == 16000
+    assert "audio.sample_rate = 44100 is not supported" in caplog.text
+    assert "16000" in caplog.text
+    caplog.clear()
+    AudioConfig(sample_rate=16000)
+    assert "sample_rate" not in caplog.text
+
+
+@pytest.mark.parametrize("secs,label", [(1800, "30 min"), (600, "10 min"), (90, "1.5 min"),
+                                        (45, "45 s")])
+def test_the_length_cap_stop_says_so(monkeypatch, secs, label):
+    from voiceio.app import VoiceIO
+    from voiceio.config import Config
+    vio = VoiceIO.__new__(VoiceIO)
+    vio.cfg = Config(audio=AudioConfig(max_recording_secs=secs))
+    vio.recorder = MagicMock()
+    stops = []
+    monkeypatch.setattr(vio, "_request_stop", lambda rid=None: stops.append(rid), raising=False)
+    notes = []
+    monkeypatch.setattr(feedback, "notify", lambda title, body, **k: notes.append((title, body)))
+    vio._on_auto_stop("max_duration", rid=3)
+    assert notes == [(f"VoiceIO: recording reached {label}", "Stopped and transcribed.")]
+    for _ in range(100):
+        if stops:
+            break
+        time.sleep(0.01)
+    assert stops == [3]
 
 
 def test_audio_buffer_growth_stops_at_its_cap_and_clear_shrinks_it():
