@@ -32,7 +32,7 @@ def test_paste_command_per_tool():
     assert paste_command("ydotool", mods, key) == \
         ["ydotool", "key", "29:1", "42:1", "47:1", "47:0", "42:0", "29:0"]
     assert paste_command("wtype", mods, key) == \
-        ["wtype", "-M", "ctrl", "-M", "shift", "-k", "v", "-m", "shift", "-m", "ctrl"]
+        ["wtype", "-s", "20", "-M", "ctrl", "-M", "shift", "-k", "v", "-m", "shift", "-m", "ctrl"]
     assert paste_command("xdotool", mods, key) == \
         ["xdotool", "key", "--clearmodifiers", "ctrl+shift+v"]
     assert paste_command("xdotool", ["shift"], "insert") == \
@@ -50,7 +50,7 @@ def _wayland_typer(monkeypatch, tool="ydotool", **kwargs) -> ClipboardTyper:
 
 @pytest.mark.parametrize("tool,expected", [
     ("ydotool", ["ydotool", "key", "29:1", "42:1", "47:1", "47:0", "42:0", "29:0"]),
-    ("wtype", ["wtype", "-M", "ctrl", "-M", "shift", "-k", "v", "-m", "shift", "-m", "ctrl"]),
+    ("wtype", ["wtype", "-s", "20", "-M", "ctrl", "-M", "shift", "-k", "v", "-m", "shift", "-m", "ctrl"]),
 ])
 def test_configured_keys_are_what_gets_pressed(monkeypatch, tool, expected):
     typer = _wayland_typer(monkeypatch, tool, paste_keys="ctrl+shift+v")
@@ -213,3 +213,27 @@ def test_terminal_focus_switches_the_default_chord(monkeypatch):
         typer.type_text("hello")
     assert run.call_args_list[1].args[0] == \
         ["ydotool", "key", "29:1", "42:1", "47:1", "47:0", "42:0", "29:0"]
+
+
+def test_copy_does_not_wait_for_a_forking_copy_tool(tmp_path):
+    """xclip and wl-copy fork a child that keeps the selection and inherits
+    stdout/stderr. With those captured, run() waited for that child to exit
+    (when something else is copied), so nothing was pasted. A real process
+    stands in for xclip here."""
+    import os
+    import signal
+    import time
+
+    pidfile = tmp_path / "child.pid"
+    tool = tmp_path / "fake-copy"
+    tool.write_text(f"#!/bin/sh\ncat >/dev/null\nsleep 30 &\necho $! > {pidfile}\n")
+    tool.chmod(0o755)
+    typer = ClipboardTyper()
+    typer._copy_cmd, typer._paste_tool, typer._tools_resolved = [str(tool)], None, True
+    start = time.monotonic()
+    try:
+        typer.type_text("hello")
+        assert time.monotonic() - start < 2
+    finally:
+        if pidfile.exists():
+            os.kill(int(pidfile.read_text()), signal.SIGTERM)

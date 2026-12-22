@@ -165,7 +165,7 @@ def _ibus_typer(monkeypatch, tools, wayland=True, **kwargs) -> IBusTyper:
 
 @pytest.mark.parametrize("tools,wayland,expected", [
     ({"ydotool"}, True, ["ydotool", "key", "29:1", "42:1", "47:1", "47:0", "42:0", "29:0"]),
-    ({"wtype"}, True, ["wtype", "-M", "ctrl", "-M", "shift", "-k", "v", "-m", "shift", "-m", "ctrl"]),
+    ({"wtype"}, True, ["wtype", "-s", "20", "-M", "ctrl", "-M", "shift", "-k", "v", "-m", "shift", "-m", "ctrl"]),
     ({"xdotool"}, False, ["xdotool", "key", "--clearmodifiers", "ctrl+shift+v"]),
 ])
 def test_ibus_no_focus_paste_uses_paste_keys(monkeypatch, tools, wayland, expected):
@@ -181,7 +181,7 @@ def test_ibus_no_focus_paste_in_a_terminal(monkeypatch):
                         terminal_paste_keys="ctrl+shift+v")
     with patch.object(paste.subprocess, "run") as run:
         typer.type_text("hello")
-    assert run.call_args.args[0][:5] == ["wtype", "-M", "ctrl", "-M", "shift"]
+    assert run.call_args.args[0][:7] == ["wtype", "-s", "20", "-M", "ctrl", "-M", "shift"]
 
 
 def test_ibus_focused_does_not_paste(monkeypatch):
