@@ -37,3 +37,36 @@ def test_other_typers_never_claim_ibus():
 
 def test_clipboard_typer_pastes_from_clipboard():
     assert _manager("clipboard")[0].pastes_from_clipboard
+
+
+def _component(monkeypatch, tmp_path, installed: bool) -> None:
+    from voiceio.ibus import install
+    dest = tmp_path / "voiceio.xml"
+    if installed:
+        dest.write_text("x")
+    monkeypatch.setattr(install, "COMPONENT_DEST", dest)
+    monkeypatch.setattr(install, "refresh_stale_launcher", lambda: False)
+
+
+def test_start_never_waits_for_ibus(monkeypatch, tmp_path):
+    """The hotkey and the mic start after prepare(): waiting for ibus-daemon
+    there kept them dead for 15 s on every start without IBus."""
+    _component(monkeypatch, tmp_path, installed=True)
+    mgr, ibus = _manager("ydotool")
+    came, swapped = threading.Event(), threading.Event()
+    ibus.wait_for_daemon.side_effect = lambda: came.wait(5)
+    mgr.try_upgrade = lambda reason: swapped.set()
+    mgr.prepare()                   # returns while the wait still runs
+    assert not swapped.is_set()
+    came.set()
+    assert swapped.wait(5)
+
+
+def test_ibus_is_not_awaited_where_it_cannot_come(monkeypatch, tmp_path):
+    _component(monkeypatch, tmp_path, installed=False)
+    assert not _manager("ydotool")[0]._ibus_may_come()      # never set up
+    _component(monkeypatch, tmp_path, installed=True)
+    mgr, _ = _manager("ydotool")
+    assert mgr._ibus_may_come()
+    mgr._method = "ydotool"                                 # the user chose another
+    assert not mgr._ibus_may_come()

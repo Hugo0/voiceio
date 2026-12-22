@@ -651,10 +651,10 @@ class IBusSession:
         from voiceio.ibus.install import daemon_running
         log.info("IBus preferred but not available yet, waiting for ibus-daemon...")
         for i in range(polls):
-            time.sleep(interval)
             if daemon_running():
-                log.info("IBus daemon ready after %.1fs, re-probing typers", (i + 1) * interval)
+                log.info("IBus daemon ready after %.1fs, re-probing typers", i * interval)
                 return True
+            time.sleep(interval)
         return False
 
     def shutdown(self) -> None:

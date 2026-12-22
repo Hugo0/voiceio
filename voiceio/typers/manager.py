@@ -90,31 +90,31 @@ class TyperManager:
             # Register the engine but never claim the input source at boot —
             # the instance is created on first activation (record start).
             self._ibus.ensure_engine(activate=False)
-        else:
-            # IBus daemon may not be ready at startup (race with graphical
-            # session). If IBus is in the preferred chain but wasn't selected,
-            # wait briefly and re-probe. Re-fetch the chain after env refresh
-            # so we don't use a stale "clipboard-only" chain from when
-            # platform=unknown.
-            chain = typer_chain._get_chain(self.platform)
-            if "ibus" in chain and self.typer.name != "ibus":
-                self.typer = self.wait_for_ibus() or self.typer
+        elif self._ibus_may_come():
+            threading.Thread(target=self.await_ibus, daemon=True, name="ibus-wait").start()
 
-    def wait_for_ibus(self) -> TyperBackend | None:
-        """At login voiceio may start before ibus-daemon: wait briefly and
-        switch to the IBus typer instead of settling on a broken fallback."""
-        if self._ibus.wait_for_daemon():
-            from voiceio.ibus.install import refresh_stale_launcher
-            refresh_stale_launcher()
-            try:
-                typer = typer_chain.select(self.platform, self._method, **self._options)
-                if typer.name == "ibus":
-                    self._ibus.ensure_engine(activate=False)
-                    return typer
-            except RuntimeError:
-                pass
-        log.warning("IBus daemon did not start in time, using fallback typer: %s", self.typer.name)
-        return None
+    def _ibus_may_come(self) -> bool:
+        """Can waiting for ibus-daemon end on the IBus typer? Only where
+        voiceio is set up for IBus and nothing else was chosen."""
+        from voiceio.ibus import install
+        return (self._method in ("", "auto", "ibus")
+                and "ibus" in typer_chain._get_chain(self.platform)
+                and self.platform.input_method != "fcitx"
+                and install.COMPONENT_DEST.exists())
+
+    def await_ibus(self) -> None:
+        """At login voiceio may start before ibus-daemon: wait for it and
+        switch to the IBus typer. In its own thread: the hotkey and the mic
+        work meanwhile, with the typer that was selected (waiting for it
+        first kept both dead for 15 s wherever IBus never came)."""
+        if not self._ibus.wait_for_daemon():
+            log.warning("IBus daemon did not start in time, using fallback typer: %s",
+                        self.typer.name)
+            return
+        from voiceio.ibus.install import refresh_stale_launcher
+        refresh_stale_launcher()
+        if not self._shutdown.is_set():
+            self.try_upgrade(reason="ibus-ready")   # the watchdog retries if not IDLE
 
     # ── Runtime fallback ────────────────────────────────────────────────
 
