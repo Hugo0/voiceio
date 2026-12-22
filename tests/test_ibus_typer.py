@@ -68,9 +68,12 @@ def mock_socket(tmp_path):
 
 
 class TestIBusTyper:
-    def test_type_text_sends_commit(self, mock_socket):
+    def test_type_text_sends_commit(self, mock_socket, monkeypatch):
         messages, _, wait_for = mock_socket
         typer = IBusTyper()
+        # The mock socket doesn't answer focus queries: say the engine has
+        # focus, else the typer pastes (and on macOS pbcopy succeeds).
+        monkeypatch.setattr(typer, "_engine_has_focus", lambda: True)
         typer.type_text("Hello world")
         assert wait_for("commit:Hello world")
         assert "commit:Hello world" in messages
