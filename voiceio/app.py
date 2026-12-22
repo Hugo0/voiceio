@@ -72,6 +72,13 @@ def _write_state_file(text: str) -> None:
         pass
 
 
+def _limit_label(secs: float) -> str:
+    """audio.max_recording_secs for a notification: "30 min", "90 s"."""
+    if secs >= 60 and secs % 60 == 0:
+        return f"{int(secs // 60)} min"
+    return f"{secs / 60:.1f} min" if secs >= 60 else f"{secs:g} s"
+
+
 def _read_state_file() -> str:
     try:
         return config.STATE_PATH.read_text().strip()
@@ -745,6 +752,14 @@ class VoiceIO:
                     "VoiceIO: stopped — no speech detected",
                     "Recording auto-stopped after silence.",
                 )
+        elif reason == "max_duration":
+            # The hotkey was likely left on: say why the recording ended, and
+            # that nothing was lost.
+            from voiceio import feedback
+            feedback.notify(
+                f"VoiceIO: recording reached {_limit_label(self.cfg.audio.max_recording_secs)}",
+                "Stopped and transcribed.",
+            )
         threading.Thread(target=self._request_stop, args=(rid,), daemon=True).start()
 
     def _warn_if_nothing_captured(self, final_text: str, gen: int) -> None:

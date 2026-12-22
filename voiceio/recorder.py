@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Callable
 
 import numpy as np
 
+from voiceio import config
 from voiceio.audio_source import AudioBuffer, SpeechSpans
 from voiceio.platform import LazySounddevice
 
@@ -33,12 +34,12 @@ _MAX_REVIVES = 2
 _LIVE_SIGNAL_SECS = 1.0
 # The decoder contract and the VAD are 16 kHz mono; capture runs at it (the
 # PortAudio host API, PipeWire or Pulse, resamples the device's own rate).
-CAPTURE_RATE = 16000
+CAPTURE_RATE = config.CAPTURE_SAMPLE_RATE
 # A recording that reaches this length is stopped and decoded like any other
 # (auto-stop reason "max_duration"): a hotkey left on in a room whose noise
 # never lets the silence or muted-mic auto-stops fire would otherwise grow
 # memory and the crash spool for as long as the daemon runs (~230 MB an hour).
-MAX_RECORDING_SECS = 30 * 60
+MAX_RECORDING_SECS = config.DEFAULT_MAX_RECORDING_SECS   # audio.max_recording_secs
 # Past the cap, audio keeps coming until the stop runs; this much more is
 # still kept, and only beyond it is new audio no longer appended.
 MAX_RECORDING_GRACE_SECS = 30

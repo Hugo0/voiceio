@@ -217,6 +217,9 @@ def _no_real_keyboards(monkeypatch):
 @pytest.fixture(autouse=True)
 def _isolate_user_state(tmp_path, monkeypatch):
     """Keep tests out of the user's real state dir (recordings, history)."""
+    # The old-log cleanup also rewrites the IBus engine's log in /tmp and
+    # $XDG_RUNTIME_DIR: never the developer's real one.
+    monkeypatch.setattr("voiceio.logscrub._runtime_dirs", lambda: [tmp_path / "run"])
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))  # voiceio.learn
     monkeypatch.setattr("voiceio.retention.RECORDINGS_DIR", tmp_path / "recordings")
     monkeypatch.setattr("voiceio.config.RECORDINGS_DIR", tmp_path / "recordings")

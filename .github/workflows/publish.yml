@@ -5,6 +5,51 @@ on:
     tags: ["v*"]
 
 jobs:
+  ci-gate:
+    # Gate: publish only a commit whose full CI workflow (Linux matrix, macOS,
+    # headless, real-window typing, lint) passed; `test` below is one Python
+    # on Linux. Waits for CI on this sha (the main-push run, or the tag run
+    # ci.yml starts for v* tags), up to 40 minutes. Any green run on the sha
+    # passes (a re-run that went green counts); once the tag's own run exists
+    # and every run has finished with none green, it fails.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Wait for a green CI run on this commit
+        run: |
+          deadline=$(( $(date +%s) + 40 * 60 ))
+          while :; do
+            runs="$(gh run list --commit "$GITHUB_SHA" --workflow CI --limit 20 \
+                      --json databaseId,status,conclusion,event,headBranch)" || runs="[]"
+            green="$(jq '[.[] | select(.status == "completed" and .conclusion == "success")] | length' <<<"$runs")"
+            pending="$(jq '[.[] | select(.status != "completed")] | length' <<<"$runs")"
+            total="$(jq 'length' <<<"$runs")"
+            # ci.yml's own run for this tag: until it exists, a failed main
+            # run is not the last word (it may have been a flake).
+            tag_run="$(jq --arg t "$GITHUB_REF_NAME" '[.[] | select(.headBranch == $t)] | length' <<<"$runs")"
+            if [ "$green" -gt 0 ]; then
+              echo "CI passed on $GITHUB_SHA:"
+              jq -r '.[] | select(.conclusion == "success") | "  run \(.databaseId) (\(.event) \(.headBranch))"' <<<"$runs"
+              exit 0
+            fi
+            if [ "$tag_run" -gt 0 ] && [ "$pending" -eq 0 ]; then
+              echo "::error title=CI is not green::No CI run on $GITHUB_SHA succeeded."
+              jq -r '.[] | "  run \(.databaseId) (\(.event) \(.headBranch)): \(.conclusion)"' <<<"$runs"
+              exit 1
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error title=CI gate timed out::No green CI run on $GITHUB_SHA after 40 minutes ($total found, $pending running)."
+              exit 1
+            fi
+            echo "Waiting for CI on $GITHUB_SHA ($total run(s), $pending running)..."
+            sleep 30
+          done
+
   test:
     # Gate: never publish a build whose tests fail (0.4.1 shipped on red CI).
     runs-on: ubuntu-latest
@@ -183,7 +228,7 @@ jobs:
           echo "::error title=.rpm test failed on openSUSE::The .rpm did not pass its install test on Tumbleweed, so it was NOT attached to the release. PyPI and the .deb are out. See the failed step above."
 
   publish:
-    needs: test
+    needs: [ci-gate, test]
     runs-on: ubuntu-latest
     environment: release
     permissions:

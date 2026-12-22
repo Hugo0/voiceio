@@ -200,6 +200,17 @@ def _cmd_doctor(args: argparse.Namespace) -> None:
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError) as e:
                 print(f"  Failed: {e}")
 
+    from voiceio import logscrub
+    if logscrub.pending():
+        from voiceio import pidlock
+        if pidlock.daemon_alive(_config.PID_PATH):
+            print("  Old log cleanup: runs at the daemon's next start "
+                  "(voiceio service restart); it can't while the daemon writes its log.")
+        else:
+            scrubbed = logscrub.scrub_once(daemon_running=False)
+            if scrubbed is not None:
+                print(f"  Old log cleanup: {scrubbed.summary()}.")
+
     if stale_paths and not install_env.running_ephemeral():
         fixed_any = _rewrite_stale_paths(stale_paths) or fixed_any
 

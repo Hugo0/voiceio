@@ -115,6 +115,11 @@ class ModelConfig:
             self.name = default_model(self.language)
 
 
+# The decoder contract and the VAD are 16 kHz mono (recorder.CAPTURE_RATE).
+CAPTURE_SAMPLE_RATE = 16000
+DEFAULT_MAX_RECORDING_SECS = 30 * 60
+
+
 @dataclass
 class AudioConfig:
     sample_rate: int = 16000
@@ -149,8 +154,24 @@ class AudioConfig:
     # remote desktops and KVMs up to seconds). Stopping keeps recording this
     # much longer, so words still on their way aren't cut off. 0..5000.
     input_latency_ms: int = 0
+    # A recording that reaches this length stops and is transcribed like any
+    # other, with a notification: a hotkey left on in steady room noise (which
+    # never lets the auto-stops above fire) would otherwise grow memory and
+    # the crash spool for as long as the daemon runs. 0 = no limit.
+    max_recording_secs: float = DEFAULT_MAX_RECORDING_SECS
 
     def __post_init__(self):
+        if self.sample_rate != CAPTURE_SAMPLE_RATE:
+            log.warning("audio.sample_rate = %r is not supported: voiceio always records at "
+                        "%d Hz (the speech models and the VAD need it), so it is ignored. "
+                        "Remove it from config.toml or set it to %d.",
+                        self.sample_rate, CAPTURE_SAMPLE_RATE, CAPTURE_SAMPLE_RATE)
+            self.sample_rate = CAPTURE_SAMPLE_RATE
+        secs = self.max_recording_secs
+        if not isinstance(secs, (int, float)) or isinstance(secs, bool) or secs < 0:
+            log.warning("audio.max_recording_secs %r: must be a number of seconds >= 0 "
+                        "(0 = no limit), using %d", secs, DEFAULT_MAX_RECORDING_SECS)
+            self.max_recording_secs = DEFAULT_MAX_RECORDING_SECS
         ms = self.input_latency_ms
         valid = isinstance(ms, (int, float)) and not isinstance(ms, bool)
         clamped = min(max(int(ms), 0), MAX_INPUT_LATENCY_MS) if valid else 0
