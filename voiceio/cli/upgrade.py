@@ -9,9 +9,9 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from voiceio.config import PYPI_NAME
+from voiceio.config import PYPI_NAME, REPO_URL
 
-RELEASES_URL = "https://github.com/Hugo0/voiceio/releases/latest"
+RELEASES_URL = f"{REPO_URL}/releases/latest"
 PYPI_JSON_URL = f"https://pypi.org/pypi/{PYPI_NAME}/json"
 
 

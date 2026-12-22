@@ -15,6 +15,7 @@ from voiceio import runtime_dir
 log = logging.getLogger(__name__)
 
 PYPI_NAME = "python-voiceio"
+REPO_URL = "https://github.com/Hugo0/voiceio"
 
 if sys.platform == "win32":
     _APP_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "voiceio"

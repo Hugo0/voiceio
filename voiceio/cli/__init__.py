@@ -221,6 +221,8 @@ def _cmd_setup(args: argparse.Namespace) -> None:
     offer_after_setup()
     from voiceio.hints import hint
     hint("test", "Run 'voiceio doctor --live' to try a quick recording")
+    from voiceio.ui import print_repo_line
+    print_repo_line()
 
 
 def _cmd_say(args: argparse.Namespace) -> None:

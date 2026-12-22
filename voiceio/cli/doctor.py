@@ -97,6 +97,7 @@ def _cmd_doctor(args: argparse.Namespace) -> None:
     print(format_report(report))
     print(format_usage(usage_findings()))
     from voiceio import telemetry
+    from voiceio.ui import print_repo_line
     if line := telemetry.status_line():
         print(line)
     from voiceio.replies import nudge
@@ -157,6 +158,7 @@ def _cmd_doctor(args: argparse.Namespace) -> None:
         if args.report or _offer_report(args, healthy and not report.warnings):
             _share_report(args, report, missing_deps, [p for p, _, _ in perm_issues])
         telemetry.offer()
+        print_repo_line()
         sys.exit(0 if healthy else 1)
 
     # Auto-fix mode
@@ -297,6 +299,7 @@ def _cmd_doctor(args: argparse.Namespace) -> None:
     if args.report or _offer_report(args, healthy):
         _share_report(args, report, missing_deps, [p for p, _, _ in perm_issues])
     telemetry.offer()
+    print_repo_line()
     sys.exit(0 if report.all_ok and not stale_paths else 1)
 
 
