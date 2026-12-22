@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+import unicodedata
 from typing import TYPE_CHECKING
 
 from voiceio.privacy import describe_transcript
@@ -33,6 +34,69 @@ def _common_prefix_len(a: str, b: str) -> int:
     return limit
 
 
+_ZWJ = "\u200d"
+
+
+def _extends(ch: str) -> bool:
+    """Whether `ch` belongs to the grapheme before it (no boundary before
+    it): combining marks, variation selectors, emoji skin-tone modifiers,
+    emoji tag characters, ZWJ."""
+    o = ord(ch)
+    return (ch == _ZWJ or unicodedata.category(ch) in ("Mn", "Me", "Mc")
+            or 0xFE00 <= o <= 0xFE0F or 0xE0100 <= o <= 0xE01EF
+            or 0x1F3FB <= o <= 0x1F3FF or 0xE0020 <= o <= 0xE007F)
+
+
+def _is_regional(ch: str) -> bool:
+    return 0x1F1E6 <= ord(ch) <= 0x1F1FF
+
+
+def _boundaries(text: str) -> list[int]:
+    """Code-point offsets where a grapheme cluster starts, plus len(text).
+
+    What one BackSpace removes in an editor: a letter with its combining
+    accents, an emoji with its skin tone or ZWJ-joined parts, a flag (two
+    regional indicators), CR LF. An approximation of UAX #29 that covers
+    those; anything else is one code point per cluster."""
+    out: list[int] = []
+    i, n = 0, len(text)
+    while i < n:
+        out.append(i)
+        ch = text[i]
+        i += 1
+        if ch == "\r" and i < n and text[i] == "\n":
+            i += 1
+            continue
+        if _is_regional(ch) and i < n and _is_regional(text[i]):
+            i += 1
+        while i < n:
+            if _extends(text[i]):
+                joined = text[i] == _ZWJ
+                i += 1
+                if joined and i < n:
+                    i += 1   # the emoji the ZWJ joins on
+                continue
+            break
+    out.append(n)
+    return out
+
+
+def grapheme_len(text: str) -> int:
+    """How many BackSpaces delete `text` (see _boundaries)."""
+    return len(_boundaries(text)) - 1 if text else 0
+
+
+def _grapheme_prefix_len(a: str, b: str) -> int:
+    """Longest common prefix of `a` and `b` that ends on a grapheme
+    boundary of both: never keep half of a cluster (an "e" whose accent
+    the final pass changed) and retype the rest of it."""
+    limit = _common_prefix_len(a, b)
+    ok = set(_boundaries(a)) & set(_boundaries(b))
+    while limit > 0 and limit not in ok:
+        limit -= 1
+    return limit
+
+
 def _clean_word(w: str) -> str:
     """Strip punctuation for fuzzy word matching."""
     return re.sub(r'[^\w]', '', w).lower()
@@ -49,12 +113,104 @@ def _word_match_len(old_words: list[str], new_words: list[str]) -> int:
     return count
 
 
-class TypedText:
-    """The text a session has shown through `typer`."""
+_UNSET = object()
 
-    def __init__(self, typer: TyperBackend):
+
+def _default_focus_probe() -> str | None:
+    from voiceio import focus
+    return focus.focused_identity()
+
+
+class TypedText:
+    """The text a session has shown through `typer`.
+
+    A keystroke typer edits blind: a BackSpace lands in whatever window has
+    focus now. So the window that had focus when the first word was typed
+    is remembered (where the session can tell, see focus.focused_identity),
+    and an edit that deletes is only sent while that window still has
+    focus. Once focus moved, or can no longer be told, or a typer call
+    failed halfway (how much reached the screen is unknown), what is
+    already typed is left as is: only words past it are typed.
+    """
+
+    def __init__(self, typer: TyperBackend, focus_probe=None):
         self.typer = typer
         self.text = ""
+        self._probe = focus_probe or _default_focus_probe
+        self._target = _UNSET      # focus identity when text was first typed
+        self._unsafe = False       # deleting could hit text that is not ours
+
+    # ── where the keystrokes go ─────────────────────────────────────────
+
+    def _note_target(self) -> None:
+        """Before typing into an empty display: remember where it goes."""
+        if self.text:
+            return
+        try:
+            self._target = self._probe()
+        except Exception:  # noqa: BLE001 — unknown focus: no protection
+            log.debug("Focus probe failed", exc_info=True)
+            self._target = None
+        self._unsafe = False
+
+    def _check_target(self) -> None:
+        """Latch unsafe once focus is not where our text was typed."""
+        if self._unsafe or self._target is _UNSET or self._target is None:
+            return
+        try:
+            now = self._probe()
+        except Exception:  # noqa: BLE001
+            now = None
+        if now != self._target:
+            self._unsafe = True
+            log.info("Focus moved since the dictation was typed: "
+                     "text already typed is left as is, no corrections")
+
+    def may_delete(self) -> bool:
+        """Whether a BackSpace now lands on the text this display typed."""
+        self._check_target()
+        return not self._unsafe
+
+    def _type(self, text: str) -> None:
+        if not self.text:
+            self._note_target()
+        else:
+            self._check_target()
+        try:
+            self.typer.type_text(text)
+        except Exception:
+            # Some of it may be on screen: nothing to delete safely anymore.
+            self._unsafe = True
+            raise
+
+    def _delete(self, n: int) -> None:
+        """Delete the last `n` code points of the text (a grapheme boundary):
+        one BackSpace per grapheme cluster, not per code point."""
+        try:
+            self.typer.delete_chars(grapheme_len(self.text[len(self.text) - n:]))
+        except Exception:
+            self._unsafe = True
+            raise
+        # Confirmed: those characters are gone, whatever fails next.
+        self.text = self.text[:-n] if n < len(self.text) else ""
+
+    def _append_tail(self, new_text: str) -> None:
+        """Non-destructive: type only the words of `new_text` past the
+        ones already on screen (by count)."""
+        old_words = self.text.split()
+        new_words = new_text.split()
+        if len(new_words) <= len(old_words):
+            log.info("Leaving the typed text as is (%d chars), not corrected",
+                     len(self.text))
+            return
+        tail = " ".join(new_words[len(old_words):])
+        to_type = (" " + tail) if self.text else tail
+        self._type(to_type)
+        self.text += to_type
+        log.info("Typed the new words only (%s), the rest left as typed",
+                 describe_transcript(tail))
+
+    # ── edits ───────────────────────────────────────────────────────────
 
     def commit_preview(self) -> None:
         """Commit a preview that only exists as a preedit — when the final
@@ -70,7 +226,12 @@ class TypedText:
         if isinstance(self.typer, StreamingTyper):
             self.typer.clear_preedit()
         elif self.text:
-            self.typer.delete_chars(len(self.text))
+            if not self.may_delete():
+                log.info("Not deleting the typed text (%d chars): focus moved",
+                         len(self.text))
+                self.text = ""
+                return
+            self._delete(len(self.text))
         self.text = ""
 
     def apply(self, new_text: str, final: bool = False) -> None:
@@ -102,16 +263,16 @@ class TypedText:
 
         if not old:
             # First transcription, just type it
-            self.typer.type_text(new_text)
+            self._type(new_text)
             self.text = new_text
             log.debug("Initial: %s", describe_transcript(new_text))
             return
 
         # Short text: allow full replacement (Whisper still warming up)
-        if len(old.split()) <= 2:
-            self.typer.delete_chars(len(old))
+        if len(old.split()) <= 2 and self.may_delete():
+            self._delete(len(old))
             time.sleep(DELETE_SETTLE_SECS)
-            self.typer.type_text(new_text)
+            self._type(new_text)
             self.text = new_text
             log.debug("Replaced short text: %s", describe_transcript(new_text))
             return
@@ -124,7 +285,7 @@ class TypedText:
         if matched >= len(old_words) and len(new_words) > matched:
             new_tail = " ".join(new_words[matched:])
             to_type = " " + new_tail
-            self.typer.type_text(to_type)
+            self._type(to_type)
             self.text = old + to_type
             log.debug("Appended: %s", describe_transcript(to_type.strip()))
         else:
@@ -136,15 +297,18 @@ class TypedText:
     def _final_correction(self, new_text: str) -> None:
         """Final pass: char-level diff to fix accumulated drift."""
         old = self.text
-        prefix_len = _common_prefix_len(old, new_text)
+        prefix_len = _grapheme_prefix_len(old, new_text)
         to_delete = len(old) - prefix_len
         to_type = new_text[prefix_len:]
 
         if to_delete > 0:
+            if not self.may_delete():
+                self._append_tail(new_text)
+                return
             log.debug("Final correction: delete %d, type %s", to_delete, describe_transcript(to_type))
-            self.typer.delete_chars(to_delete)
+            self._delete(to_delete)
             time.sleep(DELETE_SETTLE_SECS)
         if to_type:
-            self.typer.type_text(to_type)
+            self._type(to_type)
 
         self.text = new_text

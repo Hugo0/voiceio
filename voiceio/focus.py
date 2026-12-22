@@ -117,6 +117,49 @@ def focused_window(*, xwayland: bool = False) -> FocusedWindow | None:
     return None
 
 
+def _first_id(*vals) -> str | None:
+    for v in vals:
+        if v not in (None, ""):
+            return str(v)
+    return None
+
+
+def _sway_focused_id() -> str | None:
+    stack = [_json(["swaymsg", "-t", "get_tree"])]
+    while stack:
+        node = stack.pop()
+        if not isinstance(node, dict):
+            continue
+        if node.get("focused"):
+            return _first_id(node.get("id"))
+        stack.extend(node.get("nodes", []) + node.get("floating_nodes", []))
+    return None
+
+
+def focused_identity() -> str | None:
+    """A token naming the focused window (compositor id or X11 window id),
+    or None when this session cannot tell. Equal tokens mean the same
+    window; used to decide whether keystrokes that edit text already typed
+    still land where that text is. Never asks XWayland on a Wayland
+    session: its answer is wrong whenever a native window has focus."""
+    env = os.environ
+    if env.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        w = _json(["hyprctl", "activewindow", "-j"])
+        return f"hyprland:{w['address']}" if isinstance(w, dict) and w.get("address") else None
+    if env.get("SWAYSOCK"):
+        wid = _sway_focused_id()
+        return f"sway:{wid}" if wid else None
+    if env.get("NIRI_SOCKET"):
+        w = _json(["niri", "msg", "-j", "focused-window"])
+        wid = _first_id(w.get("id")) if isinstance(w, dict) else None
+        return f"niri:{wid}" if wid else None
+    wayland = env.get("XDG_SESSION_TYPE") == "wayland" or bool(env.get("WAYLAND_DISPLAY"))
+    if env.get("DISPLAY") and not wayland:
+        wid = (_run(["xdotool", "getactivewindow"]) or "").strip()
+        return f"x11:{wid}" if wid else None
+    return None
+
+
 def is_terminal(window: FocusedWindow | None) -> bool:
     if window is None:
         return False

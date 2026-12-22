@@ -157,9 +157,16 @@ def read(path: Path | None = None, limit: int = 0) -> list[dict]:
 
 
 def last_text(path: Path | None = None) -> str | None:
-    """The most recent dictation, or None."""
-    entries = read(path, limit=1)
-    return (entries[0].get("text") or None) if entries else None
+    """The most recent dictation, or None. A result kept only because a
+    newer dictation superseded it was written after that one, but it is
+    not the latest dictation."""
+    for entry in read(path, limit=_LAST_SCAN):
+        if not entry.get("superseded"):
+            return entry.get("text") or None
+    return None
+
+
+_LAST_SCAN = 20   # entries searched past superseded ones
 
 
 def search(query: str, path: Path | None = None) -> list[dict]:

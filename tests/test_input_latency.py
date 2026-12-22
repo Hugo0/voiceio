@@ -95,7 +95,8 @@ def test_toggle_press_during_tail_keeps_recording(tray):
     assert _cues(vio) == [False, True]       # stop chime, then the start chime again
     tray.set_recording.assert_called_with(True)
     tray.set_processing.assert_called_with(False)
-    vio.recorder.set_on_auto_stop.assert_called_with(vio._on_auto_stop)
+    rearmed = vio.recorder.set_on_auto_stop.call_args.args[0]
+    assert rearmed.func == vio._on_auto_stop and rearmed.keywords == {"rid": 1}
     # The next stop press stops the same recording, after its own tail.
     vio.cfg.audio.input_latency_ms = 50
     _after_debounce(vio)

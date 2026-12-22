@@ -1014,6 +1014,8 @@ class TestZombieStreamRecovery:
         app.cfg.data.capture_context = False
         app._start_cue_secs.return_value = 0.0
         app._last_hotkey = 0.0
+        app._start_recording = lambda rid, cue_at: app_mod.VoiceIO._start_recording(
+            app, rid, cue_at)
         with patch.object(app_mod.time, "sleep"):
             app_mod.VoiceIO._do_start(app)
         app.recorder.reopen_stream.assert_called_once()

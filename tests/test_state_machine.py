@@ -565,19 +565,29 @@ class TestAdversarialConcurrencyRegressions:
         assert vio._state is DaemonState.IDLE
 
     def test_do_stop_recorder_exception_never_strands_finalizing(self):
-        """If recorder.stop() raises, the daemon must not be left in FINALIZING
-        with no finalizer thread."""
+        """If recorder.stop() raises, the stop still completes (F14:
+        transactional): a finalizer runs with no audio (the interim text
+        is what is kept) and ends FINALIZING; the daemon is never left
+        RECORDING with capture gone, nor FINALIZING with no finalizer."""
         vio = _make_vio(streaming=True)
         vio._state = DaemonState.RECORDING
         vio._recording = 3
-        vio._session = MagicMock()
+        session = MagicMock()
+        session.stop.return_value = ""
+        session.interim_text = ""
+        vio._session = session
         vio.recorder.stop.side_effect = OSError("device disconnected")
 
-        with pytest.raises(OSError):
-            vio._do_stop()
+        vio._do_stop()
 
-        assert vio._state is not DaemonState.FINALIZING
+        session.detach.assert_called_once()
+        for _ in range(100):
+            if vio._state is DaemonState.IDLE:
+                break
+            time.sleep(0.02)
+        assert vio._state is DaemonState.IDLE
         assert vio._finalizing is None
+        assert session.stop.call_args.args[0] is None   # no audio: never the live recorder
 
     def test_finalize_exception_after_cancel_discards_wav_and_clears_cancelled(self, tmp_path):
         from voiceio import retention

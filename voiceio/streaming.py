@@ -6,6 +6,7 @@ when the user stops. What reaches the screen, and how, is display.TypedText.
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 import subprocess
@@ -137,6 +138,11 @@ def _join_at_cut(left: str, right: str, across: str) -> str:
 
 
 _TYPER_FAIL_THRESHOLD = 3  # consecutive failures before signalling re-probe
+# How long a final pass waits for the previous dictation's finalizer to
+# finish typing before it types its own text (see set_after).
+_PRIOR_OUTPUT_WAIT_SECS = 10.0
+# stop() called without a snapshot: read the recorder once, at the stop.
+_OMITTED = object()
 
 
 class StreamingSession:
@@ -211,6 +217,22 @@ class StreamingSession:
         # stop() decode the rest in parallel instead of waiting for it.
         self._freeze_pending_end: int | None = None
         self._apply_lock = threading.Lock()
+        # The text pipeline runs outside the apply lock (it can be slow: LLM
+        # post-correction), so cancel() never waits behind it.
+        self._pipeline_lock = threading.Lock()
+        # The previous dictation's session while it may still type (its
+        # final pass): this one shows nothing until that one is done, so the
+        # two never edit each other's text. See set_after().
+        self._after: StreamingSession | None = None
+        # Set once this session will type nothing more.
+        self.output_done = threading.Event()
+        # The final text as decoded and processed, whether or not it reached
+        # the screen (a failed injection must not lose it: history keeps it).
+        self._result: str | None = None
+        # Per-recording post-processing context for the final pass (see
+        # Engine.final_pass); None: whatever the pipeline holds.
+        self._final_context: Callable[[], contextlib.AbstractContextManager] | None = None
+        self.delivery_failed = False
         self._worker_thread: threading.Thread | None = None
         self._final_audio: np.ndarray | None = None  # set on stop
         # The recorder's speech spans as of the stop, for the final pass
@@ -254,6 +276,38 @@ class StreamingSession:
         """
         self._is_current = is_current
 
+    def set_after(self, prior: StreamingSession | None) -> None:
+        """Show nothing until `prior` (the dictation stopped before this one,
+        still finalizing) has typed its final text: its char-level correction
+        deletes back from the end of what IT typed, so it must never run
+        after this session typed past that."""
+        self._after = prior
+
+    def set_final_context(self, factory) -> None:
+        """`factory()` gives the context manager the final pipeline runs
+        in: this recording's title and vocabulary, set atomically."""
+        self._final_context = factory
+
+    def finish_output(self) -> None:
+        """This session types nothing more (stopped, cancelled, or its
+        finalizer is gone): a later session may show its text."""
+        self.output_done.set()
+
+    def _prior_busy(self, final: bool) -> bool:
+        """True while the previous session may still type (an interim then
+        skips the display; a final waits for it, bounded)."""
+        prior = self._after
+        if prior is None or prior.output_done.is_set():
+            self._after = None
+            return False
+        if not final:
+            return True
+        if not prior.output_done.wait(_PRIOR_OUTPUT_WAIT_SECS):
+            log.warning("Previous dictation still finalizing after %.0fs; typing anyway",
+                        _PRIOR_OUTPUT_WAIT_SECS)
+        self._after = None
+        return False
+
     def set_typer(self, typer: TyperBackend) -> None:
         """Swap the output backend mid-session (used when the user switches
         the input source away from voiceio and we fall back to clipboard).
@@ -278,6 +332,14 @@ class StreamingSession:
         elif getattr(recorder, "_on_speech_pause", None) == self._on_vad_pause:
             recorder.set_on_speech_pause(None)
 
+    def detach(self) -> None:
+        """The recording stopped: end interim passes and let go of the
+        recorder now, synchronously — it may be recording the next
+        dictation before the final pass (stop()) even starts."""
+        self._stop_event.set()
+        self._pending.set()
+        self._detach_recorder()
+
     def start(self) -> None:
         """Begin streaming. Recorder must already be started by caller."""
         self._recorder.set_on_speech_pause(self._on_vad_pause)
@@ -287,25 +349,27 @@ class StreamingSession:
         self._worker_thread.start()
         log.debug("Streaming session started (gen=%d)", self._generation)
 
-    def stop(self, audio: np.ndarray | None = None,
+    def stop(self, audio=_OMITTED,
              speech: SpeechSpans | None = None) -> str:
         """Stop streaming, run final transcription, return full text.
 
         Args:
             audio: Final audio snapshot from recorder.stop(). The session
-                   uses this for the final transcription instead of reading
-                   from the recorder (which may have been restarted).
+                   uses this for the final transcription and never reads
+                   the recorder (which may be recording the next dictation
+                   by now). None means the recording kept nothing: no final
+                   pass. Omitted, the recorder is read once, here.
             speech: Where the recorder's VAD heard speech in `audio` and
                    where the stop press began the tail
                    (recorder.speech_spans() at the stop). The final pass
                    decodes the tail after the press only up to its speech.
         """
+        if audio is _OMITTED:
+            recorder = self._recorder
+            audio = recorder.get_audio_so_far() if recorder is not None else None
         self._final_audio = audio
         self._final_speech = speech
-        self._stop_event.set()
-        self._pending.set()  # wake the worker so it exits
-        if audio is not None:
-            self._detach_recorder()
+        self.detach()   # wake the worker so it exits; never read the recorder again
         try:
             if self._cancelled:
                 return self._display.text
@@ -316,9 +380,13 @@ class StreamingSession:
             if self._freeze_lock.acquire(timeout=transcribe_timeout(dur) + 2):
                 try:
                     if not self._cancelled:
-                        self._transcribe_and_apply(min_seconds=0.5, final=True, pre=pre)
-                except Exception:
-                    log.exception("Final transcribe/apply error")
+                        # Every snapshot the recorder kept is decoded (it
+                        # already dropped sub-0.3s takes).
+                        self._transcribe_and_apply(min_seconds=0.0, final=True, pre=pre)
+                except Exception as e:
+                    # Not the transcript: a typer error can carry its argv.
+                    log.error("Final transcribe/apply error (%s)", type(e).__name__)
+                    log.debug("Final transcribe/apply error", exc_info=True)
                 finally:
                     self._freeze_lock.release()
             else:
@@ -328,7 +396,10 @@ class StreamingSession:
             self._final_audio = None  # release memory
             self._final_speech = None
             self._detach_recorder()
+            self.finish_output()
         log.debug("Streaming session stopped, typed: %s", describe_transcript(self._display.text))
+        if self._result is not None and not self._cancelled:
+            return self._result
         return self._display.text
 
     def set_bias(self, bias: Bias) -> None:
@@ -341,14 +412,18 @@ class StreamingSession:
         """Abandon the dictation: stop decoding and take back what was shown
         (IBus preedit cleared, typed interim words deleted). False when the
         final text is already out — too late to cancel."""
-        self._stop_event.set()
-        self._pending.set()
-        self._detach_recorder()
+        self.detach()
         with self._apply_lock:
             if self._final_shown:
                 return False
             self._cancelled = True
-            self._display.clear()
+            try:
+                self._display.clear()
+            except Exception as e:  # noqa: BLE001 — cancelled all the same
+                log.warning("Cancel: could not take back the typed text (%s)",
+                            type(e).__name__)
+            finally:
+                self.finish_output()
         log.debug("Streaming session cancelled (gen=%d)", self._generation)
         return True
 
@@ -513,8 +588,9 @@ class StreamingSession:
         O(recording).
         """
         recorder = self._recorder
-        if final and self._final_audio is not None:
-            # Use the snapshot passed to stop() — recorder may be gone
+        if final:
+            # Only the snapshot passed to stop(): the recorder may be on the
+            # next dictation already.
             audio = self._final_audio
         elif recorder is not None:
             audio = recorder.get_audio_so_far()
@@ -582,7 +658,14 @@ class StreamingSession:
                         "transcribe": round(time.monotonic() - t0, 3),
                         "decode_failed": True,
                     }
-                    self._commit_interim_on_final()
+                    if self._frozen_raw and not self._display.text.strip():
+                        # The frozen part decoded fine and was never shown
+                        # (freezes skip the display): it is the result.
+                        self.raw_final_text = self._frozen_raw
+                        self.final_segments = list(self._frozen_segments)
+                        self._process_and_display(self._frozen_raw, audio, final=True)
+                    else:
+                        self._commit_interim_on_final()
                 return
             tail_text = result.text
             tail_segments = list(result.segments)
@@ -635,22 +718,37 @@ class StreamingSession:
                 self._commit_interim_on_final()
                 return
 
-        with self._apply_lock:
-            # Re-check under the lock: the final pass may have committed while
-            # this interim was decoding.
-            if not final and self._stop_event.is_set():
-                return
-            self._process_and_display(raw, audio, final)
+        self._process_and_display(raw, audio, final)
 
     def _process_and_display(self, raw: str, audio: np.ndarray, final: bool) -> None:
-        if raw:
-            t1 = time.monotonic()
+        if not raw:
+            return
+        t1 = time.monotonic()
+        context = (self._final_context() if final and self._final_context is not None
+                   else contextlib.nullcontext())
+        with self._pipeline_lock, context:
+            if self._cancelled or (not final and self._stop_event.is_set()):
+                return
             processed = self._pipeline(raw, final=final)
-            text, abort = processed.text, processed.abort
-            if final:
-                self.final_latency["pipeline"] = round(time.monotonic() - t1, 3)
-                if "postcorrect" in processed.timings:
-                    self.final_latency["postcorrect"] = processed.timings["postcorrect"]
+        text, abort = processed.text, processed.abort
+        if final:
+            self.final_latency["pipeline"] = round(time.monotonic() - t1, 3)
+            if "postcorrect" in processed.timings:
+                self.final_latency["postcorrect"] = processed.timings["postcorrect"]
+        prior_busy = self._prior_busy(final)
+        with self._apply_lock:
+            # Re-check under the lock: the final pass may have committed while
+            # this interim was decoding, or the dictation was cancelled.
+            if self._cancelled or (not final and self._stop_event.is_set()):
+                return
+            if prior_busy:
+                # The previous dictation is still typing: show nothing yet.
+                if self._on_interim and text and not abort:
+                    try:
+                        self._on_interim(text)
+                    except Exception:
+                        log.debug("on_interim callback failed", exc_info=True)
+                return
             if abort:
                 # A voice command wiped the utterance — discard frozen text
                 # too, or the next pass would resurrect it.
@@ -662,6 +760,9 @@ class StreamingSession:
                 if final and not self._may_show_final():
                     self._display.text = ""
                     return
+                if final:
+                    self._final_shown = True
+                    self._result = ""
                 self._display.clear()
                 return
 
@@ -675,6 +776,13 @@ class StreamingSession:
                         self._on_interim(text)
                     except Exception:
                         log.debug("on_interim callback failed", exc_info=True)
+            elif final:
+                # Processing removed the whole utterance ("Um."): take back
+                # the interim words, nothing stays typed.
+                self._result = ""
+                if self._may_show_final():
+                    self._final_shown = True
+                    self._display.clear()
 
     def _commit_interim_on_final(self) -> None:
         """Commit whatever interim text we have when the final pass yields none."""
@@ -688,8 +796,19 @@ class StreamingSession:
         # final path.
         if final and not self._may_show_final():
             log.debug("Final output suppressed: session superseded or cancelled")
-            self._display.text = new_text
+            if not self._cancelled:
+                self._result = new_text
+                self._display.text = new_text
             return
         if final:
             self._final_shown = True
+            self._result = new_text
+            try:
+                self._display.apply(new_text, final=True)
+            except Exception:
+                # Decoded but not (fully) typed: the text is kept (history,
+                # paste-last); nothing replays it on its own.
+                self.delivery_failed = True
+                raise
+            return
         self._display.apply(new_text, final=final)

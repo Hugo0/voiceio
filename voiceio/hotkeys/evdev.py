@@ -1,8 +1,10 @@
 """Evdev hotkey backend: reads /dev/input directly."""
 from __future__ import annotations
 
+import inspect
 import logging
 import os
+import queue
 import select
 import shlex
 import threading
@@ -89,12 +91,33 @@ def access_hint() -> str:
     )
 
 
+# Keyboards that exist to inject keystrokes (ydotool's daemon): what they
+# type is voiceio's own output (a Ctrl+V paste), never a hotkey press.
+_INJECTOR_NAMES = ("ydotoold", "ydotool", "dotool")
+
+
+def _is_injector(dev) -> bool:
+    name = str(getattr(dev, "name", "") or "").lower()
+    return any(n in name for n in _INJECTOR_NAMES)
+
+
+def _accepts_at(fn) -> bool:
+    """Whether a hotkey callback takes the event's arrival time (`at=`)."""
+    try:
+        return "at" in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+
+
 class _Combo:
     """Key events → hotkey edges, shared by every keyboard's reader thread.
 
-    A press fires when the key goes down with its modifiers held (debounced);
-    the release fires when that same key comes up — only after a press that
-    fired, whatever happened to the modifiers meanwhile.
+    A press fires when the key goes down with its modifiers held on the same
+    keyboard (debounced): a modifier held on one device and a key another
+    device sends (synthetic input) are not a chord. The release fires when
+    that same key comes up on that keyboard — only after a press that
+    fired, whatever happened to the modifiers meanwhile — or when that
+    keyboard goes away with the key still down.
     """
 
     _UP, _DOWN = 0, 1   # evdev key values; 2 is autorepeat, ignored
@@ -102,28 +125,42 @@ class _Combo:
     def __init__(self, key_code: int, required: list[set[int]]):
         self._key = key_code
         self._required = required
-        self._pressed: set[int] = set()
+        self._pressed: dict[object, set[int]] = {}
         self._last_press = float("-inf")
         self._fired = False
+        self._fired_by: object = None
 
-    def feed(self, code: int, value: int, now: float) -> str | None:
+    def feed(self, code: int, value: int, now: float, device: object = None) -> str | None:
+        pressed = self._pressed.setdefault(device, set())
         if value == self._DOWN:
-            self._pressed.add(code)
-            if (code == self._key and all(group & self._pressed for group in self._required)
+            pressed.add(code)
+            if (code == self._key and all(group & pressed for group in self._required)
                     and now - self._last_press >= DEBOUNCE_SECS):
                 self._last_press = now
                 self._fired = True
+                self._fired_by = device
                 return "press"
         elif value == self._UP:
-            self._pressed.discard(code)
-            if code == self._key and self._fired:
+            pressed.discard(code)
+            if code == self._key and self._fired and self._fired_by == device:
                 self._fired = False
+                self._fired_by = None
                 return "release"
         return None
 
-    def clear_pressed(self) -> None:
-        """Drop held modifier state if a keyboard disconnects mid-chord."""
-        self._pressed.clear()
+    def clear_pressed(self, device: object = None) -> str | None:
+        """A keyboard disconnected (None: all of them): drop its held keys.
+        "release" when it held the key of the press that fired — it will
+        never send that key-up, and push-to-talk must not record on."""
+        if device is None:
+            self._pressed.clear()
+        else:
+            self._pressed.pop(device, None)
+        if self._fired and (device is None or self._fired_by == device):
+            self._fired = False
+            self._fired_by = None
+            return "release"
+        return None
 
 
 def _device_sig(path: Path) -> tuple[int, int, int] | None:
@@ -232,6 +269,14 @@ class EvdevHotkey:
                 dev = evdev.InputDevice(str(path))
             except (PermissionError, OSError):
                 return None
+            if _is_injector(dev):
+                log.info("Evdev: ignoring %s (%s): a keystroke injector, not a keyboard",
+                         path, getattr(dev, "name", "?"))
+                try:
+                    dev.close()
+                except OSError:
+                    pass
+                return None
             try:
                 caps = dev.capabilities(verbose=False)
                 if ecodes.EV_KEY in caps:
@@ -259,6 +304,37 @@ class EvdevHotkey:
         self._watched = watched
         self._dev_lock = dev_lock
 
+        # Edges are handled on a thread of their own, in order, stamped with
+        # when the key event arrived: a start that takes a second (a cold
+        # mic) must not keep the reader from seeing the key come up, nor
+        # make a 50 ms tap look like a hold.
+        edges: queue.Queue = queue.Queue()
+        self._edges = edges
+        press_at = _accepts_at(on_trigger)
+        release_at = on_release is not None and _accepts_at(on_release)
+
+        def dispatch_loop() -> None:
+            while True:
+                item = edges.get()
+                if item is None:
+                    return
+                edge, at = item
+                try:
+                    if edge == "press":
+                        on_trigger(at=at) if press_at else on_trigger()
+                    elif on_release is not None:
+                        on_release(at=at) if release_at else on_release()
+                except Exception:
+                    log.exception("Hotkey %s handler failed", edge)
+
+        self._dispatch_thread = threading.Thread(target=dispatch_loop, daemon=True,
+                                                 name="evdev-hotkey")
+        self._dispatch_thread.start()
+
+        def emit(edge: str | None, at: float) -> None:
+            if edge == "press" or (edge == "release" and on_release is not None):
+                edges.put((edge, at))
+
         def read_device(path_str: str, dev: evdev.InputDevice) -> None:
             try:
                 while not self._stop_event.is_set():
@@ -268,17 +344,16 @@ class EvdevHotkey:
                     for event in dev.read():
                         if event.type != ecodes.EV_KEY:
                             continue
+                        now = time.monotonic()
                         with lock:
-                            edge = combo_state.feed(event.code, event.value, time.monotonic())
-                        if edge == "press":
-                            on_trigger()
-                        elif edge == "release" and on_release is not None:
-                            on_release()
+                            edge = combo_state.feed(event.code, event.value, now, path_str)
+                        emit(edge, now)
             except (OSError, ValueError):
                 if not self._stop_event.is_set():
                     log.info("Evdev keyboard disconnected: %s", path_str)
                     with lock:
-                        combo_state.clear_pressed()
+                        edge = combo_state.clear_pressed(path_str)
+                    emit(edge, time.monotonic())
             finally:
                 try:
                     dev.close()
@@ -374,6 +449,13 @@ class EvdevHotkey:
                 watched.clear()
             for t in threads:
                 t.join(timeout=1.0)
+        edges = getattr(self, "_edges", None)
+        if edges is not None:
+            self._edges = None
+            edges.put(None)
+            dispatch = getattr(self, "_dispatch_thread", None)
+            if dispatch is not None and dispatch is not threading.current_thread():
+                dispatch.join(timeout=1.0)
         wake_r = getattr(self, "_wake_r", None)
         if wake_r is not None:
             self._wake_r = None
