@@ -32,7 +32,7 @@ jobs:
         run: pip install -e ".[desktop,server,dev]"
 
       - name: Run tests
-        run: python -m pytest tests/ -x -q
+        run: pytest tests/ -x -q   # as publish.yml runs it: no repo root on sys.path
 
   test-macos:
     runs-on: macos-latest
@@ -48,7 +48,7 @@ jobs:
         run: pip install -e ".[desktop,server,dev]"
 
       - name: Run tests
-        run: python -m pytest tests/ -x -q
+        run: pytest tests/ -x -q   # as publish.yml runs it: no repo root on sys.path
 
   headless:
     # A server install must work with no audio/input/display stack at all.

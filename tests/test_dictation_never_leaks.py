@@ -15,9 +15,11 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 
+# pytest puts this folder on the path, not the repo root: no "tests." prefix.
+from test_state_machine import _make_vio
+from test_typer_argv import _Spawns
+
 import voiceio
-from tests.test_state_machine import _make_vio
-from tests.test_typer_argv import _Spawns
 from voiceio import feedback, safelog
 
 MARK = "zqmarker"
