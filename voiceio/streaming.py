@@ -17,8 +17,7 @@ from typing import TYPE_CHECKING, Callable
 import numpy as np
 
 from voiceio.audio_source import SpeechSpans, speech_of
-from voiceio.core.decoders.base import Bias
-from voiceio.core.decoders.base import transcribe_timeout
+from voiceio.core.decoders.base import Bias, DecodeResult, transcribe_timeout
 from voiceio.core.decoders.catalog import runtime_of
 from voiceio.privacy import describe_transcript
 from voiceio.display import TypedText
@@ -137,7 +136,34 @@ def _join_at_cut(left: str, right: str, across: str) -> str:
     return _join_text(left, right)
 
 
-_TYPER_FAIL_THRESHOLD = 3  # consecutive failures before signalling re-probe
+# "Nothing was said since": every 100 ms window stays below this share of the
+# speaking level (the loud windows of the last seconds), the ratio
+# PauseDetector uses too. Two louder windows are allowed where a VAD agrees:
+# the key press that stops a recording is one; the shortest word is not.
+_QUIET_WINDOW_SECS = 0.1
+_QUIET_RATIO = 0.2
+_QUIET_LEVEL_SECS = 10.0
+_QUIET_CLICKS = 2
+
+
+def _window_rms(samples: np.ndarray, win: int) -> np.ndarray:
+    """RMS of consecutive windows, the shorter last one included."""
+    whole = len(samples) // win * win
+    out = np.sqrt(np.mean(np.square(samples[:whole].reshape(-1, win), dtype=np.float64), axis=1))
+    return np.append(out, _rms(samples[whole:])) if whole < len(samples) else out
+
+
+class _Settled:
+    """The tail from `start`, decoded at a speech pause the way the final pass
+    would. While nothing more is said, that is the final result."""
+
+    def __init__(self, start: int, end: int, bias: Bias) -> None:
+        self.start, self.end, self.bias = start, end, bias
+        self.result: DecodeResult | None = None
+        self.done = threading.Event()
+
+
+_TYPER_FAIL_THRESHOLD = 3 # consecutive failures before signalling re-probe
 # How long a final pass waits for the previous dictation's finalizer to
 # finish typing before it types its own text (see set_after).
 _PRIOR_OUTPUT_WAIT_SECS = 10.0
@@ -244,6 +270,8 @@ class StreamingSession:
         self._freeze_secs = freeze_secs
         # Sample offset of the latest speech pause the recorder reported.
         self._pause_at: int | None = None
+        # The latest tail decode good enough to be the final one (_settle).
+        self._settled: _Settled | None = None
         self._frozen_samples = 0
         self._frozen_raw = ""
         self._frozen_segments: list[dict] = []
@@ -439,7 +467,7 @@ class StreamingSession:
         if end is None or draft is None or audio is None or len(audio) <= end:
             return None
         voiced = self._voiced(audio, end, len(audio), final=True)
-        if not len(voiced):
+        if not len(voiced) or self._quiet_after(audio, end, len(audio), final=True):
             return None   # nothing to decode: the final pass decodes nothing either
         try:
             return end, draft.decode(voiced, final=True, bias=self._tail_bias())
@@ -493,6 +521,69 @@ class StreamingSession:
             end = speech.voiced_end(start, end)
         return audio[start:end]
 
+    def _quiet_after(self, audio: np.ndarray, at: int, end: int, final: bool) -> bool:
+        """Nothing was said in audio[at:end]: the recorder's VAD (if it has
+        one) and the level both say so. The VAD alone can miss a quiet
+        speaker, whose words must never be skipped."""
+        if end <= at:
+            return True
+        speech = self._final_speech if final else speech_of(self._recorder)
+        if speech is not None and not speech.silent_after(at, end):
+            return False
+        win = int(_QUIET_WINDOW_SECS * self._sample_rate)
+        before = audio[max(0, at - int(_QUIET_LEVEL_SECS * self._sample_rate)):at]
+        if len(before) < win:
+            return False
+        quiet = _QUIET_RATIO * float(np.percentile(_window_rms(before, win), 90))
+        if quiet < _FREEZE_SILENCE_FLOOR:
+            return False    # no speech before `at` to compare with
+        loud = _window_rms(audio[at:end], win) > quiet
+        return int(np.count_nonzero(loud)) <= (_QUIET_CLICKS if speech is not None else 0)
+
+    @property
+    def _drafts_are_final(self) -> bool:
+        """A sherpa decoder has one quality: every interim could be the final."""
+        name = getattr(self._decoder, "name", "")
+        return isinstance(name, str) and runtime_of(name) == "sherpa-onnx"
+
+    def _settle(self, audio: np.ndarray, voiced: np.ndarray) -> DecodeResult | None:
+        """Decode the tail as the final pass would and keep the result for it:
+        at a pause the user has often finished, and pressing stop then needs
+        no decode at all. None when stop came first."""
+        settled = _Settled(self._frozen_samples, len(audio), self._tail_bias())
+        with self._freeze_lock:     # stop() either sees this decode or prevents it
+            if self._stop_event.is_set():
+                return None
+            self._settled = settled
+        try:
+            settled.result = self._decoder.decode(voiced, final=True, bias=settled.bias)
+            return settled.result
+        finally:
+            settled.done.set()
+
+    def _settled_result(self, audio: np.ndarray, end: int, final: bool) -> DecodeResult | None:
+        """The settled decode, waited for if it is running, when it stands for
+        the tail up to `end`: same start, same bias, nothing said since."""
+        s = self._settled
+        if (s is None or s.start != self._frozen_samples or s.end > end
+                or s.bias != self._tail_bias()
+                or not self._quiet_after(audio, s.end, end, final)):
+            return None
+        s.done.wait(transcribe_timeout((s.end - s.start) / self._sample_rate))
+        return s.result
+
+    def _decode_final(self, audio: np.ndarray, voiced: np.ndarray) -> DecodeResult:
+        """The tail at final quality: the settled decode if it still stands,
+        else a new one, on the lane that is free."""
+        result = self._settled_result(audio, len(audio), final=True)
+        if result is not None:
+            return result
+        decoder = self._decoder
+        if self._settled is not None and not self._settled.done.is_set():
+            # Speech went on after the pause: don't queue behind its decode.
+            decoder = getattr(decoder, "draft", None) or decoder
+        return decoder.decode(voiced, final=True, bias=self._tail_bias())
+
     def _tail_bias(self) -> Bias:
         """Session bias plus the frozen-text suffix, which conditions the tail
         decode so sentences stay coherent across a freeze cut."""
@@ -505,9 +596,7 @@ class StreamingSession:
         the cut once more, so the join is punctuated like one utterance (see
         _join_at_cut). Whisper continues from the frozen text it is prompted
         with, distil-* models included."""
-        name = getattr(self._decoder, "name", "")
-        if (not left.endswith(_SENTENCE_END) or not right
-                or not isinstance(name, str) or runtime_of(name) != "sherpa-onnx"):
+        if not left.endswith(_SENTENCE_END) or not right or not self._drafts_are_final:
             return _join_text(left, right)
         width = int(_CUT_WINDOW_SECS * self._sample_rate)
         window = self._voiced(audio, max(0, cut - width), cut + width, final)
@@ -517,6 +606,16 @@ class StreamingSession:
             log.debug("Decode across a freeze cut failed", exc_info=True)
             return _join_text(left, right)
         return _join_at_cut(left, right, across)
+
+    def _said_nothing_new(self, audio: np.ndarray) -> bool:
+        """Silence since the last settled or frozen audio: another interim
+        would decode the same words again, every second of a long pause."""
+        s = self._settled
+        if s is not None and s.start == self._frozen_samples and s.result is not None:
+            at = s.end
+        else:
+            at = self._frozen_samples
+        return at > 0 and self._quiet_after(audio, at, len(audio), final=False)
 
     def _pause_cut(self, tail_len: int) -> int | None:
         """Tail offset to freeze at: the latest reported speech pause, once
@@ -551,7 +650,8 @@ class StreamingSession:
         chunk_text, segments = "", ()
         if len(voiced):
             try:
-                result = self._decoder.decode(voiced, final=True, bias=self._tail_bias())
+                result = (self._settled_result(audio, start + len(chunk), final=False)
+                          or self._decoder.decode(voiced, final=True, bias=self._tail_bias()))
             except Exception:
                 log.exception("Freeze decode failed (boundary unchanged)")
                 return
@@ -612,12 +712,15 @@ class StreamingSession:
         # the next interim refreshes it.
         # A pause the recorder reported is frozen even under backpressure:
         # it shrinks every later decode, the stop-time one included.
+        paused = not final and self._pause_at is not None
         cut = None if final else self._pause_cut(len(tail))
         reason = "pause"
         if cut is None and not final:
             grown_secs = (len(audio) - self._last_decode_end) / self._sample_rate
-            if grown_secs < max(min_seconds, self._last_decode_secs):
+            if grown_secs < max(0 if paused else min_seconds, self._last_decode_secs):
                 return  # backpressure: don't decode faster than we can keep up
+            if self._said_nothing_new(audio):
+                return
             cut, reason = self._long_tail_cut(tail), "long"
         if cut is not None:
             with self._freeze_lock:
@@ -629,12 +732,19 @@ class StreamingSession:
                         self._freeze_chunk(audio, tail[:cut], reason)
                     finally:
                         self._freeze_pending_end = None
+            if reason == "pause" and self._said_nothing_new(audio):
+                # No interim follows until something is said: the frozen text
+                # is all there is, last words included, so show it now.
+                self._process_and_display(self._frozen_raw, audio, final=False)
             return
 
         tail_text = ""
         tail_segments: list[dict] = []
         t0 = time.monotonic()
         voiced = self._voiced(audio, self._frozen_samples, len(audio), final)
+        if final and self._frozen_samples and self._quiet_after(
+                audio, self._frozen_samples, len(audio), final):
+            voiced = voiced[:0]     # all of it was said before the last freeze
         # The final pass decodes ANY remaining speech (a clipped last word
         # must not be dropped); interim passes skip sub-0.3s tails. Silent
         # stop-tail audio is never decoded (it would come back hallucinated).
@@ -642,8 +752,14 @@ class StreamingSession:
             try:
                 if pre is not None and pre[0] == self._frozen_samples:
                     result = pre[1]  # decoded in parallel with the last freeze
+                elif final:
+                    result = self._decode_final(audio, voiced)
+                elif paused or self._drafts_are_final:
+                    result = self._settle(audio, voiced)
+                    if result is None:
+                        return
                 else:
-                    result = self._decoder.decode(voiced, final=final, bias=self._tail_bias())
+                    result = self._decoder.decode(voiced, final=False, bias=self._tail_bias())
             except Exception:
                 # Decode FAILED (timeout/crash) — this is not silence. Never
                 # advance the freeze boundary or char-diff against a partial

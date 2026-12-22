@@ -103,6 +103,12 @@ class SpeechSpans:
         other._spans = [list(s) for s in self._spans]
         return other
 
+    def silent_after(self, at: int, end: int) -> bool:
+        """The VAD judged everything up to `end` and heard no speech from
+        `at` on (speech still going on at `at` counts as heard)."""
+        return (self.heard and self._checked >= end
+                and not (self._spans and self._spans[-1][1] > at))
+
     def voiced_end(self, start: int, end: int) -> int:
         """Where decoding [start, end) may stop. Audio before the press is
         always kept; after it, only up to a pad past the last speech (a word

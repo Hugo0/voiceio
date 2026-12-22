@@ -768,7 +768,8 @@ class TestSegmentFreeze:
         tr.transcribe.return_value = "hello"
         s._transcribe_and_apply()
         assert s._frozen_samples == 0
-        assert tr.transcribe.call_args.kwargs["final"] is False  # an interim
+        # shown as an interim, decoded as the final would be (_settle)
+        assert tr.transcribe.call_args.kwargs["final"] is True
         assert s._pause_at is None   # consumed: a later pause is judged afresh
 
     def test_no_pause_freeze_when_freezing_disabled(self):
