@@ -15,6 +15,7 @@ import difflib
 import logging
 import threading
 import time
+from collections.abc import Iterable
 
 from voiceio import guard
 from voiceio.config import CloudConfig, Config
@@ -68,6 +69,7 @@ class PostCorrector:
         self.last_secs: float | None = None
         # Per-recording context, set by the app before each utterance.
         self._vocabulary = ""
+        self._spellings: list[str] = []     # what the user's corrections write
         self._recent: list[str] = []
         self._context: str | None = None
         # Context and mode actually sent with the in-progress correct() call.
@@ -102,10 +104,11 @@ class PostCorrector:
 
     def set_context(
         self, vocabulary: str = "", recent: list[str] | None = None,
-        title: str | None = None,
+        title: str | None = None, spellings: Iterable[str] = (),
     ) -> None:
         """Set the context used for the next correction(s)."""
         self._vocabulary = vocabulary or ""
+        self._spellings = list(spellings)
         self._recent = list(recent or [])
         self._context = title
 
@@ -245,7 +248,7 @@ class PostCorrector:
             self._record(text, corrected, "unchanged")
             return text
 
-        accept, reject_reason = self._guard(text, corrected, mode=resolved.mode)
+        accept, reject_reason = self._guard(text, corrected, mode=resolved.mode, vocabulary=vocab)
         if not accept:
             log.debug("PostCorrector reject (%s) — keeping original", reject_reason)
             self._record(text, corrected, f"rejected_{reject_reason}")
@@ -256,9 +259,9 @@ class PostCorrector:
         return corrected
 
     def _guard(
-        self, text: str, corrected: str, *, mode: str | None = None,
+        self, text: str, corrected: str, *, mode: str | None = None, vocabulary: str = "",
     ) -> tuple[bool, str]:
         """(accept, reject reason) for the LLM's edit; see guard.py."""
         reason = guard.check(text, corrected, mode or self._prompts.resolve().mode,
-                             self._cfg.model.language)
+                             self._cfg.model.language, [*vocabulary.split(","), *self._spellings])
         return not reason, reason

@@ -4,10 +4,12 @@ Each row: mode, said, wrote, and "" (accepted) or the reason it is refused.
 """
 from __future__ import annotations
 
+import random
 import time
 
 import pytest
 
+from voiceio import guard
 from voiceio.guard import LANGUAGES, check, cues_in, facts_in, language_of, tokens
 
 OK = ""
@@ -143,6 +145,127 @@ OTHER_LANGUAGES = [
     ("fr", "clean", "on se voit à 3 non attends à 4", "on se voit à 4", "numbers"),
     ("fr", "clean", "le le train part à 9 heures", "le train part à 9 heures", OK),
 ]
+
+
+EVERY = "fix grammar clean ramble"
+STRICT = "fix grammar clean"
+# modes, said, wrote: another meaning
+REFUSED = [
+    # numbers, with their sign, their percent and how often they were said
+    (EVERY, "Please install version 1.2.3 and restart the service.", "Please install version 1.2.4 and restart the service."),
+    ("ramble", "Please install version 1.2.3 and restart the service.", "- Install the update\n- Restart the service"),
+    (EVERY, "Set it to -5 degrees tonight.", "Set it to 5 degrees tonight."),
+    (EVERY, "Set it to minus 5 degrees tonight.", "Set it to 5 degrees tonight."),
+    (EVERY, "Set it to 5 degrees tonight.", "Set it to -5 degrees tonight."),
+    (EVERY, "The fee is 5 percent of the total.", "The fee is 5 of the total."),
+    (EVERY, "The fee is 5% of the total.", "The fee is 5 of the total."),
+    (EVERY, "I need 2 red and 2 blue.", "I need 2 red and blue."),
+    (EVERY, "I need 2 red and 2 blue.", "I need red and 2 blue."),
+    (EVERY, "Take one tablet every day.", "Take another tablet every day."),
+    (EVERY, "Take one tablet every day.", "Take two tablets every day."),
+    ("grammar ramble", "It costs $20 per user each month.", "It costs €20 per user each month."),
+    # a negation said of two things
+    (EVERY, "I cannot go, I cannot stay.", "I can go, I cannot stay."),
+    # names, at the start of a sentence too, and what belongs to whom
+    (EVERY, "Alice will pay the invoice.", "Bob will pay the invoice."),
+    (EVERY, "John will pay the invoice.", "Joan will pay the invoice."),
+    (EVERY, "Ask John to pay the invoice.", "Ask Joan to pay the invoice."),
+    ("grammar ramble", "Pay Tom 50 and Anna 60.", "Pay Anna 50 and Tom 60."),
+    ("ramble", "Pay Tom 50 and Anna 60.", "Pay Tom 60 and Anna 50."),
+    # words that do not sound alike
+    (EVERY, "Approve the payment to the supplier today.", "Reject the payment to the supplier today."),
+    (STRICT, "Increase the limit for the build.", "Decrease the limit for the build."),
+    (STRICT, "Unlock the front door please now.", "Lock the front door please now."),
+    (STRICT, "Please send the full report tonight to the team now.", "Please send the report tonight to the team now."),
+    ("fix grammar", "open file_a.py in the editor now", "open file_b.py in the editor now"),
+    # turned round
+    ("ramble", "Do it if he agrees.", "Do it unless he agrees."),
+    ("ramble", "It should be less than 5 and more than 2.", "It should be more than 5 and less than 2."),
+    ("ramble", "Call me before the meeting.", "Call me after the meeting."),
+    ("ramble", "Keep it above 10.", "Keep it below 10."),
+]
+# the same, written another way or misheard
+ACCEPTED = [
+    ("ramble", "Please install version 1.2.3 and restart the service.", "- Install version 1.2.3\n- Restart the service"),
+    ("fix grammar ramble", "Set it to minus 5 degrees tonight.", "Set it to -5 degrees tonight."),
+    ("fix grammar ramble", "The fee is 5 percent of the total.", "The fee is 5% of the total."),
+    ("ramble", "The fee is five to ten percent.", "The fee is 5 to 10%."),
+    ("fix grammar", "It costs 20 dollars per user each month.", "It costs $20 per user each month."),
+    ("grammar ramble", "I spoke to doctor Smith this morning.", "I spoke to Dr. Smith this morning."),
+    ("fix grammar ramble", "Ask mister Jones about it, please, before noon.", "Ask Mr. Jones about it, please, before noon."),
+    ("fix grammar", "The hole team was in the meeting yesterday.", "The whole team was in the meeting yesterday."),
+    ("fix grammar", "We need to by new servers for the team.", "We need to buy new servers for the team."),
+    ("fix grammar", "Please precede with the deploy of the server.", "Please proceed with the deploy of the server."),
+    ("grammar", "He have went to the office with the new contract.", "He has gone to the office with the new contract."),
+]
+NEGATED = [
+    ("fr", "Ne viens pas lundi.", "Viens lundi."), ("fr", "Il n'y a rien à faire.", "Il y a à faire."),
+    ("it", "Non venire lunedì.", "Venire lunedì."), ("it", "Senza zucchero per favore.", "Zucchero per favore."),
+    ("pt", "Não venha na segunda.", "Venha na segunda."), ("pt", "Ele nunca chega tarde.", "Ele chega tarde."),
+    ("nl", "Ik kom niet op maandag.", "Ik kom op maandag."), ("nl", "Zonder suiker graag.", "Suiker graag."),
+    ("pl", "Nie przychodź jutro.", "Przychodź jutro."), ("sv", "Kom inte på måndag.", "Kom på måndag."),
+    ("ru", "Не приходи завтра.", "Приходи завтра."),
+]
+
+
+def _each(rows):
+    return [(mode, *row) for modes, *row in rows for mode in modes.split()]
+
+
+@pytest.mark.parametrize("mode,said,wrote", _each(REFUSED))
+def test_another_meaning_is_refused(mode, said, wrote):
+    assert check(said, wrote, mode, "en") and check(said, wrote, mode, "auto")
+
+
+@pytest.mark.parametrize("mode,said,wrote", _each(ACCEPTED))
+def test_the_same_meaning_is_accepted(mode, said, wrote):
+    assert (check(said, wrote, mode, "en"), check(said, wrote, mode, "auto")) == (OK, OK)
+
+
+@pytest.mark.parametrize("language,said,wrote", NEGATED)
+def test_a_negation_stays_in_other_languages(language, said, wrote):
+    for mode in EVERY.split():
+        assert (check(said, wrote, mode, language), check(said, wrote, mode, "auto")) == ("negation", "negation")
+
+
+def test_days_in_other_languages():
+    assert check("Je viens lundi matin.", "Je viens mardi matin.", "ramble", "fr") == "names"
+    assert check("Venho na segunda.", "Venho na sexta.", "ramble", "pt") == "names"
+
+
+def test_a_name_changes_to_one_the_user_knows():
+    said, wrote = "I talked to Chris chat about the bug", "I talked to Crisp chat about the bug"
+    assert check(said, wrote, "fix", "en") == "names"      # Chris may be a person
+    assert check(said, wrote, "fix", "en", ["Kubernetes", "Crisp"]) == OK
+    assert check("Ask Alice about it today.", "Ask Bob about it today.", "fix", "en", ["Bob"]) == "names"
+
+
+def test_an_error_inside_refuses_the_edit(monkeypatch, caplog):
+    def broken(*args):
+        raise ValueError("Tell Anna")
+    monkeypatch.setattr(guard, "_changed_facts", broken)
+    assert check("Tell Anna", "Tell Anna.", "fix", "en") == "error"
+    assert "Anna" not in caplog.text
+
+
+def test_no_text_breaks_it(caplog):
+    """Seeded: words of the texts above cut, doubled, swapped and mangled."""
+    rng = random.Random(7)
+    texts = [t for row in (*ENGLISH, *REFUSED, *ACCEPTED) for t in row[1:3]] + [t for row in NEGATED for t in row[1:]]
+    odd = ["1.2.3", "-", "—", "%", "$", "-5%", "1,2,3", "½", "٣", "3k", "1:2:3", "'s", "n't", "No.", "minus", "\n- ",
+           "million", "point", "twenty", "and", "Dr.", "一", "²", "sorry,", "0" * 40]
+    start = time.process_time()
+    for _ in range(3000):
+        words = rng.choice(texts).split(" ")
+        for _ in range(rng.randint(1, 5)):
+            i = rng.randrange(len(words) + 1)
+            words[i:i + rng.randint(0, 2)] = rng.choice(([], [rng.choice(odd)], words[i:i + 2] * 2, words[:2][::-1]))
+        said = " ".join(words)
+        check(said, rng.choice((said[:rng.randrange(len(said) + 1)], rng.choice(texts))),
+              rng.choice(EVERY.split()), rng.choice(("en", "auto", "de", "ja")))
+        assert check(said, said, "grammar", "en") in (OK, "refusal")
+    assert "guard failed" not in caplog.text
+    assert time.process_time() - start < 10        # about 2 s
 
 
 @pytest.mark.parametrize("mode,said,wrote,reason", ENGLISH)

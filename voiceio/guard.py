@@ -4,7 +4,9 @@ One answer for every model that edits a dictation (`postcorrect`, `llm`), in
 every mode. A number, a name, a weekday or a negation may go only when the
 speaker took it back: a correction cue follows ("no wait", "sorry", "make it")
 and then a replacement of the same kind, which survives. A new one is never
-accepted. On top of that each mode limits how much may change at all.
+accepted. On top of that each mode limits how much may change at all: only
+`ramble` may choose other words, in the others a word gives way to one that
+sounds like it.
 
 A refused rewrite costs little (the text stays as recognised); a wrong one
 accepted changes what the user said. So: when in doubt, refuse.
@@ -13,11 +15,16 @@ from __future__ import annotations
 
 import difflib
 import functools
+import logging
 import re
+from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from voiceio import numbers
 from voiceio.llm_prompts import looks_like_refusal
+
+log = logging.getLogger(__name__)
 
 
 def _words(text: str) -> frozenset[str]:
@@ -26,6 +33,11 @@ def _words(text: str) -> frozenset[str]:
 
 def _phrases(text: str) -> tuple[tuple[str, ...], ...]:
     return tuple(tuple(p.split()) for p in text.split(", "))
+
+
+def _numbered(text: str) -> dict[str, int]:
+    """Number words from two on."""
+    return {w: n for n, w in enumerate(text.split(), 2)}
 
 
 @dataclass(frozen=True)
@@ -66,7 +78,7 @@ LANGUAGES = {
             "um uh er erm ah eh hmm mm like just actually basically literally really so yeah okay ok well "
             "now right you know i mean sort kind of or something whatever anyway anyways and but then hey "
             "wait alright"),
-        filler_phrases=_phrases("all right, by the way, and so on"),
+        filler_phrases=_phrases("all right, by the way, and so on, the thing is"),
         strong_cues=_phrases("no wait, wait no, no sorry, sorry no, scratch that, correction, make it, make that"),
         weak_cues=_phrases("sorry, i mean, actually, or rather, rather, wait, no"),
         days=_words("monday tuesday wednesday thursday friday saturday sunday today tomorrow yesterday tonight"),
@@ -104,11 +116,49 @@ LANGUAGES = {
             (*range(2, 21), 30, 40, 50, 60, 70, 80, 90, 100, 1000))),
         capital_is_name=False,
     ),
-    # Known only so that "auto" does not take them for one of the above.
-    "fr": Language(common=_words("le la les un une des de du et est que qui dans pour pas je il elle nous vous ce au avec sur sont")),
-    "it": Language(common=_words("il lo la gli le un una di del della e è che non per con sono in si da ho ma questo")),
-    "pt": Language(common=_words("o a os as um uma de do da e é que não para com em se no na por mais eu você")),
-    "nl": Language(common=_words("de het een en van is dat niet in op te voor met zijn wij ik je hij maar aan er")),
+    # Without cues: nothing counts as taken back.
+    "fr": Language(
+        common=_words("le la les un une des de du et est que qui dans pour je il elle nous vous ce au avec sur sont "
+                      "ne se en y a on tu me te son sa ses mon ma mes par plus mais ou où très aux cette"),
+        negations=_words("pas jamais rien aucun aucune sans ni non"),
+        days=_words("lundi mardi mercredi jeudi vendredi samedi dimanche aujourd'hui demain hier"),
+        months=_words("janvier février mars avril mai juin juillet août septembre octobre novembre décembre"),
+        number_words=_numbered("deux trois quatre cinq six sept huit neuf dix onze douze treize quatorze quinze seize"),
+    ),
+    "it": Language(
+        common=_words("il lo la gli le un una di del della e è che per con sono in si da ho ma questo mi ti ci "
+                      "al alla nel nella più o ha hai se su"),
+        negations=_words("non mai niente nulla nessuno nessuna nessun senza né no"),
+        days=_words("lunedì martedì mercoledì giovedì venerdì sabato domenica oggi domani ieri"),
+        months=_words("gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre"),
+        number_words=_numbered("due tre quattro cinque sei sette otto nove dieci undici dodici"),
+    ),
+    "pt": Language(
+        common=_words("o a os as um uma de do da e é que para com em se no na por mais eu você me ao à dos das "
+                      "ele ela está são mas ou como já"),
+        negations=_words("não nunca jamais nada ninguém sem nem nenhum nenhuma"),
+        days=_words("segunda-feira terça-feira quarta-feira quinta-feira sexta-feira segunda terça quarta quinta "
+                    "sexta sábado domingo hoje amanhã ontem"),
+        months=_words("janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro"),
+        number_words=_numbered("dois três quatro cinco seis sete oito nove dez onze doze")
+        | {"duas": 2},
+    ),
+    "nl": Language(
+        common=_words("de het een en van is dat in op te voor met zijn wij ik je hij maar aan er we ze ook als om "
+                      "bij of naar dit die wat heb heeft"),
+        negations=_words("niet geen nooit niets niks niemand zonder noch nee"),
+        days=_words("maandag dinsdag woensdag donderdag vrijdag zaterdag zondag vandaag morgen gisteren"),
+        months=_words("januari februari maart april mei juni juli augustus september oktober november december"),
+        number_words=_numbered("twee drie vier vijf zes zeven acht negen tien elf twaalf"),
+    ),
+    "pl": Language(negations=_words("nie nigdy nikt nic bez żaden żadna żadne ani")),
+    "sv": Language(negations=_words("inte aldrig ingen inget inga utan nej ej")),
+    "da": Language(negations=_words("ikke aldrig ingen intet uden nej")),
+    "no": Language(negations=_words("ikke aldri ingen ingenting uten nei")),
+    "cs": Language(negations=_words("ne není nikdy nikdo nic bez žádný žádná žádné ani")),
+    "ru": Language(negations=_words("не нет никогда никто ничего без ни")),
+    "uk": Language(negations=_words("не ні немає ніколи ніхто нічого без")),
+    "tr": Language(negations=_words("değil hayır yok asla hiç")),
 }
 
 
@@ -118,7 +168,7 @@ def language_of(text: str, language: str) -> Language:
         return LANGUAGES.get(language, Language())
     said = re.findall(r"[^\W\d_]+(?:'[^\W\d_]+)?", text.lower())
     return max(LANGUAGES.values(), key=lambda known: sum(
-        w in known.common or w in known.negations or w in known.days for w in said))
+        w in known.common or w in known.negations or w in known.days or w in known.fillers for w in said))
 
 
 # ── reading a text ───────────────────────────────────────────────────────
@@ -128,6 +178,64 @@ _LIST_ITEM = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+", re.MULTILINE)
 _DIGITS = re.compile(r"\d+(?:[.,:]\d+)*")
 _SCALES = {"k": 1000, "thousand": 1000, "million": 1_000_000, "billion": 1_000_000_000}
 _COUNTED = _words("things points items options reasons topics steps questions tasks")
+# "one" before these is hardly a count: "one thing", "one more", "one day".
+_LOOSE_ONE = _words("thing point item option reason topic step question task more last other another day time "
+                    "moment second minute way hand guy person")
+# The same thing, written short.
+_SHORT = {short: full for full, forms in {
+    "doctor": "dr", "mister": "mr", "missus": "mrs", "professor": "prof", "versus": "vs",
+    "percent": "%", "kilometer": "km kilometers kilometre kilometres", "kilogram": "kg kilograms kilo kilos",
+    "centimeter": "cm centimeters centimetre centimetres", "millimeter": "mm millimeters millimetre millimetres",
+    "hour": "hr hrs hours", "minute": "mins minutes", "second": "secs seconds", "millisecond": "ms milliseconds",
+    "kilobyte": "kb kilobytes", "megabyte": "mb megabytes", "gigabyte": "gb gigabytes", "terabyte": "tb terabytes",
+    "am": "a.m", "pm": "p.m", "okay": "ok", "dollar": "dollars", "euro": "euros",
+}.items() for short in forms.split()}
+_TITLES = _words("dr mr mrs ms prof vs")
+_CURRENCY = {"$": "dollar", "€": "euro", "£": "pound", "¥": "yen"}
+# Written signs as words, so that "5%" and "5 percent" read the same.
+_SPELLED = [(re.compile(pattern, re.IGNORECASE), word) for pattern, word in (
+    ("−", "-"),
+    (r"\b(?:per cent|por ciento|por cento|pour cent|per cento|prozent|procent)\b", "percent"),
+    (r"(?<=\d)\s*%", " percent"),
+    (r"(?<=\d)[ \t]+-[ \t]+(?=\d)", " minus "),
+    (r"(?<=\d)(?=(?:km|kg|cm|mm|kb|mb|gb|tb|ms|hrs?|mins|secs|am|pm|a\.m|p\.m)\b)", " "),
+    (r"([$€£¥])\s*(\d+(?:[.,:]\d+)*(?:\s*(?:k|thousand|million|billion)\b)?)",
+     lambda m: f"{m[2]} {_CURRENCY[m[1]]}"),
+)]
+# Common enough that swapping one for another is a different person, however
+# alike they sound (John, Joan). None that is also a word (Will, Mark, Rose).
+FIRST_NAMES = _words("""
+    aaron abigail adam adrian agnes ahmed aisha alan albert alejandro alex alexander alexandra alfred ali alice alicia
+    alina amanda amelia amy ana andrea andreas andrew angela anita anja ann anna anne annie anthony antonio anton
+    arthur ashley barbara beatrice ben benjamin bernard betty beth bob bobby brandon brenda brian bruce bruno camila
+    carl carla carlos carmen carol caroline carolina catherine cathy charles charlotte chloe chris christian
+    christina christine christopher claire clara claudia claus colin connor craig cynthia dan daniel daniela
+    danielle david deborah denise dennis derek diana diane diego dominic donald donna dorothy doug douglas dylan
+    eduardo edward elena eleanor eli elias elizabeth ella ellen emily emma eric erik erika ernest esther ethan eva
+    evelyn fatima felix fernando fiona florian francesca francesco francis francisco frederick fritz gabriel
+    gabriela gary george gerald gina giovanni giulia gloria gordon greg gregory hannah hans harold harry hassan heather
+    heidi helen helena helga henry howard hugo ian ibrahim ines ingrid irene isaac isabel isabella ivan jacob
+    jake james jan jane janet janice jason javier jean jeff jeffrey jennifer jenny jeremy jesse jessica jim jimmy
+    joan joanna joe joel johan johanna john johnny jon jonas jonathan jordan jorge jose joseph josh joshua juan
+    judith judy julia julian julie juan justin karen karl karin kate katherine kathleen kathy katie keith kelly ken kenneth
+    kevin kim klaus kurt kyle larry laura lauren leah lena leo leon leonard lewis liam linda lisa logan louis louise
+    luca lucas lucia lucy luis luisa lukas luke lydia madison magdalena manuel marco marcus margaret maria mariam
+    marie marina mario marion marta martha martin martina mary mateo matthew matthias max maya megan mehmet melissa
+    mia michael michelle miguel mike miriam mohamed mohammed monica monika nancy naomi natalie natasha nathan neil
+    nicholas nick nicole nina noah nora norman oliver olivia omar oscar otto pablo pamela patricia patrick paul paula
+    paulo pedro peter petra philip pierre priya rachel ralph ravi raymond rebecca renate ricardo richard rita robert
+    roberto robin roger roland ronald ruth ryan sabine sally sam samantha samuel sandra sara sarah scott sean sebastian
+    sergio sharon simon simone sofia sonia sophia sophie stefan stefanie stella stephanie stephen steve steven stuart
+    susan susanne suzanne sven sylvia tamara tanja tara ted teresa terry theo theresa thomas tiffany tim timothy tina
+    tobias todd tom tommy tony tyler uwe valentina valeria vanessa veronica victor victoria vincent virginia
+    walter wanda wendy werner william wolfgang xavier yasmin yusuf yvonne zoe zachary
+""")
+
+
+def _spelled_out(text: str) -> str:
+    for pattern, word in _SPELLED:
+        text = pattern.sub(word, text)
+    return text
 
 
 @dataclass(frozen=True)
@@ -136,6 +244,7 @@ class Token:
     raw: str
     pause: bool     # punctuation follows
     stop: bool      # a sentence ends here
+    minus: bool = False     # "-5"
 
 
 def tokens(text: str) -> list[Token]:
@@ -144,7 +253,9 @@ def tokens(text: str) -> list[Token]:
         found = [(raw, raw.strip(_EDGES)) for raw in line.split() if raw.strip(_EDGES)]
         for i, (raw, word) in enumerate(found):
             last = i == len(found) - 1
-            out.append(Token(word.lower(), word, last or raw[-1] in ".,;:!?…", last or raw[-1] in ".!?…"))
+            ends = raw[-1] if word.lower() not in _TITLES else ""       # "Dr. Smith" is one sentence
+            out.append(Token(_SHORT.get(word.lower(), word.lower()), word, last or ends in tuple(".,;:!?…"),
+                             last or ends in tuple(".!?…"), bool(re.match(r"[\"'(\[]*-\d", raw))))
     return out
 
 
@@ -166,6 +277,19 @@ def _digits(word: str) -> list[str]:
     return found
 
 
+def _scaled(value: str, by: float) -> str:
+    """"2.5" by a million; what is no plain number ("1.2.3") stays."""
+    number = _as_number(value)
+    return value if number is None else f"{number * by:.0f}"
+
+
+def _as_number(value: str) -> float | None:
+    try:
+        return float(value.replace(",", ".").replace(":", "."))
+    except ValueError:
+        return None
+
+
 def _spoken_value(word: str) -> int | None:
     if word in numbers._ORDINAL_WORDS:
         return numbers._ORDINAL_WORDS[word][0]
@@ -173,6 +297,31 @@ def _spoken_value(word: str) -> int | None:
 
 
 def _number_facts(toks: list[Token], lang: Language) -> list[Fact]:
+    """The numbers, each with its sign and its percent."""
+    found = _plain_numbers(toks, lang)
+    ends = {f.end for f in found}
+    facts: list[Fact] = []
+    for f in reversed(found):       # backwards: "5 to 10 percent" are two of them
+        start, end, value = f.start, f.end, f.value
+        said_minus = start > 0 and toks[start - 1].word == "minus" and start - 1 not in ends
+        if toks[start].minus or said_minus:
+            start -= said_minus
+            if not any(o.start == f.start for o in found[:found.index(f)]):
+                value = "-" + value
+        after = facts[-1] if facts else None
+        joined = after is not None and after.value.endswith("%") and (
+            after.start == end + 1 and toks[end].word in _RANGE or after.start == start and after.end > end)
+        if joined or end < len(toks) and toks[end].word == "percent":
+            value += "%"
+            end += not joined
+        facts.append(Fact("number", value, start, end, f.required))
+    return facts[::-1]
+
+
+_RANGE = _words("to or and bis und oder a y o à et ou e tot en of")
+
+
+def _plain_numbers(toks: list[Token], lang: Language) -> list[Fact]:
     english = lang is LANGUAGES["en"]
     facts: list[Fact] = []
     i = 0
@@ -182,8 +331,8 @@ def _number_facts(toks: list[Token], lang: Language) -> list[Fact]:
             following = toks[i + 1].word if i + 1 < len(toks) else ""
             values, end = _digits(word), i + 1
             scale = _SCALES.get(following) or (word.endswith("k") and word[:-1].isdigit() and 1000)
-            if scale and len(values) == 1 and values[0].replace(".", "", 1).isdigit():
-                values = [f"{float(values[0]) * scale:.0f}"]
+            if scale and len(values) == 1 and _as_number(values[0]) is not None:
+                values = [_scaled(values[0], scale)]
                 end += following in _SCALES
             facts += [Fact("number", v, i, end) for v in values]
             i = end
@@ -198,9 +347,9 @@ def _number_facts(toks: list[Token], lang: Language) -> list[Fact]:
             for w in tokens(numbers.convert_numbers(spoken)):
                 value = _spoken_value(w.word)
                 if value is not None and facts and facts[-1].start == i and w.word in _SCALES:
-                    facts[-1] = Fact("number", f"{float(facts[-1].value) * value:.0f}", i, end)
+                    facts[-1] = Fact("number", _scaled(facts[-1].value, value), i, end)
                 elif value is not None:
-                    vague = w.word in ("one", "first") or (
+                    vague = w.word == "first" or w.word == "one" and not _counts_one(toks, i, end, lang) or (
                         w.word == "second" and before not in ("the", "my", "our", "your", "his", "her", "their"))
                     facts.append(Fact("number", str(value), i, end, required=not vague))
                 else:
@@ -224,11 +373,21 @@ def _number_facts(toks: list[Token], lang: Language) -> list[Fact]:
     return facts
 
 
-def _is_name(toks: list[Token], i: int) -> bool:
-    """A capital that no sentence start explains."""
+def _counts_one(toks: list[Token], i: int, end: int, lang: Language) -> bool:
+    """"one tablet", not "this one is", "no one", "one more thing"."""
+    if end != i + 1 or end >= len(toks) or toks[i].pause:
+        return False
+    before, after = toks[i - 1].word if i else "", toks[end].word
+    return before not in ("no", "the", "this", "that", "which", "every", "each", "any", "another") \
+        and after not in _LOOSE_ONE and _is_content(after, lang)
+
+
+def _is_name(toks: list[Token], i: int, lang: Language) -> bool:
+    """A capital that no sentence start explains, or a well-known first name."""
     raw = toks[i].raw
-    return (raw[0].isupper() and i > 0 and not toks[i - 1].stop
-            and toks[i].word != "i" and not toks[i].word.startswith("i'"))
+    if not raw[0].isupper() or toks[i].word == "i" or toks[i].word.startswith("i'"):
+        return False
+    return _base(toks[i].word) in FIRST_NAMES or lang.capital_is_name and i > 0 and not toks[i - 1].stop
 
 
 def _base(word: str) -> str:
@@ -241,9 +400,9 @@ def facts_in(toks: list[Token], lang: Language) -> list[Fact]:
         word = _base(t.word)
         if word in lang.days or word.removesuffix("s") in lang.days:
             facts.append(Fact("day", word if word in lang.days else word[:-1], i, i + 1))
-        elif word in lang.months and (t.raw[0].isupper() or not lang.capital_is_name):
+        elif word in lang.months and (t.raw[0].isupper() or lang is not LANGUAGES["en"]):   # "may", "march"
             facts.append(Fact("month", word, i, i + 1))
-        elif lang.capital_is_name and not any(c.isdigit() for c in word) and _is_name(toks, i):
+        elif not any(c.isdigit() for c in word) and _is_name(toks, i, lang):
             facts.append(Fact("name", word, i, i + 1))
     return sorted(facts, key=lambda f: f.start)
 
@@ -253,6 +412,11 @@ class Cue:
     start: int
     end: int
     strong: bool
+
+
+def _is_conditional(toks: list[Token], i: int) -> bool:
+    start = next((k + 1 for k in range(i - 1, -1, -1) if toks[k].stop), 0)
+    return any(t.word in ("if", "when", "whenever", "once", "unless") for t in toks[start:i])
 
 
 def cues_in(toks: list[Token], lang: Language) -> list[Cue]:
@@ -269,6 +433,9 @@ def cues_in(toks: list[Token], lang: Language) -> list[Cue]:
             apart = i and toks[i - 1].pause and (
                 toks[i].pause or bool(_number_facts(toks[i + 1:i + 2], lang)))
             if phrase in (("no",), ("nein",)) and not (joined or apart):
+                continue
+            # "If the limit is 10, make it 20" tells what to do then.
+            if phrase in (("make", "it"), ("make", "that")) and not joined and _is_conditional(toks, i):
                 continue
             end, strong = i + len(phrase), phrase in lang.strong_cues
             if joined:
@@ -288,15 +455,97 @@ _NEAR = 3      # words between a mistake and its cue
 _RESTATED = 5  # words between the cue and the replacement
 
 
-def _sounds_like(a: str, b: str) -> bool:
-    return 2 * min(len(a), len(b)) >= max(len(a), len(b)) \
-        and difflib.SequenceMatcher(None, a, b).ratio() >= 0.6
+# Soundex, near enough: letters that sound alike share a digit.
+_CODES = {c: d for d, letters in enumerate(("bfpv", "cgjkqsxzß", "dt", "l", "mnñ", "r"), 1) for c in letters}
+_TURNS = _words("un dis en de in im il ir ex out up down re non over under min max pre post anti")
 
 
-def _name_kept(name: str, words: list[str], lang: Language) -> bool:
-    """Also when respelled, which is what a correction of a misheard name is."""
-    pairs = {a + b for a, b in zip(words, words[1:]) if _is_content(a, lang) and _is_content(b, lang)}
-    return any(_sounds_like(name, w) for w in {_base(w) for w in words} | pairs)
+_WRITTEN = re.compile(r"[@/\\_]|\w\.\w")
+
+
+def _sound(word: str) -> str:
+    codes = [str(_CODES.get(c, "")) for c in word.replace("ph", "f").replace("gh", "").replace("wr", "r")]
+    return "".join(c for c, before in zip(codes, ["", *codes]) if c and c != before)
+
+
+def _turned(a: str, b: str) -> bool:
+    """Alike by letters, opposite by meaning: increase and decrease, lock and
+    unlock, careful and careless."""
+    n = 0
+    while n < min(len(a), len(b)) and a[-1 - n] == b[-1 - n]:
+        n += 1
+    for k in range(n, 2, -1):
+        heads = a[:len(a) - k], b[:len(b) - k]
+        if heads != ("", "") and all(h == "" or h in _TURNS for h in heads):
+            return True
+    return a.endswith("less") != b.endswith("less")
+
+
+def _alike(a: str, b: str) -> float:
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+def _sounds_like(a: str, b: str, known: frozenset[str] = frozenset()) -> bool:
+    """Could `a` have been misheard for `b`? With `b` in the user's own
+    vocabulary (`known`) less will do."""
+    if a == b:
+        return True
+    if _WRITTEN.search(a) or _WRITTEN.search(b):    # an address, a file: the same letters, or another one
+        return re.sub(r"[\W_]", "", a) == re.sub(r"[\W_]", "", b) or b in known and _alike(a, b) >= 0.5
+    if _turned(a, b) or 2 * min(len(a), len(b)) < max(len(a), len(b)):
+        return False
+    ratio = _alike(a, b)
+    if _sound(a) == _sound(b) and ratio >= 0.4 or b in known and ratio >= 0.5:
+        return True
+    if min(len(a), len(b)) >= 5:
+        return ratio >= 0.6
+    return max(len(a), len(b)) > 3 and a[0] == b[0] and ratio >= 0.65
+
+
+def _same_name(said: Token | str, wrote: str, known: frozenset[str]) -> bool:
+    """A name respelled, never another person: "Cooper Netties" is Kubernetes,
+    John is not Joan."""
+    heard, wrote = _base(said if isinstance(said, str) else said.word), _base(wrote)
+    if heard == wrote:
+        return True
+    if wrote in known:
+        return _sounds_like(heard, wrote, known)
+    if wrote in FIRST_NAMES or heard in FIRST_NAMES and (isinstance(said, str) or said.raw[0].isupper()):
+        return False
+    return not _turned(heard, wrote) and (
+        len(_sound(heard)) > 1 and _sound(heard) == _sound(wrote) and _alike(heard, wrote) >= 0.4
+        or min(len(heard), len(wrote)) >= 4 and _alike(heard, wrote) >= 0.75)
+
+
+def _places(name: str, toks: list[Token], lang: Language, known: frozenset[str]) -> list[int]:
+    """Where in what was said the written `name` comes from."""
+    return [i for i, t in enumerate(toks) if _same_name(t, name, known) or (
+        i + 1 < len(toks) and _is_content(t.word, lang) and _is_content(toks[i + 1].word, lang)
+        and _same_name(t.word + _base(toks[i + 1].word), name, known))]
+
+
+def _said_twice(toks: list[Token], start: int, end: int, lang: Language) -> bool:
+    """toks[start:end] stand in words said twice in a row: "15 percent, 15
+    percent", not "2 red and 2 blue"."""
+    at = [i for i, t in enumerate(toks) if start <= i < end or t.word not in _HUMS or t.word not in lang.fillers]
+    words = [toks[i].word for i in at]
+    first, last = at.index(start), at.index(end - 1)
+    for n in range(max(1, last - first + 1), 9):
+        for s in range(max(0, last - n + 1), first + 1):
+            run = words[s:s + n]
+            if len(run) < n or run not in (words[s + n:s + 2 * n], words[s - n:s] if s >= n else None):
+                continue
+            if n > last - first + 1 or _is_negation(words[first], lang):
+                return True
+            # The bare number twice: "two, two tickets", not "5 5 5 1"
+            around = words[max(0, first - 2):first] + words[last + 1:last + 3]
+            if (toks[end - 1].pause or first and toks[at[first - 1]].pause) and \
+                    sum(bool(_plain_numbers(tokens(w), lang)) for w in around) == 1:
+                return True
+    return False
+
+
+_HUMS = _words("um uh er erm ah eh hmm mm like you know i mean äh ähm öh hm este euh")
 
 
 def _taken_back(said: list[Token], lost: list[Fact], kept: list[Fact], cues: list[Cue], lang: Language) -> set[Fact]:
@@ -343,8 +592,6 @@ def _negation_may_go(words: list[str], i: int, cues: list[Cue]) -> bool:
     word = words[i]
     if any(c.start <= i < c.end for c in cues) or (i and _is_shrug(words, i - 1)):
         return True
-    if word in words[i + 1:i + 6]:                              # said twice
-        return True
     cue = next((c for c in cues if 0 <= c.start - i - 1 <= _RESTATED), None)
     if cue is None or cue.end >= len(words):
         return False
@@ -357,71 +604,156 @@ def _negation_may_go(words: list[str], i: int, cues: list[Cue]) -> bool:
 
 def _is_content(word: str, lang: Language) -> bool:
     return len(word) > 2 and word not in lang.common and word not in lang.fillers \
-        and not _is_negation(word, lang)
+        and not _is_negation(word, lang) and word not in ("minus", "percent")      # part of a number
 
 
-def _content_after(words: list[str], i: int, n: int, lang: Language) -> set[str]:
+def _content_after(toks: list[Token], i: int, n: int, lang: Language) -> set[str]:
     """The next `n` content words in the clause (their first letters: "ship"
     is "shipping")."""
     found: list[str] = []
-    for w in words[i + 1:]:
-        if len(found) == n or w in ("but", "and", "because", "so"):
+    for t in toks[i + 1:]:
+        if len(found) == n or t.word in ("but", "and", "because", "so"):
             break
-        if _is_content(w, lang):
-            found.append(w[:4])
+        if _is_content(t.word, lang):
+            found.append(t.word[:4])
+        if t.pause and found:
+            break
     return set(found)
 
 
-def _content_before(words: list[str], i: int, n: int, lang: Language) -> set[str]:
-    return set([w[:4] for w in words[:i] if _is_content(w, lang)][-n:])
+def _content_before(toks: list[Token], i: int, n: int, lang: Language) -> set[str]:
+    return set([t.word[:4] for t in toks[:i] if _is_content(t.word, lang)][-n:])
 
 
-def _changed_facts(said: list[Token], wrote: list[Token], items: int, lang: Language) -> str:
+# One of these for the other turns a sentence round. Each row: this | that.
+_OPPOSITES = [[_words(side) for side in row.split("|")] for row in (
+    "less fewer lower below under beneath | more higher above over",
+    "before | after", "minus | plus", "on | off", "up | down", "if | unless",
+    "always | sometimes rarely seldom", "accept approve | reject decline refuse deny",
+    "buy | sell", "start begin | stop", "open | close", "enable | disable", "increase raise | decrease reduce",
+    "win | lose", "he him his himself | she her hers herself",
+    "menos | más mais", "antes | después depois", "weniger | mehr", "vor vorher | nach nachher", "unter | über",
+    "moins | plus", "avant | après", "meno | più", "prima | dopo", "minder | meer", "voor | na", "sous | sur",
+)]
+
+
+@functools.lru_cache(maxsize=1024)
+def _opposites(word: str) -> tuple[tuple[int, int], ...]:
+    """The rows and sides that have the word, or a form of it ("approved")."""
+    return tuple((row, side) for row, pair in enumerate(_OPPOSITES) for side, words in enumerate(pair)
+                 if any(word == w or len(w) > 4 and word.startswith(w[:-1]) for w in words))
+
+
+def _sides(toks: list[Token]) -> dict[int, list[int]]:
+    """By row, 0 and 1 for this and that, in the order said."""
+    found: dict[int, list[int]] = {}
+    for i, t in enumerate(toks):
+        for row, side in _opposites(t.word):
+            if t.word in ("over", "under") and not _plain_numbers(toks[i + 1:i + 2], LANGUAGES["en"]):
+                continue    # "over the weekend"
+            if found.setdefault(row, [])[-1:] != [side]:
+                found[row].append(side)
+    return found
+
+
+def _is_part(short: list[int], long: list[int]) -> bool:
+    rest = iter(long)
+    return all(any(x == y for y in rest) for x in short)
+
+
+def _turns_round(said: list[Token], wrote: list[Token]) -> bool:
+    was, now = _sides(said), _sides(wrote)
+    if any(not _is_part(now.get(row, []), sides) for row, sides in was.items()):
+        return True
+    return any(t.word == "minus" for t in said) and not any(t.word == "minus" or t.minus for t in wrote)
+
+
+def _money(toks: list[Token], facts: list[Fact]) -> dict[str, set[str]]:
+    found: dict[str, set[str]] = {}
+    for f in facts:
+        if toks[f.end:f.end + 1] and toks[f.end].word in _CURRENCY.values():
+            found.setdefault(f.value, set()).add(toks[f.end].word)
+    return found
+
+
+def _in_order(places: list[list[tuple[int, int]]]) -> bool:
+    """Can each fact written be one said later than the fact before it?"""
+    at = (-1, 0)
+    for found in places:
+        at = next((i for i in found if i > at), None)
+        if at is None:
+            return False
+    return True
+
+
+def _changed_facts(said: list[Token], wrote: list[Token], items: int, lang: Language, known: frozenset[str]) -> str:
     """Why the facts of `wrote` are not those of `said`, or ""."""
     cues = cues_in(said, lang)
     old, new = facts_in(said, lang), facts_in(wrote, lang)
-    words, written = [t.word for t in said], [t.word for t in wrote]
-    said_values = {(f.kind, f.value) for f in old}
+    words = [t.word for t in said]
+    reason = {"number": "numbers"}
+    # Each fact written was said: where?
+    places: dict[Fact, list[tuple[int, int]]] = {}      # word, and which fact of that word
     for f in new:
-        if f.kind != "name" and f.required and (f.kind, f.value) not in said_values:
-            return "numbers" if f.kind == "number" else "names"
-        if f.kind == "name" and not _name_kept(f.value, words, lang):
-            return "names"
+        places[f] = ([(i, 0) for i in _places(f.value, said, lang, known)] if f.kind == "name"
+                     else [(o.start, k) for k, o in enumerate(old) if (o.kind, o.value) == (f.kind, f.value)])
+        if f.required and not places[f]:
+            return reason.get(f.kind, "names")
 
-    values = {(f.kind, f.value) for f in new}
+    count = Counter((f.kind, f.value) for f in new)
+    said_count = Counter((f.kind, f.value) for f in old)
+    if any(n > said_count[key] for key, n in Counter(
+            (f.kind, f.value) for f in new if f.kind == "number" and f.required).items()):
+        return "numbers"
 
     def kept(f: Fact) -> bool:
         if f.kind != "name":
-            return (f.kind, f.value) in values
-        halves = [o for o in old if o.kind == "name"]           # "Cooper Netties": Kubernetes
-        return any(_name_kept(name, written, lang) for name in (
-            f.value, *(o.value + f.value for o in halves if o.end == f.start),
-            *(f.value + o.value for o in halves if o.start == f.end)))
+            return bool(count[f.kind, f.value])
+        return any(i <= f.start <= i + 1 for g in new for i, _ in places[g] if g.kind == "name") \
+            or any(_same_name(said[f.start], t.word, known) for t in wrote)
 
-    lost = [f for f in old if f.required and not kept(f)]
-    gone = _taken_back(said, lost, [f for f in old if kept(f)], cues, lang)
-    for f in lost:
+    # Each fact said was written: a number as often as said.
+    short = [f for f in old if f.required and (
+        not kept(f) or f.kind == "number" and count[f.kind, f.value] < said_count[f.kind, f.value])]
+    short = [f for f in short if f.kind != "number" or not _said_twice(said, f.start, f.end, lang)]
+    gone = _taken_back(said, short, [f for f in old if kept(f)], cues, lang)
+    left = Counter((f.kind, f.value) for f in short if f not in gone)
+    for f in short:
+        key = f.kind, f.value
         # "two things: first …, the second …" written as a list of two
-        listed = f.kind == "number" and items and float(f.value.replace(",", ".").replace(":", ".")) <= items and (
+        size = _as_number(f.value) if f.kind == "number" else None
+        listed = items and size is not None and 0 < size <= items and (
             words[f.start] in numbers._ORDINAL_WORDS or words[f.end:f.end + 1] and words[f.end] in _COUNTED)
-        if f not in gone and not listed:
-            return "numbers" if f.kind == "number" else "names"
+        if f not in gone and not listed and left[key] > (count[key] if f.kind == "number" else 0):
+            return reason.get(f.kind, "names")
 
-    order = [f.value for f in old if f.kind == "number"]
-    for f in new:       # "15 people in room 4" is not "4 people in room 15"
-        if f.kind == "number" and f.required:
-            if f.value not in order and f.value in {o.value for o in new[:new.index(f)]}:
-                continue
-            if f.value not in order:
-                return "numbers"
-            order = order[order.index(f.value) + 1:]
+    # "Pay Tom 50 and Anna 60" is not "Pay Anna 50 and Tom 60".
+    seen: set[str] = set()
+    ordered = []
+    for f in new:
+        if f.required and not (f.kind == "name" and f.value in seen):   # named again, not "she"
+            ordered.append(f)
+        seen.add(f.value)
+    kinds = {k: [f for f in ordered if f.kind in k.split()] for k in ("number", "name", "day month", "name number")}
+    people, amounts = kinds["name"], kinds["number"]
+    if min(len(people), len(amounts)) == 0 or len(people) + len(amounts) < 3:
+        del kinds["name number"]
+    for kind, facts in kinds.items():
+        if not _in_order([places[f] for f in facts]):
+            return "numbers" if kind == "number" else "names"
+    before, after = _money(said, old), _money(wrote, new)
+    if any(value in before and not money & before[value] for value, money in after.items()):
+        return "numbers"
+    if _turns_round(said, wrote):
+        return "reversed"
 
     was, now = _negations(said, lang), _negations(wrote, lang)
-    if not sum(not _negation_may_go(words, i, cues) for i in was) <= len(now) <= len(was):
+    must_stay = sum(not (_negation_may_go(words, i, cues) or _said_twice(said, i, i + 1, lang)) for i in was)
+    if not must_stay <= len(now) <= len(was):
         return "negation"
     for i in now:       # still said of the same thing
-        about = _content_after(written, i, 2, lang) or _content_before(written, i, 2, lang)
-        if about and not any(about & (_content_after(words, k, 4, lang) | _content_before(words, k, 2, lang))
+        about = _content_after(wrote, i, 2, lang) or _content_before(wrote, i, 2, lang)
+        if about and not any(about & (_content_after(said, k, 4, lang) | _content_before(said, k, 2, lang))
                              for k in was):
             return "negation"
     return ""
@@ -469,8 +801,11 @@ def _may_delete(said: list[Token], i1: int, i2: int, lang: Language) -> bool:
         return False
     lost = [i for i in left if _is_content(words[i], lang) and words[i] not in after]
     again = run[0] == after[0] or (             # "we should we must", "if we, when we"
-        said[i2 - 1].pause and len(run) <= 6 and bool(set(run) & set(after[:3])))
+        said[i2 - 1].pause and len(left) <= 6 and bool(set(run) & set(after[:3])))
     if again and len(lost) <= 1:
+        return True
+    # "what I want is, uh, I want the sidebar"
+    if inside > 1 and any(t.pause for t in said[max(0, i1 - 1):i2]) and all(words[i] in before for i in lost):
         return True
     cue = next((c for c in cues_in(said, lang) if i1 < c.start < i2), None)
     return cue is not None and len(run) <= 14 and (cue.strong or sum(i < cue.start for i in lost) <= 1)
@@ -496,8 +831,33 @@ def _loses_content(said: list[Token], wrote: list[Token], lang: Language) -> boo
 
 _MARKDOWN = ("**", "__", "`", "# ", "* ", "- ")
 
+# One verb, though its forms do not sound alike (`grammar` may exchange them).
+_FORMS = [_words(row) for row in (
+    "go goes going went gone", "buy buys buying bought", "think thinks thinking thought",
+    "bring brings bringing brought", "catch catches catching caught", "teach teaches teaching taught",
+    "see sees seeing saw seen", "eat eats eating ate eaten", "say says saying said", "much many lot",
+    "good well better best", "bad badly worse worst", "less fewer", "person people",
+)]
 
-def check(said: str, wrote: str, mode: str, language: str = "auto") -> str:
+
+def _heard_as(a: list[Token], b: list[Token], mode: str, lang: Language, known: frozenset[str]) -> bool:
+    """Has every content word of `a` one in `b` that it sounds like, alone or
+    together with the word beside it?"""
+    others = [_base(t.word) for t in b]
+    others += [x + y for x, y in zip(others, others[1:])]
+    checked = {i for f in _number_facts(a, lang) for i in range(f.start, f.end)}      # by _changed_facts
+    words = [_base(t.word) for t in a]
+    for i, word in enumerate(words):
+        if i in checked or not _is_content(word, lang) or word in lang.days or word in lang.months:
+            continue
+        tries = [word, *("".join(words[k:k + 2]) for k in (i - 1, i) if 0 <= k < len(words) - 1)]
+        if not any(_sounds_like(x, y, known) or _sounds_like(y, x, known) for x in tries for y in others) \
+                and not (mode == "grammar" and any(word in row and row & set(others) for row in _FORMS)):
+            return False
+    return True
+
+
+def check(said: str, wrote: str, mode: str, language: str = "auto", known: Iterable[str] = ()) -> str:
     """"" when `wrote` may replace `said`, else a one-word reason.
 
     fix     misheard words only: a handful of words change
@@ -506,9 +866,18 @@ def check(said: str, wrote: str, mode: str, language: str = "auto") -> str:
     ramble  a free edit: reordered, condensed, turned into a list ("polish" too)
     custom  the user's own prompt, which may ask for a translation or a
             summary: only refusals and runaway answers are caught
+
+    `known` are the spellings in the user's own vocabulary.
     """
-    if mode == "polish":
-        mode = "ramble"
+    try:
+        return _check(said, wrote, "ramble" if mode == "polish" else mode, language,
+                      frozenset(w for term in known for w in (term.strip().lower(), *term.lower().split())))
+    except Exception as e:  # noqa: BLE001 — a text it cannot read must not cost the dictation
+        log.warning("guard failed (%s), keeping what was said", type(e).__name__)
+        return "error"
+
+
+def _check(said: str, wrote: str, mode: str, language: str, known: frozenset[str]) -> str:
     if looks_like_refusal(wrote, said):
         return "refusal"
     factor, room = {"custom": (3.0, 300), "ramble": (2.5, 200)}.get(mode, (2.0, 40))
@@ -523,41 +892,50 @@ def check(said: str, wrote: str, mode: str, language: str = "auto") -> str:
 
     lang = language_of(said, language)
     items = len(_LIST_ITEM.findall(wrote))
-    a, b = tokens(said), tokens(_LIST_ITEM.sub("", wrote))
-    reason = _changed_facts(a, b, items, lang)
+    a, b = tokens(_spelled_out(said)), tokens(_spelled_out(_LIST_ITEM.sub("", wrote)))
+    reason = _changed_facts(a, b, items, lang, known)
     if reason:
         return reason
     if mode == "ramble":
         if "?" in said and "?" not in wrote and not re.search(r"\b(right|you know)\?\s*$", said):
             return "answered"
         return "deleted_content" if _loses_content(a, b, lang) else ""
-    if mode == "grammar":
-        return ""
 
     # What numbers.py wrote as a digit does not become a word again.
     digits = {d for t in b for d in _digits(t.word)}
-    kept = {f.value for f in _number_facts(b, lang)}
-    if any(d in kept - digits for t in a for d in _digits(t.word)):
+    kept = {f.value.strip("-%") for f in _number_facts(b, lang)}
+    if mode != "grammar" and any(d in kept - digits for t in a for d in _digits(t.word)):
         return "numbers"
     if mode == "fix":
         before, after = said.split(), wrote.split()
         if before and abs(len(after) - len(before)) / len(before) > 0.2:
             return "wordcount"
-        return "editratio" if difflib.SequenceMatcher(a=before, b=after).ratio() < 0.7 else ""
+        if difflib.SequenceMatcher(a=before, b=after).ratio() < 0.7:
+            return "editratio"
 
     replaced = deleted = 0
     cues = cues_in(a, lang)
     for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
             a=[t.word for t in a], b=[t.word for t in b], autojunk=False).get_opcodes():
-        if tag == "insert":
+        if tag == "equal":
+            continue
+        if tag == "insert" and (mode == "clean" or not _heard_as(b[j1:j2], a[max(0, i1 - 1):i1 + 1], mode, lang, known)):
             return "inserted"
         if tag == "replace":
             replaced += max(i2 - i1, j2 - j1)
+            if not (_heard_as(b[j1:j2], a[i1:i2], mode, lang, known)
+                    and (_heard_as([t for i, t in enumerate(a[i1:i2], i1) if not any(c.start <= i < c.end for c in cues)],
+                                   b[j1:j2], mode, lang, known)
+                         or mode != "clean" and _may_delete(a, i1, i2, lang))):
+                return "reworded"
         if tag == "delete":
-            if not _may_delete(a, i1, i2, lang):
+            if not _may_delete(a, i1, i2, lang) and (
+                    mode == "clean" or not _heard_as(a[i1:i2], b[max(0, j1 - 1):j1 + 1], mode, lang, known)):
                 return "deleted_content"
             if not any(i1 <= c.start < i2 for c in cues):
                 deleted += i2 - i1
+    if mode != "clean":
+        return ""
     if replaced > max(3, int(0.15 * len(a))):
         return "reworded"
     return "overdeleted" if deleted > 0.5 * len(a) else ""   # "I really like you" is all filler

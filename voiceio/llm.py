@@ -8,6 +8,7 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Iterable
 from enum import Enum
 
 from voiceio import guard
@@ -152,15 +153,17 @@ class LLMProcessor:
         self._available: bool | None = None
         self._last_check: float = 0
         self._vocabulary = ""
+        self._spellings: list[str] = []     # what the user's corrections write
         self._recent: list[str] = []
         self._context: str | None = None
 
     def set_context(
         self, vocabulary: str = "", recent: list[str] | None = None,
-        title: str | None = None,
+        title: str | None = None, spellings: Iterable[str] = (),
     ) -> None:
         """Set per-recording context used on the next process() call."""
         self._vocabulary = vocabulary or ""
+        self._spellings = list(spellings)
         self._recent = list(recent or [])
         self._context = title
 
@@ -237,7 +240,8 @@ class LLMProcessor:
 
         # Ollama's "fix" prompt also mends grammar, so more may change.
         mode = "grammar" if resolved.mode == "fix" else resolved.mode
-        reason = guard.check(text, result, mode, self._language)
+        reason = guard.check(text, result, mode, self._language,
+                             [*self._vocabulary.split(","), *self._spellings])
         if reason:
             log.warning("LLM edit refused (%s, %s), keeping original (in=%d, out=%d)",
                         reason, mode, len(text), len(result))

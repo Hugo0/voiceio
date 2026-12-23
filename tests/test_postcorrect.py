@@ -52,6 +52,7 @@ def test_short_utterance_skipped():
 
 def test_successful_correction_applied():
     pc = PostCorrector(_cfg())
+    pc.set_context(vocabulary="Crisp")
     with patch("voiceio.llm_api.chat", return_value="Crisp chat is the tool"):
         assert pc.correct("Chris chat is the tool") == "Crisp chat is the tool"
 
@@ -162,6 +163,7 @@ def test_empty_response_returns_original():
 
 def test_strips_markdown_fence():
     pc = PostCorrector(_cfg())
+    pc.set_context(vocabulary="Crisp")
     fenced = "```\nCrisp chat is the tool\n```"
     with patch("voiceio.llm_api.chat", return_value=fenced):
         assert pc.correct("Chris chat is the tool") == "Crisp chat is the tool"
@@ -169,6 +171,7 @@ def test_strips_markdown_fence():
 
 def test_strips_surrounding_quotes():
     pc = PostCorrector(_cfg())
+    pc.set_context(vocabulary="Crisp")
     with patch("voiceio.llm_api.chat", return_value='"Crisp chat is the tool"'):
         assert pc.correct("Chris chat is the tool") == "Crisp chat is the tool"
 
@@ -213,6 +216,7 @@ def test_pipeline_runs_postcorrect_only_on_final():
     from voiceio.core.pipeline import Pipeline, PostCorrect
 
     pc = PostCorrector(_cfg())
+    pc.set_context(vocabulary="Crisp")
     pipeline = Pipeline([PostCorrect(pc)])
     with patch("voiceio.llm_api.chat", return_value="Crisp chat is the best tool"):
         # Non-final pass: postcorrect must NOT run.
@@ -254,6 +258,7 @@ def test_within_deadline_applies_correction():
     cfg = _cfg()
     cfg.postcorrect.timeout_secs = 5.0
     pc = PostCorrector(cfg)
+    pc.set_context(vocabulary="Crisp")
     with patch("voiceio.llm_api.chat", return_value="Crisp chat is the tool"):
         assert pc.correct("Chris chat is the tool") == "Crisp chat is the tool"
 
@@ -271,6 +276,7 @@ def test_applied_correction_recorded(tmp_path, monkeypatch):
     pairs = tmp_path / "pairs.jsonl"
     monkeypatch.setattr(cfgmod, "POSTCORRECT_PAIRS_PATH", pairs)
     pc = PostCorrector(_cfg())
+    pc.set_context(vocabulary="Crisp")
     with patch("voiceio.llm_api.chat", return_value="Crisp chat is the tool"):
         pc.correct("Chris chat is the tool")
     entries = _read_pairs(pairs)
@@ -472,6 +478,7 @@ def test_local_base_url_works_without_api_key():
         cfg = _cfg(api_key="")
         cfg.cloud.base_url = "http://localhost:11434/v1"
         pc = PostCorrector(cfg)
+        pc.set_context(vocabulary="Crisp")
         assert pc.is_available() is True
         with patch("voiceio.llm_api.chat", return_value="Crisp chat is the tool") as mock_chat:
             assert pc.correct("Chris chat is the tool") == "Crisp chat is the tool"
