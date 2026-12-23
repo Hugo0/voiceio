@@ -356,12 +356,11 @@ def _print_scores(ds: Path, active: str, runs: list[str]) -> str | None:
     same-runtime run that beats the active model on everything, if any."""
     from voiceio.core.decoders.catalog import runtime_of
     from voiceio.learn import evaluate
-    beam = _cfg().model.beam_size
     active_rt = runtime_of(active)
-    current = evaluate.latest(active, ds.name, beam=beam)
+    current = _scored(active, ds)
     run_specs = [(run, _run_spec(_models_dir() / run, strict=False)) for run in runs]
     rows = [(active + " (active)", active, current)] + [
-        (run, spec, evaluate.latest(spec, ds.name, beam=beam) if spec else None)
+        (run, spec, _scored(spec, ds) if spec else None)
         for run, spec in run_specs
     ]
     if not any(r for _, _, r in rows):
@@ -540,8 +539,17 @@ def _run_eval(model: str | None, ds: Path, *, limit: int | None = None,
     finally:
         decoder.close()
     print(result.summary())
-    print(f"saved {evaluate.save(result)}")
+    print(f"saved {evaluate.save(result, cfg.model.name)}")
     return result
+
+
+def _scored(model: str, ds: Path, *, complete: bool = False) -> dict | None:
+    """The saved scores of `model` on `ds`. `complete`: fit to promote on, so
+    every test clip, decoded the way dictation decodes now."""
+    from voiceio.learn import evaluate
+    m = _cfg().model
+    return evaluate.latest(model, ds.name, beam=m.beam_size,
+                           decoding=m.decoding if complete else None, complete=complete)
 
 
 def _live_hotwords() -> str:
@@ -803,13 +811,12 @@ def _maintain(args: argparse.Namespace, learn_cfg) -> None:
         print(f"built {ds.name} ({new} new clips)")
     # Scores already saved for this dataset are reused: a resumed run doesn't
     # spend its time again on evals it finished before it was stopped.
-    beam = _cfg().model.beam_size
-    current = evaluate.latest(_cfg().model.name, ds.name, beam=beam) or evaluate.as_dict(_run_eval(None, ds))
+    current = _scored(_cfg().model.name, ds, complete=True) or evaluate.as_dict(_run_eval(None, ds))
     run = _finished_run(ds, base) or _train(ds, base=base, epochs=learn_cfg.epochs)
     from voiceio.learn import lastrun
     lastrun.mark_retrained()
     model = _run_spec(run) or str(run / "ct2")
-    candidate = evaluate.latest(model, ds.name, beam=beam) or evaluate.as_dict(_run_eval(model, ds))
+    candidate = _scored(model, ds, complete=True) or evaluate.as_dict(_run_eval(model, ds))
     with quiet.hold():   # from here on: seconds of work that must not be torn
         _set_pending(None)
         _decide(args, run, ds, candidate, current)
@@ -1009,16 +1016,17 @@ def _check_beats_current(model_spec: str) -> None:
     """Refuse a promotion the evals don't support (a fine-tune can regress)."""
     from voiceio.learn import evaluate
     ds = store.latest_dataset()
-    current, beam = _cfg().model.name, _cfg().model.beam_size
+    current = _cfg().model.name
     if ds is None:
         raise SystemExit("no dataset to compare on — `voiceio learn build`, or --force")
-    missing = [m for m in (current, model_spec) if evaluate.latest(m, ds.name, beam=beam) is None]
+    scores = {m: _scored(m, ds, complete=True) for m in (current, model_spec)}
+    missing = [m for m, found in scores.items() if found is None]
     if missing:
-        raise SystemExit("evaluate both models on the same clips first:\n"
+        raise SystemExit("evaluate both models on all the test clips first (a run with "
+                         "failed or left-out clips doesn't count):\n"
                          + "".join(f"  voiceio learn eval --model {m}\n" for m in missing)
                          + "(or promote anyway with --force)")
-    ok, table = evaluate.promotion_verdict(evaluate.latest(model_spec, ds.name, beam=beam),
-                                           evaluate.latest(current, ds.name, beam=beam))
+    ok, table = evaluate.promotion_verdict(scores[model_spec], scores[current])
     print(f"on {ds.name} test clips, {current} → fine-tune:\n{table}")
     if not ok:
         raise SystemExit("the fine-tune is worse on something — not promoting (--force overrides)")

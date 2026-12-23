@@ -80,7 +80,7 @@ def test_resume_reuses_saved_scores_and_a_finished_model(monkeypatch):
     (run / "ct2" / "model.bin").write_text("")
     current = config.load().model.name
     saved = {current: {"wer": 0.2, "term_recall": 0.5, "repetitions": 0, "per_clip": []}}
-    monkeypatch.setattr(evaluate, "latest", lambda model, dataset, beam=5: saved.get(model))
+    monkeypatch.setattr(evaluate, "latest", lambda model, dataset, **k: saved.get(model))
     evals, trained = _fake_work(monkeypatch, lambda ds: pytest.fail("already trained"))
     cli.cmd_maintain(argparse.Namespace(min_new=50, base="small", epochs=1))
     assert evals == [str(run / "ct2")]        # only the candidate was still unscored

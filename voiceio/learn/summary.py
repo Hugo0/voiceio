@@ -25,7 +25,7 @@ SCHEMA = 1
 # watchdog.py, the faster-whisper worker).
 _CLIPBOARD_FALLBACK = re.compile(r"(?:Switched to|fallback) typer: clipboard\s*$")
 _DECODER_ERROR = re.compile(r"decod|transcri|worker|Processing failed", re.I)
-_EVAL_FILE = re.compile(r"^eval-(\d{4})(\d\d)(\d\d)-\d{6}\.json$")
+_EVAL_FILE = re.compile(r"^eval-(\d{4})(\d\d)(\d\d)-\d{6}(?:-\d{6})?\.json$")
 
 
 def model_label(name: str) -> str:

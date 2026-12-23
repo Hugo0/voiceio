@@ -416,58 +416,135 @@ def test_maintain_auto_promote_switches_restarts_and_says_how_to_undo(monkeypatc
     assert calls == []
 
 
-@pytest.mark.parametrize("current, run_spec", [
-    ("small", "ct2"), ("parakeet-tdt-0.6b-v2", "sherpa"), ("cohere-transcribe-2.0-nano", "cohere")])
-@pytest.mark.parametrize("better", [True, False])
-def test_maintain_judges_a_fresh_run_by_the_real_gate(monkeypatch, current, run_spec, better):
-    """Nothing about the verdict or the promotion is faked. From 2026-10-10 on
-    the verdict never saw how many clips a fresh run had, so a scheduled
-    retrain could not win; and a Cohere run's saved scores were never found."""
-    import argparse
-    import itertools
+def _spec_and_name(runtime: str, run, decoding: str = "") -> tuple[str, str]:
+    """A fine-tune's `[model] name`, and what its real decoder calls itself."""
+    from voiceio.core.decoders.sherpa import GREEDY, features
+    if runtime == "ct2":
+        return str(run / "ct2"), f"faster-whisper:{run / 'ct2'}"
+    if runtime == "cohere":
+        return f"cohere:{run / 'cohere'}", run.name
+    greedy = decoding == GREEDY or not (decoding or features().length_reward)
+    return f"sherpa:{run / 'sherpa'}", f"sherpa:{run.name}" + (f"@{GREEDY}" if greedy else "")
 
+
+def _run_dir(parent, name: str, runtime: str):
+    d = parent / name / runtime
+    d.mkdir(parents=True)
+    for f in ("model.bin", "encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx",
+              "tokens.txt", "adapter_config.json"):
+        (d / f).write_text("x")
+    return parent / name
+
+
+def _real_gate(monkeypatch, texts: dict[str, str]) -> list[str]:
+    """Maintenance with only the models faked: `texts` says what each decoder
+    (by its own name) hears in every clip. Returns the names that decoded."""
     from voiceio import feedback, service
     from voiceio.cli import learn as cli
-    from voiceio.core.decoders.catalog import runtime_of, sherpa_label
-    from voiceio.core.decoders.cohere import resolve_source
-    for i in range(3):
-        _clip(f"{i}.wav", 3, "x")
-        store.add_label(f"{i}.wav", [Segment(0, 3, "hello there")], "teacher:fake")
-    config.set_value("model", "name", current)
-    run = store.learn_dir() / "models" / "v0001-x"
+    from voiceio.core import decoders
+    by_split: dict[str, list[str]] = {"train": [], "dev": [], "test": []}
+    for i in range(200):
+        by_split[store.split_of(f"{i}.wav")].append(f"{i}.wav")
+    for name in [n for split in by_split.values() for n in split[:8]]:
+        _clip(name, 3, "x")
+        store.add_label(name, [Segment(0, 3, "hello there my friend")], "teacher:fake")
+    names = {model: name for model, name in texts}
+    used = []
 
-    def fake_train(ds, **k):
-        d = run / run_spec
-        d.mkdir(parents=True)
-        for name in ("model.bin", "encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx",
-                     "tokens.txt", "adapter_config.json"):
-            (d / name).write_text("x")
-        return run
-
-    def label(model):   # the name each decoder gives itself
-        rt = runtime_of(model)
-        return ("sherpa:" + sherpa_label(model) if rt == "sherpa-onnx" else
-                resolve_source(model)[1] if rt == "cohere" else f"faster-whisper:{model}")
-
-    def run_eval(model, ds):
-        res = evaluate.EvalResult(label(model or current), ds.name, clips=8, ref_words=100,
-                                  errors=10 if model is None else 5 if better else 30)
-        evaluate.save(res)
-        return res
-    stamps = itertools.count()
-    monkeypatch.setattr(evaluate.time, "strftime", lambda fmt: f"{next(stamps):04d}")
+    def build(cfg, lanes=None):
+        dec = FakeDecoder()
+        dec.name = names[cfg.name]
+        dec.transcribe.return_value = texts[cfg.name, dec.name]
+        used.append(cfg.name)
+        return dec
+    monkeypatch.setattr(decoders, "build_decoder", build)
     monkeypatch.setattr(cli, "cmd_label", lambda a: None)
     monkeypatch.setattr(cli, "_announce_learning", lambda min_new: None)
     monkeypatch.setattr(cli, "_missing_train_deps", lambda base: ([], ""))
     monkeypatch.setattr(cli, "_retrain_base", lambda c: "small")
-    monkeypatch.setattr(cli, "_train", fake_train)
-    monkeypatch.setattr(cli, "_run_eval", run_eval)
     monkeypatch.setattr(service, "is_installed", lambda: False)
     monkeypatch.setattr(service, "restart_when_idle", lambda: True)
     monkeypatch.setattr(feedback, "notify", lambda *a, **k: None)
+    return used
+
+
+_RIGHT, _WRONG, _WORSE = "hello there my friend", "hello there my fiend", "hollow bear"
+
+
+@pytest.mark.parametrize("runtime, decoding", [
+    ("ct2", ""), ("sherpa", ""), ("sherpa", "greedy_search"), ("sherpa", "modified_beam_search"),
+    ("cohere", "")])
+@pytest.mark.parametrize("heard, wins", [(_RIGHT, True), (_WORSE, False)])
+def test_maintain_judges_a_fresh_fine_tune_by_the_real_gate(
+        monkeypatch, tmp_path, runtime, decoding, heard, wins):
+    """Fine-tune against fine-tune, in folders of the same name: evaluation,
+    verdict and promotion are real. From 2026-10-10 on the verdict never saw how
+    many clips a fresh run had, so no scheduled retrain could win; and neither a
+    Cohere nor a greedy Parakeet run's saved scores were found again."""
+    import argparse
+
+    from voiceio.cli import learn as cli
+    old, old_name = _spec_and_name(runtime, _run_dir(tmp_path / "elsewhere", "v0001-x", runtime), decoding)
+    run = store.learn_dir() / "models" / "v0001-x"
+    new, new_name = _spec_and_name(runtime, run, decoding)
+    used = _real_gate(monkeypatch, {(old, old_name): _WRONG, (new, new_name): heard})
+    monkeypatch.setattr(cli, "_train", lambda ds, **k: _run_dir(run.parent, run.name, runtime))
+    config.set_value("model", "name", old)
+    if decoding:
+        config.set_value("model", "decoding", decoding)
 
     cli.cmd_maintain(argparse.Namespace(min_new=1, base="small", epochs=1, auto_promote=True))
-    assert (config.load().model.name == cli._run_spec(run)) is better
+    assert used == [old, new]               # each decoded: no score passed on by name
+    assert config.load().model.name == (new if wins else old)
+
+
+def test_only_complete_comparable_scores_can_promote(monkeypatch):
+    import argparse
+
+    from voiceio.cli import learn as cli
+    run = _run_dir(store.learn_dir() / "models", "v0001-x", "ct2")
+    new, new_name = _spec_and_name("ct2", run)
+    used = _real_gate(monkeypatch, {("small", "faster-whisper:small"): _WRONG, (new, new_name): _RIGHT})
+    ds = store.build_dataset()
+    cli._run_eval(None, ds)
+    cli._run_eval(new, ds, limit=5)         # `learn eval --limit`: shown, not trusted
+    assert evaluate.latest(new, ds.name)["clips"] == 5 < len(store.read_split(ds, "test"))
+    with pytest.raises(SystemExit, match="all the test clips"):
+        cli.cmd_promote(argparse.Namespace(run=run.name, force=False))
+    cli._run_eval(new, ds)
+    cli.cmd_promote(argparse.Namespace(run=run.name, force=False))
+    assert config.load().model.name == new and used == ["small", new, new]
+
+
+def test_the_verdict_refuses_scores_that_cannot_be_compared():
+    def scores(files, **k):
+        return {"wer": 0.1, "term_recall": 0.5, "repetitions": 0, "clips": len(files),
+                "per_clip": [{"file": f, "wer": 0.1} for f in files], "ref_words": 50} | k
+    before = scores("abcdef")
+    assert evaluate.promotion_verdict(scores("abcdef", wer=0.05), before)[0]
+    for better, base in [(scores("bcdefg", wer=0.0), before),                       # other clips
+                         (scores("abcdef", wer=0.0), before | {"failures": 1}),
+                         (scores("abcdef", ref_words=0), before | {"ref_words": 0})]:   # silence
+        ok, why = evaluate.promotion_verdict(better, base)
+        assert not ok and "not enough evidence" in why
+
+
+def test_scores_saved_before_models_were_recorded_count_only_for_our_own_runs(tmp_path):
+    runs = store.learn_dir() / "runs"
+    runs.mkdir(parents=True)
+    (runs / "eval-20261201-030000.json").write_text(json.dumps(
+        {"decoder": "v0001-x", "dataset": "v0001", "wer": 0.1, "metrics": metrics.METRICS_VERSION}))
+    ours = _run_dir(store.learn_dir() / "models", "v0001-x", "cohere")
+    other = _run_dir(tmp_path / "elsewhere", "v0001-x", "cohere")
+    assert evaluate.latest(f"cohere:{ours / 'cohere'}", "v0001")["wer"] == 0.1
+    assert evaluate.latest(f"cohere:{other / 'cohere'}", "v0001") is None
+
+
+def test_two_evals_in_the_same_second_are_both_kept():
+    paths = {evaluate.save(evaluate.EvalResult("d", "v0001"), "small") for _ in range(5)}
+    assert len(paths) == 5 and all(p.exists() for p in paths)
+    from voiceio.learn.summary import _EVAL_FILE
+    assert all(_EVAL_FILE.match(p.name) for p in paths)
 
 
 def test_promote_and_rollback_run_on_promote_with_the_model(monkeypatch, tmp_path):

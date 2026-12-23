@@ -171,46 +171,92 @@ def as_dict(result: EvalResult) -> dict:
     return data
 
 
-def save(result: EvalResult) -> Path:
+def save(result: EvalResult, model: str = "") -> Path:
+    """`model`: the `[model] name` that was scored; `latest_run` tells two
+    fine-tunes apart by it when their folders are named alike."""
     runs = config.private_dir(learn_dir() / "runs")
-    path = runs / f"eval-{time.strftime('%Y%m%d-%H%M%S')}.json"
-    data = as_dict(result)
+    now = time.time()   # to the microsecond: two short evals can share a second
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
+    path = runs / f"eval-{stamp}-{int(now % 1 * 1e6):06d}.json"
+    data = as_dict(result) | ({"model": _identity(model)} if model else {})
     tmp = path.with_name(f".{path.name}.tmp")   # whole or not at all: runs are reused
     tmp.write_text(json.dumps(data, indent=2) + "\n")
     os.replace(tmp, path)
     return path
 
 
-def latest(model: str, dataset: str, mode: str = "offline", beam: int = 5) -> dict | None:
+def _local_path(model: str) -> Path | None:
+    """Where a `[model] name` points on this disk; None for a catalog name or repo id."""
+    raw = model.removeprefix("sherpa:").removeprefix("cohere:")
+    try:
+        path = Path(raw).expanduser()
+        return path.resolve() if path.is_absolute() or path.exists() else None
+    except (OSError, RuntimeError):
+        return None
+
+
+def _identity(model: str) -> str:
+    path = _local_path(model)
+    return str(path) if path else model
+
+
+def _label(model: str, beam: int, decoding: str | None) -> set[str]:
+    """The names a decoder for `model` may give itself (`Decoder.name`)."""
+    from voiceio.core.decoders.catalog import runtime_of, sherpa_label
+    runtime = runtime_of(model)
+    if runtime == "cohere":
+        from voiceio.core.decoders.cohere import resolve_source
+        return {resolve_source(model)[1]}
+    if runtime != "sherpa-onnx":
+        return {f"faster-whisper:{model}" + (f"@beam{beam}" if beam != 5 else "")}
+    from voiceio.core.decoders.catalog import is_sherpa_cohere
+    from voiceio.core.decoders.sherpa import GREEDY, MBS, features
+    label = "sherpa:" + sherpa_label(model)
+    names = {MBS: label, GREEDY: f"{label}@{GREEDY}"}
+    if decoding is None:
+        return set(names.values())
+    if is_sherpa_cohere(model):
+        return {label}
+    return {names[decoding or (MBS if features().length_reward else GREEDY)]}
+
+
+def latest(model: str, dataset: str, mode: str = "offline", beam: int = 5,
+           decoding: str | None = None, complete: bool = False) -> dict | None:
     """The newest saved run of `model` (a `[model] name`) on `dataset` scored
-    by the current metrics, or None. `beam` is Whisper's beam width; a
-    sherpa-onnx or Cohere model has one decode setting."""
-    found = latest_run(model, dataset, mode, beam)
+    by the current metrics, or None. `beam` is Whisper's beam width, `decoding`
+    `[model] decoding` for a Parakeet model (None: scored either way).
+    `complete`: only a run that decoded every test clip; a promotion takes no
+    other (`learn eval --limit` saves a partial one, a crashed decode too)."""
+    found = latest_run(model, dataset, mode, beam, decoding, complete)
     return found[1] if found else None
 
 
-def latest_run(model: str, dataset: str, mode: str = "offline",
-               beam: int = 5) -> tuple[Path, dict] | None:
+def latest_run(model: str, dataset: str, mode: str = "offline", beam: int = 5,
+               decoding: str | None = None, complete: bool = False) -> tuple[Path, dict] | None:
     """`latest()` with the file it came from (its name holds the run's time)."""
-    from voiceio.core.decoders.catalog import runtime_of, sherpa_label
     runs = learn_dir() / "runs"
-    runtime = runtime_of(model)
-    if runtime == "sherpa-onnx":
-        want = "sherpa:" + sherpa_label(model)
-    elif runtime == "cohere":
-        from voiceio.core.decoders.cohere import resolve_source
-        want = resolve_source(model)[1]
-    else:
-        want = f"faster-whisper:{model}" + (f"@beam{beam}" if beam != 5 else "")
+    want = _label(model, beam, decoding)
+    path_of, models = _local_path(model), (learn_dir() / "models").resolve()
+    clips = len(read_split(learn_dir() / "datasets" / dataset, "test")) if complete else 0
     for path in sorted(runs.glob("eval-*.json"), reverse=True) if runs.exists() else []:
         try:
             data = json.loads(path.read_text())
         except (OSError, json.JSONDecodeError):
             continue
-        if (data.get("decoder", "").removesuffix("+draft") == want
-                and data.get("dataset") == dataset and data.get("mode", "offline") == mode
-                and data.get("metrics", 1) == metrics.METRICS_VERSION):
-            return path, data
+        if (data.get("decoder", "").removesuffix("+draft") not in want
+                or data.get("dataset") != dataset or data.get("mode", "offline") != mode
+                or data.get("metrics", 1) != metrics.METRICS_VERSION):
+            continue
+        if "model" in data:
+            if data["model"] != _identity(model):
+                continue
+        # Saved before 1.27.0: a folder name only names a run of our own.
+        elif path_of and not data["decoder"].startswith("faster-whisper:") \
+                and not path_of.is_relative_to(models):
+            continue
+        if complete and (data.get("failures", 0) or data.get("clips", 0) < clips):
+            continue
+        return path, data
     return None
 
 
@@ -255,10 +301,16 @@ def promotion_verdict(candidate: dict, current: dict) -> tuple[bool, str]:
                   f"WER change {p['mean']:+.1%} (90% interval {p['lo']:+.1%} … {p['hi']:+.1%})")
         if p["lo"] < 0 < p["hi"]:
             table += "\n  (the interval spans zero: the WER difference may be luck)"
-    clips = candidate.get("clips", 0)
-    if candidate.get("failures", 0) or clips != current.get("clips", 0) or clips < MIN_EVAL_CLIPS:
-        return False, table + (f"\n  not enough evidence: {clips} clips "
-                               f"({candidate.get('failures', 0)} failed) vs {current.get('clips', 0)}")
+    clips, before = candidate.get("clips", 0), current.get("clips", 0)
+    failed, failed_before = candidate.get("failures", 0), current.get("failures", 0)
+    if failed or failed_before or clips != before or clips < MIN_EVAL_CLIPS:
+        return False, table + (f"\n  not enough evidence: {clips} clips ({failed} failed) "
+                               f"vs {before} ({failed_before} failed)")
+    files = [{c["file"] for c in run.get("per_clip", [])} for run in (candidate, current)]
+    if all(files) and files[0] != files[1]:
+        return False, table + "\n  not enough evidence: scored on different clips"
+    if not candidate.get("ref_words", 1) or not current.get("ref_words", 1):
+        return False, table + "\n  not enough evidence: the test clips have no words"
     ok = (candidate["wer"] <= current["wer"] + WER_SLACK
           and candidate["term_recall"] >= current["term_recall"]
           and candidate["repetitions"] <= current["repetitions"])
