@@ -29,6 +29,8 @@ What it measures (`--suite` picks some; the default is all but server):
 An arm is LABEL=REF: a git ref, a directory holding a voiceio checkout, or
 WORKTREE. Arms take turns on every single measurement, so a busy or slow
 machine hits all of them alike: compare arms of one run, never two runs.
+baseline-1.26.2-*.json next to this file are version 1.26.2 on 4-CPU GitHub
+runners (each names its CPU and run): the size of things, not an arm.
 
 Audio: Mini LibriSpeech dev-clean-2 (openslr.org/31) with the punctuated text
 of LibriSpeech-PC (openslr.org/145), both CC BY 4.0, 150 MB, downloaded by

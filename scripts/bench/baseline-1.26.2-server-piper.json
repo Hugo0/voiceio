@@ -1,0 +1,64 @@
+{
+ "machine": {
+  "cpu": "AMD EPYC 9V45 96-Core Processor",
+  "cpus": 4,
+  "system": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
+  "python": "3.12.16",
+  "load": 0.3,
+  "runner": "ubuntu24",
+  "run_id": "51204534030"
+ },
+ "model": "small",
+ "date": "2026-12-23",
+ "arms": {
+  "1.26.2": {
+   "ref": "v1.26.2",
+   "version": "1.26.2",
+   "commit": "d79b474"
+  }
+ },
+ "suites": {
+  "server": {
+   "1.26.2": {
+    "end_of_speech_to_final": {
+     "n": 6,
+     "median": 2.094,
+     "p90": 7.539,
+     "min": 1.08,
+     "max": 7.539
+    },
+    "tts_engine": "piper",
+    "tts_first_audio": {
+     "n": 5,
+     "median": 0.171,
+     "p90": 0.241,
+     "min": 0.164,
+     "max": 0.241
+    },
+    "transcribe": {
+     "n": 5,
+     "median": 1.255,
+     "p90": 1.339,
+     "min": 1.24,
+     "max": 1.339
+    },
+    "transcribe_while_speaking": {
+     "n": 5,
+     "median": 2.673,
+     "p90": 3.615,
+     "min": 2.569,
+     "max": 3.615
+    },
+    "reply_after_interruption": {
+     "n": 5,
+     "median": 1.381,
+     "p90": 2.394,
+     "min": 1.337,
+     "max": 2.394
+    },
+    "after_mb": 1491.0,
+    "shutdown": 0.31
+   }
+  }
+ }
+}

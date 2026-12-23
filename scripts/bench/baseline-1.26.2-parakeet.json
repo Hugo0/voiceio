@@ -1,0 +1,207 @@
+{
+ "machine": {
+  "cpu": "AMD EPYC 9V45 96-Core Processor",
+  "cpus": 4,
+  "system": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
+  "python": "3.12.16",
+  "load": 0.2,
+  "runner": "ubuntu24",
+  "run_id": "51209291611"
+ },
+ "model": "parakeet-tdt-0.6b-v2",
+ "date": "2026-12-23",
+ "arms": {
+  "1.26.2": {
+   "ref": "v1.26.2",
+   "version": "1.26.2",
+   "commit": "d79b474"
+  }
+ },
+ "suites": {
+  "start": {
+   "1.26.2": {
+    "x11": {
+     "python": {
+      "n": 5,
+      "median": 0.029,
+      "p90": 0.03,
+      "min": 0.028,
+      "max": 0.03
+     },
+     "imports": {
+      "n": 5,
+      "median": 0.101,
+      "p90": 0.103,
+      "min": 0.1,
+      "max": 0.103
+     },
+     "model": {
+      "n": 5,
+      "median": 1.45,
+      "p90": 1.489,
+      "min": 1.41,
+      "max": 1.489
+     },
+     "init": {
+      "n": 5,
+      "median": 1.511,
+      "p90": 1.551,
+      "min": 1.471,
+      "max": 1.551
+     },
+     "mic_open": {
+      "n": 5,
+      "median": 1.531,
+      "p90": 1.577,
+      "min": 1.491,
+      "max": 1.577
+     },
+     "hotkeys": {
+      "n": 5,
+      "median": 1.537,
+      "p90": 1.579,
+      "min": 1.497,
+      "max": 1.579
+     }
+    },
+    "wayland": {
+     "python": {
+      "n": 5,
+      "median": 0.03,
+      "p90": 0.034,
+      "min": 0.03,
+      "max": 0.034
+     },
+     "imports": {
+      "n": 5,
+      "median": 0.106,
+      "p90": 0.115,
+      "min": 0.105,
+      "max": 0.115
+     },
+     "model": {
+      "n": 5,
+      "median": 1.547,
+      "p90": 1.561,
+      "min": 1.517,
+      "max": 1.561
+     },
+     "init": {
+      "n": 5,
+      "median": 1.611,
+      "p90": 1.625,
+      "min": 1.582,
+      "max": 1.625
+     },
+     "mic_open": {
+      "n": 5,
+      "median": 16.646,
+      "p90": 16.662,
+      "min": 16.62,
+      "max": 16.662
+     },
+     "hotkeys": {
+      "n": 5,
+      "median": 16.647,
+      "p90": 16.663,
+      "min": 16.62,
+      "max": 16.663
+     }
+    }
+   }
+  },
+  "accuracy": {
+   "1.26.2": {
+    "decoder": "sherpa:parakeet-tdt-0.6b-v2",
+    "clips": 100,
+    "ref_words": 2000,
+    "wer_raw": 0.015,
+    "wer_final": 0.019,
+    "punctuation_f1": 0.8016,
+    "casing": 0.9858,
+    "loops": 0,
+    "speed_x_realtime": 21.24
+   }
+  },
+  "dictate": {
+   "1.26.2": {
+    "stop_to_text": {
+     "at once, all": {
+      "n": 15,
+      "median": 0.507,
+      "p90": 0.78,
+      "min": 0.259,
+      "max": 0.978
+     },
+     "at once, 15s": {
+      "n": 5,
+      "median": 0.652,
+      "p90": 0.978,
+      "min": 0.259,
+      "max": 0.978
+     },
+     "at once, 40s": {
+      "n": 5,
+      "median": 0.507,
+      "p90": 0.78,
+      "min": 0.311,
+      "max": 0.78
+     },
+     "at once, 5s": {
+      "n": 5,
+      "median": 0.364,
+      "p90": 0.565,
+      "min": 0.296,
+      "max": 0.565
+     },
+     "after a pause, all": {
+      "n": 15,
+      "median": 0.371,
+      "p90": 0.747,
+      "min": 0.214,
+      "max": 0.815
+     },
+     "after a pause, 15s": {
+      "n": 5,
+      "median": 0.371,
+      "p90": 0.815,
+      "min": 0.214,
+      "max": 0.815
+     },
+     "after a pause, 40s": {
+      "n": 5,
+      "median": 0.346,
+      "p90": 0.747,
+      "min": 0.241,
+      "max": 0.747
+     },
+     "after a pause, 5s": {
+      "n": 5,
+      "median": 0.396,
+      "p90": 0.463,
+      "min": 0.333,
+      "max": 0.463
+     }
+    },
+    "first_draft": {
+     "n": 30,
+     "median": 1.148,
+     "p90": 1.811,
+     "min": 0.591,
+     "max": 1.828
+    },
+    "draft_gap": {
+     "n": 432,
+     "median": 1.282,
+     "p90": 2.429,
+     "min": 1.121,
+     "max": 3.148
+    },
+    "wer": 0.0376,
+    "ref_words": 1730,
+    "ready_mb": 782.9,
+    "after_mb": 1041.8
+   }
+  }
+ }
+}

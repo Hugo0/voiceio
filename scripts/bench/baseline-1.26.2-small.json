@@ -1,0 +1,341 @@
+{
+ "machine": {
+  "cpu": "AMD EPYC 7763 64-Core Processor",
+  "cpus": 4,
+  "system": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
+  "python": "3.12.16",
+  "load": 0.3,
+  "runner": "ubuntu24",
+  "run_id": "51208246078"
+ },
+ "model": "small",
+ "date": "2026-12-23",
+ "arms": {
+  "1.26.2": {
+   "ref": "v1.26.2",
+   "version": "1.26.2",
+   "commit": "d79b474"
+  }
+ },
+ "suites": {
+  "start": {
+   "1.26.2": {
+    "x11": {
+     "python": {
+      "n": 5,
+      "median": 0.047,
+      "p90": 0.047,
+      "min": 0.046,
+      "max": 0.047
+     },
+     "imports": {
+      "n": 5,
+      "median": 0.176,
+      "p90": 0.176,
+      "min": 0.174,
+      "max": 0.176
+     },
+     "model": {
+      "n": 5,
+      "median": 7.612,
+      "p90": 7.672,
+      "min": 7.561,
+      "max": 7.672
+     },
+     "init": {
+      "n": 5,
+      "median": 7.688,
+      "p90": 7.747,
+      "min": 7.635,
+      "max": 7.747
+     },
+     "mic_open": {
+      "n": 5,
+      "median": 7.727,
+      "p90": 7.785,
+      "min": 7.68,
+      "max": 7.785
+     },
+     "hotkeys": {
+      "n": 5,
+      "median": 7.735,
+      "p90": 7.796,
+      "min": 7.683,
+      "max": 7.796
+     }
+    },
+    "wayland": {
+     "python": {
+      "n": 5,
+      "median": 0.046,
+      "p90": 0.047,
+      "min": 0.046,
+      "max": 0.047
+     },
+     "imports": {
+      "n": 5,
+      "median": 0.175,
+      "p90": 0.177,
+      "min": 0.174,
+      "max": 0.177
+     },
+     "model": {
+      "n": 5,
+      "median": 7.602,
+      "p90": 7.64,
+      "min": 7.578,
+      "max": 7.64
+     },
+     "init": {
+      "n": 5,
+      "median": 7.677,
+      "p90": 7.714,
+      "min": 7.654,
+      "max": 7.714
+     },
+     "mic_open": {
+      "n": 5,
+      "median": 22.735,
+      "p90": 22.772,
+      "min": 22.712,
+      "max": 22.772
+     },
+     "hotkeys": {
+      "n": 5,
+      "median": 22.736,
+      "p90": 22.773,
+      "min": 22.713,
+      "max": 22.773
+     }
+    }
+   }
+  },
+  "toggle": {
+   "1.26.2": {
+    "heard": {
+     "n": 30,
+     "median": 0.0858,
+     "p90": 0.0875,
+     "min": 0.0849,
+     "max": 0.0877
+    },
+    "exit": {
+     "n": 30,
+     "median": 0.0954,
+     "p90": 0.0979,
+     "min": 0.0942,
+     "max": 0.0983
+    },
+    "bare_python": {
+     "n": 30,
+     "median": 0.0252,
+     "p90": 0.0256,
+     "min": 0.0248,
+     "max": 0.0257
+    }
+   }
+  },
+  "idle": {
+   "1.26.2": {
+    "x11": {
+     "cpu_percent": 0.15,
+     "wakeups_per_sec": 11.5,
+     "helpers_per_min": 6.0,
+     "helpers": {
+      "systemctl": 6
+     },
+     "log_lines": 38
+    },
+    "wayland": {
+     "cpu_percent": 0.18,
+     "wakeups_per_sec": 13.0,
+     "helpers_per_min": 36.0,
+     "helpers": {
+      "systemctl": 6,
+      "pgrep": 30
+     },
+     "log_lines": 67
+    }
+   }
+  },
+  "accuracy": {
+   "1.26.2": {
+    "decoder": "faster-whisper:small",
+    "clips": 100,
+    "ref_words": 2000,
+    "wer_raw": 0.0365,
+    "wer_final": 0.04,
+    "punctuation_f1": 0.7768,
+    "casing": 0.9829,
+    "loops": 0,
+    "speed_x_realtime": 2.63
+   }
+  },
+  "cleanup": {
+   "1.26.2": {
+    "cases": 57,
+    "right": 44,
+    "wrong": [
+     {
+      "kind": "number",
+      "said": "Version two point five is out.",
+      "want": "Version 2.5 is out.",
+      "got": "Version two point five is out."
+     },
+     {
+      "kind": "number",
+      "said": "Call me at ten thirty.",
+      "want": "Call me at 10:30.",
+      "got": "Call me at 10 30."
+     },
+     {
+      "kind": "word",
+      "said": "The trial period ends on Monday.",
+      "want": "The trial period ends on Monday.",
+      "got": "The trial. ends on Monday."
+     },
+     {
+      "kind": "word",
+      "said": "There is a grace period for late payments.",
+      "want": "There is a grace period for late payments.",
+      "got": "There is a grace. for late payments."
+     },
+     {
+      "kind": "word",
+      "said": "During that period we lost money.",
+      "want": "During that period we lost money.",
+      "got": "During that. we lost money."
+     },
+     {
+      "kind": "word",
+      "said": "He was treated for colon cancer.",
+      "want": "He was treated for colon cancer.",
+      "got": "He was treated for: cancer."
+     },
+     {
+      "kind": "word",
+      "said": "We had to dash to the station.",
+      "want": "We had to dash to the station.",
+      "got": "We had to -- to the station."
+     },
+     {
+      "kind": "word",
+      "said": "She ran the hundred meter dash.",
+      "want": "She ran the hundred meter dash.",
+      "got": "She ran the 100 meter --"
+     },
+     {
+      "kind": "word",
+      "said": "That is a big question mark for us.",
+      "want": "That is a big question mark for us.",
+      "got": "That is a big? for us."
+     },
+     {
+      "kind": "word",
+      "said": "The company opened a new line of products.",
+      "want": "The company opened a new line of products.",
+      "got": "The company opened a\nof products."
+     },
+     {
+      "kind": "word",
+      "said": "There is a new line at the counter.",
+      "want": "There is a new line at the counter.",
+      "got": "There is a\nat the counter."
+     },
+     {
+      "kind": "word",
+      "said": "This period was hard for everyone.",
+      "want": "This period was hard for everyone.",
+      "got": "This. was hard for everyone."
+     },
+     {
+      "kind": "word",
+      "said": "Check the notice period in the contract.",
+      "want": "Check the notice period in the contract.",
+      "got": "Check the notice. in the contract."
+     }
+    ]
+   }
+  },
+  "dictate": {
+   "1.26.2": {
+    "stop_to_text": {
+     "at once, all": {
+      "n": 12,
+      "median": 3.426,
+      "p90": 4.117,
+      "min": 3.054,
+      "max": 5.702
+     },
+     "at once, 15s": {
+      "n": 4,
+      "median": 3.156,
+      "p90": 3.755,
+      "min": 3.054,
+      "max": 3.755
+     },
+     "at once, 40s": {
+      "n": 4,
+      "median": 4.038,
+      "p90": 5.702,
+      "min": 3.352,
+      "max": 5.702
+     },
+     "at once, 5s": {
+      "n": 4,
+      "median": 3.369,
+      "p90": 4.034,
+      "min": 3.174,
+      "max": 4.034
+     },
+     "after a pause, all": {
+      "n": 12,
+      "median": 3.016,
+      "p90": 5.972,
+      "min": 2.094,
+      "max": 6.766
+     },
+     "after a pause, 15s": {
+      "n": 4,
+      "median": 4.375,
+      "p90": 6.766,
+      "min": 2.094,
+      "max": 6.766
+     },
+     "after a pause, 40s": {
+      "n": 4,
+      "median": 3.292,
+      "p90": 3.422,
+      "min": 2.923,
+      "max": 3.422
+     },
+     "after a pause, 5s": {
+      "n": 4,
+      "median": 2.812,
+      "p90": 3.056,
+      "min": 2.437,
+      "max": 3.056
+     }
+    },
+    "first_draft": {
+     "n": 24,
+     "median": 3.278,
+     "p90": 9.291,
+     "min": 2.726,
+     "max": 11.014
+    },
+    "draft_gap": {
+     "n": 51,
+     "median": 7.25,
+     "p90": 11.366,
+     "min": 3.443,
+     "max": 18.636
+    },
+    "wer": 0.0413,
+    "ref_words": 1406,
+    "ready_mb": 1041.8,
+    "after_mb": 2072.8
+   }
+  }
+ }
+}
