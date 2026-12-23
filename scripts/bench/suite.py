@@ -23,7 +23,8 @@ What it measures (`--suite` picks some; the default is all but server):
     accuracy  one-shot decodes: word error rate, punctuation and casing
     cleanup   the text pipeline on written cases (cleanup_cases.jsonl)
     server    `python -m voiceio.server`: end of speech to final over
-              /ws/transcribe, and the time to the first audio byte of /tts
+              /ws/transcribe, the time to the first audio byte of /tts, and
+              both at once. Needs ffmpeg and the engine named by --tts
 
 An arm is LABEL=REF: a git ref, a directory holding a voiceio checkout, or
 WORKTREE. Arms take turns on every single measurement, so a busy or slow
@@ -597,10 +598,17 @@ def suite_cleanup(arms: list[Arm], a) -> dict:
 
 def suite_server(arms: list[Arm], a) -> dict:
     """The path a remote client takes. TTS answers with the whole file at once
-    today, so its first byte comes when synthesis is over."""
+    today, so its first byte comes when synthesis is over. The last two rows
+    are a conversation: a transcription while a long reply is being spoken, and
+    a short reply after the client has cut a long one off."""
     import asyncio
 
     import aiohttp
+
+    say = ("The build is green. Four tests were slow, and one of them took nine seconds. "
+           "Shall I look into it now, or wait until tomorrow?")
+    if not shutil.which("ffmpeg"):
+        raise SystemExit("the server suite needs ffmpeg")
 
     async def one_arm(arm: Arm, port: int) -> dict:
         box = Sandbox(arm, a.model)
@@ -608,10 +616,30 @@ def suite_server(arms: list[Arm], a) -> dict:
             "-m", "voiceio.server", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             env={"VOICE_PORT": str(port), "VOICE_MODEL": a.model, "VOICE_TTS_ENGINE": a.tts})
         base = f"http://127.0.0.1:{port}"
-        waits, first = [], []
+        waits, first, alone, beside, after = [], [], [], [], []
+
+        async def speak(http, text: str) -> float:
+            t = time.monotonic()
+            async with http.post(base + "/tts", json={"text": text}) as r:
+                if r.status != 200:
+                    raise SystemExit(f"/tts answered {r.status}: is {a.tts} installed?")
+                await r.content.read(1)
+                took = time.monotonic() - t
+                await r.read()
+            return took
+
+        async def transcribe(http, clip: bytes) -> float:
+            t = time.monotonic()
+            async with http.post(base + "/transcribe", data=clip) as r:
+                assert r.status == 200
+                await r.read()
+            return time.monotonic() - t
+
         try:
             async with aiohttp.ClientSession() as http:
                 for _ in range(int(READY_TIMEOUT * 2)):
+                    if proc.poll() is not None:
+                        raise SystemExit(f"arm {arm.label}: the server ended ({proc.returncode})")
                     try:
                         async with http.get(base + "/health") as r:
                             if r.status == 200:
@@ -634,22 +662,33 @@ def suite_server(arms: list[Arm], a) -> dict:
                             if json.loads(msg.data)["type"] == "final":
                                 waits.append(time.monotonic() - end)
                                 break
-                say = ("The build is green. Four tests were slow, and one of them took nine seconds. "
-                       "Shall I look into it now, or wait until tomorrow?")
-                for _ in range(a.rounds + 1):
-                    t = time.monotonic()
-                    async with http.post(base + "/tts", json={"text": say}) as r:
-                        if r.status != 200:
-                            break
-                        await r.content.read(1)
-                        first.append(time.monotonic() - t)
-                        await r.read()
+                await speak(http, say)   # loads the voice
+                clip = Path(min(_rows(a.data / "dictations"), key=lambda r: r["secs"])["file_name"]
+                            ).read_bytes()
+                for _ in range(a.rounds):
+                    first.append(await speak(http, say))
+                    alone.append(await transcribe(http, clip))
+                    long = asyncio.create_task(speak(http, say * 12))
+                    await asyncio.sleep(0.5)
+                    beside.append(await transcribe(http, clip))
+                    await long
+                    long = asyncio.create_task(speak(http, say * 12))
+                    await asyncio.sleep(0.5)
+                    long.cancel()
+                    await asyncio.gather(long, return_exceptions=True)
+                    after.append(await speak(http, "Yes?"))
+                memory = _memory_mb(_family(proc.pid))
         finally:
             proc.terminate()
-            proc.wait(20)
+            t = time.monotonic()
+            proc.wait(60)
+            stopping = time.monotonic() - t
             box.close()
         return {"end_of_speech_to_final": _stats(waits), "tts_engine": a.tts,
-                "tts_first_audio": _stats(first[1:])}
+                "tts_first_audio": _stats(first), "transcribe": _stats(alone),
+                "transcribe_while_speaking": _stats(beside),
+                "reply_after_interruption": _stats(after), "after_mb": memory,
+                "shutdown": round(stopping, 2)}
 
     return {arm.label: asyncio.run(one_arm(arm, 18790 + i)) for i, arm in enumerate(arms)}
 
