@@ -765,7 +765,7 @@ def _speak_names(folder: Path, cases: dict) -> None:
     from piper.download_voices import download_voice
     folder.mkdir(parents=True, exist_ok=True)
     rows = []
-    for name in VOICES:
+    for name in cases.get("voices", VOICES):
         download_voice(name, folder)
         voice = PiperVoice.load(folder / f"{name}.onnx")
         for i, (text, terms) in enumerate(cases["sentences"]):
@@ -786,8 +786,8 @@ def suite_names(arms: list[Arm], a) -> dict:
     """The word list holds every term of the sentences and twice as many that
     nobody says. "invented" counts list words in the text beyond those said."""
     from voiceio.learn import metrics
-    cases = json.loads((HERE / "names.json").read_text(encoding="utf-8"))
-    folder = a.data / "names"
+    cases = json.loads((HERE / a.names).read_text(encoding="utf-8"))
+    folder = a.data / Path(a.names).stem
     if not (folder / "test.jsonl").exists():
         _speak_names(folder, cases)
     listed = cases["vocabulary"]
@@ -1018,6 +1018,8 @@ def main() -> None:
     r.add_argument("--clients", type=int, default=30, help="`voiceio toggle` runs per arm")
     r.add_argument("--dictations", type=int, default=4, help="per length (5, 15, 40 s)")
     r.add_argument("--utterances", type=int, default=100, help="clips scored for accuracy")
+    r.add_argument("--names", default="names.json", help="sentences and word list of the names suite; "
+                   "names_held_out.json has others, for a rule that was chosen on names.json")
     r.add_argument("--idle-secs", type=float, default=60.0)
     r.add_argument("--tts", default="espeak", help="[server] tts engine")
     s = sub.add_parser("show", help="print result files as text")
