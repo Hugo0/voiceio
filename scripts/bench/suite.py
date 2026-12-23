@@ -527,7 +527,10 @@ def suite_dictate(arms: list[Arm], a) -> dict:
             "draft_gap": _stats([g for r in rs for g in r["draft_gaps"]]),
             "wer": round(sum(r["errors"] for r in rs) / max(1, sum(r["ref_words"] for r in rs)), 4),
             "ref_words": sum(r["ref_words"] for r in rs),
-            **memory[label]}
+            **memory[label],
+            "runs": [{k: [round(g, 2) for g in v] if k == "draft_gaps"
+                      else round(v, 3) if isinstance(v, float) else v
+                      for k, v in r.items()} for r in rs]}
     return out
 
 
