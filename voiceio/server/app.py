@@ -285,7 +285,8 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
         while True:
             try:
                 # Not receive(timeout=…): every pong would start that one again.
-                msg = await asyncio.wait_for(ws.receive(), cfg.stall_secs or None)
+                async with asyncio.timeout(cfg.stall_secs or None):
+                    msg = await ws.receive()
             except TimeoutError:
                 cut_short = f"no audio or stop for {cfg.stall_secs:g} s"
                 break
@@ -443,7 +444,8 @@ async def _converse(ws: web.WebSocketResponse, runtime: ServerRuntime, app) -> N
         while outbox.qsize() < MAX_UNREAD_MESSAGES:
             due = conversation.check_in()
             try:
-                msg = await asyncio.wait_for(inbox.get(), None if due is None else max(due, 0))
+                async with asyncio.timeout(None if due is None else max(due, 0)):
+                    msg = await inbox.get()
             except TimeoutError:
                 conversation.check()
                 continue
@@ -530,7 +532,8 @@ async def _stream_speech(request: web.Request, runtime: ServerRuntime, text: str
 
     async def taken(write) -> None:
         try:
-            await asyncio.wait_for(write, TTS_STALL_SECS)
+            async with asyncio.timeout(TTS_STALL_SECS):
+                await write
         except TimeoutError:
             if request.transport is not None:
                 request.transport.abort()       # which also stops the engine

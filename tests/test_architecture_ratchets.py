@@ -300,6 +300,18 @@ def test_ibus_engine_only_emits_bounded_text():
     assert seen_bounds["commit"], "VoiceIOEngine.commit must bound text via split_utf8"
 
 
+def test_no_asyncio_wait_for():
+    """Python 3.11 loses a cancellation that arrives together with the awaited
+    result: the task goes on, and a conversation kept its place for good.
+    `async with asyncio.timeout(...)` doesn't."""
+    found = [f"{path}:{node.lineno}" for path, tree in _parsed_sources().items() for node in ast.walk(tree)
+             if (isinstance(node, ast.Attribute) and node.attr == "wait_for"
+                 and isinstance(node.value, ast.Name) and node.value.id == "asyncio")
+             or (isinstance(node, ast.ImportFrom) and node.module == "asyncio"
+                 and any(alias.name == "wait_for" for alias in node.names))]
+    assert not found
+
+
 def test_no_duplicate_diff_helpers_in_streaming():
     """Text-diff helpers live canonically in voiceio/display.py, never copied
     anywhere (top-level, method, or nested) in voiceio/streaming.py."""
