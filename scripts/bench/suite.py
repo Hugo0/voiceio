@@ -771,7 +771,8 @@ def main() -> None:
     f = sub.add_parser("fetch", help="download the public clips")
     r = sub.add_parser("run", help="measure")
     for q in (f, r):
-        q.add_argument("--data", type=Path, default=Path("bench-data"))
+        # Absolute: the measured processes run in folders of their own.
+        q.add_argument("--data", type=lambda d: Path(d).resolve(), default=Path("bench-data").resolve())
     r.add_argument("--out", required=True, help="result file (JSON)")
     r.add_argument("--arm", action="append", help="LABEL=REF, a git ref, a directory or WORKTREE")
     r.add_argument("--suite", action="append", choices=SUITES)
