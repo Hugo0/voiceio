@@ -24,7 +24,8 @@ SCHEMA = 1
 # from the clipboard, and errors from decoding (streaming.py, app.py,
 # watchdog.py, the faster-whisper worker).
 _CLIPBOARD_FALLBACK = re.compile(r"(?:Switched to|fallback) typer: clipboard\s*$")
-_DECODER_ERROR = re.compile(r"decod|transcri|worker|Processing failed", re.I)
+_DECODER_ERROR = re.compile(r"decod|transcri|worker|Processing failed"   # up to 1.28.1
+                            r"|Finishing the dictation failed", re.I)
 _EVAL_FILE = re.compile(r"^eval-(\d{4})(\d\d)(\d\d)-\d{6}(?:-\d{6})?\.json$")
 
 

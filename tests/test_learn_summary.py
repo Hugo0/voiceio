@@ -6,6 +6,7 @@ import datetime as dt
 import json
 import os
 
+import numpy as np
 import pytest
 
 from voiceio import config, history, service
@@ -90,6 +91,22 @@ def test_report_counts_the_week(seeded):
         "learn_last_run": "2026-11-17", "learn_last_result": "success",
         "unavailable": {},
     }
+
+
+def test_a_failed_dictation_counts_as_the_app_logs_it(seeded, monkeypatch, caplog):
+    """The app's own line, not a copy of it: a reworded one stopped counting."""
+    from test_robustness import _make_vio
+    vio, _, _ = _make_vio()
+
+    def broken(audio, bias=None):
+        raise ValueError("x")
+    monkeypatch.setattr(vio.engine, "transcribe", broken)
+    vio._finish(np.ones(16000, np.float32), 1, 1, 1.0)
+    (rec,) = [r for r in caplog.records if r.levelname == "ERROR"]
+    cfg, (log,) = seeded
+    with open(log, "a") as f:
+        f.write(f"{_stamp(NOW - DAY)} {rec.name} ERROR {rec.getMessage()}\n")
+    assert summary.build(NOW, cfg, log_paths=[log])["decoder_errors_7d"] == 3
 
 
 def _strings(value):
