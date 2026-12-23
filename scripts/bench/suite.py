@@ -525,15 +525,18 @@ def suite_dictate(arms: list[Arm], a) -> dict:
                     stop = d.send("toggle")
                     done = d.wait("commit", after=stop, timeout=120)
                     d.wait_state("idle")
-                    drafts = [e["t"] for e in d.events()
-                              if e["event"] == "draft" and begin < e["t"] < stop]
+                    shown = [e for e in d.events()
+                             if e["event"] == "draft" and begin < e["t"] < stop]
+                    drafts = [e["t"] for e in shown]
                     al = metrics.align(row["text"], done["text"])
                     runs[arm.label].append({
                         "kind": row["kind"], "style": style, "secs": row["secs"],
                         "stop_to_text": done["t"] - stop,
                         "first_draft": drafts[0] - start if drafts else None,
                         "draft_gaps": [y - x for x, y in zip(drafts, drafts[1:])],
-                        "errors": al.errors, "ref_words": al.ref_words})
+                        "errors": al.errors, "ref_words": al.ref_words,
+                        # What a typer was given, [at (0 is the stop), text]: public speech.
+                        "shown": [[round(e["t"] - stop, 2), e["text"]] for e in [*shown, done]]})
                     time.sleep(1.0)   # past the 0.8 s debounce, and let decodes drain
                     runs[arm.label][-1].update(
                         memory_mb=_memory_mb(d.pids()), at=(begin, stop, done["t"]))
@@ -660,6 +663,9 @@ def suite_screen(arms: list[Arm], a) -> dict:
                     stop = d.send(release)
                     d.wait_state("idle", timeout=180)
                     seen = [c for c in window.settled() if c[0] >= begin]
+                    # A stop that changed nothing on screen settles at once:
+                    # stay past the 0.8 s debounce.
+                    time.sleep(max(0.0, stop + 1.5 - time.monotonic()))
                     text = seen[-1][1][len(before):] if seen else ""
                     events = d.events()
                     typing = [e for e in events if e["event"] == "typing" and e["start"] >= stop]
