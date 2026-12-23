@@ -729,13 +729,22 @@ def _pending_dataset() -> Path | None:
     return ds
 
 
-def _set_pending(ds: Path | None) -> None:
+def _pending_retried() -> bool:
+    """Whether the pending dataset had its second chance after failed decodes
+    (one only: a clip that never decodes must not hold up learning for good)."""
+    try:
+        return bool(json.loads(_pending_path().read_text()).get("retried"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _set_pending(ds: Path | None, *, retried: bool = False) -> None:
     path = _pending_path()
     if ds is None:
         path.unlink(missing_ok=True)
         return
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps({"dataset": ds.name}) + "\n")
+    tmp.write_text(json.dumps({"dataset": ds.name} | ({"retried": True} if retried else {})) + "\n")
     os.replace(tmp, path)
 
 
@@ -818,6 +827,11 @@ def _maintain(args: argparse.Namespace, learn_cfg) -> None:
     model = _run_spec(run) or str(run / "ct2")
     candidate = _scored(model, ds, complete=True) or evaluate.as_dict(_run_eval(model, ds))
     with quiet.hold():   # from here on: seconds of work that must not be torn
+        failed = current.get("failures", 0) + candidate.get("failures", 0)
+        if failed and not _pending_retried():
+            _set_pending(ds, retried=True)
+            print(f"{failed} test clips could not be decoded; the next run scores {ds.name} again")
+            return
         _set_pending(None)
         _decide(args, run, ds, candidate, current)
 

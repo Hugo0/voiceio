@@ -237,7 +237,8 @@ def latest_run(model: str, dataset: str, mode: str = "offline", beam: int = 5,
     runs = learn_dir() / "runs"
     want = _label(model, beam, decoding)
     path_of, models = _local_path(model), (learn_dir() / "models").resolve()
-    clips = len(read_split(learn_dir() / "datasets" / dataset, "test")) if complete else 0
+    clips = {Path(row["file_name"]).name for row in
+             read_split(learn_dir() / "datasets" / dataset, "test")} if complete else set()
     for path in sorted(runs.glob("eval-*.json"), reverse=True) if runs.exists() else []:
         try:
             data = json.loads(path.read_text())
@@ -250,11 +251,13 @@ def latest_run(model: str, dataset: str, mode: str = "offline", beam: int = 5,
         if "model" in data:
             if data["model"] != _identity(model):
                 continue
-        # Saved before 1.27.0: a folder name only names a run of our own.
+        # Saved before 1.27.0: the folder's name alone. Good enough to show for
+        # a run of our own, never to promote on.
         elif path_of and not data["decoder"].startswith("faster-whisper:") \
-                and not path_of.is_relative_to(models):
+                and (complete or not path_of.is_relative_to(models)):
             continue
-        if complete and (data.get("failures", 0) or data.get("clips", 0) < clips):
+        if complete and (data.get("failures", 0)
+                         or {c["file"] for c in data.get("per_clip", [])} != clips):
             continue
         return path, data
     return None
@@ -263,7 +266,7 @@ def latest_run(model: str, dataset: str, mode: str = "offline", beam: int = 5,
 # Fewer held-out clips than this can't tell a better model from luck.
 MIN_EVAL_CLIPS = 5
 
-# A fine-tune may trade a hair of WER for vocabulary; it may not regress either.
+# A fine-tune may trade a hair of WER for better vocabulary recall, not for nothing.
 WER_SLACK = 0.002
 
 
@@ -311,8 +314,8 @@ def promotion_verdict(candidate: dict, current: dict) -> tuple[bool, str]:
         return False, table + "\n  not enough evidence: scored on different clips"
     if not candidate.get("ref_words", 1) or not current.get("ref_words", 1):
         return False, table + "\n  not enough evidence: the test clips have no words"
-    ok = (candidate["wer"] <= current["wer"] + WER_SLACK
-          and candidate["term_recall"] >= current["term_recall"]
+    names = candidate["term_recall"] - current["term_recall"]
+    ok = (names >= 0 and candidate["wer"] <= current["wer"] + (WER_SLACK if names > 0 else 0)
           and candidate["repetitions"] <= current["repetitions"])
     return ok, table
 

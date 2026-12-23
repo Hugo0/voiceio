@@ -935,6 +935,7 @@ void main(){
   // Let go of the microphone and leave the recording state. Every way out of a
   // take comes through here: release, blur, an error, an unplugged microphone.
   function endTake() {
+    clearTimeout(T.limit);
     T.want = T.latched = T.live = false;
     T.attempt++;
     if (T.stream) T.stream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
@@ -1122,6 +1123,8 @@ void main(){
         return;
       }
       Object.assign(T, { stream, ctx });  // from here on endTake() closes them
+      // By the clock, not by samples: a stalled audio context delivers none.
+      T.limit = setTimeout(() => attempt === T.attempt && stop(), (MAX_SECS + 2) * 1000);
       await ctx.resume().catch(() => {});
       await ctx.audioWorklet.addModule(TAP_URL);
       if (stale()) { drop(); if (!T.want && !T.live) setStatus(STATUS_READY); return; }
@@ -1257,7 +1260,7 @@ void main(){
     press();
   });
   talk.addEventListener("pointerup", (e) => e.pointerType !== "touch" && release());
-  talk.addEventListener("pointercancel", (e) => e.pointerType !== "touch" && stop());
+  talk.addEventListener("pointercancel", () => stop());  // a touch that became a scroll, too
   // Enter, or a click from a screen reader or voice control (no pointer, so
   // detail is 0): one press starts, the next one stops.
   talk.addEventListener("keydown", (e) => e.code === "Enter" && e.repeat && e.preventDefault());

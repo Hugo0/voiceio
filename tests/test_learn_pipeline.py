@@ -161,6 +161,8 @@ def test_promotion_requires_a_winning_eval():
     assert evaluate.promotion_verdict(better, base)[0]
     assert not evaluate.promotion_verdict(worse, base)[0]
     assert not evaluate.promotion_verdict({**better, "repetitions": 2}, base)[0]
+    assert not evaluate.promotion_verdict({**better, "term_recall": 0.40}, base)[0]   # WER lost for nothing
+    assert evaluate.promotion_verdict(base, base)[0]
 
 
 def test_no_promotion_without_evidence():
@@ -516,6 +518,49 @@ def test_only_complete_comparable_scores_can_promote(monkeypatch):
     assert config.load().model.name == new and used == ["small", new, new]
 
 
+def test_scores_from_another_dataset_of_the_same_name_do_not_count():
+    for name in ("a.wav", "b.wav"):
+        _clip(name, 3, "x")
+        store.add_label(name, [Segment(0, 3, "hi")], "teacher:fake")
+    ds = store.build_dataset()
+    (ds / "test.jsonl").write_text(json.dumps({"file_name": "a.wav", "text": "hi"}) + "\n")
+    res = evaluate.EvalResult("faster-whisper:small", ds.name, clips=1, per_clip=[{"file": "b.wav"}])
+    evaluate.save(res, "small")
+    assert evaluate.latest("small", ds.name) and not evaluate.latest("small", ds.name, complete=True)
+    evaluate.save(evaluate.EvalResult("faster-whisper:small", ds.name, clips=1,
+                                      per_clip=[{"file": "a.wav"}]), "small")
+    assert evaluate.latest("small", ds.name, complete=True)
+
+
+def test_a_failed_decode_gets_one_more_try_and_never_blocks_learning(monkeypatch):
+    import argparse
+
+    from voiceio.cli import learn as cli
+    run = store.learn_dir() / "models" / "v0001-x"
+    new, new_name = _spec_and_name("ct2", run)
+    _real_gate(monkeypatch, {("small", "faster-whisper:small"): _WRONG, (new, new_name): _RIGHT})
+    monkeypatch.setattr(cli, "_train", lambda ds, **k: _run_dir(run.parent, run.name, "ct2"))
+    monkeypatch.setattr(cli, "_finished_run", lambda ds, base: run if run.exists() else None)
+    real, broken = cli._run_eval, [True, True, False]
+
+    def flaky(model, ds):
+        res = real(model, ds)
+        if model and broken.pop(0):     # the fine-tune fails one clip
+            res.failures = 1
+            for path in sorted((store.learn_dir() / "runs").glob("eval-*.json"))[-1:]:
+                path.write_text(json.dumps(json.loads(path.read_text()) | {"failures": 1}))
+        return res
+    monkeypatch.setattr(cli, "_run_eval", flaky)
+    args = argparse.Namespace(min_new=1, base="small", epochs=1, auto_promote=True)
+    cli.cmd_maintain(args)
+    assert cli._pending_dataset() is not None and config.load().model.name == "small"
+    cli.cmd_maintain(args)                                  # fails again: let it go
+    assert cli._pending_dataset() is None and config.load().model.name == "small"
+    cli._set_pending(store.latest_dataset())
+    cli.cmd_maintain(args)                                  # decodes everything: wins
+    assert config.load().model.name == new
+
+
 def test_the_verdict_refuses_scores_that_cannot_be_compared():
     def scores(files, **k):
         return {"wer": 0.1, "term_recall": 0.5, "repetitions": 0, "clips": len(files),
@@ -538,6 +583,7 @@ def test_scores_saved_before_models_were_recorded_count_only_for_our_own_runs(tm
     other = _run_dir(tmp_path / "elsewhere", "v0001-x", "cohere")
     assert evaluate.latest(f"cohere:{ours / 'cohere'}", "v0001")["wer"] == 0.1
     assert evaluate.latest(f"cohere:{other / 'cohere'}", "v0001") is None
+    assert evaluate.latest(f"cohere:{ours / 'cohere'}", "v0001", complete=True) is None   # shown, not promoted on
 
 
 def test_two_evals_in_the_same_second_are_both_kept():
