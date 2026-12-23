@@ -18,8 +18,11 @@ class TTSPlayer:
         self._cancel = threading.Event()
         self._playing = threading.Event()
 
-    def play(self, audio: np.ndarray, sample_rate: int) -> None:
-        """Play audio synchronously. Check cancel between chunks."""
+    def play(self, audio: np.ndarray, sample_rate: int,
+             stop: threading.Event | None = None) -> None:
+        """Play audio synchronously. Check cancel between chunks, and `stop`:
+        the caller's own, which counts even if it was set just before this
+        call, where a cancel() is of what played before."""
         if audio.size == 0:
             return
 
@@ -45,7 +48,8 @@ class TTSPlayer:
                 stream.start()
                 try:
                     offset = 0
-                    while offset < len(audio) and not self._cancel.is_set():
+                    while offset < len(audio) and not (
+                            self._cancel.is_set() or stop is not None and stop.is_set()):
                         end = min(offset + _CHUNK_SIZE, len(audio))
                         stream.write(audio[offset:end])
                         offset = end

@@ -70,3 +70,30 @@ def test_ibus_is_not_awaited_where_it_cannot_come(monkeypatch, tmp_path):
     assert mgr._ibus_may_come()
     mgr._method = "ydotool"                                 # the user chose another
     assert not mgr._ibus_may_come()
+
+
+def test_a_chosen_typer_that_failed_sits_out_too(monkeypatch):
+    """output.method = "clipboard", and its paste fails: the next health check
+    went straight back to it, for every dictation to fail first."""
+    from voiceio.backends import ProbeResult
+    from voiceio.typers import manager as m
+
+    def make(name, *a, **k):
+        typer = MagicMock(spec=TyperBackend)
+        typer.name = name
+        typer.probe.return_value = ProbeResult(ok=name != "ibus")
+        return typer
+    monkeypatch.setattr("voiceio.typers.create_typer_backend", make)
+    now = [1000.0]
+    monkeypatch.setattr(m.time, "monotonic", lambda: now[0])
+    mgr, _ = _manager("clipboard")
+    mgr._method = "clipboard"
+    mgr.typer.type_text.side_effect = OSError("paste failed")
+    mgr.type_with_fallback("hi")
+    fallback = mgr.typer.name
+    assert fallback != "clipboard"
+    mgr.try_upgrade("health-check")
+    assert mgr.typer.name == fallback
+    now[0] += m.DEMOTE_SECS + 1
+    mgr.try_upgrade("health-check")
+    assert mgr.typer.name == "clipboard"

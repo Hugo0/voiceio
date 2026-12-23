@@ -1423,7 +1423,7 @@ class VoiceIO:
                 text, self.cfg.tts.voice, self.cfg.tts.speed, stop=stop,
             )
             if not stop.is_set():
-                self._tts_player.play(audio, sample_rate)
+                self._tts_player.play(audio, sample_rate, stop)
         except SynthesisStopped:
             pass
         except Exception:

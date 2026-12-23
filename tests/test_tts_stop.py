@@ -200,6 +200,35 @@ def _set() -> threading.Event:
     return stop
 
 
+def test_a_press_just_before_the_sound_starts_is_not_lost(monkeypatch):
+    """play() begins by clearing the last cancel: a press between the end of
+    the synthesis and that point was forgotten, and all of it was read."""
+    from voiceio.tts.player import TTSPlayer
+    written = []
+    stream = MagicMock()
+    stream.write.side_effect = lambda part: written.append(len(part))
+    monkeypatch.setattr("voiceio.feedback.open_output_stream", lambda samplerate: stream)
+    player, stop = TTSPlayer(), threading.Event()
+    stop.set()
+    player.cancel()
+    player.play(np.ones(50_000, dtype=np.int16), 16000, stop)
+    assert written == []
+    player.play(np.ones(5000, dtype=np.int16), 16000, threading.Event())
+    assert sum(written) == 5000
+
+
+def test_the_daemon_hands_the_player_its_stop(monkeypatch):
+    from voiceio import app
+    monkeypatch.setattr(app, "tray", MagicMock())
+    vio = app.VoiceIO.__new__(app.VoiceIO)
+    vio.cfg = SimpleNamespace(tts=SimpleNamespace(voice="", speed=1.0))
+    vio._tts_engine, vio._tts_player, vio._reading = MagicMock(), MagicMock(), None
+    vio._tts_engine.synthesize.return_value = (np.zeros(10, dtype=np.int16), 16000)
+    stop = threading.Event()
+    vio._speak("Read this.", stop)
+    assert vio._tts_player.play.call_args.args[2] is stop
+
+
 def test_piper_stops_at_the_next_sentence():
     from voiceio.tts.piper_engine import PiperEngine
 

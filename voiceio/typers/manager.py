@@ -293,6 +293,9 @@ class TyperManager:
         if current_idx == 0 or self._method == self.typer.name:
             log.debug("Upgrade (%s) skipped: already on best backend in chain", reason)
             return False  # already on the best backend, or the one the user chose
+        if self._method in self._excluded():
+            log.debug("Upgrade (%s) skipped: %s just failed", reason, self._method)
+            return False  # resolve() probes a chosen backend whatever is excluded
 
         # Reset clipboard tool cache so re-probe sees updated env
         from voiceio.typers.clipboard import ClipboardTyper
