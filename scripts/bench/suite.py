@@ -8,7 +8,7 @@
     python scripts/bench/suite.py show ab.json
 
 What it measures (`--suite` picks some; the default is all but names,
-screen and server):
+screen, server and conversation):
 
     start     `voiceio run` until the hotkey works, split into its steps, as
               an X11 session and as a Wayland session that types with ydotool
@@ -36,6 +36,10 @@ screen and server):
     server    `python -m voiceio.server`: end of speech to final over
               /ws/transcribe, the time to the first audio byte of /tts, and
               both at once. Needs ffmpeg and the engine named by --tts
+    conversation
+              hands-free turns over /ws/conversation, spoken by --tts: end of
+              speech to end_of_turn and to the final, the first partial, and
+              turns ended in a pause inside a sentence
 
 An arm is LABEL=REF: a git ref, a directory holding a voiceio checkout, or
 WORKTREE. Arms take turns on every single measurement, so a busy or slow
@@ -79,8 +83,9 @@ RATE = 16000
 SITES = ("https://www.openslr.org", "https://openslr.elda.org")   # the second is its EU mirror
 AUDIO = "/resources/31/dev-clean-2.tar.gz"
 TEXT = "/resources/145/manifests.tar.gz"
-SUITES = ("start", "toggle", "dictate", "idle", "accuracy", "cleanup", "names", "screen", "server")
-DEFAULT_SUITES = SUITES[:-3]
+SUITES = ("start", "toggle", "dictate", "idle", "accuracy", "cleanup", "names", "screen", "server",
+          "conversation")
+DEFAULT_SUITES = SUITES[:-4]
 READY_TIMEOUT = 300.0
 
 
@@ -832,9 +837,40 @@ def suite_cleanup(arms: list[Arm], a) -> dict:
     return out
 
 
+@contextlib.asynccontextmanager
+async def _server(arm: Arm, a, http, port: int):
+    """`python -m voiceio.server` of that arm, ready: (its URL, its process)."""
+    import asyncio
+
+    import aiohttp
+    if not shutil.which("ffmpeg"):
+        raise SystemExit("the server suites need ffmpeg")
+    box = Sandbox(arm, a.model)
+    proc = box.python(
+        "-m", "voiceio.server", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        env={"VOICE_PORT": str(port), "VOICE_MODEL": a.model, "VOICE_TTS_ENGINE": a.tts})
+    base = f"http://127.0.0.1:{port}"
+    try:
+        for _ in range(int(READY_TIMEOUT * 2)):
+            if proc.poll() is not None:
+                raise SystemExit(f"arm {arm.label}: the server ended ({proc.returncode})")
+            try:
+                async with http.get(base + "/health") as r:
+                    if r.status == 200:
+                        break
+            except aiohttp.ClientError:
+                await asyncio.sleep(0.5)
+        yield base, proc
+    finally:
+        proc.terminate()
+        proc.wait(60)
+        box.close()
+
+
 def suite_server(arms: list[Arm], a) -> dict:
-    """The path a remote client takes. TTS answers with the whole file at once
-    today, so its first byte comes when synthesis is over. The last two rows
+    """The path a remote client takes. "tts_first_audio" is the plain /tts,
+    whose first byte comes when synthesis is over; "streamed" asks for it as
+    it is made (an older version ignores that). The last two rows
     are a conversation: a transcription while a long reply is being spoken, and
     a short reply after the client has cut a long one off."""
     import asyncio
@@ -843,20 +879,13 @@ def suite_server(arms: list[Arm], a) -> dict:
 
     say = ("The build is green. Four tests were slow, and one of them took nine seconds. "
            "Shall I look into it now, or wait until tomorrow?")
-    if not shutil.which("ffmpeg"):
-        raise SystemExit("the server suite needs ffmpeg")
 
     async def one_arm(arm: Arm, port: int) -> dict:
-        box = Sandbox(arm, a.model)
-        proc = box.python(
-            "-m", "voiceio.server", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            env={"VOICE_PORT": str(port), "VOICE_MODEL": a.model, "VOICE_TTS_ENGINE": a.tts})
-        base = f"http://127.0.0.1:{port}"
-        waits, first, alone, beside, after = [], [], [], [], []
+        waits, first, streamed, alone, beside, after = [], [], [], [], [], []
 
-        async def speak(http, text: str) -> float:
+        async def speak(http, text: str, **options) -> float:
             t = time.monotonic()
-            async with http.post(base + "/tts", json={"text": text}) as r:
+            async with http.post(base + "/tts", json={"text": text, **options}) as r:
                 if r.status != 200:
                     raise SystemExit(f"/tts answered {r.status}: is {a.tts} installed?")
                 await r.content.read(1)
@@ -871,17 +900,8 @@ def suite_server(arms: list[Arm], a) -> dict:
                 await r.read()
             return time.monotonic() - t
 
-        try:
-            async with aiohttp.ClientSession() as http:
-                for _ in range(int(READY_TIMEOUT * 2)):
-                    if proc.poll() is not None:
-                        raise SystemExit(f"arm {arm.label}: the server ended ({proc.returncode})")
-                    try:
-                        async with http.get(base + "/health") as r:
-                            if r.status == 200:
-                                break
-                    except aiohttp.ClientError:
-                        await asyncio.sleep(0.5)
+        async with aiohttp.ClientSession() as http:
+            async with _server(arm, a, http, port) as (base, proc):
                 for row in _pick_dictations(_rows(a.data / "dictations"), max(1, a.dictations // 2)):
                     with wave.open(row["file_name"]) as w:
                         pcm = w.readframes(w.getnframes())
@@ -903,6 +923,7 @@ def suite_server(arms: list[Arm], a) -> dict:
                             ).read_bytes()
                 for _ in range(a.rounds):
                     first.append(await speak(http, say))
+                    streamed.append(await speak(http, say, stream=True))
                     alone.append(await transcribe(http, clip))
                     long = asyncio.create_task(speak(http, say * 12))
                     await asyncio.sleep(0.5)
@@ -914,19 +935,131 @@ def suite_server(arms: list[Arm], a) -> dict:
                     await asyncio.gather(long, return_exceptions=True)
                     after.append(await speak(http, "Yes?"))
                 memory = _memory_mb(_family(proc.pid))
-        finally:
-            proc.terminate()
-            t = time.monotonic()
-            proc.wait(60)
+                t = time.monotonic()
             stopping = time.monotonic() - t
-            box.close()
         return {"end_of_speech_to_final": _stats(waits), "tts_engine": a.tts,
-                "tts_first_audio": _stats(first), "transcribe": _stats(alone),
+                "tts_first_audio": _stats(first), "tts_first_audio_streamed": _stats(streamed),
+                "transcribe": _stats(alone),
                 "transcribe_while_speaking": _stats(beside),
                 "reply_after_interruption": _stats(after), "after_mb": memory,
                 "shutdown": round(stopping, 2)}
 
     return {arm.label: asyncio.run(one_arm(arm, 18790 + i)) for i, arm in enumerate(arms)}
+
+
+# What is said, with the pauses inside it in seconds, and how each stretch
+# should be taken when it stops.
+_TURNS = (
+    (("Lights off.", "finished"),),
+    (("What is the disk at?", "finished"),),
+    (("Restart the server, then run the tests again.", "finished"),),
+    (("How many people are in the room right now?", "finished"),),
+    (("Go with plan A.", "unclear"),),
+    (("lights off", "unclear"),),
+    (("I think so", "unclear"),),
+    (("Umm", "trailing"), 1.2, ("open the second file.", "finished")),
+    (("Well, um.", "trailing"), 1.2, ("close all the windows.", "finished")),
+    (("Check the tests and.", "trailing"), 1.2, ("tell me which ones are slow.", "finished")),
+    (("First the parser,", "trailing"), 1.2, ("then the tests.", "finished")),
+    (("Send it to the", "trailing"), 1.2, ("staging server.", "finished")),
+    (("I would like to", "unclear"), 0.6, ("go home now.", "finished")),
+    (("The build is green.", "finished"), 0.35, ("Two tests were slow.", "finished")),
+)
+
+
+def suite_conversation(arms: list[Arm], a) -> dict:
+    """Speech from /tts, sent in real time in frames of 20 ms, silence
+    included. Times count from the last loud sample. "wrong_ends" are turns
+    that ended in a pause inside a sentence; "kinds" are the maybe_end
+    messages that judged a stretch as it should be."""
+    import asyncio
+
+    import aiohttp
+    import numpy as np
+
+    async def spoken(http, base: str, text: str) -> bytes:
+        async with http.post(base + "/tts", json={"text": text}) as r:
+            if r.status != 200:
+                raise SystemExit(f"/tts answered {r.status}: is {a.tts} installed?")
+            with wave.open(io.BytesIO(await r.read())) as w:
+                rate, pcm = w.getframerate(), np.frombuffer(w.readframes(w.getnframes()), "<i2")
+        at = np.arange(0, len(pcm), rate / RATE)
+        pcm = np.interp(at, np.arange(len(pcm)), pcm)
+        loud = np.flatnonzero(np.abs(pcm) > 0.02 * np.abs(pcm).max())
+        return pcm[loud[0]:loud[-1] + 1].astype("<i2").tobytes()
+
+    async def one_arm(arm: Arm, port: int) -> dict:
+        ends: dict[str, list[float]] = {}
+        finals, after_end, partials, wrong, heard = [], [], [], [], []
+        pauses = 0
+        async with aiohttp.ClientSession() as http, _server(arm, a, http, port) as (base, _proc):
+            speech = {t[0]: await spoken(http, base, t[0])
+                      for turn in _TURNS for t in turn if isinstance(t, tuple)}
+            try:
+                ws = await http.ws_connect(base + "/ws/conversation")
+            except aiohttp.WSServerHandshakeError as e:
+                return {"skipped": f"/ws/conversation answered {e.status}"}
+            got: list[tuple[float, dict]] = []
+
+            async def listen() -> None:
+                async for msg in ws:
+                    got.append((time.monotonic(), json.loads(msg.data)))
+
+            due = time.monotonic()
+
+            async def play(pcm: bytes) -> None:
+                nonlocal due
+                for i in range(0, len(pcm), 640):
+                    await ws.send_bytes(pcm[i:i + 640])
+                    due += 0.02
+                    await asyncio.sleep(max(0.0, due - time.monotonic()))
+
+            listener = asyncio.create_task(listen())
+            for _ in range(a.rounds):
+                for turn in _TURNS:
+                    await play(bytes(int(0.8 * RATE) * 2))
+                    got.clear()
+                    began = time.monotonic()
+                    stretches = [t for t in turn if isinstance(t, tuple)]
+                    judged: list[dict | None] = []      # the maybe_end of each stretch
+
+                    def judge() -> None:
+                        kinds = [m for _, m in got if m["type"] == "maybe_end"]
+                        judged.append(kinds[-1] if len(kinds) > sum(map(bool, judged)) else None)
+
+                    for part in turn:
+                        if isinstance(part, float):
+                            pauses += 1
+                            await play(bytes(int(part * RATE) * 2))
+                            wrong += [stretches[0][0] for _, m in got if m["type"] == "end_of_turn"]
+                            judge()
+                        else:
+                            await play(speech[part[0]])
+                            over = time.monotonic()
+                    first_ends = sum(m["type"] == "end_of_turn" for _, m in got)
+                    while sum(m["type"] == "final" for _, m in got) <= first_ends:
+                        if time.monotonic() > over + 30:
+                            raise SystemExit(f"no final for {turn}: {[m for _, m in got]}")
+                        await play(bytes(640))
+                    at = {m["type"]: t for t, m in got}     # the last of each
+                    ends.setdefault(stretches[-1][1], []).append(at["end_of_turn"] - over)
+                    finals.append(at["final"] - over)
+                    after_end.append(at["final"] - at["end_of_turn"])
+                    partials += [t - began for t, m in got if m["type"] == "partial"][:1]
+                    judge()
+                    heard += [{"said": text, "want": want, "got": m["kind"], "text": m["text"]}
+                              for (text, want), m in zip(stretches, judged) if m]
+            await ws.close()
+            await listener
+        return {"tts_engine": a.tts, "turns": len(finals),
+                "end_of_speech_to_end_of_turn": {k: _stats(v) for k, v in ends.items()},
+                "end_of_speech_to_final": _stats(finals), "end_of_turn_to_final": _stats(after_end),
+                "speech_to_first_partial": _stats(partials),
+                "pauses": pauses, "wrong_ends": len(wrong), "ended_after": wrong,
+                "kinds": len(heard), "kinds_right": sum(h["want"] == h["got"] for h in heard),
+                "kinds_wrong": [h for h in heard if h["want"] != h["got"]]}
+
+    return {arm.label: asyncio.run(one_arm(arm, 18890 + i)) for i, arm in enumerate(arms)}
 
 
 # ── report ───────────────────────────────────────────────────────────────
@@ -980,6 +1113,10 @@ def show(result: dict) -> str:
             for label in labels:
                 lines += [f"  {label} wrong [{w['kind']}] {w['said']!r} -> {w['got']!r}, "
                           f"wanted {w['want']!r}" for w in by_arm[label]["wrong"]]
+        if suite == "conversation":
+            for label in labels:
+                lines += [f"  {label} {w['said']!r} heard as {w['text']!r}: {w['got']}, wanted "
+                          f"{w['want']}" for w in by_arm[label].get("kinds_wrong", ())]
     return "\n".join(lines)
 
 
