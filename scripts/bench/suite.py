@@ -87,6 +87,7 @@ SUITES = ("start", "toggle", "dictate", "idle", "accuracy", "cleanup", "names", 
           "conversation")
 DEFAULT_SUITES = SUITES[:-4]
 READY_TIMEOUT = 300.0
+STOPS = {"at once": 0.15, "after a pause": 1.5}     # seconds from the last sample to the press
 
 
 # ── data ─────────────────────────────────────────────────────────────────
@@ -191,7 +192,9 @@ def _rows(folder: Path) -> list[dict]:
 class Arm:
     def __init__(self, spec: str, work: Path) -> None:
         self.label, _, ref = spec.partition("=")
+        ref, *settings = ref.split(",")
         ref = ref or "WORKTREE"
+        self.settings = settings    # lines of [model] in this arm's config.toml
         if ref == "WORKTREE":
             self.tree = REPO
         elif (Path(ref) / "voiceio" / "__init__.py").exists():
@@ -209,6 +212,8 @@ class Arm:
                        (self.tree / "voiceio" / "__init__.py").read_text().splitlines()
                        if line.startswith("__version__"))
         out = {"ref": self.ref, "version": version}
+        if self.settings:
+            out["settings"] = self.settings
         with contextlib.suppress(subprocess.CalledProcessError, OSError):
             rev = "HEAD" if self.ref == "WORKTREE" else self.ref
             out["commit"] = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short", rev],
@@ -247,7 +252,8 @@ class Sandbox:
         cfg.mkdir(parents=True)
         self.config = cfg / "config.toml"
         self.config.write_text(
-            f'[model]\nname = "{model}"\n[hotkey]\nbackend = "socket"\n'
+            "\n".join(["[model]", f'name = "{model}"', *arm.settings])
+            + '\n[hotkey]\nbackend = "socket"\n'
             '[tts]\nenabled = false\n[bubble]\nenabled = false\n')
         keep = {k: v for k, v in os.environ.items()
                 if not k.startswith(("XDG_", "WAYLAND", "DISPLAY", "XAUTH", "GTK_", "QT_", "XMOD",
@@ -491,6 +497,8 @@ def suite_dictate(arms: list[Arm], a) -> dict:
     1.5 s after it, as someone who reads the text before pressing."""
     from voiceio.learn import metrics
     rows = _pick_dictations(_rows(a.data / "dictations"), a.dictations)
+    part, parts = map(int, a.part.split("/"))
+    rows = rows[part - 1::parts]
     boxes = {arm.label: Sandbox(arm, a.model) for arm in arms}
     daemons = {label: Daemon(box, typer="texts") for label, box in boxes.items()}
     runs: dict = {arm.label: [] for arm in arms}
@@ -502,7 +510,9 @@ def suite_dictate(arms: list[Arm], a) -> dict:
         for label, d in daemons.items():
             memory[label] = {"ready_mb": _memory_mb(d.pids())}
         for i, row in enumerate(rows):
-            for style, pause in (("at once", 0.15), ("after a pause", 1.5)):
+            for style, pause in STOPS.items():
+                if a.stop and style != a.stop:
+                    continue
                 k = i % len(arms)
                 for arm in arms[k:] + arms[:k]:
                     d = daemons[arm.label]
@@ -1158,12 +1168,15 @@ def main() -> None:
         # Absolute: the measured processes run in folders of their own.
         q.add_argument("--data", type=lambda d: Path(d).resolve(), default=Path("bench-data").resolve())
     r.add_argument("--out", required=True, help="result file (JSON)")
-    r.add_argument("--arm", action="append", help="LABEL=REF, a git ref, a directory or WORKTREE")
+    r.add_argument("--arm", action="append", help="LABEL=REF, a git ref, a directory or WORKTREE; "
+                   "then [model] settings, e.g. four=WORKTREE,cpu_threads=4")
     r.add_argument("--suite", action="append", choices=SUITES)
     r.add_argument("--model", default="small", help="a [model] name (default small)")
     r.add_argument("--rounds", type=int, default=5, help="daemon starts per arm and session")
     r.add_argument("--clients", type=int, default=30, help="`voiceio toggle` runs per arm")
     r.add_argument("--dictations", type=int, default=4, help="per length (5, 15, 40 s)")
+    r.add_argument("--part", default="1/1", help="K/N: every Nth dictation, to split a run over N machines")
+    r.add_argument("--stop", choices=STOPS, help="only this stop style (default both)")
     r.add_argument("--utterances", type=int, default=100, help="clips scored for accuracy")
     r.add_argument("--names", default="names.json", help="sentences and word list of the names suite; "
                    "names_held_out.json has others, for a rule that was chosen on names.json")
