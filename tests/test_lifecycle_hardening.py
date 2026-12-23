@@ -249,6 +249,20 @@ def test_transcriber_shutdown_closes_stderr_and_prevents_resurrection(tmp_path):
     assert hung_proc.wait.call_count == 3
 
 
+def test_whisper_worker_runs_no_file_of_the_working_directory(tmp_path, monkeypatch):
+    """voiceio started in an unpacked download must not run its json.py."""
+    pytest.importorskip("faster_whisper")
+    from voiceio.core.decoders.base import DecodeError
+    from voiceio.core.decoders.faster_whisper import Transcriber
+
+    ran = tmp_path / "ran"
+    (tmp_path / "json.py").write_text(f"open({str(ran)!r}, 'w').close()\nraise SystemExit(3)\n")
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(DecodeError, match="failed to start"):   # there is no such model
+        Transcriber(ModelConfig(name=str(tmp_path / "no-model"), device="cpu"), local_files_only=True)
+    assert not ran.exists()
+
+
 # ── Server boundary validation & concurrency ────────────────────────────
 
 

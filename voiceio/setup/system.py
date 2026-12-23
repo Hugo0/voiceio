@@ -28,7 +28,8 @@ def _install_pip_package(package: str) -> bool:
     with Spinner(f"Installing {package}...") as sp:
         try:
             result = subprocess.run(
-                [sys.executable, "-m", "pip", "install", package],
+                # -P: not a pip/ folder in the working directory.
+                [sys.executable, "-P", "-m", "pip", "install", package],
                 capture_output=True, timeout=120,
             )
             if result.returncode == 0:

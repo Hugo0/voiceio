@@ -136,7 +136,9 @@ class Transcriber:
             self._stderr_path.replace(self._stderr_path.with_suffix(".log.1"))
         self._stderr_file = open(self._stderr_path, "a")
         self._proc = subprocess.Popen(
-            [sys.executable, "-m", "voiceio.core.decoders.faster_whisper.worker", args],
+            # -P: `-m` alone imports from the working directory first, so voiceio
+            # started in a folder with a six.py would run that file.
+            [sys.executable, "-P", "-m", "voiceio.core.decoders.faster_whisper.worker", args],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=self._stderr_file,
