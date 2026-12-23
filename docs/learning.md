@@ -3,7 +3,7 @@
 Three layers for fixing proper nouns and jargon:
 
 1. **Vocabulary** (`~/.config/voiceio/vocabulary.txt`, `voiceio vocab`): passed as hotwords (unbounded on Cohere/Parakeet; ~35-term token cap on Whisper). What still comes out one or two letters off a listed term, and is no word of the language, is then written as listed ("Quilhaven" → "Quillhaven"; `[output] vocabulary_spelling`, off when the language is `auto`).
-2. **Corrections** (`voiceio corrections add WRONG RIGHT`, `voiceio vocab suggest`, `voiceio corrections audit`).
+2. **Corrections** (`voiceio corrections add WRONG RIGHT`, `voiceio vocab suggest`, `voiceio corrections audit`). The way to get a term that is not said as it is written: `voiceio corrections add "cube control" kubectl`.
 3. **Fine-tuning** (`voiceio learn`): trains a personal LoRA on your retained audio and tells you when it does at least as well as your current model on held-out clips; you promote it with one command, or automatically with `--auto-promote`.
 
 ```bash
