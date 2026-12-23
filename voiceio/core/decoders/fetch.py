@@ -128,8 +128,15 @@ def download_archive(name: str, url: str, sha256: str | tuple[str, ...], size_mb
         _unpack(part, staging)
         if not complete(staging):
             raise OSError(f"{name}: the archive has no {what}")
-        shutil.rmtree(dest, ignore_errors=True)   # an incomplete earlier copy
-        os.replace(staging, dest)
+        # Another voiceio (setup beside the daemon) may have finished first and
+        # be loading its copy already: that one stays.
+        if not complete(dest):
+            shutil.rmtree(dest, ignore_errors=True)   # an incomplete earlier copy
+            try:
+                os.replace(staging, dest)
+            except OSError:
+                if not complete(dest):
+                    raise
     except OSError:
         raise
     except Exception as e:  # noqa: BLE001 — tarfile/http errors: one failure type
