@@ -136,26 +136,65 @@ _MIN_WINDOW_SECS = 10
 _DRAFT_PAD_SECS = 5
 _FINAL_PAD_SECS = 10
 
+# Without timestamps a decode is one pass, and what does not fit in its tokens
+# is lost: with them the library goes on from the last one. In these languages
+# the text fits. Measured on the FLEURS test texts and their durations: under
+# 0.5% of the clips of each come near _TOKENS_PER_SEC. Hindi, Tamil and Thai do
+# in 14 to 45%, Bengali, Telugu or Georgian in nearly all, where the text of
+# 10 s can need more than the 224 tokens Whisper ever writes in one pass. Those
+# and languages not measured are decoded with timestamps, in the full window.
+_FITS_ONE_PASS = frozenset(
+    "af ar az be bg bs ca cs cy da de el en es et fa fi fr gl ha hr hu id is it "
+    "ja jw kk ko lb ln lt lv mi mk ms mt nl no oc pl pt ro ru sk sl sn so sr sv "
+    "sw tg tl tr uk ur uz vi yo yue zh".split())
+# A decode this close to its last token was cut off there.
+_LIMIT_SLACK = 2
 
-def _one_pass(model: WhisperModel, audio: np.ndarray, kwargs: dict, pad: int | None) -> list:
-    """Decode once at temperature 0. The encoder sees the speech and `pad`
-    seconds after it; the full window if that is no less, for pad None, and
-    when the language is to be detected (a short one is untested there).
 
-    No timestamps unless the audio needs a second window, which starts at the
-    last one: with them the model sometimes goes through a short clip in
-    several passes."""
-    secs = len(audio) / 16000
-    kwargs = {**kwargs, "temperature": 0.0, "without_timestamps": secs <= _WINDOW_SECS}
-    window = _WINDOW_SECS if pad is None else max(_MIN_WINDOW_SECS, math.ceil(secs) + pad)
-    if window >= _WINDOW_SECS or not kwargs.get("language"):
-        return _transcribe(model, audio, kwargs)
-    full = model.encode
-    model.encode = lambda features: full(features[..., :window * _FRAMES_PER_SEC])
+def _fits_one_pass(audio: np.ndarray, kwargs: dict) -> bool:
+    return len(audio) <= _WINDOW_SECS * 16000 and kwargs.get("language") in _FITS_ONE_PASS
+
+
+def _one_pass(model: WhisperModel, audio: np.ndarray, kwargs: dict,
+              pad: int | None = None) -> tuple[list, bool]:
+    """Decode once at temperature 0, without timestamps: with them the model
+    sometimes goes through a short clip in several passes. The encoder sees the
+    speech and `pad` seconds after it (None: the full window). Also returns
+    whether the text was cut off at the token limit."""
+    kwargs = {**kwargs, "temperature": 0.0, "without_timestamps": True}
+    window = _WINDOW_SECS
+    if pad is not None:
+        window = min(window, max(_MIN_WINDOW_SECS, math.ceil(len(audio) / 16000) + pad))
+    encode, generate = model.encode, model.generate_with_fallback
+    cut = False
+
+    def short_encode(features):
+        return encode(features[..., :window * _FRAMES_PER_SEC])
+
+    def limited_generate(encoded, prompt, tokenizer, options):
+        # CTranslate2 stops at half of prompt + max_new_tokens (the other half
+        # is meant for a prompt), so the limit would be 5 tokens/s, not 10.
+        nonlocal cut
+        used, total = len(prompt), _MAX_LENGTH
+        if options.max_new_tokens is not None:
+            want = options.max_new_tokens
+            total = min(_MAX_LENGTH, max(2 * want, used + want))
+            options.max_new_tokens = total - used
+        result = generate(encoded, prompt, tokenizer, options)
+        limit = min(total // 2, total - used)
+        cut = cut or len(result[0].sequences_ids[0]) >= limit - _LIMIT_SLACK
+        return result
+
+    model.encode, model.generate_with_fallback = short_encode, limited_generate
     try:
-        return _transcribe(model, audio, kwargs)
+        return _transcribe(model, audio, kwargs), cut
     finally:
-        del model.encode    # the instance's; the class has the real one
+        del model.encode, model.generate_with_fallback  # the instance's; the class has the real ones
+
+
+def _with_timestamps(model: WhisperModel, audio: np.ndarray, kwargs: dict) -> list:
+    """Decode at temperature 0, window by window, from timestamp to timestamp."""
+    return _transcribe(model, audio, {**kwargs, "temperature": 0.0})
 
 
 def _unbiased(model: WhisperModel, audio: np.ndarray, kwargs: dict) -> dict:
@@ -172,37 +211,65 @@ def decode_draft(model: WhisperModel, audio: np.ndarray, kwargs: dict) -> list:
     Never the library's fallback, up to 25 sampled decodes: 7% of the drafts
     went there and took 3 to 16 s, in which no new text was shown and a stop
     had to share the CPU."""
-    segs = _one_pass(model, audio, kwargs, _DRAFT_PAD_SECS)
+    fits = _fits_one_pass(audio, kwargs)
+    if fits:
+        segs, cut = _one_pass(model, audio, kwargs, _DRAFT_PAD_SECS)
+        if cut and _clean(segs):
+            segs = _with_timestamps(model, audio, kwargs)
+            return [] if _repeats(segs) else segs
+    else:
+        segs = _with_timestamps(model, audio, kwargs)
     if _clean(segs):
         return segs
-    segs = _one_pass(model, audio, _unbiased(model, audio, kwargs), None)
+    kwargs = _unbiased(model, audio, kwargs)
+    segs = _one_pass(model, audio, kwargs)[0] if fits else _with_timestamps(model, audio, kwargs)
     return [] if _repeats(segs) else segs
 
 
 def decode_once(model: WhisperModel, audio: np.ndarray, kwargs: dict) -> list | None:
-    """The first pass of `decode`; None if it looks failed. For a pause in
-    speech, whose text is final only if nothing more is said: the retries took
-    up to 21 s, long after the speaker had gone on."""
-    segs = _one_pass(model, audio, kwargs, _FINAL_PAD_SECS)
-    return segs if _clean(segs) else None
+    """The first pass of `decode`; None if it looks failed or cut off. For a
+    pause in speech, whose text is final only if nothing more is said: the
+    retries took up to 21 s, long after the speaker had gone on."""
+    if _fits_one_pass(audio, kwargs):
+        segs, cut = _one_pass(model, audio, kwargs, _FINAL_PAD_SECS)
+    else:
+        segs, cut = _with_timestamps(model, audio, kwargs), False
+    return segs if _clean(segs) and not cut else None
 
 
 def decode(model: WhisperModel, audio: np.ndarray, kwargs: dict) -> list:
-    """Transcribe; never let the fallback *sample* with hotwords or a prompt.
+    """Transcribe; never let the fallback *sample* with hotwords.
 
     Hotwords push Whisper into repetition loops on some windows (a 165s clip:
     one 224-token segment). The library's fallback then re-decodes by sampling
     at rising temperatures, which with hotwords dropped up to 40% of the speech,
-    differently on every run. A prompt can start a loop as well. So if the first
-    pass fails the fallback's own checks, the audio is decoded again without
-    either, and only if that fails too by sampling, without them as well.
+    differently on every run. A prompt can start a loop as well. So up to 30 s,
+    if a pass with them fails the fallback's own checks, the audio is decoded
+    again without either, and only if that fails too by sampling.
+
+    Longer audio is several windows, and the library retries only the window
+    that failed. Only hotwords stand in the way of that.
     """
-    segs = decode_once(model, audio, kwargs)
-    if segs is not None:
-        return segs
-    kwargs = _unbiased(model, audio, kwargs)
-    segs = _one_pass(model, audio, kwargs, None)
-    return segs if _clean(segs) else _transcribe(model, audio, kwargs)
+    if len(audio) > _WINDOW_SECS * 16000:
+        if not kwargs.get("hotwords"):
+            return _transcribe(model, audio, kwargs)
+        segs = _with_timestamps(model, audio, kwargs)
+        return segs if _clean(segs) else _transcribe(model, audio, {
+            **kwargs, "hotwords": None, "max_new_tokens": max_new_tokens(
+                model, len(audio) / 16000, None, kwargs.get("initial_prompt"))})
+    if _fits_one_pass(audio, kwargs):
+        segs, cut = _one_pass(model, audio, kwargs, _FINAL_PAD_SECS)
+        if not _clean(segs):
+            kwargs = _unbiased(model, audio, kwargs)
+            segs, cut = _one_pass(model, audio, kwargs)
+        if not cut and _clean(segs):
+            return segs
+    if kwargs.get("hotwords") or kwargs.get("initial_prompt"):
+        segs = _with_timestamps(model, audio, kwargs)
+        if _clean(segs):
+            return segs
+        kwargs = _unbiased(model, audio, kwargs)
+    return _transcribe(model, audio, kwargs)
 
 
 def _load_and_warm(args: dict, device: str) -> WhisperModel:
