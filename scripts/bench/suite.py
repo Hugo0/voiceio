@@ -7,8 +7,8 @@
         --arm old=v1.26.2 --arm new=WORKTREE
     python scripts/bench/suite.py show ab.json
 
-What it measures (`--suite` picks some; the default is all but screen and
-server):
+What it measures (`--suite` picks some; the default is all but names,
+screen and server):
 
     start     `voiceio run` until the hotkey works, split into its steps, as
               an X11 session and as a Wayland session that types with ydotool
@@ -28,6 +28,10 @@ server):
     idle      CPU, wake-ups and helper processes started per minute while
               nobody dictates
     accuracy  one-shot decodes: word error rate, punctuation and casing
+    names     one-shot decodes of made-up sentences (names.json: invented names
+              and technical terms, read by Piper voices), without and with the
+              word list: how many of the terms are right, how many appear that
+              nobody said. Needs piper-tts
     cleanup   the text pipeline on written cases (cleanup_cases.jsonl)
     server    `python -m voiceio.server`: end of speech to final over
               /ws/transcribe, the time to the first audio byte of /tts, and
@@ -75,8 +79,8 @@ RATE = 16000
 SITES = ("https://www.openslr.org", "https://openslr.elda.org")   # the second is its EU mirror
 AUDIO = "/resources/31/dev-clean-2.tar.gz"
 TEXT = "/resources/145/manifests.tar.gz"
-SUITES = ("start", "toggle", "dictate", "idle", "accuracy", "cleanup", "screen", "server")
-DEFAULT_SUITES = SUITES[:-2]
+SUITES = ("start", "toggle", "dictate", "idle", "accuracy", "cleanup", "names", "screen", "server")
+DEFAULT_SUITES = SUITES[:-3]
 READY_TIMEOUT = 300.0
 
 
@@ -709,11 +713,11 @@ def suite_idle(arms: list[Arm], a) -> dict:
     return out
 
 
-def _probe(arm: Arm, a, mode: str, *args: str) -> list[dict]:
+def _probe(arm: Arm, a, mode: str, *args: str, env: dict | None = None) -> list[dict]:
     box = Sandbox(arm, a.model)
     try:
         out = box.dir / "out.jsonl"
-        if box.python(str(HERE / "probe.py"), mode, str(out), *args).wait():
+        if box.python(str(HERE / "probe.py"), mode, str(out), *args, env=env).wait():
             raise RuntimeError(f"{arm.label}: probe.py {mode} failed")
         return [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
     finally:
@@ -743,6 +747,78 @@ def suite_accuracy(arms: list[Arm], a) -> dict:
             "wer_raw": round(errors / words, 4), "wer_final": round(final_errors / words, 4),
             "punctuation_f1": round(punct.f1, 4), "casing": round(punct.casing, 4),
             "loops": loops, "speed_x_realtime": round(audio / sum(r["took"] for r in rows), 2)}
+    return out
+
+
+# Four readers: two American, one Scottish, one Northern English voice.
+VOICES = ("en_US-lessac-medium", "en_US-ryan-medium", "en_GB-alba-medium",
+          "en_GB-northern_english_male-medium")
+
+
+def _speak_names(folder: Path, cases: dict) -> None:
+    """Every sentence by every voice, as 16 kHz wavs and a test.jsonl."""
+    import re
+
+    import av
+    import numpy as np
+    from piper import PiperVoice
+    from piper.download_voices import download_voice
+    folder.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for name in VOICES:
+        download_voice(name, folder)
+        voice = PiperVoice.load(folder / f"{name}.onnx")
+        for i, (text, terms) in enumerate(cases["sentences"]):
+            say = re.sub(r"\w+", lambda m: cases["say"].get(m.group(), m.group()), text)
+            pcm = np.concatenate([c.audio_int16_array for c in voice.synthesize(say)])
+            frame = av.AudioFrame.from_ndarray(pcm.reshape(1, -1), format="s16", layout="mono")
+            frame.sample_rate = voice.config.sample_rate
+            to16k = av.AudioResampler(format="s16", layout="mono", rate=RATE)
+            pcm = np.concatenate([f.to_ndarray().reshape(-1)
+                                  for f in [*to16k.resample(frame), *to16k.resample(None)]])
+            quiet = np.random.default_rng(i).normal(0, 20, RATE * 3 // 10).astype(np.int16)
+            rows.append((f"{name}-{i:02}", np.concatenate([quiet, pcm.astype(np.int16), quiet]),
+                         text))
+    _dataset(folder, rows)
+
+
+def suite_names(arms: list[Arm], a) -> dict:
+    """The word list holds every term of the sentences and twice as many that
+    nobody says. "invented" counts list words in the text beyond those said."""
+    from voiceio.learn import metrics
+    cases = json.loads((HERE / "names.json").read_text(encoding="utf-8"))
+    folder = a.data / "names"
+    if not (folder / "test.jsonl").exists():
+        _speak_names(folder, cases)
+    listed = cases["vocabulary"]
+    terms_of = dict(cases["sentences"])
+    (folder / "vocabulary.txt").write_text("\n".join(listed) + "\n", encoding="utf-8")
+    out: dict = {arm.label: {} for arm in arms}
+    for arm in arms:
+        for kind, env in (("without list", None),
+                          ("with list", {"BENCH_VOCABULARY": str(folder / "vocabulary.txt")})):
+            _, *rows = _probe(arm, a, "decode", a.model, str(folder / "test.jsonl"), env=env)
+            said = right = spelled = invented = errors = words = 0
+            missed = []
+            for r in rows:
+                terms = terms_of[r["ref"]]
+                n, hit = metrics.term_hits(r["ref"], r["text"], terms)
+                cased = sum(t in r["text"] for t in terms)
+                # "notion" written as the listed Notion counts too.
+                extra = [t for t in listed if t not in terms
+                         and metrics.term_hits(t, r["text"], [t])[1]
+                         and (t in r["text"] or not metrics.term_hits(r["ref"], t, [t])[0])]
+                al = metrics.align(r["ref"], r["text"])
+                said, right, spelled = said + n, right + hit, spelled + cased
+                invented, errors, words = (invented + len(extra), errors + al.errors,
+                                           words + al.ref_words)
+                if hit < n or extra:
+                    missed.append({"ref": r["ref"], "got": r["text"], "invented": extra})
+            took = [r["took"] for r in rows]
+            out[arm.label][kind] = {
+                "clips": len(rows), "terms_said": said, "terms_right": round(right / said, 4),
+                "terms_right_and_cased": round(spelled / said, 4), "invented": invented,
+                "wer": round(errors / words, 4), "took": _stats(took), "missed": missed}
     return out
 
 
