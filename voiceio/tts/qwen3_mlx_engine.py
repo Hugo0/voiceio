@@ -70,8 +70,14 @@ class Qwen3MLXEngine:
             return ProbeResult(ok=False, reason="mlx-audio missing", fix_hint=_HINT)
         return ProbeResult(ok=True)
 
+    def _pick(self, default: str) -> str:
+        """The configured model when it can do what this voice needs, else `default`."""
+        def designs(name: str) -> bool:
+            return "voicedesign" in name.lower()
+        return self._model if self._model and designs(self._model) == designs(default) else default
+
     def _ensure(self, default: str) -> None:
-        name = self._model or default
+        name = self._pick(default)
         if self._loaded == name:
             return
         from mlx_audio.tts.utils import load_model
@@ -111,6 +117,7 @@ class Qwen3MLXEngine:
                 check(stop)
                 pieces.append(np.asarray(piece.audio, dtype=np.float32).reshape(-1))
                 rate = int(piece.sample_rate)
+            check(stop)
         audio = np.concatenate(pieces) if pieces else np.zeros(0, np.float32)
         return (np.clip(audio, -1.0, 1.0) * 32767).astype(np.int16), rate
 

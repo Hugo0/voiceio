@@ -95,3 +95,36 @@ def test_probe_needs_apple_silicon(system, machine, ok):
 
 def test_auto_never_picks_it():
     assert "qwen3-mlx" not in chain._AUTO_ORDER     # several GB: only when asked for
+
+
+def test_a_configured_model_is_used_only_for_the_voice_it_can_do(mlx, tmp_path):
+    ref = tmp_path / "me.wav"
+    ref.write_bytes(b"")
+    ref.with_suffix(".txt").write_text("What I said.")
+    small = "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-bf16"
+    engine = q.Qwen3MLXEngine(model=small)
+    engine.synthesize("Hello.", str(ref), 1.0)
+    engine.synthesize("Hello.", "A calm man", 1.0)   # Base cannot design a voice
+    assert mlx.loaded == [small, q.DESIGN_MODEL]
+
+
+def test_a_stop_after_the_last_piece_still_counts(mlx):
+    stop = threading.Event()
+    engine = q.Qwen3MLXEngine()
+    engine._ensure(q.DESIGN_MODEL)
+
+    def generate(**kw):
+        yield SimpleNamespace(audio=[0.0], sample_rate=24000)
+        stop.set()
+
+    engine._tts = SimpleNamespace(generate=generate)
+    with pytest.raises(SynthesisStopped):
+        engine.synthesize("One piece.", "", 1.0, stop=stop)
+
+
+def test_a_request_stopped_early_loads_no_model(mlx):
+    stop = threading.Event()
+    stop.set()
+    with pytest.raises(SynthesisStopped):
+        q.Qwen3MLXEngine().synthesize("Hello.", "", 1.0, stop=stop)
+    assert not mlx.loaded
