@@ -5,10 +5,8 @@ homophones, garbled technical terms) without rephrasing. Uses the cloud
 OpenAI-compatible client in ``llm_api`` (configured in [cloud]) — never
 local Ollama, which is too weak for this task.
 
-Every rewrite is tightly guarded: the LLM only ever *replaces* the original if
-the edit is small (word-level edit ratio and word-count change both bounded).
-On any failure, timeout, empty response, or over-eager rewrite, the original
-text is returned unchanged.
+Every rewrite is guarded (`guard.py`). On any failure, timeout, empty response
+or refused rewrite, the original text is returned unchanged.
 """
 from __future__ import annotations
 
@@ -18,105 +16,22 @@ import logging
 import threading
 import time
 
+from voiceio import guard
 from voiceio.config import CloudConfig, Config
 from voiceio.llm_prompts import (
     PROMPT_CLEAN,
     PROMPT_FIX,
     PromptResolver,
     build_user_message,
-    looks_like_refusal,
     strip_wrapping,
 )
 
 log = logging.getLogger(__name__)
 
-# Guard thresholds — an ASR fix touches a handful of words, never a rewrite.
-_MAX_EDIT_RATIO = 0.3    # word-level SequenceMatcher edit ratio ceiling
-_MAX_WORDCOUNT_DELTA = 0.2  # allowed relative change in word count
-
-# Disfluency-mode guards. The whole promise is "never change meaning", enforced
-# structurally on the word-level diff: no INSERTIONS (can't add or rephrase),
-# few REPLACEMENTS (ASR fixes only, not reword), bounded DELETIONS (can't nuke
-# real content). Deletions are what disfluency removal legitimately does.
-_MAX_INSERTED_WORDS = 0     # adding any word = altering meaning → reject
-_MAX_REPLACE_FRAC = 0.15    # ASR word-fixes only, never wholesale rewording
-_MAX_DELETE_FRAC = 0.4      # backstop against deleting real content
-
-
-# Words a disfluency pass may drop on their own. Anything else may only go as
-# part of a repetition or false start (see _deletion_ok); deleting a lone
-# content word ("We had explained" → "We explained") changes meaning.
-_FILLER_WORDS = frozenset({
-    "um", "uh", "er", "erm", "ah", "eh", "hmm", "mm", "like", "just", "actually",
-    "basically", "literally", "really", "so", "yeah", "okay", "ok", "well", "now",
-    "right", "you", "know", "i", "mean", "sort", "kind", "of", "or", "something",
-    "whatever", "anyway", "anyways", "and", "but", "then", "hey", "wait", "alright",
-})
-# Multi-word fillers containing a word that must never go alone ("don't").
-_FILLER_PHRASES = (
-    ("i", "don't", "know"), ("i", "dont", "know"), ("all", "right"),
-    ("by", "the", "way"), ("and", "so", "on"),
-)
-
-
-def _all_filler(run: list[str]) -> bool:
-    i = 0
-    while i < len(run):
-        for phrase in _FILLER_PHRASES:
-            if tuple(run[i:i + len(phrase)]) == phrase:
-                i += len(phrase)
-                break
-        else:
-            if run[i] not in _FILLER_WORDS:
-                return False
-            i += 1
-    return True
-
-
-_MARKDOWN = ("**", "__", "`", "# ", "* ", "- ")
-
-
-def _deletion_ok(words: list[str], i1: int, i2: int) -> bool:
-    """A deleted run is legitimate filler, a repetition, or a false start."""
-    run = words[i1:i2]
-    if _all_filler(run):
-        return True
-    after = words[i2:i2 + len(run)]
-    if run == after:                       # "the the", "we should we should"
-        return True
-    # False start: the speaker restarts with the run's opening word
-    # ("we should we must" → "we must").
-    return i2 < len(words) and words[i2] == run[0]
-
-
-def _numbers(words: list[str]) -> list[str]:
-    return [w for w in words if any(c.isdigit() for c in w)]
-
-
-def _norm_words(text: str) -> list[str]:
-    """Lowercased, punctuation-stripped word list for the guard's diff, so a
-    sentence split or capitalization isn't misread as a content change."""
-    out = []
-    for w in text.split():
-        t = w.lower().strip(".,;:!?\"'()[]{}—–-")
-        if t:
-            out.append(t)
-    return out
-
-
 _SYSTEM_PROMPT = PROMPT_FIX
 _SYSTEM_PROMPT_CLEAN = PROMPT_CLEAN
 _MAX_RECENT = 3
 _strip_wrapping = strip_wrapping
-
-
-def _word_edit_ratio(a: str, b: str) -> float:
-    """Fraction of words changed between two texts (0.0 = identical)."""
-    aw, bw = a.split(), b.split()
-    if not aw and not bw:
-        return 0.0
-    sm = difflib.SequenceMatcher(a=aw, b=bw)
-    return 1.0 - sm.ratio()
 
 
 def _changed_words(a: str, b: str) -> list[str]:
@@ -337,64 +252,7 @@ class PostCorrector:
     def _guard(
         self, text: str, corrected: str, *, mode: str | None = None,
     ) -> tuple[bool, str]:
-        """Decide whether the LLM's edit is within bounds for the active mode.
-
-        Returns (accept, reject_reason).
-        - ``fix``: conservative ASR fixes only (bounded word count & edit ratio).
-        - ``clean``: delete-only disfluency removal (nothing inserted, bounded
-          replacements/deletions, no markdown, numbers preserved).
-        - ``ramble``: Rambler-style editing (allows self-corrections, condensation,
-          and formatting; still blocks refusals, wild expansion, and collapse).
-        - ``custom``: user-supplied prompt (blocks refusals and runaway expansion).
-        """
-        active = mode or self._prompts.resolve().mode
-        if looks_like_refusal(corrected, text):
-            return False, "refusal"
-
-        if active == "custom":
-            if len(corrected) > max(int(len(text) * 3.0), len(text) + 300):
-                return False, "expanded"
-            return True, ""
-
-        if active == "ramble":
-            if len(corrected) > max(int(len(text) * 2.5), len(text) + 200):
-                return False, "expanded"
-            if len(text) >= 80 and len(corrected) < len(text) * 0.1:
-                return False, "collapsed"
-            return True, ""
-
-        # Hard limits in strict fix/clean modes: no formatting, and every
-        # number survives (the model kept turning numbers.py's "1" back into "one").
-        if any(m in corrected and m not in text for m in _MARKDOWN):
-            return False, "markdown"
-        if _numbers(_norm_words(text)) != _numbers(_norm_words(corrected)):
-            return False, "numbers"
-        aw, bw = text.split(), corrected.split()
-        if active == "fix":
-            n = len(aw)
-            if n and abs(len(bw) - n) / n > _MAX_WORDCOUNT_DELTA:
-                return False, "wordcount"
-            if _word_edit_ratio(text, corrected) > _MAX_EDIT_RATIO:
-                return False, "editratio"
-            return True, ""
-
-        na, nb = _norm_words(text), _norm_words(corrected)
-        aw, bw = na, nb
-        inserted = replaced = deleted = 0
-        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(a=aw, b=bw).get_opcodes():
-            if tag == "insert":
-                inserted += j2 - j1
-            elif tag == "replace":
-                replaced += max(i2 - i1, j2 - j1)
-            elif tag == "delete":
-                if not _deletion_ok(aw, i1, i2):
-                    return False, "deleted_content"
-                deleted += i2 - i1
-        n = len(aw)
-        if inserted > _MAX_INSERTED_WORDS:
-            return False, "inserted"          # added content — meaning changed
-        if replaced > max(3, int(_MAX_REPLACE_FRAC * n)):
-            return False, "reworded"           # too many substitutions = rewrite
-        if n and deleted > _MAX_DELETE_FRAC * n:
-            return False, "overdeleted"        # nuked real content
-        return True, ""
+        """(accept, reject reason) for the LLM's edit; see guard.py."""
+        reason = guard.check(text, corrected, mode or self._prompts.resolve().mode,
+                             self._cfg.model.language)
+        return not reason, reason

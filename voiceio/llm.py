@@ -10,12 +10,12 @@ import urllib.error
 import urllib.request
 from enum import Enum
 
+from voiceio import guard
 from voiceio.config import LLMConfig
 from voiceio.llm_prompts import (
     PROMPT_LLM_FIX,
     PromptResolver,
     build_user_message,
-    looks_like_refusal,
     strip_wrapping,
 )
 
@@ -137,7 +137,8 @@ def pull_model(model: str) -> bool:
 class LLMProcessor:
     """Send text to a local Ollama instance for post-processing."""
 
-    def __init__(self, cfg: LLMConfig):
+    def __init__(self, cfg: LLMConfig, language: str = "auto"):
+        self._language = language
         self._model = cfg.model
         self._base_url = cfg.base_url.rstrip("/")
         self._timeout = cfg.timeout_secs
@@ -229,15 +230,12 @@ class LLMProcessor:
             log.debug("LLM response empty after stripping, keeping original")
             return text
 
-        if looks_like_refusal(result, text):
-            log.warning("LLM output looked like a refusal, keeping original")
-            return text
-
-        # Mode-aware sanity guard against hallucination / collapse
-        if not _length_ok(text, result, resolved.mode):
-            ratio = len(result) / len(text)
-            log.warning("LLM output length ratio %.1f (%s), rejecting (in=%d, out=%d)",
-                        ratio, resolved.mode, len(text), len(result))
+        # Ollama's "fix" prompt also mends grammar, so more may change.
+        mode = "grammar" if resolved.mode == "fix" else resolved.mode
+        reason = guard.check(text, result, mode, self._language)
+        if reason:
+            log.warning("LLM edit refused (%s, %s), keeping original (in=%d, out=%d)",
+                        reason, mode, len(text), len(result))
             return text
 
         elapsed = time.monotonic() - t0
@@ -267,20 +265,6 @@ class LLMProcessor:
     def _model_matches(self, name: str) -> bool:
         """Check if a model name matches the configured model (with or without tag)."""
         return name == self._model or name.startswith(f"{self._model}:")
-
-
-def _length_ok(original: str, result: str, mode: str) -> bool:
-    """Mode-aware length sanity guard."""
-    if mode == "custom":
-        return len(result) <= max(int(len(original) * 3.0), len(original) + 300)
-    if mode == "ramble":
-        if len(result) > max(int(len(original) * 2.5), len(original) + 200):
-            return False
-        if len(original) >= 80 and len(result) < len(original) * 0.1:
-            return False
-        return True
-    ratio = len(result) / len(original)
-    return 0.3 <= ratio <= 2.0
 
 
 def _strip_echo(text: str) -> str:

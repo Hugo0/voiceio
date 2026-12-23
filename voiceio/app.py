@@ -300,7 +300,7 @@ class VoiceIO:
         self._llm = None
         if cfg.llm.enabled:
             from voiceio.llm import LLMProcessor
-            self._llm = LLMProcessor(cfg.llm)
+            self._llm = LLMProcessor(cfg.llm, cfg.model.language)
             if self._llm.is_available():
                 log.info("LLM: %s via %s (mode=%s)",
                          cfg.llm.model or "auto", cfg.llm.base_url, self._llm.describe_mode())
