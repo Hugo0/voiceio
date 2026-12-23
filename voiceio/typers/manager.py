@@ -90,9 +90,57 @@ class TyperManager:
                 log.exception("IBus ensure_installed failed (continuing)")
             # Register the engine but never claim the input source at boot —
             # the instance is created on first activation (record start).
-            self._ibus.ensure_engine(activate=False)
+            ibus, other = self.typer, self._without_ibus()
+            if other is None:   # nothing else would type a first dictation
+                self._ibus.ensure_engine(activate=False)
+                return
+            self.typer = other
+            log.info("IBus engine starting; typing with %s until it is up", other.name)
+            threading.Thread(target=self._start_ibus, args=(ibus,), daemon=True,
+                             name="ibus-start").start()
         elif self._ibus_may_come():
             threading.Thread(target=self.await_ibus, daemon=True, name="ibus-wait").start()
+
+    def _without_ibus(self) -> TyperBackend | None:
+        """The next working typer after IBus, if there is one to fall back to.
+        Clipboard alone is none: where its paste works, so does ydotool, wtype
+        or xdotool; on GNOME and KDE with only wtype it cannot paste, though
+        its probe passes."""
+        if not self._auto_fallback:
+            return None
+        try:
+            return typer_chain.select(self.platform, exclude=self._excluded() | {"ibus", "clipboard"},
+                                      **self._options)
+        except RuntimeError:
+            return None
+
+    def _start_ibus(self, typer: TyperBackend) -> None:
+        """Start the engine (1 to 4 s, more on a busy machine) beside the
+        hotkey, then switch to IBus between two dictations: one in progress
+        keeps the typer it began with."""
+        try:
+            self._ibus.ensure_engine(activate=False)
+        except Exception:
+            log.exception("IBus engine start failed")
+        while self._ibus.starting() and not self._shutdown.wait(0.1):
+            pass
+        if not self._ibus.up():
+            log.warning("IBus engine did not come up; typing with %s", self.typer.name)
+            return   # the watchdog tries again
+        while not self._shutdown.is_set() and self.typer.name != "ibus":
+            if self._is_idle() and self.swap_typer(typer, "ibus-ready"):
+                return
+            self._shutdown.wait(0.1)
+
+    def _ibus_ready(self) -> bool:
+        """The engine is up, started now if it was not running. Without it an
+        IBus typer types nothing, so it comes before the swap, not after."""
+        if not self._ibus.up() and not self._ibus.starting():
+            try:
+                self._ibus.ensure_engine(activate=False)   # never claims the source
+            except Exception:
+                log.exception("Failed to start the IBus engine")
+        return self._ibus.up()
 
     def _ibus_may_come(self) -> bool:
         """Can waiting for ibus-daemon end on the IBus typer? Only where
@@ -150,8 +198,9 @@ class TyperManager:
             if not probe.ok:
                 log.warning("Typer '%s' no longer works: %s", failed.name, probe.reason)
             try:
-                # probes: outside the lock; never the backend that just failed
-                new = typer_chain.select(self.platform, exclude=self._excluded(),
+                # probes: outside the lock; never the backend that just failed,
+                # nor IBus, which commits only for a recording that claimed it
+                new = typer_chain.select(self.platform, exclude=self._excluded() | {"ibus"},
                                          **self._options)
             except RuntimeError:
                 log.error("No working typer backend available")
@@ -319,19 +368,11 @@ class TyperManager:
             log.log(level, "Upgrade (%s): probe %s -> %s", reason, name,
                     "OK" if result is True else f"FAIL: {result}")
 
-        new_typer = next((b for _name, b, probe in results if probe.ok and b is not None), None)
+        # Subprocess work first, outside the lock; then the IDLE-gated swap.
+        new_typer = next((b for name, b, probe in results if probe.ok and b is not None
+                          and (name != "ibus" or self._ibus_ready())), None)
         if new_typer is not None:
-            # Apply the swap under the lock (IDLE-gated); if it didn't apply
-            # (state left IDLE), don't start the engine.
-            if not self.swap_typer(new_typer, reason):
-                return False
-            if new_typer.name == "ibus" and not self._ibus.has_engine:
-                try:
-                    # subprocess ops, outside the lock; IDLE → never activate
-                    self._ibus.ensure_engine(activate=False)
-                except Exception:
-                    log.exception("Upgrade (%s): failed to start IBus engine", reason)
-            return True
+            return self.swap_typer(new_typer, reason)
 
         log.log(level, "Upgrade (%s): no better backend available (stayed on %s)",
                 reason, self.typer.name)
@@ -394,20 +435,16 @@ class TyperManager:
         from voiceio.typers.clipboard import ClipboardTyper
         if isinstance(self.typer, ClipboardTyper):
             self.typer.reset_tools()
+        exclude = self._excluded() | {failing}
         try:
             new_typer = typer_chain.select(self.platform, self._method,
-                                           exclude=self._excluded() | {failing},
-                                           **self._options)
+                                           exclude=exclude, **self._options)
+            if new_typer.name == "ibus" and failing != "ibus" and not self._ibus_ready():
+                new_typer = typer_chain.select(self.platform, exclude=exclude | {"ibus"},
+                                               **self._options)
         except RuntimeError as e:
             log.warning("Reselect (%s): no other working typer: %s", reason, e)
             return False
         if new_typer.name == failing:   # output.method pins this backend
             return False
-        if not self.swap_typer(new_typer, reason):
-            return False
-        if new_typer.name == "ibus" and not self._ibus.has_engine:
-            try:
-                self._ibus.ensure_engine(activate=False)
-            except Exception:
-                log.exception("Reselect (%s): failed to start IBus engine", reason)
-        return True
+        return self.swap_typer(new_typer, reason)

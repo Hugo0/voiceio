@@ -883,6 +883,7 @@ class TestBootRaceAndReProbe:
         ]), patch("voiceio.typers.manager.typer_chain.select", return_value=better), \
              patch("voiceio.typers.manager.typer_chain._get_chain",
                    return_value=["ibus", "clipboard"]), \
+             patch.object(vio._ibus, "up", side_effect=[False, True]), \
              patch.object(vio._ibus, "ensure_engine") as mock_ensure:
             result = vio._typers.try_upgrade(reason="test")
             assert result is True
@@ -951,7 +952,7 @@ class TestBootRaceAndReProbe:
              patch("voiceio.typers.manager.typer_chain.resolve", return_value=[
                  ("ibus", better, MagicMock(ok=True)),
              ]), patch("voiceio.typers.manager.typer_chain.select", return_value=better), \
-             patch.object(vio._ibus, "ensure_engine"):
+             patch.object(vio._ibus, "up", return_value=True):
             vio._watchdog.check()
 
         assert vio._typers.typer is better

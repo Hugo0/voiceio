@@ -375,7 +375,7 @@ class TestEngineLifecycle:
         with patch.object(s, "ensure_engine") as ensure:
             s.health_tick(idle=True)
         ensure.assert_called_once_with(activate=False)
-        assert not s.has_engine
+        assert s._proc is None
 
     def test_mid_recording_engine_death_recovered(self):
         s, proc = self._with_proc(proc_poll=-15)
@@ -446,7 +446,7 @@ class TestEngineLifecycle:
         with patch.object(s, "ensure_engine") as ensure:
             s.on_resume()
         ensure.assert_not_called()
-        assert not s.has_engine
+        assert s._proc is None
 
     def test_dormant_spawn_never_touches_input_source(self):
         """activate=False must not run `ibus engine voiceio` or gsettings —
@@ -461,7 +461,7 @@ class TestEngineLifecycle:
             sock_path.exists.return_value = True
             run.return_value = MagicMock(returncode=0, stdout="xkb:us::eng\n")
             s.ensure_engine(activate=False)
-        assert s.has_engine  # engine process was spawned
+        assert s._proc is not None  # engine process was spawned
         cmds = _cmds(run) + [c[0][0] for c in popen.call_args_list if c[0]]
         assert ["ibus", "engine", "voiceio"] not in cmds
         assert not any("gsettings" in cmd[0] for cmd in cmds)
@@ -485,6 +485,22 @@ class TestEngineLifecycle:
             s.ensure_engine(activate=True)
             sources.return_to.assert_called_once()
 
+    def test_up_means_running_with_its_socket(self, tmp_path):
+        """The engine opens its socket after it registered with ibus."""
+        s, _, _ = _session()
+        sock = tmp_path / "s.sock"
+        with patch("voiceio.ibus.SOCKET_PATH", sock):
+            sock.touch()
+            assert not s.up()        # someone else's socket: never launched
+            s._proc = MagicMock()
+            s._proc.poll.return_value = None
+            assert s.up()
+            sock.unlink()
+            assert not s.up()        # still starting
+            sock.touch()
+            s._proc.poll.return_value = 1
+            assert not s.up()        # crashed
+
     def test_spawn_is_single_flight(self):
         s, _, _ = _session()
         with patch.object(s, "_spawn") as spawn:
@@ -496,6 +512,23 @@ class TestEngineLifecycle:
 # ── shutdown ───────────────────────────────────────────────────────────
 
 class TestShutdown:
+    def test_an_engine_started_beside_a_shutdown_is_stopped(self):
+        """The start runs in its own thread: a daemon that stops meanwhile
+        sees no process to stop, and must not leave one behind."""
+        s, _, _ = _session()
+        proc = MagicMock()
+
+        def popen(*a, **k):
+            s.shutdown()   # finds no engine: this call has not returned yet
+            return proc
+        with patch(RUN) as run, patch("voiceio.ibus.SOCKET_PATH"), \
+             patch("voiceio.ibus.READY_PATH"), \
+             patch("voiceio.ibus.session.kill_stale_engines"), \
+             patch("voiceio.ibus.session.subprocess.Popen", side_effect=popen):
+            run.return_value = MagicMock(returncode=0, stdout="xkb:us::eng\n")
+            s.ensure_engine(activate=False)
+        proc.terminate.assert_called_once()
+
     def test_shutdown_does_not_force_index_zero(self):
         """Idle shutdown (nothing claimed) must leave the user's source alone
         — never `gsettings set ... current 0`."""
@@ -524,7 +557,7 @@ class TestShutdown:
             run.return_value = MagicMock(returncode=0, stdout="xkb:us::eng\n")
             s.shutdown()
         proc.terminate.assert_called_once()
-        assert not s.has_engine
+        assert s._proc is None
 
     def test_shutdown_releases_stranded_global_engine(self):
         """If ibus still points at voiceio, don't leave it on a dead engine."""

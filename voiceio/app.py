@@ -461,10 +461,13 @@ class VoiceIO:
         return self._is_idle() and not self._outputs and not tts
 
     def _output_thread(self, target, *args) -> None:
-        """Run a finalizer that types text, counted as output in flight."""
+        """Run a finalizer that types text, counted as output in flight: from
+        here, not from the thread's first step, or the typer could be swapped
+        in between. Under _hotkey_lock."""
+        with self._outputs_lock:
+            self._outputs += 1
+
         def run() -> None:
-            with self._outputs_lock:
-                self._outputs += 1
             try:
                 target(*args)
             finally:
@@ -692,7 +695,7 @@ class VoiceIO:
             if self._state != _State.IDLE:
                 log.info("paste-last: ignored while dictating")
                 return
-        self._output_thread(self._type_again, text)
+            self._output_thread(self._type_again, text)
 
     def _type_again(self, text: str) -> None:
         # IBus commits only while a recording holds the input source; idle,

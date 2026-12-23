@@ -283,7 +283,7 @@ def test_ibus_send_reports_failure(monkeypatch, tmp_path):
 
 def _mgr(typer, idle=True, method="auto"):
     return TyperManager(Platform(os="linux", display_server="wayland", desktop="gnome"),
-                        typer, ibus=MagicMock(has_engine=True), method=method,
+                        typer, ibus=MagicMock(), method=method,
                         auto_fallback=True, lock=threading.Lock(),
                         is_idle=lambda: idle, state=lambda: "IDLE" if idle else "FINALIZING",
                         shutdown=threading.Event())

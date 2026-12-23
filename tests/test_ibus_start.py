@@ -1,0 +1,195 @@
+"""The IBus engine takes 1 to 4 s to start. The hotkey doesn't wait for it: a
+dictation that begins before it is up is typed by the next working typer, to
+its end, and the one after that by IBus."""
+from __future__ import annotations
+
+import threading
+import time
+from unittest.mock import MagicMock
+
+import pytest
+
+from voiceio.platform import Platform
+from voiceio.typers.base import TyperBackend
+from voiceio.typers.manager import TyperManager
+
+
+def _until(cond, secs=5.0):
+    deadline = time.monotonic() + secs
+    while not cond():
+        assert time.monotonic() < deadline, "never happened"
+        time.sleep(0.005)
+
+
+class _IBus:
+    """IBusSession as the manager sees it. The engine starts when `launch` is
+    set, and has its socket (is up) once `engine` is "up"."""
+
+    def __init__(self):
+        self.engine = "none"          # none | starting | up | crashed
+        self.launch = threading.Event()
+        self.ensured = 0
+        self.claimed: list[int] = []
+
+    def ensure_engine(self, activate=True):
+        assert activate is False, "claimed the input source with no recording"
+        self.ensured += 1
+        assert self.launch.wait(5)
+        if self.engine == "none":
+            self.engine = "starting"
+
+    def starting(self):
+        return self.engine == "starting"
+
+    def up(self):
+        return self.engine == "up"
+
+    def claim(self, rid):
+        assert self.up(), "claimed for an engine that isn't there"
+        self.claimed.append(rid)
+
+    def release(self, rid):
+        pass
+
+
+class _Daemon:
+    """The daemon's side: idle or in a dictation, under the hotkey lock."""
+
+    def __init__(self, monkeypatch, *, others=("ydotool", "clipboard"), auto_fallback=True,
+                 method="auto"):
+        self.typers = {}
+        for name in ("ibus", *others):
+            t = self.typers[name] = MagicMock(spec=TyperBackend)
+            t.name = name
+            t.probe.return_value = MagicMock(ok=True, reason="")
+        missing = MagicMock(ok=False, reason="not installed", fix_hint="")
+        absent = MagicMock(probe=MagicMock(return_value=missing))
+        monkeypatch.setattr("voiceio.typers.create_typer_backend",
+                            lambda name, platform, **kw: self.typers.get(name, absent))
+        self.idle, self.lock, self.shutdown = True, threading.Lock(), threading.Event()
+        self.ibus = _IBus()
+        self.mgr = TyperManager(
+            Platform(os="linux", display_server="wayland", desktop="gnome"),
+            self.typers["ibus"], ibus=self.ibus, method=method, auto_fallback=auto_fallback,
+            lock=self.lock, is_idle=lambda: self.idle,
+            state=lambda: "idle" if self.idle else "recording", shutdown=self.shutdown)
+
+    def start_dictation(self, rid) -> str:
+        with self.lock:
+            self.idle = False
+            self.mgr.begin(rid)
+            return self.mgr.typer.name
+
+    def end_dictation(self, rid, text) -> None:
+        self.mgr.type_with_fallback(text)
+        self.mgr.end(rid)
+        with self.lock:
+            self.idle = True
+
+    def typed(self) -> dict[str, list[str]]:
+        return {n: [c.args[0] for c in t.type_text.call_args_list]
+                for n, t in self.typers.items() if t.type_text.call_args_list}
+
+
+@pytest.fixture
+def daemon(monkeypatch):
+    made = []
+
+    def make(**kw):
+        made.append(_Daemon(monkeypatch, **kw))
+        return made[-1]
+    yield make
+    for d in made:
+        d.shutdown.set()
+        d.ibus.launch.set()
+
+
+def test_start_does_not_wait_and_the_first_dictation_keeps_its_typer(daemon):
+    d = daemon()
+    d.mgr.prepare()                                   # returns: the engine isn't launched yet
+    assert d.start_dictation(1) == "ydotool"
+    d.ibus.launch.set()
+    d.ibus.engine = "up"                              # in the middle of the dictation
+    time.sleep(0.3)
+    assert d.mgr.typer.name == "ydotool"
+    d.end_dictation(1, "one")
+    _until(lambda: d.mgr.typer.name == "ibus")
+    assert d.mgr.typer is d.typers["ibus"]
+    assert d.start_dictation(2) == "ibus"
+    d.end_dictation(2, "two")
+    assert d.typed() == {"ydotool": ["one"], "ibus": ["two"]}
+    assert d.ibus.claimed == [2] and d.ibus.ensured == 1
+
+
+def test_the_first_dictation_uses_ibus_when_it_is_up_in_time(daemon):
+    d = daemon()
+    d.ibus.launch.set()
+    d.mgr.prepare()
+    _until(d.ibus.starting)
+    time.sleep(0.15)
+    assert d.mgr.typer.name == "ydotool"              # launched is not up
+    d.ibus.engine = "up"
+    _until(lambda: d.mgr.typer.name == "ibus")
+    assert d.start_dictation(1) == "ibus"
+
+
+@pytest.mark.parametrize("kw", [{"others": ()}, {"others": ("clipboard",)},
+                                {"auto_fallback": False}])
+def test_with_no_other_typer_the_start_waits(daemon, kw):
+    """Words said before IBus is up would go nowhere. Clipboard's probe
+    passes with wtype installed, which cannot paste on GNOME or KDE."""
+    d = daemon(**kw)
+    threading.Timer(0.2, d.ibus.launch.set).start()
+    d.mgr.prepare()
+    assert d.ibus.launch.is_set() and d.mgr.typer.name == "ibus"
+
+
+def test_an_engine_that_crashes_leaves_the_working_typer(daemon):
+    d = daemon()
+    d.ibus.engine = "crashed"
+    d.ibus.launch.set()
+    d.mgr.prepare()
+    _until(lambda: not any(t.name == "ibus-start" for t in threading.enumerate()))
+    assert d.mgr.typer.name == "ydotool"
+    assert d.mgr.try_upgrade("health-check") is False  # started again, still not up
+    assert d.ibus.ensured == 2 and d.mgr.typer.name == "ydotool"
+    d.ibus.engine = "up"
+    assert d.mgr.try_upgrade("health-check") is True
+    assert d.mgr.typer.name == "ibus"
+
+
+def test_a_health_check_never_restarts_an_engine_that_is_starting(daemon):
+    """A second launch kills the first: on a busy machine it never came up."""
+    d = daemon()
+    d.ibus.launch.set()
+    d.mgr.prepare()
+    _until(d.ibus.starting)
+    assert d.mgr.try_upgrade("health-check") is False
+    assert d.ibus.ensured == 1 and d.mgr.typer.name == "ydotool"
+
+
+def test_a_typer_that_fails_meanwhile_hands_over_to_one_that_types(daemon):
+    """Not to IBus: no recording has claimed the input source for it."""
+    d = daemon()
+    d.mgr.prepare()
+    d.typers["ydotool"].type_text.side_effect = OSError("no /dev/uinput")
+    d.start_dictation(1)
+    d.end_dictation(1, "one")
+    assert d.typed() == {"ydotool": ["one"], "clipboard": ["one"]}
+    d.ibus.engine = "starting"
+    d.mgr.typer = d.typers["ydotool"]
+    assert d.mgr.reselect("streaming-failure") is True
+    assert d.mgr.typer.name == "clipboard"
+
+
+def test_output_counts_from_the_moment_it_is_handed_over(monkeypatch):
+    """Batch mode is idle again before its thread types: a swap to IBus in
+    between would commit through a source nobody claimed."""
+    from test_robustness import _make_vio
+    vio, _, _ = _make_vio()
+    monkeypatch.setattr(threading.Thread, "start", lambda self: None)   # not run yet
+    with vio._hotkey_lock:
+        vio._output_thread(lambda: None)
+    ibus = MagicMock(spec=TyperBackend)
+    ibus.name = "ibus"
+    assert vio._typers.swap_typer(ibus, "ibus-ready") is False

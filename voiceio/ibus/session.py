@@ -311,6 +311,7 @@ class IBusSession:
         # Consecutive missed pings: one miss on a busy system isn't a zombie.
         self._ping_fails = 0
         self._started_at = float("-inf")  # no launch yet: never "starting"
+        self._closed = False   # shutdown began: an engine started now is stopped
         # Engine stderr goes to a file, never a pipe (see _spawn).
         self._stderr_file = None
         self._stderr_path = None
@@ -350,10 +351,6 @@ class IBusSession:
         return "xkb:us::eng"
 
     # ── recording claim ─────────────────────────────────────────────────
-
-    @property
-    def has_engine(self) -> bool:
-        return self._proc is not None
 
     def claim(self, generation: int) -> None:
         """Record start: claim the input source for voiceio (background)."""
@@ -500,7 +497,7 @@ class IBusSession:
             self._stderr_path = None
         try:
             self._started_at = time.monotonic()
-            self._proc = subprocess.Popen(
+            proc = self._proc = subprocess.Popen(
                 [str(LAUNCHER_PATH)],
                 stdout=subprocess.DEVNULL, stderr=stderr_target,
                 env=env,
@@ -508,6 +505,9 @@ class IBusSession:
         except OSError as e:
             self._close_stderr()
             log.warning("Could not start IBus engine: %s", e)
+            return
+        if self._closed:   # shutdown ran beside this and saw no process to stop
+            proc.terminate()
             return
 
         # Phase 1: wait for the command socket
@@ -517,9 +517,9 @@ class IBusSession:
                 break
             time.sleep(0.1)
         else:
-            if self._proc.poll() is not None:
+            if proc.poll() is not None:
                 log.error("IBus engine crashed (rc=%d): %s",
-                          self._proc.returncode, self.stderr_tail())
+                          proc.returncode, self.stderr_tail())
             else:
                 log.warning("IBus engine still starting after 4s (busy system?); "
                             "it gets %.0fs before the watchdog intervenes", _STARTUP_GRACE_SECS)
@@ -578,6 +578,12 @@ class IBusSession:
         return (self._proc is not None and self._proc.poll() is None
                 and not SOCKET_PATH.exists()
                 and time.monotonic() - self._started_at < _STARTUP_GRACE_SECS)
+
+    def up(self) -> bool:
+        """Running, and registered with ibus: the engine opens its socket last."""
+        from voiceio.ibus import SOCKET_PATH
+        proc = self._proc
+        return proc is not None and proc.poll() is None and SOCKET_PATH.exists()
 
     def health_tick(self, idle: bool) -> None:
         """Watchdog: keep the engine resident; never touch the source.
@@ -659,6 +665,7 @@ class IBusSession:
 
     def shutdown(self) -> None:
         """Stop the engine; hand back the source only if we claimed it."""
+        self._closed = True
         with self._lock:
             sources = self._claimer
             self._wanted = None
