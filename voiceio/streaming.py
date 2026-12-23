@@ -165,6 +165,14 @@ class _Settled:
         self.done = threading.Event()
 
 
+class _Across:
+    """The audio around a freeze cut, decoded in one piece (see _join)."""
+
+    def __init__(self) -> None:
+        self.text: str | None = None    # None: the decode failed
+        self.done = threading.Event()
+
+
 _TYPER_FAIL_THRESHOLD = 3 # consecutive failures before signalling re-probe
 # How long a final pass waits for the previous dictation's finalizer to
 # finish typing before it types its own text (see set_after).
@@ -286,6 +294,8 @@ class StreamingSession:
         self._pause_at: int | None = None
         # The latest tail decode good enough to be the final one (_settle).
         self._settled: _Settled | None = None
+        # The decode of the audio around each freeze cut, by its sample (_join).
+        self._across: dict[int, _Across] = {}
         self._frozen_samples = 0
         self._frozen_raw = ""
         self._frozen_segments: list[dict] = []
@@ -508,6 +518,8 @@ class StreamingSession:
         voiced = self._voiced(audio, end, len(audio), final=True)
         if not len(voiced) or self._quiet_after(audio, end, len(audio), final=True):
             return None   # nothing to decode: the final pass decodes nothing either
+        if self._drafts_are_final:
+            self._start_across(audio, end)
         try:
             return end, draft.decode(voiced, final=True, bias=self._tail_bias())
         except Exception:  # noqa: BLE001 — the normal final path still runs
@@ -537,6 +549,7 @@ class StreamingSession:
                 break
             try:
                 self._transcribe_and_apply()
+                self._prepare_join()
             except (subprocess.CalledProcessError, OSError):
                 self._typer_fail_count += 1
                 if (self._typer_fail_count >= _TYPER_FAIL_THRESHOLD
@@ -675,14 +688,50 @@ class StreamingSession:
         with, distil-* models included."""
         if not left.endswith(_SENTENCE_END) or not right or not self._drafts_are_final:
             return _join_text(left, right)
+        around = self._across.get(cut)
+        if around is None:
+            around = self._across[cut] = _Across()
+            self._decode_across(around, audio, cut, final)
+        around.done.wait(transcribe_timeout(2 * _CUT_WINDOW_SECS))
+        if around.text is None:
+            return _join_text(left, right)
+        return _join_at_cut(left, right, around.text)
+
+    def _decode_across(self, around: _Across, audio: np.ndarray, cut: int, final: bool) -> None:
         width = int(_CUT_WINDOW_SECS * self._sample_rate)
-        window = self._voiced(audio, max(0, cut - width), cut + width, final)
         try:
-            across = self._decoder.decode(window, final=True, bias=self._bias).text
+            window = self._voiced(audio, max(0, cut - width), cut + width, final)
+            around.text = self._decoder.decode(window, final=True, bias=self._bias).text
         except Exception:  # noqa: BLE001 — the pieces still join as decoded
             log.debug("Decode across a freeze cut failed", exc_info=True)
-            return _join_text(left, right)
-        return _join_at_cut(left, right, across)
+        finally:
+            around.done.set()
+
+    def _prepare_join(self) -> None:
+        """Decode the audio around the last cut as soon as all of it is
+        recorded, so that neither the next freeze nor stop has to."""
+        cut = self._frozen_samples
+        if (not cut or not self._drafts_are_final or not self._frozen_raw.endswith(_SENTENCE_END)
+                or cut in self._across):
+            return
+        recorder = self._recorder
+        audio = recorder.get_audio_so_far() if recorder is not None else None
+        if audio is None or len(audio) < cut + int(_CUT_WINDOW_SECS * self._sample_rate):
+            return
+        with self._freeze_lock:     # stop() either sees this decode or prevents it
+            if self._stop_event.is_set():
+                return
+            around = self._across[cut] = _Across()
+        self._decode_across(around, audio, cut, final=False)
+
+    def _start_across(self, audio: np.ndarray, cut: int) -> None:
+        """At stop, less than a window after the last cut: decode around it
+        beside the tail, not after it."""
+        if cut in self._across:
+            return
+        around = self._across[cut] = _Across()
+        threading.Thread(target=self._decode_across, args=(around, audio, cut, True),
+                         daemon=True, name="decode-across").start()
 
     def _said_nothing_new(self, audio: np.ndarray) -> bool:
         """Silence since the last settled or frozen audio: another interim
@@ -837,6 +886,8 @@ class StreamingSession:
                 if pre is not None and pre[0] == self._frozen_samples:
                     result = pre[1]  # decoded in parallel with the last freeze
                 elif final:
+                    if self._drafts_are_final and self._frozen_raw.endswith(_SENTENCE_END):
+                        self._start_across(audio, self._frozen_samples)
                     result = self._decode_final(audio, voiced)
                 # Without a VAD (the server) no later stop can trust a settled
                 # decode (see _quiet_after): a draft will do.

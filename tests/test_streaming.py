@@ -1283,3 +1283,79 @@ def test_a_whisper_decoder_without_a_prompt_joins_as_decoded():
     assert session._join(audio, 8000, "I'm writing as.", "I speak.", True) \
         == "I'm writing as. I speak."
     dec.transcribe.assert_not_called()
+
+
+# ── the decode across a cut never makes stop wait twice ──────────────────
+
+def _parakeet_rig():
+    from test_silent_tail import _rig
+    dec = FakeDecoder()
+    dec.name = "sherpa:parakeet-tdt-0.6b-v2"
+    dec.transcribe.side_effect = _parakeet_like
+    return _rig(decoder=dec)
+
+
+def _frozen_then(rec, session, *words):
+    """Five seconds of speech frozen at a pause, then `words` (0.5 s each)."""
+    from test_silent_tail import TEN, _feed, _quiet, _words
+    _feed(rec, _words(*TEN), session=session)
+    _feed(rec, _quiet(0.8), session=session)
+    assert session._frozen_samples
+    _feed(rec, _words(*words))
+
+
+def test_the_window_around_a_cut_is_decoded_while_recording():
+    from test_silent_tail import _stop
+    rec, s, dec = _parakeet_rig()
+    _frozen_then(rec, s, *range(40, 48))        # 4 s: the whole window is there
+    s._prepare_join()
+    cut = s._frozen_samples
+    window = [len(c.args[0]) for c in dec.transcribe.call_args_list][-1]
+    assert window == 6 * 16000 and s._across[cut].done.is_set()
+    before = dec.transcribe.call_count
+    s._prepare_join()                           # once per cut
+    _stop(rec, s)
+    assert dec.transcribe.call_count == before + 1      # the tail, nothing else
+    assert s.raw_final_text.startswith("W20 w21") and " w29 w40 " in s.raw_final_text
+
+
+def test_the_window_waits_until_all_of_it_is_recorded():
+    rec, s, dec = _parakeet_rig()
+    _frozen_then(rec, s, 40, 41)
+    before = dec.transcribe.call_count
+    s._prepare_join()
+    assert dec.transcribe.call_count == before and not s._across
+
+
+def test_stop_soon_after_a_cut_decodes_window_and_tail_side_by_side():
+    from test_silent_tail import _stop
+    rec, s, dec = _parakeet_rig()
+    _frozen_then(rec, s, 40, 41)
+    both = threading.Barrier(2, timeout=5)      # breaks if one waits for the other
+
+    def decode(audio, final=False, context=None):
+        both.wait()
+        return _parakeet_like(audio)
+    dec.transcribe.side_effect = decode
+    _stop(rec, s)
+    assert s.raw_final_text == "W20 w21 w22 w23 w24 w25 w26 w27 w28 w29 w40 w41."
+
+
+def test_a_failed_window_decode_joins_as_decoded():
+    from test_silent_tail import _stop
+    rec, s, dec = _parakeet_rig()
+    _frozen_then(rec, s, *range(40, 48))
+    dec.transcribe.side_effect = RuntimeError("no")
+    s._prepare_join()
+    dec.transcribe.side_effect = _parakeet_like
+    _stop(rec, s)
+    assert " w29. W40 " in s.raw_final_text
+
+
+def test_whisper_decodes_no_window():
+    from test_silent_tail import _rig
+    rec, s, dec = _rig()
+    _frozen_then(rec, s, *range(40, 48))
+    before = dec.transcribe.call_count
+    s._prepare_join()
+    assert dec.transcribe.call_count == before
