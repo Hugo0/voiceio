@@ -133,9 +133,13 @@ class TypedText:
     already typed is left as is: only words past it are typed.
     """
 
-    def __init__(self, typer: TyperBackend, focus_probe=None):
+    def __init__(self, typer: TyperBackend, focus_probe=None, *, hold: bool = False):
         self.typer = typer
         self.text = ""
+        # With `hold`, a keystroke typer shows no interim text (it is only kept
+        # here): the final text would delete too much of it.
+        self.held = ""
+        self._hold = hold and not isinstance(typer, StreamingTyper)
         self._probe = focus_probe or _default_focus_probe
         self._target = _UNSET      # focus identity when text was first typed
         self._unsafe = False       # deleting could hit text that is not ours
@@ -215,14 +219,18 @@ class TypedText:
     def commit_preview(self) -> None:
         """Commit a preview that only exists as a preedit — when the final
         pass yields nothing, so a decode timeout doesn't drop it. Keystroke
-        typers already typed it."""
+        typers already typed it, unless it was held back."""
         if self.text and isinstance(self.typer, StreamingTyper):
             log.warning("Final transcription empty; committing interim preedit text (%d chars)",
                         len(self.text))
             self.typer.commit_text(self.text)
+        elif self.held and not self.text:
+            self._type(self.held)
+            self.text = self.held
 
     def clear(self) -> None:
         """Take back everything shown (a voice command discarded it)."""
+        self.held = ""
         if isinstance(self.typer, StreamingTyper):
             self.typer.clear_preedit()
         elif self.text:
@@ -252,6 +260,10 @@ class TypedText:
                 self.typer.update_preedit(new_text)
                 self.text = new_text
                 log.debug("Preedit update: %s", describe_transcript(new_text))
+            return
+
+        if self._hold and not final:
+            self.held = new_text
             return
 
         if new_text == old:

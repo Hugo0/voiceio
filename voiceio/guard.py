@@ -12,6 +12,7 @@ accepted changes what the user said. So: when in doubt, refuse.
 from __future__ import annotations
 
 import difflib
+import functools
 import re
 from dataclasses import dataclass, field
 
@@ -41,6 +42,14 @@ class Language:
     months: frozenset[str] = frozenset()
     number_words: dict[str, int] = field(default_factory=dict)
     capital_is_name: bool = True               # not in German, where every noun has one
+
+    @functools.cached_property
+    def cues(self) -> dict[str, list]:
+        """Cue phrases by their first word, longest first."""
+        found: dict[str, list] = {}
+        for phrase in sorted(self.strong_cues + self.weak_cues, key=len, reverse=True):
+            found.setdefault(phrase[0], []).append(phrase)
+        return found
 
 
 LANGUAGES = {
@@ -252,7 +261,7 @@ def cues_in(toks: list[Token], lang: Language) -> list[Cue]:
     cues: list[Cue] = []
     i = 0
     while i < len(words):
-        for phrase in sorted(lang.strong_cues + lang.weak_cues, key=len, reverse=True):
+        for phrase in lang.cues.get(words[i], ()):
             if tuple(words[i:i + len(phrase)]) != phrase:
                 continue
             joined = bool(cues) and cues[-1].end == i
@@ -494,10 +503,12 @@ def check(said: str, wrote: str, mode: str, language: str = "auto") -> str:
     fix     misheard words only: a handful of words change
     grammar like fix, but endings, small words and punctuation may change too
     clean   words are only deleted: filler, repetitions, false starts, slips
-    ramble  a free edit: reordered, condensed, turned into a list
+    ramble  a free edit: reordered, condensed, turned into a list ("polish" too)
     custom  the user's own prompt, which may ask for a translation or a
             summary: only refusals and runaway answers are caught
     """
+    if mode == "polish":
+        mode = "ramble"
     if looks_like_refusal(wrote, said):
         return "refusal"
     factor, room = {"custom": (3.0, 300), "ramble": (2.5, 200)}.get(mode, (2.0, 40))

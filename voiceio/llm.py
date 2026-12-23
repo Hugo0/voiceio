@@ -203,19 +203,24 @@ class LLMProcessor:
         result = llm_api.chat(cfg, sys_prompt, prompt, api_key="ollama")
         return result.strip() if result else None
 
-    def process(self, text: str) -> str:
+    def edit(self, text: str, *, level: str, tone: str, language: str) -> str:
+        """The model stage of a polish level (see core.pipeline.Editor)."""
+        return self.process(text, level=level, tone=tone)
+
+    def process(self, text: str, *, level: str = "", tone: str = "") -> str:
         """Send text to Ollama for post-processing. Returns original on any failure."""
         if not text or not text.strip():
             return text
 
-        resolved = self._prompts.resolve()
+        resolved = self._prompts.resolve(level)
+        system = f"{resolved.system}\n{tone}" if tone else resolved.system
         user_msg = build_user_message(
             text, vocabulary=self._vocabulary, recent=self._recent,
             context=self._context, always_label=False,
         )
         t0 = time.monotonic()
         try:
-            result = self.generate(user_msg, system=resolved.system)
+            result = self.generate(user_msg, system=system)
         except Exception as e:
             log.warning("LLM request failed (%.2fs): %s", time.monotonic() - t0, e)
             return text

@@ -1,6 +1,6 @@
 """The text post-processing pipeline as composable stages.
 
-Raw decoder text → [disfluency → cleanup → numbers → commands → corrections →
+Raw decoder text → [disfluency → clean rules → cleanup → numbers → commands → corrections →
 postcorrect → llm → prefix] → what gets typed. Each stage is a small object
 that can be configured, tested and timed on its own; front ends pick a stack
 with `Pipeline.from_config(..., profile=...)`.
@@ -63,6 +63,12 @@ class Pipeline:
         self._language = language
         self._on_flag = on_flag
 
+    @property
+    def rewrites(self) -> bool:
+        """Later words can change earlier ones ("at 3, no wait, 4"): a typer
+        that cannot take text back shows nothing until the end."""
+        return any(isinstance(s, (CleanRules, Edit)) for s in self.stages)
+
     def __call__(self, text: str, *, final: bool = False) -> PipelineResult:
         ctx = StageContext(final=final, language=self._language)
         timings: dict[str, float] = {}
@@ -97,8 +103,11 @@ class Pipeline:
         raw = cfg.polish.level == "raw"
         if raw:     # what the user set up by hand still applies: corrections, commands
             postcorrect = llm = None
-        if out.remove_disfluencies and not raw:
+        cleaner = cfg.polish.level in ("clean", "polish")
+        if out.remove_disfluencies and not raw or cleaner:
             stages.append(Disfluency())
+        if cleaner:
+            stages.append(CleanRules())
         if out.punctuation_cleanup and not raw:
             stages.append(Cleanup())
         if out.number_conversion and not raw:
@@ -107,10 +116,15 @@ class Pipeline:
             stages.append(Commands(commands))
         if corrections is not None:
             stages.append(Corrections(corrections))
-        if postcorrect is not None:
-            stages.append(PostCorrect(postcorrect))
-        if llm is not None:
-            stages.append(LLMCleanup(llm))
+        editors = [e for e in (postcorrect, llm) if e is not None]
+        if cleaner:
+            if editors:
+                stages.append(Edit(editors, cfg.polish.level))
+        else:
+            if postcorrect is not None:
+                stages.append(PostCorrect(postcorrect))
+            if llm is not None:
+                stages.append(LLMCleanup(llm))
         if prefix and out.voice_input_prefix:
             stages.append(Prefix(out.voice_input_prefix))
         on_flag = corrections.flag_word if corrections is not None else None
@@ -128,6 +142,17 @@ class Disfluency:
     def __call__(self, text: str, ctx: StageContext) -> StageResult:
         from voiceio.postprocess import strip_disfluencies
         return StageResult(strip_disfluencies(text))
+
+
+class CleanRules:
+    """Repetitions and what the speaker took back. Before cleanup, for the
+    spacing, and before numbers, which would join "nine, sorry, ten"."""
+    name = "clean"
+    final_only = False
+
+    def __call__(self, text: str, ctx: StageContext) -> StageResult:
+        from voiceio.clean_rules import clean
+        return StageResult(clean(text, ctx.language))
 
 
 class Cleanup:
@@ -196,6 +221,33 @@ class LLMCleanup:
 
     def __call__(self, text: str, ctx: StageContext) -> StageResult:
         return StageResult(self._llm.process(text))
+
+
+class Editor(Protocol):
+    """A model that edits a finished dictation: an LLM, or a tagger that only
+    marks words to delete. Bounded in time, guarded (guard.check), and never
+    raises: what it cannot do safely it returns as it came."""
+
+    def is_available(self) -> bool: ...
+
+    def edit(self, text: str, *, level: str, tone: str, language: str) -> str: ...
+
+
+class Edit:
+    """The model stage of "clean" and "polish": the first editor that is there."""
+    name = "postcorrect"    # the latency log's name for the model's share
+    final_only = True
+
+    def __init__(self, editors: Sequence[Editor], level: str, tone: str = ""):
+        self._editors = editors
+        self._level = level
+        self._tone = tone
+
+    def __call__(self, text: str, ctx: StageContext) -> StageResult:
+        editor = next((e for e in self._editors if e.is_available()), None)
+        if editor is None:
+            return StageResult(text)
+        return StageResult(editor.edit(text, level=self._level, tone=self._tone, language=ctx.language))
 
 
 class Prefix:

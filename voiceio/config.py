@@ -416,6 +416,8 @@ class TelemetryConfig:
 POLISH_LEVELS = {
     "raw": "the words as recognised; only your corrections and voice commands apply",
     "tidy": "drops um and uh; fixes spacing, capitals and numbers",
+    "clean": "also drops repeated words and what you took back; only ever deletes",
+    "polish": "also lets your language model mend grammar and run-on sentences",
 }
 
 

@@ -212,7 +212,8 @@ class StreamingSession:
         # The one exception is set_bias(): on-screen terms read just after
         # the start.
         self._bias = bias or Bias()
-        self._display = TypedText(typer)
+        self._hold = getattr(pipeline, "rewrites", False)
+        self._display = TypedText(typer, hold=self._hold)
         # Output-ownership gate: the app sets this so a superseded session (its
         # generation was overtaken by a newer recording) stops emitting ANY
         # typer output on the final path, which would otherwise corrupt the new
@@ -295,7 +296,7 @@ class StreamingSession:
     @property
     def interim_text(self) -> str:
         """Best-so-far text (post-pipeline). Safe to read while finalizing."""
-        return self._display.text
+        return self._display.text or self._display.held
 
     def set_is_current(self, is_current: Callable[[], bool]) -> None:
         """Install the output-ownership gate (see __init__).
@@ -348,7 +349,7 @@ class StreamingSession:
         with self._apply_lock:
             if self._cancelled or self._final_shown:
                 return
-            self._display = TypedText(typer)
+            self._display = TypedText(typer, hold=self._hold)
 
     def _detach_recorder(self) -> None:
         """Release the recorder reference without clobbering a newer session's
@@ -792,7 +793,7 @@ class StreamingSession:
                         "transcribe": round(time.monotonic() - t0, 3),
                         "decode_failed": True,
                     }
-                    if self._frozen_raw and not self._display.text.strip():
+                    if self._frozen_raw and not self.interim_text.strip():
                         # The frozen part decoded fine and was never shown
                         # (freezes skip the display): it is the result.
                         self.raw_final_text = self._frozen_raw
@@ -901,7 +902,7 @@ class StreamingSession:
                 return
 
             if text:
-                prev = self._display.text
+                prev = self.interim_text
                 self._apply_correction(text, final=final)
                 self._shown_samples = len(audio)
                 # The decoded text, not what the typer kept: a keystroke typer

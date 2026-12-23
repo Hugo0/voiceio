@@ -37,5 +37,8 @@ def cmd_polish(args: argparse.Namespace) -> None:
         if not sys.stdout.isatty():     # from a shortcut: no terminal to read
             from voiceio.feedback import notify
             notify(f"Polish: {level}", POLISH_LEVELS[level])
+    if level in ("clean", "polish") and not (cfg.postcorrect.enabled or cfg.llm.enabled):
+        print("No language model is set up ([llm] or [postcorrect]), so "
+              + ("polish does what clean does." if level == "polish" else "clean uses its rules only (English)."))
     for name, what in POLISH_LEVELS.items():
         print(f"{'*' if name == level else ' '} {name:<7} {what}")

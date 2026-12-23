@@ -147,9 +147,14 @@ class PostCorrector:
             "context": self._effective_ctx,
         })
 
+    def edit(self, text: str, *, level: str, tone: str, language: str) -> str:
+        """The model stage of a polish level (see core.pipeline.Editor)."""
+        return self.correct(text, level=level, tone=tone)
+
     def correct(
         self, text: str, *, vocabulary: str = "",
         recent: list[str] | None = None, context: str | None = None,
+        level: str = "", tone: str = "",
     ) -> str:
         """Return a corrected transcript, or the original if guards reject it.
 
@@ -181,7 +186,8 @@ class PostCorrector:
 
         from voiceio.llm_api import _is_local, chat, resolve_api_key
         user_msg = self._build_user_message(text, vocab, rec, ctx)
-        resolved = self._prompts.resolve()
+        resolved = self._prompts.resolve(level)
+        system = f"{resolved.system}\n{tone}" if tone else resolved.system
         self._effective_mode = resolved.mode
         # timeout_secs must bound the WALL CLOCK the user waits, but urllib's
         # timeout is per-socket-read — a slowly streaming response can run
@@ -201,7 +207,7 @@ class PostCorrector:
                 if local_key is not None:
                     kwargs["api_key"] = local_key
                 outcome["response"] = chat(
-                    self._client_cfg(), resolved.system, user_msg, **kwargs,
+                    self._client_cfg(), system, user_msg, **kwargs,
                 )
             except Exception as e:
                 outcome["error"] = e

@@ -63,6 +63,145 @@ def test_an_unknown_level_is_tidy(caplog):
     assert "shiny" in caplog.text
 
 
+def _says(level, said, **out):
+    cfg = Config(polish=PolishConfig(level))
+    for key, value in out.items():
+        setattr(cfg.output, key, value)
+    return Pipeline.from_config(cfg)(said, final=True).text
+
+
+def test_each_level_on_one_sentence():
+    said = "um so we we should meet at three no wait make it twenty past four"
+    assert _says("raw", said) == said
+    assert _says("tidy", said) == "So we we should meet at three no wait make it 20 past four"
+    assert _says("clean", "um we we should meet at three, no wait, ten") == "We should meet at 10"
+    assert _says("polish", "um we we should meet at three, no wait, ten") == "We should meet at 10"
+
+
+def test_clean_wins_over_the_old_filler_switch():
+    assert _says("clean", "um we we should go", remove_disfluencies=False) == "We should go"
+    assert _says("tidy", "um we should go", remove_disfluencies=False) == "Um we should go"
+
+
+# ── the model stage ──────────────────────────────────────────────────────
+
+SPOKEN = "So the invoice, basically the invoice has to go to Anna on Friday and it is not paid."
+
+
+def _postcorrector(monkeypatch, answer, **settings):
+    """A PostCorrector whose endpoint gives `answer`, and the prompts it got."""
+    from voiceio import llm_api
+    from voiceio.postcorrect import PostCorrector
+    prompts = []
+
+    def chat(_cfg, system, _user, **_kw):
+        prompts.append(system)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    monkeypatch.setattr(llm_api, "chat", chat)
+    cfg = Config()
+    cfg.cloud.base_url = "http://localhost:1/v1"
+    cfg.postcorrect = config.PostCorrectConfig(enabled=True, **settings)
+    return PostCorrector(cfg), prompts
+
+
+def _polished(editor, level, said=SPOKEN, final=True, **kw):
+    cfg = Config(polish=PolishConfig(level))
+    return Pipeline.from_config(cfg, postcorrect=editor, **kw)(said, final=final).text
+
+
+@pytest.mark.parametrize("level,prompt", [("clean", "only DELETE and FIX"), ("polish", "well-written text")])
+def test_the_model_gets_the_prompt_of_the_level(monkeypatch, level, prompt):
+    better = "The invoice has to go to Anna on Friday and it is not paid."
+    editor, prompts = _postcorrector(monkeypatch, better)
+    assert _polished(editor, level) == better
+    assert prompt in prompts[0]
+    assert _polished(editor, level, final=False) == SPOKEN and len(prompts) == 1
+
+
+def test_a_configured_prompt_is_the_polish_prompt_and_never_the_clean_one(monkeypatch):
+    editor, prompts = _postcorrector(monkeypatch, None, prompt="Write like a pirate.")
+    _polished(editor, "polish")
+    _polished(editor, "clean")
+    assert prompts[0] == "Write like a pirate." and "pirate" not in prompts[1]
+    editor, prompts = _postcorrector(monkeypatch, None, mode="ramble")
+    _polished(editor, "polish")
+    assert prompts[0].startswith("You turn rambling")
+
+
+@pytest.mark.parametrize("answer", [
+    "The invoice has to go to Anna on Friday and it is paid.",       # lost the "not"
+    "The invoice has to go to Maria on Friday and it is not paid.",
+    "Sure! I sent the invoice to Anna on Friday, it is not paid.  " + "More text. " * 40,
+    "I'm sorry, I can't help with that.",
+    "", None, RuntimeError("connection refused"),
+])
+@pytest.mark.parametrize("level", ["clean", "polish"])
+def test_an_unusable_answer_leaves_the_text_of_the_rules(monkeypatch, level, answer):
+    editor, _ = _postcorrector(monkeypatch, answer)
+    assert _polished(editor, level, "um " + SPOKEN) == SPOKEN
+
+
+def test_only_one_model_runs(monkeypatch):
+    """tidy runs both as configured, as before; a level needs one."""
+    here, gone, other = MagicMock(), MagicMock(), MagicMock()
+    here.is_available.return_value = other.is_available.return_value = True
+    gone.is_available.return_value = False
+    here.edit.side_effect = lambda text, **_: text
+    _polished(here, "polish", llm=other)
+    assert here.edit.called and not other.edit.called
+    _polished(gone, "polish", llm=here)
+    assert here.edit.call_count == 2 and not gone.edit.called
+    assert here.edit.call_args.kwargs == {"level": "polish", "tone": "", "language": "en"}
+
+
+# ── text that is already on screen ───────────────────────────────────────
+
+def _session(typer, level, interims, final):
+    """The typer's calls and the bubble's texts for a dictation."""
+    from fakes import FakeDecoder
+    from voiceio.streaming import StreamingSession
+    recorder = MagicMock(sample_rate=16000)
+    decoder = FakeDecoder()
+    bubble = []
+    s = StreamingSession(decoder, typer, recorder, on_interim=bubble.append, freeze_secs=0,
+                         pipeline=Pipeline.from_config(Config(polish=PolishConfig(level))))
+    import numpy as np
+    for i, text in enumerate(interims, 1):
+        s._process_and_display(text, np.zeros(16000 * i, dtype=np.float32), final=False)
+    if final is None:
+        s._commit_interim_on_final()
+    else:
+        s._process_and_display(final, np.zeros(16000 * 9, dtype=np.float32), final=True)
+    return [(c[0], *c.args) for c in typer.method_calls if c[0] != "name"], bubble
+
+
+INTERIMS = ["We should meet", "We should meet at three.", "We should meet at three. Sorry, four."]
+
+
+def test_a_keystroke_typer_types_once_when_the_level_rewrites():
+    from voiceio.typers.base import TyperBackend
+    typed, bubble = _session(MagicMock(spec=TyperBackend), "clean", INTERIMS, INTERIMS[-1])
+    assert typed == [("type_text", "We should meet at four.")]
+    assert bubble == ["We should meet", "We should meet at three.", "We should meet at four."]
+    typed, _ = _session(MagicMock(spec=TyperBackend), "tidy", INTERIMS, INTERIMS[-1])
+    assert typed[0] == ("type_text", "We should meet")     # as ever
+
+
+def test_what_was_held_back_is_typed_when_the_final_decode_fails():
+    from voiceio.typers.base import TyperBackend
+    typed, _ = _session(MagicMock(spec=TyperBackend), "clean", INTERIMS, None)
+    assert typed == [("type_text", "We should meet at four.")]
+
+
+def test_an_ibus_preview_shows_what_will_be_committed():
+    from voiceio.typers.base import StreamingTyper
+    typed, _ = _session(MagicMock(spec=StreamingTyper), "clean", INTERIMS, INTERIMS[-1])
+    assert typed == [("update_preedit", "We should meet"), ("update_preedit", "We should meet at three."),
+                     ("update_preedit", "We should meet at four."), ("commit_text", "We should meet at four.")]
+
+
 # ── it applies to the next dictation ─────────────────────────────────────
 
 def test_the_next_dictation_uses_the_new_level(tmp_path):

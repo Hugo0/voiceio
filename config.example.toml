@@ -80,6 +80,11 @@ restore_clipboard = true      # clipboard typer: give back your clipboard text a
 [polish]
 level = "tidy"                # raw: the words as recognised (only your corrections and voice commands apply)
                               # tidy: drops um and uh, fixes spacing, capitals and numbers
+                              # clean: also drops repeated words and what you took back ("at 3, no wait, 4").
+                              #   Only ever deletes; rules for English, more with a model
+                              # polish: also mends grammar and run-on sentences, with the model you set
+                              #   up in [postcorrect] or [llm]; without one, the same as clean
+                              # With clean and polish, typers other than IBus type once, when you stop
                               # Applies from the next dictation, no restart. Also: `voiceio polish`,
                               # the tray menu, or a desktop shortcut for `voiceio polish next`
 
