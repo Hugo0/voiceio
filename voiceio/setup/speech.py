@@ -1,6 +1,7 @@
 """Speech model choice, download, and the live mic/transcription test."""
 from __future__ import annotations
 
+import contextlib
 import sys
 import time
 from typing import TYPE_CHECKING
@@ -118,9 +119,10 @@ def language_menu(current: str = "") -> list[tuple[str, str]]:
     return list(LANGUAGES)
 
 
-# The one speech model this process holds, with the settings it was built with:
-# the microphone test and the selftest at the end of setup share it.
-_loaded: tuple[ModelConfig, Decoder] | None = None
+# The one speech model this process holds: the settings asked for, the ones it
+# was built with (the CPU, when a GPU that was asked for can't run), and the
+# decoder. The microphone test and the selftest at the end of setup share it.
+_loaded: tuple[ModelConfig, ModelConfig, Decoder] | None = None
 
 
 def _model_config(name: str | None, language: str | None) -> ModelConfig:
@@ -137,17 +139,19 @@ def _model_config(name: str | None, language: str | None) -> ModelConfig:
                                decode_lanes=1)
 
 
-def _loaded_for(cfg: ModelConfig) -> Decoder | None:
-    """The model in memory, if it is the one `cfg` describes."""
+def _loaded_for(cfg: ModelConfig, *, or_asked: bool = False) -> Decoder | None:
+    """The model in memory, if it runs with the settings in `cfg`; `or_asked`:
+    also if `cfg` was asked for and this is what could run instead."""
     import dataclasses
 
     from voiceio.core.decoders.catalog import is_sherpa_cohere, runtime_of
     if _loaded is None:
         return None
-    have, decoder = _loaded
+    asked, built, decoder = _loaded
+    have = [asked, built] if or_asked else [built]
     if runtime_of(cfg.name) == "sherpa-onnx" and not is_sherpa_cohere(cfg.name):
-        have = dataclasses.replace(have, language=cfg.language)   # Parakeet isn't told it
-    return decoder if have == cfg else None
+        have = [dataclasses.replace(c, language=cfg.language) for c in have]   # Parakeet isn't told it
+    return decoder if cfg in have else None
 
 
 def _build(cfg: ModelConfig) -> Decoder:
@@ -183,8 +187,8 @@ def _get_or_load_model(name: str | None = None, language: str | None = None) -> 
     import dataclasses
 
     from voiceio.core.decoders.catalog import runtime_of
-    cfg = _model_config(name, language)
-    if (decoder := _loaded_for(cfg)) is not None:
+    cfg = asked = _model_config(name, language)
+    if (decoder := _loaded_for(cfg, or_asked=True)) is not None:
         return decoder
     release_cached_model()   # one model in memory at a time
     try:
@@ -197,7 +201,7 @@ def _get_or_load_model(name: str | None = None, language: str | None = None) -> 
                 or cfg in (plain, dataclasses.replace(plain, device="auto"))):
             raise
         cfg, decoder = plain, _build(plain)
-    _loaded = cfg, decoder
+    _loaded = asked, cfg, decoder
     return decoder
 
 
@@ -208,7 +212,7 @@ def release_cached_model() -> None:
     loaded, _loaded = _loaded, None
     if loaded is not None:
         try:
-            loaded[1].close()
+            loaded[-1].close()
         except Exception:  # noqa: BLE001
             pass
         from voiceio import memory
@@ -248,7 +252,7 @@ def _fetch_model(name: str) -> bool:
 def _load_model(name: str, language: str | None = None) -> bool:
     """Load the model, with a spinner; at once when it is in memory."""
     from voiceio import selftest
-    if _loaded_for(_model_config(name, language)) is not None:
+    if _loaded_for(_model_config(name, language), or_asked=True) is not None:
         return True
     verb = "Loading" if selftest.model_downloaded(name) else "Downloading"
     with Spinner(f"{verb} model '{name}'...") as sp:
@@ -291,6 +295,28 @@ def _test_should_stop(elapsed: float, heard_at: float | None, silent_secs: float
             or elapsed - heard_at >= _MAX_SPEECH_SECS)
 
 
+@contextlib.contextmanager
+def _ctrl_c_ends_listening():
+    """Ctrl-C ends the microphone test but never cuts a decode short; the
+    event says it was pressed. A second one does what Ctrl-C always does."""
+    import signal
+    import threading
+    pressed = threading.Event()
+
+    def on_sigint(*_):
+        pressed.set()
+        signal.signal(signal.SIGINT, before)
+    if threading.current_thread() is not threading.main_thread():
+        yield pressed   # Python hands Ctrl-C to the main thread only
+        return
+    before = signal.getsignal(signal.SIGINT) or signal.default_int_handler
+    signal.signal(signal.SIGINT, on_sigint)
+    try:
+        yield pressed
+    finally:
+        signal.signal(signal.SIGINT, before)
+
+
 def _mic_device(device: str | None) -> str | None:
     """sounddevice's `device` for the mic test: `[audio] device` as the daemon
     uses it (voiceio/recorder.py), None for PortAudio's default input."""
@@ -315,8 +341,24 @@ def _mic_open_failed(error: Exception, device: str | None) -> None:
 
 def _streaming_test(model=None, language: str | None = None, device: str | None = None) -> str:
     """Record audio and stream transcription results in real-time. Returns
-    transcribed text; "" also when the microphone can't be opened. `device`:
-    an `[audio] device` value, None to read it from the config."""
+    transcribed text; "" also when the microphone can't be opened or the model
+    fails. `device`: an `[audio] device` value, None to read it from the config."""
+    from voiceio import selftest
+    with _ctrl_c_ends_listening() as ctrl_c:
+        try:
+            return _listen(ctrl_c, model, language, device)
+        except _DecodeFailed as e:
+            print(f"{RESET}\n  {YELLOW}⚠{RESET}  The speech model stopped working during the test: "
+                  f"{selftest._short(e)}")
+            print(f"  {DIM}To check it, run: voiceio doctor{RESET}")
+            return ""
+
+
+class _DecodeFailed(Exception):
+    pass
+
+
+def _listen(ctrl_c, model, language: str | None, device: str | None) -> str:
     import numpy as np
     import sounddevice as sd
 
@@ -338,6 +380,13 @@ def _streaming_test(model=None, language: str | None = None, device: str | None 
         language = cfg.model.language
 
     lang_str = language if language != "auto" else "en"
+
+    def transcribe(audio) -> str:
+        try:
+            text = model.decode(audio, final=True).text
+        except Exception as e:  # noqa: BLE001 - whatever it is, setup goes on
+            raise _DecodeFailed(str(e) or type(e).__name__) from e
+        return cleanup(text, lang_str)   # capitalization, punctuation spacing
 
     audio_chunks: list[np.ndarray] = []
     silent_time = 0.0       # seconds of audio below the threshold, in a row
@@ -397,6 +446,8 @@ def _streaming_test(model=None, language: str | None = None, device: str | None 
         while recording:
             time.sleep(0.8)
             elapsed = time.time() - start_time
+            if ctrl_c.is_set():
+                break
 
             if heard_at is None and heard_sound:
                 heard_at = elapsed
@@ -412,9 +463,7 @@ def _streaming_test(model=None, language: str | None = None, device: str | None 
                 continue
 
             # Transcribe everything so far
-            text = model.decode(audio, final=True).text
-            # Light cleanup for streaming preview (capitalization, punctuation spacing)
-            text = cleanup(text, lang_str)
+            text = transcribe(audio)
 
             if text and text != last_text:
                 # New words are speech too, even from a mic too quiet to
@@ -431,18 +480,15 @@ def _streaming_test(model=None, language: str | None = None, device: str | None 
                 sys.stdout.flush()
                 last_text_len = len(text)
                 last_text = text
-    except KeyboardInterrupt:
-        pass
     finally:
         recording = False
         stream.stop()
         stream.close()
 
-    # Final transcription with cleanup (capitalization, punctuation spacing)
     if audio_chunks:
         audio = np.concatenate(audio_chunks, axis=0).flatten()
         if len(audio) >= sample_rate * 0.3:
-            final_text = cleanup(model.decode(audio, final=True).text, lang_str)
+            final_text = transcribe(audio)
             if final_text and final_text != last_text:
                 if last_text_len > 0:
                     sys.stdout.write("\b" * last_text_len + " " * last_text_len + "\b" * last_text_len)

@@ -123,6 +123,21 @@ def test_the_wizard_loads_once(log, monkeypatch, model, language, mic, loads):
     assert log[-1][0] == "close"
 
 
+def test_the_wizard_does_not_try_a_missing_gpu_again_and_again(log, cfg_paths):  # noqa: F811
+    """The microphone test runs on the CPU fallback, loaded once; the selftest
+    still tries the user's own setting, to report it."""
+    cfg_paths.parent.mkdir(parents=True, exist_ok=True)
+    cfg_paths.write_text('[model]\nname = "small"\ndevice = "cuda"\n')
+    assert speech._load_model("small", "en")
+    assert speech._download_model("small", "en")
+    speech._get_or_load_model("small", "en")
+    assert log == [("failed", "cuda"), ("load", "en")]
+    from voiceio import config
+    with pytest.raises(DecodeError, match="no CUDA"):
+        speech.selftest_engine(config.load())
+    assert log[2:] == [("close", "en"), ("failed", "cuda")]
+
+
 def test_only_one_model_is_in_memory(log, monkeypatch):
     # After the close: glibc keeps the pages an in-process model freed.
     monkeypatch.setattr("voiceio.memory.give_back", lambda: log.append(("give back",)))

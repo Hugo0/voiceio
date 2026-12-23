@@ -5,12 +5,15 @@ Runs the real loop on a fake clock and a fake sounddevice stream, so a
 """
 from __future__ import annotations
 
+import os
+import signal
+import sys
 import types
 
 import numpy as np
 import pytest
 
-from voiceio.core.decoders.base import Bias, DecodeResult
+from voiceio.core.decoders.base import Bias, DecodeError, DecodeResult
 from voiceio.setup import speech
 
 SR = 16000
@@ -253,3 +256,62 @@ def test_mic_device_defaults_to_the_default_input(monkeypatch, tmp_path):
     from voiceio import config
     monkeypatch.setattr(config, "CONFIG_PATH", tmp_path / "none.toml")
     assert speech._mic_device(None) is None
+
+
+# ── Ctrl-C and a model that fails ────────────────────────────────────────
+
+@pytest.mark.skipif(sys.platform == "win32", reason="os.kill sends no Ctrl-C there")
+def test_ctrl_c_ends_the_test_but_not_a_decode(monkeypatch):
+    """It cut a decode short, whose answer the next one then waited for."""
+    before = signal.getsignal(signal.SIGINT)
+
+    class Model(_Model):
+        whole = 0
+
+        def decode(self, audio, **kw):
+            if self.calls == 0:
+                os.kill(os.getpid(), signal.SIGINT)
+            out = super().decode(audio, **kw)
+            self.whole += 1
+            return out
+    clock, model = _Clock(), Model()
+    monkeypatch.setattr(speech, "time", clock)
+    monkeypatch.setitem(sys.modules, "sounddevice", _fake_sd(clock, _speech(0.0, 60.0)))
+    assert "hello world" in speech._streaming_test(model=model, language="en").lower()
+    assert model.whole == model.calls == 2      # the one under way, and the final one
+    assert clock.now < 3
+    assert signal.getsignal(signal.SIGINT) is before
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="os.kill sends no Ctrl-C there")
+def test_a_second_ctrl_c_leaves(monkeypatch):
+    class Model(_Model):
+        def decode(self, audio, **kw):
+            os.kill(os.getpid(), signal.SIGINT)
+            return super().decode(audio, **kw)
+    clock, model = _Clock(), Model()
+    monkeypatch.setattr(speech, "time", clock)
+    # A test run started in the background is told to ignore Ctrl-C.
+    monkeypatch.setitem(sys.modules, "sounddevice", _fake_sd(clock, _speech(0.0, 60.0)))
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    with pytest.raises(KeyboardInterrupt):
+        speech._streaming_test(model=model, language="en")
+    signal.signal(signal.SIGINT, before)
+
+
+@pytest.mark.parametrize("bad_call", [1, 2])
+@pytest.mark.parametrize("error", [DecodeError("decode timed out after 60s"),
+                                   RuntimeError("worker crashed 3 times")])
+def test_a_model_that_fails_ends_the_test_not_setup(monkeypatch, capsys, bad_call, error):
+    class Model(_Model):
+        def decode(self, audio, **kw):
+            out = super().decode(audio, **kw)
+            if self.calls == bad_call:
+                raise error
+            return out
+    clock = _Clock()
+    monkeypatch.setattr(speech, "time", clock)
+    monkeypatch.setitem(sys.modules, "sounddevice", _fake_sd(clock, _speech(0.0, 0.6)))
+    assert speech._streaming_test(model=Model(), language="en") == ""
+    out = capsys.readouterr().out
+    assert str(error) in out and "voiceio doctor" in out and "Transcribed successfully" not in out

@@ -128,6 +128,8 @@ class Transcriber:
         self._last_crash_time = 0.0  # monotonic; for restart-budget reset
         # The worker has decoded once. On a CPU it reports READY before that.
         self._warm = False
+        self._reader: tuple | None = None   # a read of the pipe nobody waits for now
+        self._unread = 0                    # answers to requests given up on
         self._start_worker()
 
     def _start_worker(self, until_warm: bool = False) -> None:
@@ -158,6 +160,7 @@ class Transcriber:
                 self._stderr_path.replace(self._stderr_path.with_suffix(".log.1"))
             self._stderr_file = open(self._stderr_path, "a")
         self._warm = False
+        self._reader, self._unread = None, 0
         self._proc = subprocess.Popen(
             # -P: `-m` alone imports from the working directory first, so voiceio
             # started in a folder with a six.py would run that file.
@@ -170,7 +173,11 @@ class Transcriber:
         )
 
         t0 = time.monotonic()
-        ready = self._read_with_timeout(WORKER_START_TIMEOUT)
+        try:
+            ready = self._read_with_timeout(WORKER_START_TIMEOUT)
+        except BaseException:   # Ctrl-C: a later decode would take READY for its answer
+            self._kill_worker()
+            raise
         if ready is None or ready.split(" ", 1)[0].strip() != "READY":
             self._kill_worker()
             if ready and ready.startswith("ERROR "):
@@ -342,34 +349,53 @@ class Transcriber:
         """The answer to a request: "" when the worker died, None when it took
         too long. The request waits for the WARM of the worker's first decode:
         until then nothing reads the pipe, and a write that fills it would
-        block without a timeout."""
+        block without a timeout. Ctrl-C may end the wait: the next request
+        first reads, and drops, the answer nobody took."""
         if not self._warm:
             line = self._read_with_timeout(timeout)
             if not line:
                 return line
             self._warm = line.strip() == "WARM"
-        proc.stdin.write(json.dumps(req) + "\n")
-        proc.stdin.flush()
-        return self._read_with_timeout(timeout)
+        while self._unread:
+            line = self._read_with_timeout(timeout)
+            if not line:
+                return line
+            self._unread -= 1
+        try:
+            proc.stdin.write(json.dumps(req) + "\n")
+            proc.stdin.flush()
+        except BaseException:
+            self._kill_worker()   # half a request may be in the pipe
+            raise
+        self._unread += 1
+        line = self._read_with_timeout(timeout)
+        self._unread -= 1
+        return line
 
     def _read_with_timeout(self, timeout: float) -> str | None:
-        """Read a line from stdout with a timeout."""
+        """Read a line from stdout with a timeout. A read that was given up on
+        (timeout, Ctrl-C) still takes the next line, so the next call waits for
+        that one: a second reader would leave its line with the first."""
         proc = self._proc
         if proc is None or proc.stdout is None:
             return None
-        result = [None]
+        if self._reader is None:
+            result, done = [None], threading.Event()
 
-        def read():
-            try:
-                result[0] = proc.stdout.readline()
-            except (OSError, ValueError):
-                pass
+            def read():
+                try:
+                    result[0] = proc.stdout.readline()
+                except (OSError, ValueError):
+                    pass
+                done.set()
 
-        t = threading.Thread(target=read, daemon=True)
-        t.start()
-        t.join(timeout)
-        if t.is_alive():
+            self._reader = done, result
+            threading.Thread(target=read, daemon=True).start()
+        done, result = self._reader
+        # Not Thread.join(): one that Ctrl-C ends takes the thread for finished.
+        if not done.wait(timeout):
             return None
+        self._reader = None
         return result[0]
 
     def _dump_worker_stack(self) -> None:

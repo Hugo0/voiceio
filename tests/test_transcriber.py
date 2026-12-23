@@ -1,8 +1,17 @@
 """Tests for transcriber subprocess protocol."""
 from __future__ import annotations
 
+import base64
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pytest
 
 from voiceio.config import ModelConfig
@@ -328,3 +337,89 @@ def test_non_default_beam_is_scored_under_its_own_name():
         from voiceio.core.decoders.faster_whisper import Transcriber
         assert Transcriber(ModelConfig()).name == "faster-whisper:small"
         assert Transcriber(ModelConfig(beam_size=1)).name == "faster-whisper:small@beam1"
+
+
+# ── Ctrl-C during a decode ───────────────────────────────────────────────
+
+# Says each line only while the file `go` exists.
+_WORKER = """
+import json, os, sys, time
+
+def say(line):
+    while not os.path.exists(sys.argv[1]):
+        time.sleep(0.02)
+    print(line, flush=True)
+
+if "slow" in sys.argv:
+    say("READY")
+else:
+    print("READY", flush=True)
+say("WARM")
+for n, line in enumerate(sys.stdin, 1):
+    if line.strip() == "QUIT":
+        break
+    say(json.dumps({"text": f"answer {n}, {len(json.loads(line)['audio_b64'])}"}))
+"""
+
+
+@pytest.fixture
+def worker(monkeypatch, tmp_path):
+    """Real processes, as only a real pipe can lose a line. `interrupt(t)`: a
+    decode that Ctrl-C ends while it waits for the worker."""
+    from voiceio.core.decoders import faster_whisper as fw
+    popen, go = subprocess.Popen, tmp_path / "go"
+    started = []
+
+    def start(a, **k):
+        slow = ["slow"] if started else []
+        started.append(popen([sys.executable, "-c", _WORKER, str(go), *slow],
+                             **{**k, "start_new_session": True}))
+        return started[-1]
+
+    def interrupt(t):
+        go.unlink(missing_ok=True)
+
+        def press():
+            while t._reader is None:    # until the decode waits
+                time.sleep(0.01)
+            time.sleep(0.1)
+            os.kill(os.getpid(), signal.SIGINT)
+        with pytest.raises(KeyboardInterrupt):
+            threading.Thread(target=press, daemon=True).start()
+            t.decode(np.zeros(1000, np.float32))
+        go.touch()
+    monkeypatch.setattr(fw.subprocess, "Popen", start)
+    monkeypatch.setattr(fw, "transcribe_timeout", lambda secs: 20.0)
+    # A test run started in the background is told to ignore Ctrl-C.
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    t = fw.Transcriber(ModelConfig(name="small"))
+    yield SimpleNamespace(t=t, started=started, go=go, interrupt=interrupt)
+    t.close()
+    signal.signal(signal.SIGINT, before)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="os.kill sends no Ctrl-C there")
+@pytest.mark.parametrize("warm", [False, True])
+@pytest.mark.parametrize("presses", [1, 3])
+def test_a_decode_after_ctrl_c_gets_its_own_answer(worker, warm, presses):
+    """The read that Ctrl-C ended took the next line with it: WARM, and the
+    next decode waited a minute for nothing; or an answer, and it got that of
+    the one before."""
+    t = worker.t
+    if warm:
+        worker.go.touch()
+        assert t.decode(np.zeros(100, np.float32)).text.startswith("answer 1")
+    for _ in range(presses):
+        worker.interrupt(t)
+    size = len(base64.b64encode(np.zeros(3000, np.float32).tobytes()))
+    assert t.decode(np.zeros(3000, np.float32)).text.endswith(f", {size}")
+    assert len(worker.started) == 1 and t._restarts == 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="os.kill sends no Ctrl-C there")
+def test_ctrl_c_during_a_restart_leaves_no_half_started_worker(worker):
+    worker.started[0].kill()
+    worker.started[0].wait()
+    worker.t._reader = None
+    worker.interrupt(worker.t)      # before the new worker says READY
+    assert worker.t.decode(np.zeros(1000, np.float32)).text.startswith("answer 1")
