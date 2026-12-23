@@ -720,6 +720,7 @@ class TestSegmentFreeze:
         # 2.5s speech, 0.5s pause, 2s speech: cut must land in the pause
         rec.get_audio_so_far.return_value = np.concatenate(
             [_loud(2.5), _silent(0.5), _loud(2.0)])
+        s._shown_samples = SR * 4   # by the interim before
         tr.transcribe.return_value = "hello there friend"
         s._transcribe_and_apply()
         assert s._frozen_raw == "hello there friend"
@@ -738,6 +739,7 @@ class TestSegmentFreeze:
         rec.get_audio_so_far.return_value = audio
         s._on_vad_pause()           # the recorder's VAD heard a pause here
         rec.get_audio_so_far.return_value = np.concatenate([audio, _loud(0.5)])
+        s._shown_samples = len(audio)   # by the interim before
         tr.transcribe.return_value = "hello there friend"
         s._transcribe_and_apply()
         # Frozen long before freeze_secs, cut inside the pause

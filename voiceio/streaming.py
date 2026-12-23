@@ -280,6 +280,7 @@ class StreamingSession:
         # a longer tail — a starvation spiral. Require at least as much NEW
         # audio as the last decode took before starting another interim.
         self._last_decode_end = 0     # samples covered by the last decode
+        self._shown_samples = 0       # samples covered by the interim text on screen
         self._last_decode_secs = 0.0  # how long that decode took
         # Raw (pre-pipeline) text + confidence of the final pass, for history
         self.raw_final_text: str | None = None
@@ -707,9 +708,7 @@ class StreamingSession:
             return  # not enough new audio since the last freeze
 
         # Freeze: cut the tail at a speech pause and beam-decode ONLY that
-        # chunk (its text is never decoded again). The freeze pass does not
-        # touch the display — the interim text already covers this audio;
-        # the next interim refreshes it.
+        # chunk (its text is never decoded again).
         # A pause the recorder reported is frozen even under backpressure:
         # it shrinks every later decode, the stop-time one included.
         paused = not final and self._pause_at is not None
@@ -732,10 +731,14 @@ class StreamingSession:
                         self._freeze_chunk(audio, tail[:cut], reason)
                     finally:
                         self._freeze_pending_end = None
-            if reason == "pause" and self._said_nothing_new(audio):
-                # No interim follows until something is said: the frozen text
-                # is all there is, last words included, so show it now.
-                self._process_and_display(self._frozen_raw, audio, final=False)
+            # What is shown usually goes further than the cut: leave it to the
+            # next interim. Not when it stops short of it (a slow machine, or
+            # nothing shown yet), nor when no interim follows until something
+            # is said.
+            if (self._shown_samples < self._frozen_samples
+                    or reason == "pause" and self._said_nothing_new(audio)):
+                self._process_and_display(
+                    self._frozen_raw, audio[:self._frozen_samples], final=False)
             return
 
         tail_text = ""
@@ -885,6 +888,7 @@ class StreamingSession:
             if text:
                 prev = self._display.text
                 self._apply_correction(text, final=final)
+                self._shown_samples = len(audio)
                 # The decoded text, not what the typer kept: a keystroke typer
                 # skips revisions it cannot append, and the bubble must still move.
                 if not final and self._on_interim and text != prev:

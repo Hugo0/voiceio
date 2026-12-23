@@ -139,6 +139,33 @@ def test_a_long_pause_is_not_decoded_every_second(take):
     assert dec.transcribe.call_count == 2
 
 
+def test_frozen_text_is_shown_when_the_screen_is_behind_it():
+    """A slow machine: 5 s are said before the first decode, which freezes them.
+    The words appear then, not with the interim of whatever is said next."""
+    src, dec = Source(), FakeDecoder()
+    dec.transcribe.return_value = "The first sentence."
+    s = StreamingSession(dec, MagicMock(spec=StreamingTyper), src)
+    shown = s._display.typer.update_preedit
+    src.add(speech(5), True)
+    src.add(room(0.7), False)
+    s._on_vad_pause()
+    src.add(speech(0.5), True)      # and the speaker goes on
+    s._transcribe_and_apply()
+    assert s._frozen_samples and dec.transcribe.call_count == 1
+    shown.assert_called_with("The first sentence.")
+
+    dec.transcribe.return_value = "And the second one"
+    src.add(speech(5), True)
+    s._transcribe_and_apply()
+    shown.assert_called_with("The first sentence. And the second one")
+    # The next freeze covers less than what is shown: no words disappear.
+    dec.transcribe.return_value = "And the second."
+    s._pause_at = len(src.audio) - SR // 2
+    s._transcribe_and_apply()
+    shown.assert_called_with("The first sentence. And the second one")
+    assert shown.call_count == 2
+
+
 def test_freezing_a_settled_pause_reuses_its_text(take):
     s, src, dec = take
     s._transcribe_and_apply()
