@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from fakes import FakeDecoder
 
-from voiceio.audio_source import SpeechSpans
+from voiceio.audio_source import PushAudioSource, SpeechSpans
 from voiceio.core.decoders.base import Bias
 from voiceio.core.decoders.lanes import DualLane
 from voiceio.streaming import StreamingSession
@@ -256,11 +256,66 @@ def test_every_interim_of_a_one_quality_decoder_counts():
     dec.transcribe.return_value = "Send it."
     s = StreamingSession(dec, MagicMock(spec=StreamingTyper), src)
     src.add(speech(2), True)
-    src.add(room(0.3), False)       # no pause reported yet
+    src.add(room(0.4), False)       # no pause reported yet
     s._transcribe_and_apply()
     src.add(room(0.2), False)
     assert _stop(s, src) == "Send it."
     assert dec.transcribe.call_count == 1
+
+
+def _parakeet():
+    src, dec = Source(), FakeDecoder()
+    dec.name = "parakeet-tdt-0.6b-v2"
+    dec.transcribe.return_value = "Send it"
+    s = StreamingSession(dec, MagicMock(spec=StreamingTyper), src)
+    src.add(speech(2), True)
+    src.add(room(0.012), False)         # an interim right after the last word
+    s._transcribe_and_apply()
+    return s, src, dec
+
+
+def test_a_decode_that_clips_the_last_word_is_not_the_final_text():
+    s, src, dec = _parakeet()
+    src.add(room(0.5), False)
+    dec.transcribe.return_value = "Send it."
+    assert _stop(s, src) == "Send it."
+    assert dec.transcribe.call_count == 2
+
+
+def test_the_pause_after_a_clipped_decode_is_decoded_so_the_stop_is_not():
+    s, src, dec = _parakeet()
+    src.add(room(0.6), False)
+    s._on_vad_pause()
+    dec.transcribe.return_value = "Send it."
+    s._transcribe_and_apply()
+    assert dec.transcribe.call_count == 2
+    src.add(room(1.0), False)
+    s._transcribe_and_apply()
+    assert _stop(s, src) == "Send it."
+    assert dec.transcribe.call_count == 2
+
+
+@pytest.mark.parametrize("frozen", [False, True])
+def test_without_a_vad_a_quiet_last_word_is_decoded(frozen):
+    """The server has none: words 16 dB below the ones before them were taken
+    for silence, not shown and missing from the final text."""
+    src, dec = PushAudioSource(), FakeDecoder()
+    dec.transcribe.return_value = "Send it."
+    s = StreamingSession(dec, MagicMock(spec=StreamingTyper), src)
+    src.feed(speech(5 if frozen else 2))
+    src.feed(room(0.7))
+    s._on_vad_pause()
+    s._transcribe_and_apply()
+    assert bool(s._frozen_samples) == frozen
+    src.feed(speech(0.7, 0.012))
+    src.feed(room(0.4))
+    dec.transcribe.return_value = "Now." if frozen else "Send it. Now."
+    s._transcribe_and_apply()
+    s._display.typer.update_preedit.assert_called_with("Send it. Now.")
+    n = dec.transcribe.call_count
+    src.feed(speech(0.7, 0.012))
+    assert s.stop(src.get_audio_so_far()) == "Send it. Now."
+    assert dec.transcribe.call_count == n + 1
 
 
 def test_without_speech_before_there_is_nothing_to_compare_with():

@@ -138,8 +138,8 @@ def _join_at_cut(left: str, right: str, across: str) -> str:
 
 # "Nothing was said since": every 100 ms window stays below this share of the
 # speaking level (the loud windows of the last seconds), the ratio
-# PauseDetector uses too. Two louder windows are allowed where a VAD agrees:
-# the key press that stops a recording is one; the shortest word is not.
+# PauseDetector uses too. Two louder windows are allowed: the key press that
+# stops a recording is one; the shortest word is not.
 _QUIET_WINDOW_SECS = 0.1
 _QUIET_RATIO = 0.2
 _QUIET_LEVEL_SECS = 10.0
@@ -523,13 +523,13 @@ class StreamingSession:
         return audio[start:end]
 
     def _quiet_after(self, audio: np.ndarray, at: int, end: int, final: bool) -> bool:
-        """Nothing was said in audio[at:end]: the recorder's VAD (if it has
-        one) and the level both say so. The VAD alone can miss a quiet
-        speaker, whose words must never be skipped."""
+        """Nothing was said in audio[at:end]: the recorder's VAD and the level
+        both say so. Either alone can miss a quiet speaker, whose words must
+        never be skipped: without a VAD (the server) this is never known."""
         if end <= at:
             return True
         speech = self._final_speech if final else speech_of(self._recorder)
-        if speech is not None and not speech.silent_after(at, end):
+        if speech is None or not speech.silent_after(at, end):
             return False
         win = int(_QUIET_WINDOW_SECS * self._sample_rate)
         before = audio[max(0, at - int(_QUIET_LEVEL_SECS * self._sample_rate)):at]
@@ -539,7 +539,17 @@ class StreamingSession:
         if quiet < _FREEZE_SILENCE_FLOOR:
             return False    # no speech before `at` to compare with
         loud = _window_rms(audio[at:end], win) > quiet
-        return int(np.count_nonzero(loud)) <= (_QUIET_CLICKS if speech is not None else 0)
+        return int(np.count_nonzero(loud)) <= _QUIET_CLICKS
+
+    def _still_stands(self, s: _Settled, audio: np.ndarray, end: int, final: bool) -> bool:
+        """The settled decode says all that a decode up to `end` would: nothing
+        was said since, and it heard the last word to its end. A Parakeet
+        interim can end right after the word, whose last sound it clips."""
+        if s.end >= end:
+            return s.end == end
+        speech = self._final_speech if final else speech_of(self._recorder)
+        return (self._quiet_after(audio, s.end, end, final)
+                and speech is not None and speech.padded(s.end, end))
 
     @property
     def _drafts_are_final(self) -> bool:
@@ -569,9 +579,8 @@ class StreamingSession:
         """The settled decode, waited for if it is running, when it stands for
         the tail up to `end`: same start, same bias, nothing said since."""
         s = self._settled
-        if (s is None or s.start != self._frozen_samples or s.end > end
-                or s.bias != self._tail_bias()
-                or not self._quiet_after(audio, s.end, end, final)):
+        if (s is None or s.start != self._frozen_samples or s.bias != self._tail_bias()
+                or not self._still_stands(s, audio, end, final)):
             return None
         s.done.wait(transcribe_timeout((s.end - s.start) / self._sample_rate))
         return s.result
@@ -616,9 +625,8 @@ class StreamingSession:
         would decode the same words again, every second of a long pause."""
         s = self._settled
         if s is not None and s.start == self._frozen_samples and s.result is not None:
-            at = s.end
-        else:
-            at = self._frozen_samples
+            return self._still_stands(s, audio, len(audio), final=False)
+        at = self._frozen_samples
         return at > 0 and self._quiet_after(audio, at, len(audio), final=False)
 
     def _pause_cut(self, tail_len: int) -> int | None:

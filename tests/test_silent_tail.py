@@ -266,8 +266,10 @@ def _decodes_with_and_without_spans(script):
 def _assert_identical(runs):
     (new, new_text), (old, old_text) = runs
     assert new_text == old_text
-    assert len(new) == len(old) > 1
-    assert all(a.dtype == b.dtype and np.array_equal(a, b) for a, b in zip(new, old))
+    # With spans an interim that would hear nothing new is left out.
+    assert len(old) >= len(new) > 1
+    left = iter(old)
+    assert all(any(a.dtype == b.dtype and np.array_equal(a, b) for b in left) for a in new)
 
 
 def test_toggle_without_latency_decodes_byte_identical():

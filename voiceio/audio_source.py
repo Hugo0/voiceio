@@ -109,6 +109,12 @@ class SpeechSpans:
         return (self.heard and self._checked >= end
                 and not (self._spans and self._spans[-1][1] > at))
 
+    def padded(self, at: int, end: int) -> bool:
+        """Audio up to `at` has all of the last word's soft ending that audio
+        up to `end` has (see SPEECH_TAIL_PAD_SECS)."""
+        last = self._spans[-1][1] if self._spans else 0
+        return at - last >= min(int(SPEECH_TAIL_PAD_SECS * self.sample_rate), end - last)
+
     def voiced_end(self, start: int, end: int) -> int:
         """Where decoding [start, end) may stop. Audio before the press is
         always kept; after it, only up to a pad past the last speech (a word
