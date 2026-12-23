@@ -63,8 +63,9 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO))   # the scoring code is this checkout's, for every arm
 
 RATE = 16000
-AUDIO_URL = "https://www.openslr.org/resources/31/dev-clean-2.tar.gz"
-TEXT_URL = "https://www.openslr.org/resources/145/manifests.tar.gz"
+SITES = ("https://www.openslr.org", "https://openslr.elda.org")   # the second is its EU mirror
+AUDIO = "/resources/31/dev-clean-2.tar.gz"
+TEXT = "/resources/145/manifests.tar.gz"
 SUITES = ("start", "toggle", "dictate", "idle", "accuracy", "cleanup", "server")
 DEFAULT_SUITES = SUITES[:-1]
 READY_TIMEOUT = 300.0
@@ -88,6 +89,18 @@ def _read_flac(data: bytes):
                               ).astype(np.int16)
 
 
+def _download(path: str):
+    """openslr.org answers 503 when busy: ask the mirror, then both once more."""
+    for i, site in enumerate(SITES * 2):
+        try:
+            return urllib.request.urlopen(site + path, timeout=60)
+        except OSError as e:
+            if i == len(SITES) * 2 - 1:
+                raise
+            print(f"  {site}: {e}", flush=True)
+            time.sleep(5 * i)
+
+
 def fetch(data: Path, utterances: int = 200) -> None:
     """Download and lay out: `utterances` single sentences, and dictations made
     of consecutive sentences of one reader, 0.4 to 0.9 s apart."""
@@ -96,14 +109,14 @@ def fetch(data: Path, utterances: int = 200) -> None:
         return
     data.mkdir(parents=True, exist_ok=True)
     print("downloading LibriSpeech dev-clean-2 and LibriSpeech-PC (150 MB, CC BY 4.0)…", flush=True)
-    with urllib.request.urlopen(TEXT_URL) as r, tarfile.open(fileobj=r, mode="r|gz") as t:
+    with _download(TEXT) as r, tarfile.open(fileobj=r, mode="r|gz") as t:
         for m in t:
             if m.name.endswith("dev-clean.json"):
                 text = {Path(d["audio_filepath"]).stem: d["text"]
                         for d in map(json.loads, t.extractfile(m).read().decode().splitlines())}
                 break
     clips = {}
-    with urllib.request.urlopen(AUDIO_URL) as r, tarfile.open(fileobj=r, mode="r|gz") as t:
+    with _download(AUDIO) as r, tarfile.open(fileobj=r, mode="r|gz") as t:
         for m in t:
             stem = Path(m.name).stem
             if m.name.endswith(".flac") and stem in text:
