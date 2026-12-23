@@ -93,6 +93,11 @@ class _ClientGone(Exception):
     """The client closed the connection before its answer was ready."""
 
 
+def _check_connected(request: web.Request) -> None:
+    if request.transport is None or request.transport.is_closing():
+        raise _ClientGone
+
+
 async def _while_connected(request: web.Request, work: asyncio.Future):
     """What `work` returns; it is cancelled when the client leaves.
 
@@ -101,8 +106,7 @@ async def _while_connected(request: web.Request, work: asyncio.Future):
     """
     try:
         while not (await asyncio.wait({work}, timeout=GONE_CHECK_SECS))[0]:
-            if request.transport is None or request.transport.is_closing():
-                raise _ClientGone
+            _check_connected(request)
         return work.result()
     finally:   # also when the server shuts down and cancels this handler
         work.cancel()
@@ -149,6 +153,7 @@ async def handle_transcribe(request: web.Request) -> web.Response:
         lock = request.app[LOCK]
         await _while_connected(request, asyncio.ensure_future(lock.acquire()))
         try:
+            _check_connected(request)   # it may have left since the last look
             result = await loop.run_in_executor(
                 request.app[EXECUTOR], runtime.transcribe, data,
             )
@@ -427,10 +432,11 @@ async def _converse(ws: web.WebSocketResponse, runtime: ServerRuntime, app) -> N
         while (msg := await ws.receive()).type in (WSMsgType.BINARY, WSMsgType.TEXT):
             unheard += len(msg.data) + MESSAGE_BYTES
             inbox.put_nowait(msg)
-            while unheard > MAX_UNHEARD_BYTES:
-                if ws.closed:
-                    return
-                await asyncio.sleep(GONE_CHECK_SECS)
+            if unheard > MAX_UNHEARD_BYTES:
+                # Waiting here would also wait with the goodbye of a client that left.
+                await ws.send_json({"type": "error", "code": "failed",
+                                    "error": "sent much faster than speech, connect again"})
+                return
 
     async def talk() -> None:
         nonlocal unheard

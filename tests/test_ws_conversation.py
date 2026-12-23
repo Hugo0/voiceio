@@ -214,6 +214,30 @@ def test_a_client_that_leaves_a_slow_decoder_frees_the_place(decoder):
     assert serve(go)
 
 
+def test_a_client_far_ahead_of_the_decoder_is_told_and_frees_the_place(decoder, monkeypatch):
+    monkeypatch.setattr(server_app, "MAX_UNHEARD_BYTES", 200_000)
+    go_on = threading.Event()
+    decoder.transcribe.side_effect = lambda audio, **_: go_on.wait(60) and SECRET
+
+    async def go(client):
+        try:
+            async with client.ws_connect("/ws/conversation") as ws:
+                for _ in range(6):
+                    await ws.send_bytes(pcm(0.5))
+                    await ws.send_json({"type": "end_turn"})
+                for _ in range(12):     # nothing more is heard now
+                    await ws.send_bytes(pcm(1.0))
+                assert (await until(ws, "error"))[-1]["code"] == "failed"
+            while True:
+                async with client.ws_connect("/ws/conversation") as ws:
+                    if (await ws.receive_json(timeout=SOON))["type"] == "ready":
+                        return not go_on.is_set()
+                await asyncio.sleep(0.05)
+        finally:
+            go_on.set()
+    assert serve(go)
+
+
 def test_origin_and_token_are_checked(decoder):
     async def go(client):
         async def status(path="/ws/conversation", **headers):

@@ -113,6 +113,35 @@ def test_a_client_that_leaves_the_queue_gives_up_its_place():
     assert slow.started == 2        # what nobody waits for is not decoded
 
 
+def test_a_client_gone_just_before_its_turn_is_not_decoded(monkeypatch):
+    """It leaves between two looks at its connection, and then the one before
+    it is done."""
+    monkeypatch.setattr(server_app, "GONE_CHECK_SECS", 5)
+    slow = Slow()
+
+    async def main():
+        app = build_app(ServerConfig(), runtime=slow)
+        client = TestClient(http_server(app))
+        await client.start_server()
+
+        async def post():
+            async with client.post("/transcribe", data=b"x") as r:
+                return r.status
+        try:
+            first, leaves = asyncio.create_task(post()), asyncio.create_task(post())
+            while app[server_app.QUEUE]["transcribe"] != 2:
+                await asyncio.sleep(0.01)
+            leaves.cancel()
+            await asyncio.sleep(0.2)    # the server hears of it, nobody looks yet
+            slow.go.set()
+            return await first, await post()
+        finally:
+            slow.go.set()
+            await client.close()
+    assert asyncio.run(asyncio.wait_for(main(), 20)) == (200, 200)
+    assert slow.started == 2
+
+
 @pytest.mark.parametrize("env, own, used", [
     (None, 0, 0), (None, 5, 5), ("0", 0, 0), ("3", 5, 3)])      # 0: the decoder decides
 def test_threads_are_the_desktops_unless_set(env, own, used, monkeypatch):
