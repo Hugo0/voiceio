@@ -19,6 +19,7 @@ curl -fsSL https://voiceio.dev/install.sh | sh
 - 🎙️ **Any app.** Editor, browser, chat, terminal. You watch the words appear as you speak, on Wayland, X11 and macOS.
 - 🤖 **Made for coding agents.** Talk to Claude Code and Codex instead of typing prompts. Teach it your project's names. Agents can talk back with `voiceio say`.
 - 🔒 **Yours.** Your voice is decoded on your computer. No account, no upload, no word limit. Works offline.
+- ✂️ **As polished as you like.** `voiceio polish` goes from your exact words, through no ums, to "at 3, no wait, 4" typed as "at 4". `voiceio style on` drops the full stop from a one-line chat message.
 - 🧠 **Learns you.** Turn on learning and it trains its speech model on your own voice while you are away. When the new one is at least as good, one command switches.
 - ⚡ **Fast without a GPU.** 18 seconds of speech, decoded in 1.4 s on a laptop CPU with Parakeet, the packages' default for English. Cohere Transcribe does it in 1.1 s.
 

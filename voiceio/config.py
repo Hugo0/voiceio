@@ -439,12 +439,28 @@ class PolishConfig:
 
 
 @dataclass
+class StyleConfig:
+    # Text written the way the focused app wants it (style.py). Each value is a
+    # style (neutral, casual, lowercase, formal, technical), optionally with a
+    # polish level of its own: "casual clean".
+    enabled: bool = False
+    chat: str = "casual"
+    email: str = "formal"
+    documents: str = "formal"
+    editor: str = "technical"
+    terminal: str = "technical"
+    # By app id, as `voiceio style` prints it: {"gnome-text-editor": "casual"}
+    apps: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
 class Config:
     hotkey: HotkeyConfig = field(default_factory=HotkeyConfig)
     model: ModelConfig = field(default_factory=ModelConfig)
     audio: AudioConfig = field(default_factory=AudioConfig)
     output: OutputConfig = field(default_factory=OutputConfig)
     polish: PolishConfig = field(default_factory=PolishConfig)
+    style: StyleConfig = field(default_factory=StyleConfig)
     feedback: FeedbackConfig = field(default_factory=FeedbackConfig)
     tray: TrayConfig = field(default_factory=TrayConfig)
     bubble: BubbleConfig = field(default_factory=BubbleConfig)
@@ -513,10 +529,10 @@ def _stamp(path: Path) -> int:
 
 
 def refresh_polish(cfg: Config) -> bool:
-    """Re-read [polish] when the config file changed since; True if it did.
+    """Re-read [polish] and [style] when the config file changed since; True
+    if it did.
 
-    The one section that applies without a restart: a level is something you
-    change between two dictations. A file that does not parse (an editor
+    They apply without a restart: something you change between two dictations. A file that does not parse (an editor
     halfway through saving) changes nothing."""
     if cfg.path is None or (stamp := _stamp(cfg.path)) == cfg.stamp:
         return False
@@ -526,6 +542,7 @@ def refresh_polish(cfg: Config) -> bool:
     except (OSError, ValueError):
         return False
     cfg.polish = _build(PolishConfig, raw.get("polish", {}))
+    cfg.style = _build(StyleConfig, raw.get("style", {}))
     cfg.stamp = stamp
     return True
 
@@ -558,6 +575,7 @@ def load(path: Path | None = None) -> Config:
         audio=_build(AudioConfig, raw.get("audio", {})),
         output=_build(OutputConfig, raw.get("output", {})),
         polish=_build(PolishConfig, raw.get("polish", {})),
+        style=_build(StyleConfig, raw.get("style", {})),
         feedback=_build(FeedbackConfig, raw.get("feedback", {})),
         tray=_build(TrayConfig, raw.get("tray", {})),
         bubble=_build(BubbleConfig, raw.get("bubble", {})),

@@ -1,8 +1,9 @@
 """Which window has keyboard focus, where the compositor will say.
 
 Hyprland, sway and niri answer over their IPC; an X11 session through
-xdotool. GNOME and KDE on Wayland expose nothing to other clients, so there
-the answer is None. Never raises.
+xdotool. GNOME and KDE on Wayland expose nothing to other clients: there
+focused_window() is None, and focused_app() asks our IBus engine, which sees
+more (ibus/desktop.py). Never raises.
 """
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 
 log = logging.getLogger(__name__)
@@ -36,6 +38,7 @@ TERMINALS = frozenset({
 class FocusedWindow:
     app_id: str      # Wayland app_id, or the X11 WM_CLASS class
     title: str = ""
+    terminal: bool = False   # its text field says it is a terminal
 
 
 def _run(argv: list[str]) -> str | None:
@@ -158,6 +161,39 @@ def focused_identity() -> str | None:
         wid = (_run(["xdotool", "getactivewindow"]) or "").strip()
         return f"x11:{wid}" if wid else None
     return None
+
+
+def focused_app(timeout: float = 0.6) -> FocusedWindow | None:
+    """The app a dictation goes to, by whatever this desktop offers, for
+    choosing a style. Slower and less certain than focused_window(): nothing
+    that presses keys may depend on it."""
+    if sys.platform == "darwin":
+        return _macos()
+    window = focused_window()
+    if window is not None or not os.environ.get("WAYLAND_DISPLAY"):
+        return window
+    # GNOME and KDE. An X11 app is known to the X server; while a Wayland app
+    # has focus, the active window there is a nameless one of the compositor.
+    window = focused_window(xwayland=True)
+    if window is not None and window.title and window.app_id:
+        return window
+    from voiceio.ibus import ask_engine
+    try:
+        answer = json.loads(ask_engine("app?", timeout) or "{}")
+    except ValueError:
+        return None
+    if not (answer.get("app") or answer.get("terminal")):
+        return None
+    return FocusedWindow(answer.get("app", ""), answer.get("title", ""), bool(answer.get("terminal")))
+
+
+def _macos() -> FocusedWindow | None:
+    """The frontmost app's bundle id, from the system's lsappinfo: NSWorkspace
+    only follows changes in a process that runs AppKit's main loop."""
+    front = (_run(["lsappinfo", "front"]) or "").strip()
+    info = _run(["lsappinfo", "info", "-only", "bundleid", front]) if front else None
+    m = re.search(r'="([^"]+)"', info or "")
+    return FocusedWindow(m[1]) if m else None
 
 
 def is_terminal(window: FocusedWindow | None) -> bool:

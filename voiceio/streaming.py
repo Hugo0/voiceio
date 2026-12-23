@@ -439,6 +439,15 @@ class StreamingSession:
         after the session started."""
         self._bias = bias
 
+    def set_pipeline(self, pipeline: Pipeline) -> None:
+        """Process the text with `pipeline` from now on: which app it goes to
+        was only known after the session started."""
+        with self._pipeline_lock, self._apply_lock:
+            self._pipeline = pipeline
+            self._hold = pipeline.rewrites
+            if not self._display.text:
+                self._display = TypedText(self._display.typer, hold=self._hold)
+
     def cancel(self) -> bool:
         """Abandon the dictation: stop decoding and take back what was shown
         (IBus preedit cleared, typed interim words deleted). False when the

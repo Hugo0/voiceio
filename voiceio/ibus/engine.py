@@ -11,6 +11,7 @@ Architecture:
 """
 from __future__ import annotations
 
+import json
 import logging
 import logging.handlers
 import os
@@ -46,10 +47,12 @@ COMPONENT_NAME = "org.voiceio.ibus"
 # largest datagram a sender can produce (SO_SNDBUF, ~208K by default) so that
 # cannot happen.
 RECV_BYTES = 262144
+APP_SECS = 0.4      # how long the desktop may take to say which app has focus
 # IBus.InputPurpose values: what a text field says it is for.
 _SECRET = (8, 9)          # password, PIN
 _HIDDEN = 1 << 12         # IBus.InputHints: the field shows dots
-_ONE_LINERS = (5, 6, 10)  # URL, e-mail address, terminal: no sentence to continue
+_TERMINAL = 10
+_ONE_LINERS = (5, 6, _TERMINAL)   # URL, e-mail address: no sentence to continue
 
 
 class VoiceIOEngine(IBus.Engine):
@@ -283,6 +286,12 @@ def _socket_listener(mainloop: GLib.MainLoop, stopping: threading.Event = _stopp
                     pass
             continue
 
+        if msg == "app?":
+            # D-Bus calls: not on this thread, which must keep answering pings.
+            if addr:
+                threading.Thread(target=_answer_app, args=(sock, addr), daemon=True).start()
+            continue
+
         if kind == "continue":
             _continue_in = body
             if body and _engine is not None:   # it may have had its focus-in already
@@ -294,6 +303,23 @@ def _socket_listener(mainloop: GLib.MainLoop, stopping: threading.Event = _stopp
 
     sock.close()
     _unlink_socket_if_ours()
+
+
+def _answer_app(sock: socket.socket, addr) -> None:
+    """Reply with the focused app, its window title and whether the text field
+    says it is a terminal, as far as this desktop tells. None of it is logged."""
+    app = title = ""
+    try:
+        from voiceio.ibus import desktop
+        app, title = desktop.focused(APP_SECS)
+    except Exception as e:  # noqa: BLE001 — unknown app: the text keeps its general form
+        log.debug("Focused app unknown: %s", type(e).__name__)
+    engine = _engine
+    terminal = engine is not None and engine._focused and engine._purpose == _TERMINAL
+    try:
+        sock.sendto(json.dumps({"app": app, "title": title, "terminal": terminal}).encode(), addr)
+    except OSError:
+        pass
 
 
 def _flush_pending() -> None:

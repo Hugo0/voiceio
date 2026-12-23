@@ -19,7 +19,7 @@ def main() -> None:
 
     from voiceio import __version__
     from voiceio.cli import (
-        configcmd, corrections, doctor, history, learn, models, polish, replies, servicecmd, uninstall,
+        configcmd, corrections, doctor, history, learn, models, polish, replies, servicecmd, style, uninstall,
         upgrade, vocab,
     )
 
@@ -82,6 +82,7 @@ def main() -> None:
     corrections.register(sub)
     learn.register(sub)
     polish.register(sub)
+    style.register(sub)
     history.register(sub)
     configcmd.register(sub)
     upgrade.register(sub)
@@ -107,7 +108,7 @@ def main() -> None:
 # units, or run the daemon. The rest only talk to the daemon or read.
 _USER_SCOPED = frozenset({
     "run", "setup", "doctor", "service", "uninstall", "demo", "learn", "models",
-    "vocab", "corrections", "config", "polish",
+    "vocab", "corrections", "config", "polish", "style",
 })
 
 

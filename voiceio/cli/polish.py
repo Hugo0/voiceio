@@ -40,5 +40,7 @@ def cmd_polish(args: argparse.Namespace) -> None:
     if level in ("clean", "polish") and not (cfg.postcorrect.enabled or cfg.llm.enabled):
         print("No language model is set up ([llm] or [postcorrect]), so "
               + ("polish does what clean does." if level == "polish" else "clean uses its rules only (English)."))
+    if cfg.style.enabled:
+        print("Apps with a level of their own in [style] keep it; `voiceio style` shows which.")
     for name, what in POLISH_LEVELS.items():
         print(f"{'*' if name == level else ' '} {name:<7} {what}")

@@ -89,6 +89,22 @@ level = "tidy"                # raw: the words as recognised (only your correcti
                               # Applies from the next dictation, no restart. Also: `voiceio polish`,
                               # the tray menu, or a desktop shortcut for `voiceio polish next`
 
+[style]                       # write text the way the focused app wants it. `voiceio style` shows what it sees
+enabled = false               # `voiceio style on` or `off`: from the next dictation
+                              # Each kind of app has a style, and may have a polish level: "casual clean"
+                              #   casual: a one-sentence message ends without its full stop
+                              #   lowercase: the same, and no capitals at all
+                              #   formal: as neutral; a model at the level polish writes full sentences
+                              #   technical: straight quotes, no full stop after one sentence, `git push` without a capital
+                              #   neutral: as without [style]. So does any app that is not known
+chat = "casual"               # messengers, and their sites where the tab's title names them
+email = "formal"
+documents = "formal"
+editor = "technical"
+terminal = "technical"
+[style.apps]                  # one app, by the name `voiceio style` shows; wins over its kind
+# "gnome-text-editor" = "neutral clean"
+
 [commands]
 enabled = true                # "new line", "period", "comma"…
 editing = false               # also "scratch that" and "correct that"

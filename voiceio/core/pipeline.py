@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from voiceio.corrections import CorrectionDict
     from voiceio.llm import LLMProcessor
     from voiceio.postcorrect import PostCorrector
+    from voiceio.style import Profile
 
 log = logging.getLogger(__name__)
 
@@ -97,13 +98,17 @@ class Pipeline:
         postcorrect: PostCorrector | None = None,
         llm: LLMProcessor | None = None,
         prefix: bool = True,
+        profile: Profile | None = None,
     ) -> Pipeline:
+        """`profile`: the style, and maybe the level, of the app the text goes to."""
         out = cfg.output
+        level = profile.level if profile is not None and profile.level else cfg.polish.level
         stages: list[Stage] = []
-        raw = cfg.polish.level == "raw"
+        raw = level == "raw"
+        style = Style(profile.style) if profile is not None and profile.style != "neutral" and not raw else None
         if raw:     # what the user set up by hand still applies: corrections, commands
             postcorrect = llm = None
-        cleaner = cfg.polish.level in ("clean", "polish")
+        cleaner = level in ("clean", "polish")
         if out.remove_disfluencies and not raw or cleaner:
             stages.append(Disfluency())
         if cleaner:
@@ -112,6 +117,8 @@ class Pipeline:
             stages.append(Cleanup())
         if out.number_conversion and not raw:
             stages.append(Numbers())
+        if style is not None:       # before commands: a full stop the user asked for stays
+            stages.append(style)
         if commands is not None:
             stages.append(Commands(commands))
         if corrections is not None:
@@ -119,12 +126,14 @@ class Pipeline:
         editors = [e for e in (postcorrect, llm) if e is not None]
         if cleaner:
             if editors:
-                stages.append(Edit(editors, cfg.polish.level))
+                stages.append(Edit(editors, level, profile.tone if style is not None else ""))
         else:
             if postcorrect is not None:
                 stages.append(PostCorrect(postcorrect))
             if llm is not None:
                 stages.append(LLMCleanup(llm))
+        if style is not None and editors:       # a model writes full stops of its own
+            stages.append(style)
         if prefix and out.voice_input_prefix:
             stages.append(Prefix(out.voice_input_prefix))
         on_flag = corrections.flag_word if corrections is not None else None
@@ -171,6 +180,19 @@ class Numbers:
     def __call__(self, text: str, ctx: StageContext) -> StageResult:
         from voiceio.numbers import convert_numbers
         return StageResult(convert_numbers(text, ctx.language))
+
+
+class Style:
+    """Capitals and the last full stop, the way the focused app wants them."""
+    name = "style"
+    final_only = False
+
+    def __init__(self, style: str):
+        self._style = style
+
+    def __call__(self, text: str, ctx: StageContext) -> StageResult:
+        from voiceio import style
+        return StageResult(style.apply(self._style, text, final=ctx.final))
 
 
 class Commands:

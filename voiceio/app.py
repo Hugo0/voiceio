@@ -16,6 +16,7 @@ from voiceio import bubble, config, memory, platform as plat, tray
 from voiceio.audio_source import SpeechSpans, speech_of
 from voiceio.commands import CommandProcessor
 from voiceio.core.decoders.base import Bias
+from voiceio.core.pipeline import Pipeline
 from voiceio.hotkeys import chain as hotkey_chain
 from voiceio.hotkeys.base import DEBOUNCE_SECS as _DEBOUNCE_SECS
 from voiceio.hotkeys.socket_backend import SocketHotkey
@@ -286,6 +287,7 @@ class VoiceIO:
         self.recorder = AudioRecorder(cfg.audio, vad=vad)
 
         self._recording_bias = Bias()
+        self._recording_pipeline: Pipeline | None = None    # set when the app has a style
         from voiceio.quiet_audio import QuietAudio
         self._quiet = QuietAudio(cfg.audio.pause_media, cfg.audio.duck_volume)
         from voiceio.mic_gain import MicGain
@@ -980,6 +982,7 @@ class VoiceIO:
             log.exception("Vocabulary/corrections could not be loaded; recording without them")
             bias = Bias()
         self._recording_bias = bias
+        self._recording_pipeline = None
         if self.cfg.data.capture_context or self.cfg.model.screen_vocabulary:
             # Snapshot the dictation target now — focus may change by finalize.
             # Off this thread: the chime and the mic never wait on it.
@@ -1017,6 +1020,10 @@ class VoiceIO:
         if self._typers.typer.name == "ibus":
             threading.Thread(target=self._check_field, args=(rid, self._typers.typer),
                              daemon=True, name="text-field").start()
+        if self.cfg.style.enabled:
+            # Beside the recording: until it is known, and if it never is, the
+            # text gets the general form.
+            threading.Thread(target=self._apply_style, args=(rid,), daemon=True, name="style").start()
 
     def _check_field(self, rid: int, typer) -> None:
         """Cancel a dictation into a password or PIN field: nothing decoded
@@ -1031,6 +1038,22 @@ class VoiceIO:
             self._cancel_recording()
         from voiceio import feedback
         feedback.notify("VoiceIO: that is a password field", "Nothing was recorded.", urgent=True)
+
+    def _apply_style(self, rid: int) -> None:
+        from voiceio import focus, style
+        profile = style.profile_for(focus.focused_app(), self.cfg.style)
+        if profile.style == "neutral" and not profile.level:
+            return
+        pipeline = self.engine.pipeline_for(profile)
+        with self._hotkey_lock:
+            sm = self._get_sm()
+            if sm.recording_id != rid or sm.state is not DaemonState.RECORDING:
+                return
+            self._recording_pipeline = pipeline
+            if self._session is not None:
+                self._session.set_pipeline(pipeline)
+        # Neither the app nor its title: they say what the user is doing.
+        log.debug("Style: %s%s", profile.style, f", {profile.level}" if profile.level else "")
 
     def _do_stop(self) -> None:
         """Transition from RECORDING to FINALIZING (or IDLE for batch)."""
@@ -1105,7 +1128,7 @@ class VoiceIO:
                 # _finish owns deactivation (its finally block).
                 self._output_thread(self._finish, audio, gen, rid,
                                     len(audio) / self.recorder.sample_rate, speech, None,
-                                    self._recording_bias)
+                                    self._recording_bias, self._recording_pipeline)
             else:
                 # No processing thread will run — release the source here.
                 self._context_titles_map().pop(rid, None)
@@ -1223,7 +1246,7 @@ class VoiceIO:
     def _finish(
         self, audio: np.ndarray | None, gen: int, rid: int, secs: float,
         speech: SpeechSpans | None = None, session: StreamingSession | None = None,
-        bias: Bias | None = None,
+        bias: Bias | None = None, pipeline: Pipeline | None = None,
     ) -> None:
         """The end of a dictation, in its own thread: decode, type, keep. A
         streaming session types its own text as it decodes; without one (batch
@@ -1264,7 +1287,8 @@ class VoiceIO:
                     log.info("No speech heard: nothing typed")
                     return
                 with self.engine.final_pass(context_title):
-                    result = self.engine.transcribe(voiced, bias=bias)
+                    result = self.engine.transcribe(
+                        voiced, bias=bias, **({"pipeline": pipeline} if pipeline else {}))
                 text = "" if result.abort else result.text   # a voice command dropped it
             with self._hotkey_lock:
                 if self._finalizing is session:

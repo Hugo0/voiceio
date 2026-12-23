@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from voiceio.llm import LLMProcessor
     from voiceio.postcorrect import PostCorrector
     from voiceio.streaming import StreamingSession
+    from voiceio.style import Profile
     from voiceio.typers.base import TyperBackend
 
 log = logging.getLogger(__name__)
@@ -69,8 +70,8 @@ class Engine:
         # Held across one final pass's post-processing, with that
         # recording's context set (see final_pass).
         self._final_lock = threading.Lock()
-        # Builds the pipeline anew after the polish level changed.
-        self._build_pipeline: Callable[[], Pipeline] | None = None
+        # Builds the pipeline anew after the polish level changed, or for one app.
+        self._build_pipeline: Callable[..., Pipeline] | None = None
 
     @classmethod
     def from_config(
@@ -99,10 +100,10 @@ class Engine:
             VocabularyLoader(cfg.model), corrections, PromptBuilder(),
             language=cfg.model.language,
         )
-        def build_pipeline() -> Pipeline:
+        def build_pipeline(profile: Profile | None = None) -> Pipeline:
             return Pipeline.from_config(
                 cfg, corrections=corrections, commands=commands,
-                postcorrect=postcorrect, llm=llm, prefix=prefix,
+                postcorrect=postcorrect, llm=llm, prefix=prefix, profile=profile,
             )
 
         if decoder is None:
@@ -130,6 +131,10 @@ class Engine:
             self.pipeline = self._build_pipeline()
         self.corrections.load()
         return self._bias.bias_for(self.decoder.capabilities, screen_terms)
+
+    def pipeline_for(self, profile: Profile) -> Pipeline:
+        """The pipeline for text that goes to an app with a style of its own."""
+        return self._build_pipeline(profile) if self._build_pipeline is not None else self.pipeline
 
     def screen_terms(self, texts: Sequence[str]) -> list[str]:
         """On-screen terms worth biasing this dictation toward (see
@@ -174,7 +179,8 @@ class Engine:
             yield
 
     # ── transcription ────────────────────────────────────────────────────
-    def transcribe(self, audio: np.ndarray, *, bias: Bias | None = None) -> Transcript:
+    def transcribe(self, audio: np.ndarray, *, bias: Bias | None = None,
+                   pipeline: Pipeline | None = None) -> Transcript:
         """One-shot: decode (final quality) and run the pipeline. Raises
         DecodeError if the decode fails — never returns lost audio as ""."""
         t0 = time.monotonic()
@@ -186,7 +192,7 @@ class Engine:
         if not result.text:
             return Transcript("", "", result.segments, latency)
         t1 = time.monotonic()
-        processed = self.pipeline(result.text, final=True)
+        processed = (pipeline or self.pipeline)(result.text, final=True)
         latency["pipeline"] = round(time.monotonic() - t1, 3)
         if "postcorrect" in processed.timings:
             latency["postcorrect"] = processed.timings["postcorrect"]
