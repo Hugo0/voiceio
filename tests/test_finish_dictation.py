@@ -1,0 +1,186 @@
+"""How a dictation ends, streamed and in batch mode: what is typed, copied,
+kept and told, in which order, and what is left behind."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import numpy as np
+import pytest
+from test_robustness import _make_vio
+
+from voiceio.core.engine import Transcript
+from voiceio.state import DaemonState
+
+SR = 16000
+SEGMENTS = ({"start": 0.0, "end": 1.0},)
+
+
+class _Run:
+    """One dictation from its stop to its end, every outside effect in `did`."""
+
+    def __init__(self, monkeypatch, streaming, text="hello there", *, fails=False, abort=False,
+                 during=None, before=None, clipboard="live", voiced=True):
+        self.did: list = []
+        vio, _, _ = _make_vio()
+        self.vio, sm = vio, vio._get_sm()
+        vio._streaming = streaming
+        vio.cfg.output.copy_to_clipboard = clipboard
+        vio.cfg.data.capture_context = True
+        monkeypatch.setattr("voiceio.retention.save_audio", lambda *a: self.did.append("wav") or "a.wav")
+        monkeypatch.setattr("voiceio.retention.discard_audio", lambda n: self.did.append(f"discard {n}"))
+        monkeypatch.setattr("voiceio.retention.save_trace", lambda cfg, e: self.did.append("trace"))
+        monkeypatch.setattr("voiceio.clipboard_read.copy_text", lambda t: self.did.append(f"copy {t}"))
+        vio._typers.typer = SimpleNamespace(name="xdotool")
+        vio._copy_result_async = lambda t: self.did.append(f"copy {t}")
+        vio._play_feedback = lambda t: self.did.append("chime")
+        vio._notify_delivery_failed = lambda: self.did.append("notify")
+        vio._warn_if_nothing_captured = lambda t, g: self.did.append("mic check")
+        vio._end_recording = lambda rid: self.did.append(f"end {rid}")
+        vio.engine.commit = self.commit
+        self.kept: list[dict] = []
+        self.titles: list = []
+        final_pass = vio.engine.final_pass
+        vio.engine.final_pass = lambda t: self.titles.append(t) or final_pass(t)
+
+        vio._state = DaemonState.RECORDING
+        sm.recording_id = 7
+        vio._context_titles_map()[7] = "Mail"
+        gen, rid, _ = sm.stop_recording(streaming=streaming)
+        self.gen = gen
+        if not streaming:
+            sm.begin_batch(gen)
+        audio = np.ones(2 * SR, np.float32)
+        speech = SimpleNamespace(press=SR + 5, voiced_end=lambda start, end: SR + 9 if voiced else 0)
+
+        def result():
+            if during:
+                during(vio)
+            if text is None:
+                raise RuntimeError("decoder died")
+        if streaming:
+            def stop(audio, speech):
+                make = session.set_final_context.call_args.args[0]
+                make()
+                result()
+                self.did.append("typed" if not fails else "not typed")
+                return "" if abort else text
+            session = MagicMock(interim_text="hel", raw_final_text="raw", final_segments=list(SEGMENTS),
+                                final_latency={"decode": 1.0}, delivery_failed=fails, trace=[], stop=stop)
+            session.cancel.return_value = True
+            session.finish_output = lambda: self.did.append("output over")
+            vio._finalizing = session
+        else:
+            def transcribe(audio, bias=None):
+                self.decoded = len(audio)
+                result()
+                return Transcript(text, "raw", SEGMENTS, {"decode": 1.0}, abort=abort)
+
+            def type_it(t):
+                if fails:
+                    self.did.append("not typed")
+                    raise OSError("helper died")
+                self.did.append("typed")
+            vio.engine.transcribe = transcribe
+            vio._typers.type_with_fallback = type_it
+        if before:
+            before(vio)
+        if streaming:
+            vio._finish(audio, gen, rid, 2.5, speech, session)
+        else:
+            vio._finish(audio, gen, rid, 2.0, speech)
+        # Nothing may be left behind, whatever happened.
+        assert vio._finalizing is None and not sm.cancelled and not sm.batch_generations
+        assert not vio._context_titles_map()
+        assert sm.state in (DaemonState.IDLE, DaemonState.RECORDING)
+        assert self.did.count("end 7") == 1
+
+    def commit(self, text, **kw):
+        self.did.append("keep")
+        self.kept.append({"text": text, **kw})
+
+
+def _newer(vio):
+    vio._get_sm().generation += 1       # stopped, and one more begun
+    vio._state = DaemonState.RECORDING
+
+
+def _cancel(vio):
+    vio.cancel()
+
+
+@pytest.fixture(params=[True, False], ids=["streamed", "batch"])
+def streaming(request):
+    return request.param
+
+
+def test_typed_copied_and_kept(monkeypatch, streaming):
+    r = _Run(monkeypatch, streaming)
+    assert r.did == (["copy hel", "wav", "typed", "copy hello there", "chime", "keep", "trace",
+                      "mic check", "output over", "end 7"] if streaming else
+                     ["wav", "typed", "copy hello there", "chime", "keep", "end 7"])
+    (kept,) = r.kept
+    assert (kept["text"], kept["raw"], tuple(kept["segments"])) == ("hello there", "raw", SEGMENTS)
+    assert kept["duration"] == (2.5 if streaming else 2.0)
+    extra = kept["extra"]
+    assert extra["audio"] == "a.wav" and extra["context"] == "Mail"
+    assert extra["stop_press_sample"] == SR + 5 and extra["latency"]["decode"] == 1.0
+    assert ("finalize_total" in extra["latency"]) is streaming
+    assert not {"superseded", "delivery_failed"} & set(extra)
+    assert r.titles == ["Mail"]
+    assert r.vio._undelivered == ""
+
+
+def test_text_that_could_not_be_typed_is_kept_and_told(monkeypatch, streaming):
+    r = _Run(monkeypatch, streaming, fails=True)
+    assert r.vio._undelivered == "hello there"
+    assert r.kept[0]["extra"]["delivery_failed"] is True
+    assert "notify" in r.did and "keep" in r.did
+    # Streaming still copies it and chimes; batch mode does neither.
+    assert ("copy hello there" in r.did, "chime" in r.did) == (streaming, streaming)
+
+
+def test_a_cancelled_dictation_keeps_nothing(monkeypatch, streaming):
+    r = _Run(monkeypatch, streaming, during=_cancel)
+    assert not r.kept and "discard a.wav" in r.did
+    assert not {"copy hello there", "chime", "notify", "trace"} & set(r.did)
+    r = _Run(monkeypatch, streaming, before=_cancel)
+    assert not r.kept and r.did.count("wav") == r.did.count("discard a.wav")
+    assert "chime" not in r.did
+
+
+def test_a_newer_dictation_leaves_this_one_in_history_only(monkeypatch, streaming):
+    r = _Run(monkeypatch, streaming, during=_newer)
+    (kept,) = r.kept
+    assert kept["extra"]["superseded"] is True and "latency" not in kept["extra"]
+    assert tuple(kept.get("segments", ())) == (() if streaming else SEGMENTS)
+    assert not {"copy hello there", "chime", "notify", "trace", "mic check"} & set(r.did)
+    assert not _Run(monkeypatch, streaming, "", during=_newer).kept
+
+
+@pytest.mark.parametrize("kw", [{"text": ""}, {"text": "scratch that", "abort": True}])
+def test_no_text_keeps_nothing_and_checks_the_microphone(monkeypatch, streaming, kw):
+    r = _Run(monkeypatch, streaming, **kw)
+    assert not r.kept and not {"chime", "notify", "trace"} & set(r.did)
+    assert ("mic check" in r.did) is streaming
+
+
+def test_a_failing_decode_ends_the_dictation(monkeypatch, streaming):
+    r = _Run(monkeypatch, streaming, None)
+    assert not r.kept and r.did[-1] == "end 7" and "discard a.wav" not in r.did
+
+    def cancel_then_fail(vio):
+        vio.cancel()
+    r = _Run(monkeypatch, streaming, None, during=cancel_then_fail)
+    assert not r.kept and "discard a.wav" in r.did
+
+
+def test_batch_decodes_only_up_to_the_end_of_speech(monkeypatch):
+    r = _Run(monkeypatch, False)
+    assert r.decoded == SR + 9
+    r = _Run(monkeypatch, False, voiced=False)
+    assert not hasattr(r, "decoded") and not r.kept
+
+
+def test_the_early_copy_is_only_for_the_live_clipboard(monkeypatch):
+    assert "copy hel" not in _Run(monkeypatch, True, clipboard="final").did

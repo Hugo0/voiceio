@@ -111,12 +111,12 @@ def test_a_dictation_that_could_not_be_typed_can_be_pasted_until_the_next_one(wa
     typed = []
     vio._output_thread = lambda fn, *a: typed.append(a)
     vio._typers.type_with_fallback.side_effect = subprocess.CalledProcessError(1, ["x", TEXT])
-    vio._process(np.ones(16000, np.float32), vio._generation, 1)
+    vio._finish(np.ones(16000, np.float32), vio._generation, 1, 1.0)
     with patch("voiceio.history.last_text", return_value=None):
         vio.paste_last()
         assert typed == [(TEXT,)]
         vio._typers.type_with_fallback.side_effect = None
-        vio._process(np.ones(16000, np.float32), vio._generation, 2)
+        vio._finish(np.ones(16000, np.float32), vio._generation, 2, 1.0)
         vio.paste_last()
     assert len(typed) == 1        # delivered since: nothing kept
     watch.assert_clean(spawned="could not type")
@@ -135,7 +135,7 @@ def test_batch_decode_fails(watch, error):
     vio = _make_vio(streaming=False)
     vio.engine.transcribe.side_effect = error
     vio.engine.final_pass.return_value.__enter__.return_value.transcribe.side_effect = error
-    vio._process(np.ones(16000, np.float32), vio._generation, 1)
+    vio._finish(np.ones(16000, np.float32), vio._generation, 1, 1.0)
     watch.assert_clean(logged=type(error).__name__)
 
 

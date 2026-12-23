@@ -272,7 +272,7 @@ def test_f12_batch_cancel_after_claim_is_a_no_op():
     typed = []
     vio._typers.type_with_fallback = lambda text: (vio.cancel(), typed.append(text))
     with patch.object(vio.engine, "commit"):
-        vio._process(np.full(16000, 0.1, np.float32), gen, rid)
+        vio._finish(np.full(16000, 0.1, np.float32), gen, rid, 1.0)
     assert typed == ["hi there"]
     assert not sm.cancelled, "a cancel after the claim must leave no entry behind"
 
@@ -533,7 +533,7 @@ def test_f31_app_keeps_undelivered_text_in_history():
     gen, rid, _ = sm.stop_recording(streaming=True)
     with patch.object(vio.engine, "commit") as commit, \
             patch.object(vio, "_notify_delivery_failed") as notify:
-        vio._finalize_streaming(session, None, 1.0, gen, rid)
+        vio._finish(None, gen, rid, 1.0, session=session)
     assert commit.call_args.args[0] == "final words"
     assert commit.call_args.kwargs["extra"]["delivery_failed"] is True
     notify.assert_called_once()
@@ -570,7 +570,7 @@ def test_f35_superseded_batch_result_goes_to_history():
         text="older words", raw="older words", segments=(), latency={}, abort=False))
     vio._typers.type_with_fallback = MagicMock()
     with patch.object(vio.engine, "commit") as commit:
-        vio._process(np.full(16000, 0.1, np.float32), gen, rid)
+        vio._finish(np.full(16000, 0.1, np.float32), gen, rid, 1.0)
     vio._typers.type_with_fallback.assert_not_called()
     assert commit.call_args.args[0] == "older words"
     assert commit.call_args.kwargs["extra"]["superseded"] is True

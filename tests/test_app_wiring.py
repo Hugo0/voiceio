@@ -197,12 +197,12 @@ class TestStateMachine:
         release = threading.Event()
         seen = []
 
-        def fake_finalize(session, audio, elapsed, gen, rid, speech=None):
+        def fake_finish(audio, gen, rid, *rest):
             finalizing.set()
             release.wait(5)
             seen.append((gen == vio._generation, rid == vio._recording))
 
-        with patch.object(vio, "_finalize_streaming", side_effect=fake_finalize):
+        with patch.object(vio, "_finish", side_effect=fake_finish):
             vio.on_hotkey()          # stop A
             assert finalizing.wait(5)
             vio._last_hotkey = time.monotonic() - 5.0

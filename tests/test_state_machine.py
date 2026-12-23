@@ -183,7 +183,7 @@ def _make_vio(streaming: bool = True):
 
 class TestFinalizeExceptionSafety:
     def test_finalize_exception_releases_ibus_and_exits_finalizing(self):
-        """An exception inside _finalize_streaming must never strand the daemon
+        """An exception inside _finish must never strand the daemon
         in FINALIZING or leak the IBus claim / spool file."""
         vio = _make_vio(streaming=True)
         session = MagicMock()
@@ -541,15 +541,15 @@ class TestAdversarialConcurrencyRegressions:
         vio.recorder.stop.return_value = np.zeros(16000, dtype=np.float32)
 
         fin_done = threading.Event()
-        orig_finalize = vio._finalize_streaming
+        orig_finish = vio._finish
 
         def tracked(*args):
             try:
-                orig_finalize(*args)
+                orig_finish(*args)
             finally:
                 fin_done.set()
 
-        vio._finalize_streaming = tracked
+        vio._finish = tracked
         vio._do_stop()
         assert in_pipeline.wait(2), "pipeline stage never entered"
 
@@ -561,7 +561,7 @@ class TestAdversarialConcurrencyRegressions:
         release_pipeline.set()
 
         assert cancel_done.wait(2), "deadlock in cancel()"
-        assert fin_done.wait(2), "deadlock in _finalize_streaming()"
+        assert fin_done.wait(2), "deadlock in _finish()"
         assert vio._state is DaemonState.IDLE
 
     def test_do_stop_recorder_exception_never_strands_finalizing(self):

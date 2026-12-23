@@ -378,7 +378,7 @@ def test_stop_passes_the_speech_spans_to_the_finalizer():
     calls = []
     vio._output_thread = lambda target, *args: calls.append(args)
     vio._do_stop()
-    assert calls[0][-1] is spans
+    assert calls[0][4] is spans
 
 
 def test_batch_decode_is_trimmed():
@@ -390,7 +390,7 @@ def test_batch_decode_is_trimmed():
     spans.mark(0, SR, True)
     spans.mark(SR, 3 * SR, False)
     spans.press = SR
-    vio._process(np.zeros(3 * SR, np.float32), vio._generation, speech=spans)
+    vio._finish(np.zeros(3 * SR, np.float32), vio._generation, 0, 3.0, spans)
     assert len(vio.engine.transcribe.call_args.args[0]) == SR + PAD
 
 
@@ -402,5 +402,5 @@ def test_batch_decodes_whole_when_the_vad_heard_no_speech():
     spans = SpeechSpans(SR)
     spans.mark(0, 3 * SR, False)
     spans.press = SR
-    vio._process(np.zeros(3 * SR, np.float32), vio._generation, speech=spans)
+    vio._finish(np.zeros(3 * SR, np.float32), vio._generation, 0, 3.0, spans)
     assert len(vio.engine.transcribe.call_args.args[0]) == 3 * SR

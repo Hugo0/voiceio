@@ -1079,14 +1079,14 @@ class VoiceIO:
             session.set_is_current(lambda g=gen: self._get_sm().generation == g)
             # Finalize in background. Pass audio snapshot — session no longer
             # touches the recorder. Generation check cancels if superseded.
-            self._output_thread(self._finalize_streaming, session, audio, elapsed, gen, rid,
-                                speech)
+            self._output_thread(self._finish, audio, gen, rid, elapsed, speech, session)
         elif not self._streaming:
             log.info("Stopped recording (%.1fs)", elapsed)
             if audio is not None:
-                # _process owns deactivation (its finally block).
-                self._output_thread(self._process, audio, gen, rid, self._recording_bias,
-                                    speech)
+                # _finish owns deactivation (its finally block).
+                self._output_thread(self._finish, audio, gen, rid,
+                                    len(audio) / self.recorder.sample_rate, speech, None,
+                                    self._recording_bias)
             else:
                 # No processing thread will run — release the source here.
                 self._context_titles_map().pop(rid, None)
@@ -1201,11 +1201,14 @@ class VoiceIO:
 
     # ── Background work ─────────────────────────────────────────────────
 
-    def _finalize_streaming(
-        self, session: StreamingSession, audio: np.ndarray | None,
-        elapsed: float, gen: int, rid: int, speech: SpeechSpans | None = None,
+    def _finish(
+        self, audio: np.ndarray | None, gen: int, rid: int, secs: float,
+        speech: SpeechSpans | None = None, session: StreamingSession | None = None,
+        bias: Bias | None = None,
     ) -> None:
-        """Run final transcription and commit in background thread."""
+        """The end of a dictation, in its own thread: decode, type, keep. A
+        streaming session types its own text as it decodes; without one (batch
+        mode) it is typed here."""
         t_final = time.monotonic()
         extra: dict = {}
         classified = False
@@ -1214,9 +1217,11 @@ class VoiceIO:
                 context_title = self._context_titles_map().pop(
                     rid, getattr(self, "_context_title", None),
                 )
+                if gen in self._get_sm().cancelled:
+                    return   # before its audio is saved; consumed below
             # Snappy clipboard: make the best-so-far text pasteable the moment
             # the user stops, instead of after the (possibly long) final decode.
-            if (self.cfg.output.copy_to_clipboard == "live"
+            if (session is not None and self.cfg.output.copy_to_clipboard == "live"
                     and not self._typers.pastes_from_clipboard and session.interim_text):
                 from voiceio import clipboard_read
                 clipboard_read.copy_text(session.interim_text)
@@ -1225,118 +1230,26 @@ class VoiceIO:
                 extra["stop_press_sample"] = speech.press
             if self.cfg.data.capture_context:
                 extra["context"] = context_title
-            # This recording's context for its post-processing, set when its
-            # final pipeline runs, never one a newer stop set meanwhile.
-            session.set_final_context(lambda: self.engine.final_pass(context_title))
-            final_text = session.stop(audio, speech)
-            with self._hotkey_lock:
-                if self._finalizing is session:
-                    self._finalizing = None
-                disposition = self._get_sm().classify_final_output(gen)
-                classified = True
-            if disposition is OutputDisposition.CANCELLED:
-                self._discard_cancelled_audio(extra)
-                log.info("Cancelled dictation discarded")
-                return
-            if disposition is OutputDisposition.SUPERSEDED:
-                # A later recording has already stopped: this output is stale, but
-                # the user's words must not vanish — keep them in history.
-                log.info("Finalize superseded (gen %d, current %d): %s saved to history only",
-                         gen, self._generation, describe_transcript(final_text))
-                if final_text:
-                    # Older than the dictation that superseded it: kept, but
-                    # never the one `paste-last` types.
-                    extra["superseded"] = True
-                    self.engine.commit(final_text, raw=session.raw_final_text,
-                                       duration=elapsed, extra=extra)
-                return
-            if session.delivery_failed and final_text:
-                extra["delivery_failed"] = True
-                self._undelivered = final_text
-                self._notify_delivery_failed()
-            elif final_text:
-                self._undelivered = ""
-            if final_text:
-                self._copy_result_async(final_text)
-                self._play_feedback(final_text)
-                latency = dict(session.final_latency)
-                # stop-to-commit: what the user actually waits for
-                latency["finalize_total"] = round(time.monotonic() - t_final, 3)
-                extra["latency"] = latency
-                self.engine.commit(final_text, raw=session.raw_final_text,
-                                   segments=session.final_segments, duration=elapsed, extra=extra)
-                from voiceio import retention
-                trace_entry = {
-                    "ts": time.time(),
-                    "audio": extra.get("audio"),
-                    "duration": round(elapsed, 2),
-                    "latency": latency,
-                    # Snapshot: a timed-out worker join means the thread may
-                    # still be appending while we serialize.
-                    "passes": list(session.trace),
-                }
-                if "stop_press_sample" in extra:
-                    trace_entry["stop_press_sample"] = extra["stop_press_sample"]
-                retention.save_trace(self.cfg.data, trace_entry)
-            log.info("Streaming done (%.1fs): %s", elapsed, describe_transcript(final_text))
-            self._warn_if_nothing_captured(final_text, gen)
-        except Exception:
-            log.exception("Streaming finalization failed")
-        finally:
-            session.finish_output()
-            # Always clear finalizing handle, consume any cancelled entry +
-            # retained WAV, release IBus + spool, and exit FINALIZING so an
-            # exception can never strand the daemon or leak cancelled data.
-            discard_audio = False
-            with self._hotkey_lock:
-                if self._finalizing is session:
-                    self._finalizing = None
-                if not classified:
-                    discard_audio = (
-                        self._get_sm().classify_final_output(gen)
-                        is OutputDisposition.CANCELLED
-                    )
-            if discard_audio:
-                self._discard_cancelled_audio(extra)
-            self._end_recording(rid)
-            with self._hotkey_lock:
-                sm = self._get_sm()
-                if sm.finish_finalizing(gen):
-                    self._publish_state(sm.state)
-                    tray.set_processing(False)
-
-    def _process(self, audio: np.ndarray, gen: int, rid: int = 0,
-                 bias: Bias | None = None, speech: SpeechSpans | None = None) -> None:
-        """Batch transcription (non-streaming mode)."""
-        extra: dict = {}
-        classified = False
-        try:
-            with self._hotkey_lock:
-                sm = self._get_sm()
-                if gen in sm.cancelled:
-                    sm.cancelled.discard(gen)
-                    classified = True
-                    self._context_titles_map().pop(rid, None)
+            if session is not None:
+                from voiceio.core.engine import Transcript
+                # This recording's context for its post-processing, set when its
+                # final pipeline runs, never one a newer stop set meanwhile.
+                session.set_final_context(lambda: self.engine.final_pass(context_title))
+                text = session.stop(audio, speech)
+                result = Transcript(text, session.raw_final_text, session.final_segments,
+                                    session.final_latency)
+            else:
+                # Trailing silence makes decoders hallucinate (see SpeechSpans).
+                voiced = audio[:speech.voiced_end(0, len(audio))] if speech else audio
+                if not len(voiced):
+                    log.info("No speech heard: nothing typed")
                     return
-                # Superseded before its decode: still decoded, into history.
-                context_title = self._context_titles_map().pop(
-                    rid, getattr(self, "_context_title", None),
-                )
-            extra = self._retention_extra(audio)
-            if speech is not None and speech.press is not None:
-                extra["stop_press_sample"] = speech.press
-            if self.cfg.data.capture_context:
-                extra["context"] = context_title
-            # Trailing silence makes decoders hallucinate (see SpeechSpans).
-            voiced = audio[:speech.voiced_end(0, len(audio))] if speech else audio
-            if not len(voiced):
-                log.info("No speech heard: nothing typed")
-                return
-            with self.engine.final_pass(context_title):
-                result = self.engine.transcribe(voiced, bias=bias)
-            # Superseded by a newer recording, cancelled, or a voice command
-            # discarded it: do not touch the typer.
+                with self.engine.final_pass(context_title):
+                    result = self.engine.transcribe(voiced, bias=bias)
+                text = "" if result.abort else result.text   # a voice command dropped it
             with self._hotkey_lock:
+                if self._finalizing is session:
+                    self._finalizing = None
                 sm = self._get_sm()
                 disposition = sm.classify_final_output(gen)
                 classified = True
@@ -1346,51 +1259,84 @@ class VoiceIO:
                     sm.end_batch(gen)
             if disposition is OutputDisposition.CANCELLED:
                 self._discard_cancelled_audio(extra)
-                return
-            if result.abort or not result.text:
+                log.info("Cancelled dictation discarded")
                 return
             if disposition is OutputDisposition.SUPERSEDED:
-                extra["superseded"] = True
-                self.engine.commit(result.text, raw=result.raw, segments=result.segments,
-                                   duration=len(audio) / self.recorder.sample_rate, extra=extra)
-                log.info("Batch result superseded: %s saved to history only",
-                         describe_transcript(result.text))
+                # A later recording has already stopped: this output is stale, but
+                # the user's words must not vanish. Kept, but never the one
+                # `paste-last` types.
+                log.info("Dictation superseded (gen %d, current %d): %s saved to history only",
+                         gen, self._generation, describe_transcript(text))
+                if text:
+                    extra["superseded"] = True
+                    self.engine.commit(text, raw=result.raw, duration=secs, extra=extra,
+                                       segments=() if session is not None else result.segments)
                 return
-            extra["latency"] = result.latency
-            try:
-                self._typers.type_with_fallback(result.text)
-            except Exception as e:
-                # Decoded but not typed: keep it (history, paste-last).
-                log.error("Typing the dictation failed (%s); kept in history",
-                          type(e).__name__)
-                extra["delivery_failed"] = True
-                self._undelivered = result.text
-                self.engine.commit(result.text, raw=result.raw, segments=result.segments,
-                                   duration=len(audio) / self.recorder.sample_rate, extra=extra)
-                self._notify_delivery_failed()
-                return
-            self._undelivered = ""
-            self._copy_result_async(result.text)
-            self._play_feedback(result.text)
-            self.engine.commit(result.text, raw=result.raw, segments=result.segments,
-                               duration=len(audio) / self.recorder.sample_rate, extra=extra)
-            log.info("Typed: %s", describe_transcript(result.text))
+            if text:
+                delivered = self._type_batch(text) if session is None else not session.delivery_failed
+                self._undelivered = "" if delivered else text
+                if not delivered:
+                    extra["delivery_failed"] = True
+                    self._notify_delivery_failed()
+                if delivered or session is not None:
+                    self._copy_result_async(text)
+                    self._play_feedback(text)
+                extra["latency"] = latency = dict(result.latency)
+                if session is not None:
+                    # stop-to-commit: what the user actually waits for
+                    latency["finalize_total"] = round(time.monotonic() - t_final, 3)
+                self.engine.commit(text, raw=result.raw, segments=result.segments,
+                                   duration=secs, extra=extra)
+                if session is not None:
+                    self._save_trace(session, extra, secs)
+            log.info("Dictation done (%.1fs): %s", secs, describe_transcript(text))
+            if session is not None:
+                self._warn_if_nothing_captured(text, gen)
         except Exception:
-            log.exception("Processing failed")
+            log.exception("Finishing the dictation failed")
         finally:
-            discard_audio = False
+            # Whatever happened: consume a cancelled entry and its saved audio,
+            # release IBus and the spool, and leave FINALIZING, so an exception
+            # can never strand the daemon or leak cancelled data.
+            if session is not None:
+                session.finish_output()
             with self._hotkey_lock:
                 sm = self._get_sm()
-                if not classified:
-                    discard_audio = (
-                        sm.classify_final_output(gen) is OutputDisposition.CANCELLED
-                    )
+                if self._finalizing is session:
+                    self._finalizing = None
+                cancelled = not classified and (
+                    sm.classify_final_output(gen) is OutputDisposition.CANCELLED)
                 sm.end_batch(gen)
-                self._show_bubble()
-            if discard_audio:
+                if session is None:
+                    self._show_bubble()   # streaming: with its state, below
+            if cancelled:
                 self._discard_cancelled_audio(extra)
-            # Release the IBus input source after the batch commit (or failure).
             self._end_recording(rid)
+            with self._hotkey_lock:
+                if sm.finish_finalizing(gen):
+                    self._publish_state(sm.state)
+                    tray.set_processing(False)
+
+    def _type_batch(self, text: str) -> bool:
+        try:
+            self._typers.type_with_fallback(text)
+            return True
+        except Exception as e:
+            log.error("Typing the dictation failed (%s); kept in history", type(e).__name__)
+            return False
+
+    def _save_trace(self, session: StreamingSession, extra: dict, secs: float) -> None:
+        from voiceio import retention
+        entry = {
+            "ts": time.time(), "audio": extra.get("audio"), "duration": round(secs, 2),
+            "latency": extra["latency"],
+            # Snapshot: a timed-out worker join means the thread may still be
+            # appending while we serialize.
+            "passes": list(session.trace),
+        }
+        if "stop_press_sample" in extra:
+            entry["stop_press_sample"] = extra["stop_press_sample"]
+        retention.save_trace(self.cfg.data, entry)
 
     # ── Text-to-speech ─────────────────────────────────────────────
 
