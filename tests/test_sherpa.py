@@ -339,8 +339,10 @@ def test_every_downloaded_model_pins_valid_sha256s():
 
 
 def test_parakeet_pins_both_the_reuploaded_and_the_old_archive():
-    # Hugo0/voiceio#9: sherpa-onnx re-uploaded both archives on 2026-11-07.
+    # Hugo0/voiceio#9: sherpa-onnx re-uploaded both archives on 2026-11-07,
+    # and v3 again on 2026-12-14 (k2-fsa/sherpa-onnx#4510).
     v3 = catalog.info(catalog.PARAKEET_V3).sha256s
+    assert "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1" in v3
     assert "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9" in v3
     assert "5793d0fd397c5778d2cf2126994d58e9d56b1be7c04d13c7a15bb1b4eafb16bf" in v3
     v2 = catalog.info(catalog.PARAKEET).sha256s

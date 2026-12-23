@@ -82,10 +82,13 @@ CATALOG: tuple[ModelInfo, ...] = (
               notes="the default for the other 24 European languages it covers; v2 stays the "
                     "English default (trained on English only, lower English WER)",
               url=f"{_SHERPA_RELEASES}/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
-              # Re-uploaded upstream 2026-11-07 (Hugo0/voiceio#9); the old one stays valid.
-              sha256=("1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9",
+              # Re-uploaded upstream 2026-12-14 with a better encoder (29 fp32
+              # convolutions, fewer dropped words: k2-fsa/sherpa-onnx#4510) and
+              # 2026-11-07 (Hugo0/voiceio#9); the older ones stay valid.
+              sha256=("a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1",
+                      "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9",
                       "5793d0fd397c5778d2cf2126994d58e9d56b1be7c04d13c7a15bb1b4eafb16bf"),
-              size_mb=487),
+              size_mb=488),
     ModelInfo("small", "faster-whisper", "244M", "MIT", BiasMode.HOTWORDS | BiasMode.PROMPT,
               notes="~5x realtime on a laptop CPU; hotwords cap ~35 terms; "
                     "the model `voiceio learn` fine-tunes"),
