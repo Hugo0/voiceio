@@ -330,7 +330,7 @@ def _plain_numbers(toks: list[Token], lang: Language) -> list[Fact]:
         if any(c.isdigit() for c in word):
             following = toks[i + 1].word if i + 1 < len(toks) else ""
             values, end = _digits(word), i + 1
-            scale = _SCALES.get(following) or (word.endswith("k") and word[:-1].isdigit() and 1000)
+            scale = _SCALES.get(following) or (re.fullmatch(r"\d+(\.\d+)?k", word) and 1000)
             if scale and len(values) == 1 and _as_number(values[0]) is not None:
                 values = [_scaled(values[0], scale)]
                 end += following in _SCALES
@@ -342,6 +342,9 @@ def _plain_numbers(toks: list[Token], lang: Language) -> list[Fact]:
                 end += 1
             while toks[end - 1].word in ("a", "and"):
                 end -= 1
+            decimal = numbers._match_decimal([t.word + "," * t.pause for t in toks], i)
+            if decimal is not None and decimal[0][0].isdigit():     # "two point five thousand"
+                end = i + decimal[1] - decimal[0].rstrip(",").endswith("%")
             spoken = " ".join(t.word + "," * t.pause for t in toks[i:end])
             before = toks[i - 1].word if i else ""
             for w in tokens(numbers.convert_numbers(spoken)):
