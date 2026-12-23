@@ -363,6 +363,7 @@ class VoiceIO:
         # TTS (text-to-speech)
         self._tts_engine = None
         self._tts_player = None
+        self._reading: threading.Event | None = None   # set to stop the read-aloud
         self._announcer = None
         from voiceio.spool import Spool
         self._spool = Spool()
@@ -1391,10 +1392,14 @@ class VoiceIO:
     # ── Text-to-speech ─────────────────────────────────────────────
 
     def on_tts_hotkey(self) -> None:
-        """Toggle TTS: if playing, cancel. Otherwise read clipboard and speak."""
+        """Toggle TTS: if speaking (or still making the speech), cancel.
+        Otherwise read clipboard and speak."""
         if self._tts_player is None or self._tts_engine is None:
             return
-        if self._tts_player.is_playing():
+        reading, self._reading = self._reading, None
+        if reading is not None or self._tts_player.is_playing():
+            if reading is not None:
+                reading.set()
             self._tts_player.cancel()
             tray.set_processing(False)
             log.info("TTS: cancelled")
@@ -1407,19 +1412,26 @@ class VoiceIO:
         if self._state == _State.RECORDING:
             log.warning("TTS: speaking while recording — mic will pick up audio")
         tray.set_processing(True)
-        threading.Thread(target=self._speak, args=(text,), daemon=True).start()
+        self._reading = threading.Event()
+        threading.Thread(target=self._speak, args=(text, self._reading), daemon=True).start()
 
-    def _speak(self, text: str) -> None:
+    def _speak(self, text: str, stop: threading.Event) -> None:
         """Synthesize and play text (runs in background thread)."""
+        from voiceio.tts.base import SynthesisStopped
         try:
             audio, sample_rate = self._tts_engine.synthesize(
-                text, self.cfg.tts.voice, self.cfg.tts.speed,
+                text, self.cfg.tts.voice, self.cfg.tts.speed, stop=stop,
             )
-            self._tts_player.play(audio, sample_rate)
+            if not stop.is_set():
+                self._tts_player.play(audio, sample_rate)
+        except SynthesisStopped:
+            pass
         except Exception:
             log.exception("TTS synthesis/playback failed")
         finally:
-            tray.set_processing(False)
+            if self._reading is stop:
+                self._reading = None
+                tray.set_processing(False)
 
     def _notify_delivery_failed(self) -> None:
         try:

@@ -155,6 +155,43 @@ def test_shutting_down_stops_a_running_synthesis():
     asyncio.run(go())
 
 
+# ── the read-aloud key ───────────────────────────────────────────────────
+
+def test_the_read_aloud_key_stops_speech_that_is_still_being_made(monkeypatch):
+    """A second press used to start a second reading beside the first."""
+    from voiceio import clipboard_read
+    from voiceio.app import VoiceIO
+    from voiceio.config import Config
+
+    monkeypatch.setattr(clipboard_read, "read_text", lambda: "A long text.")
+    made, stopped = threading.Event(), threading.Event()
+
+    def synthesize(text, voice, speed, stop=None):
+        made.set()
+        if stop.wait(SLOW):
+            stopped.set()
+            raise SynthesisStopped
+        return np.zeros(1, np.int16), 16000
+
+    vio = VoiceIO.__new__(VoiceIO)
+    vio.cfg = Config()
+    vio._reading = None
+    vio._tts_engine = SimpleNamespace(synthesize=synthesize)
+    vio._tts_player = MagicMock()
+    vio._tts_player.is_playing.return_value = False   # nothing to hear yet
+
+    vio.on_tts_hotkey()
+    assert made.wait(SOON)
+    vio.on_tts_hotkey()
+    assert stopped.wait(SOON)
+    vio._tts_player.play.assert_not_called()
+
+    made.clear()
+    vio.on_tts_hotkey()               # and the next press reads again
+    assert made.wait(SOON)
+    vio.on_tts_hotkey()
+
+
 # ── the engines ──────────────────────────────────────────────────────────
 
 def _set() -> threading.Event:
