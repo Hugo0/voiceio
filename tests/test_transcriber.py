@@ -380,9 +380,7 @@ def worker(monkeypatch, tmp_path):
         go.unlink(missing_ok=True)
 
         def press():
-            while t._reader is None:    # until the decode waits
-                time.sleep(0.01)
-            time.sleep(0.1)
+            time.sleep(0.3)     # the decode waits by now, for as long as it takes
             os.kill(os.getpid(), signal.SIGINT)
         with pytest.raises(KeyboardInterrupt):
             threading.Thread(target=press, daemon=True).start()
@@ -420,6 +418,5 @@ def test_a_decode_after_ctrl_c_gets_its_own_answer(worker, warm, presses):
 def test_ctrl_c_during_a_restart_leaves_no_half_started_worker(worker):
     worker.started[0].kill()
     worker.started[0].wait()
-    worker.t._reader = None
     worker.interrupt(worker.t)      # before the new worker says READY
     assert worker.t.decode(np.zeros(1000, np.float32)).text.startswith("answer 1")
