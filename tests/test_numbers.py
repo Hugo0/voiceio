@@ -1,6 +1,8 @@
 """Tests for number word to digit conversion."""
 from __future__ import annotations
 
+import random
+from decimal import Decimal
 
 from voiceio.numbers import convert_numbers
 
@@ -149,12 +151,39 @@ class TestDecimals:
         assert convert_numbers("twenty five point five") == "25.5"
         assert convert_numbers("one hundred and two point five") == "102.5"
         assert convert_numbers("one point twenty five") == "1.25"
-        assert convert_numbers("one two point five") == "one 2.5"   # two numbers
+        assert convert_numbers("a hundred point five") == "100.5"
 
     def test_with_a_unit(self):
         assert convert_numbers("up two point five percent.") == "up 2.5%."
         assert convert_numbers("two point five million users") == "2.5 million users"
         assert convert_numbers("a ten point five inch screen") == "a 10.5 inch screen"
+
+    def test_with_a_scale(self):
+        for said, written in (
+                ("Two point five thousand people", "2500 people"),
+                ("twelve point three four five thousand", "12,345"),
+                ("one point five million and two point five million", "1.5 million and 2.5 million"),
+                ("five million and two point five million", "5 million and 2.5 million"),
+                ("the one point five million users", "the 1.5 million users"),
+                ("at one point two hundred people left", "at one point 200 people left"),
+                ("a two point five point lead", "a 2.5 point lead")):
+            assert convert_numbers(said) == written
+
+    def test_an_address_is_whole(self):
+        for said in ("one nine two point one six eight point zero point one",
+                     "one hundred ninety two point one hundred sixty eight point zero point one",
+                     "one hundred and ninety two point one hundred and sixty eight point oh point one",
+                     "one ninety two point one sixty eight point zero point one"):
+            assert convert_numbers(f"Ping {said}.") == "Ping 192.168.0.1."
+
+    def test_what_is_not_clear_stays_in_words(self):
+        for text in ("one two point five", "one nine nine nine point one", "two point five hundred",
+                     "one three two point four point one", "nineteen ninety nine point five",
+                     "nine nine nine point one point one point one", "two point five twenty",
+                     "at one point five million people watched", "five million two point five million",
+                     "one point two point three million", "two point one two three four thousand",
+                     "at one point two point five million left", "two point five million two"):
+            assert convert_numbers(text) == text
 
     def test_versions(self):
         assert convert_numbers("version one point two point three") == "version 1.2.3"
@@ -177,3 +206,86 @@ class TestDecimals:
 
     def test_other_languages_pass(self):
         assert convert_numbers("two point five", language="es") == "two point five"
+
+
+# ── any number with a "point" keeps its value, or stays in words ─────────
+
+_ONES = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+         "fifteen sixteen seventeen eighteen nineteen").split()
+_TENS = "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()
+
+
+def _spell(n: int, with_and: bool = False) -> str:
+    for size, name in ((10**9, "billion"), (10**6, "million"), (1000, "thousand"), (100, "hundred")):
+        if n >= size:
+            rest = _spell(n % size, with_and) if n % size else ""
+            joint = " and " if with_and and n % size < 100 else " "
+            return f"{_spell(n // size, with_and)} {name}" + (joint + rest if rest else "")
+    if n < 20:
+        return _ONES[n]
+    return _TENS[n // 10] + (f" {_ONES[n % 10]}" if n % 10 else "")
+
+
+def _digits(rng, text: str) -> str:
+    return " ".join(rng.choice(["zero", "oh"]) if d == "0" else _ONES[int(d)] for d in text)
+
+
+def _number(rng) -> tuple[str, str]:
+    """(said, written)"""
+    kind = rng.choice(["decimal", "scaled", "version", "address"])
+    n = rng.randrange(rng.choice([10, 100, 1000, 100_000 if kind == "decimal" else 1000]))
+    said = _spell(n, rng.random() < 0.5)
+    if kind == "address":
+        parts = [rng.randrange(256) for _ in range(4)]
+        return " point ".join(rng.choice([_spell(p, rng.random() < 0.5), _digits(rng, str(p))
+                                          if p >= 100 else _spell(p)]) for p in parts), \
+            ".".join(map(str, parts))
+    if kind == "version":
+        parts = [rng.randrange(100) for _ in range(rng.choice([3, 5]))]
+        return " point ".join(map(_spell, parts)), ".".join(map(str, parts))
+    fraction = "".join(rng.choice("0123456789") for _ in range(rng.randrange(1, 4)))
+    said += " point " + _digits(rng, fraction)
+    whole = f"{n:,}" if n >= 10_000 else str(n)
+    if kind == "decimal":
+        return said, f"{whole}.{fraction}"
+    scale = rng.choice(["thousand", "million", "billion"])
+    if scale == "thousand":
+        value = int(Decimal(f"{n}.{fraction}") * 1000)
+        return f"{said} thousand", f"{value:,}" if value >= 10_000 else str(value)
+    return f"{said} {scale}", f"{whole}.{fraction} {scale}"
+
+
+def test_a_random_number_keeps_its_value_or_its_words():
+    rng = random.Random(7)
+    converted = 0
+    for _ in range(4000):
+        numbers = [_number(rng) for _ in range(rng.randrange(1, 4))]
+        joint = rng.choice([" people and ", " or ", ", ", ". "])
+        said = joint.join(["We counted " + numbers[0][0], *(s for s, _ in numbers[1:])]) + "."
+        got = convert_numbers(said)[len("We counted "):-1].split(joint)
+        assert len(got) == len(numbers), said
+        for (words, written), out in zip(numbers, got):
+            assert out in (words, written), said
+            converted += out == written
+    assert converted > 5000     # of about 8000: it is not all left in words
+
+
+def test_random_number_words_are_never_half_converted():
+    """No digits next to number words that could belong to them."""
+    rng = random.Random(11)
+    vocabulary = [*_ONES, *_TENS[2:], "hundred", "thousand", "million", "point", "point", "point",
+                  "point", "and", "oh"]
+    number_words = set(vocabulary) - {"and", "point"}
+    for _ in range(20_000):
+        said = " ".join(rng.choice(vocabulary) for _ in range(rng.randrange(3, 10)))
+        out = convert_numbers(said).split()
+        for k, token in enumerate(out):
+            if "." not in token:
+                continue
+            after = out[k + 1:k + 2]
+            if after in (["million"], ["billion"]):
+                after = out[k + 2:k + 3]
+            # An "oh" before it is a sigh.
+            beside = [w for w in out[max(k - 1, 0):k] if w != "oh"] + after
+            assert not any(w in number_words or w[0].isdigit() for w in beside), (said, out)
+            assert out[max(k - 1, 0):k] != ["point"] or k == 1 or out[k - 2] == "and", (said, out)
