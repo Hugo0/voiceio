@@ -197,7 +197,8 @@ async def handle_ws_transcribe(request: web.Request) -> web.WebSocketResponse:
         {"type":"ready","sample_rate":16000,"format":"pcm_s16le","channels":1}
         {"type":"partial","text":...,"audio_secs":...}
         {"type":"final","text":...,"raw":...,"audio_secs":...,"ms":...,
-         "cut_short":false}
+         "cut_short":false}   ("failed":true too when a decode failed: "text"
+                              is then what was understood before it)
         {"type":"error","error":...}
 
     The final frame is sent before the socket closes. A stream that sends
@@ -315,7 +316,7 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
             audio = audio[:int(cfg.max_audio_secs * SAMPLE_RATE)]
         secs = len(audio) / SAMPLE_RATE if audio is not None else 0.0
 
-        text = ""
+        text, failed = "", False
         try:
             if started:
                 # stop() joins the worker thread through a final beam-search decode:
@@ -324,9 +325,10 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
                     text = await loop.run_in_executor(
                         app[EXECUTOR], session.stop, audio,
                     )
+                    failed = bool(session.final_latency.get("decode_failed"))
                 except Exception as exc:  # noqa: BLE001
                     log.exception("streaming finalization failed")
-                    text = session.interim_text
+                    text, failed = session.interim_text, True
                     if not ws.closed:
                         try:
                             await ws.send_json({
@@ -349,14 +351,15 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
                     "ms": round((time.monotonic() - t0) * 1000),
                     "cut_short": bool(cut_short),
                     **({"why": cut_short} if cut_short else {}),
+                    **({"failed": True} if failed else {}),
                 })
             except (ConnectionError, RuntimeError):
                 pass
         if text:   # after the reply: retention must not add to the user's wait
             await loop.run_in_executor(app[EXECUTOR], runtime.commit, audio, text,
                                        session.raw_final_text or "")
-        log.info("streaming %.1fs audio → %s%s", secs, describe_transcript(text),
-                 f" (cut short: {cut_short})" if cut_short else "")
+        log.info("streaming %.1fs audio → %s%s%s", secs, describe_transcript(text),
+                 f" (cut short: {cut_short})" if cut_short else "", " (decode failed)" if failed else "")
         if not ws.closed:
             try:
                 await ws.close()

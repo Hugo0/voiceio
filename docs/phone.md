@@ -9,7 +9,16 @@ scripts/sync_personalization.sh myserver [--model]   # push vocab, corrections, 
 scripts/pull_phone_dictation.sh myserver             # pull retained WAVs -> voiceio learn import
 ```
 
+`/ws/transcribe` is one dictation: 16 kHz mono signed 16-bit little-endian audio, then `{"type":"stop"}`, answered by a `final`. `"failed":true` in it means that the decoder failed: `text` is what it had understood before, maybe `""`, and not silence.
+
 ## Hands-free conversation (`WS /ws/conversation`)
+
+This is new and not yet tried with many phones. Measured so far:
+
+- where turns end, on recorded calls in English and Spanish (table below);
+- times, with a synthetic voice on servers with 4 CPUs, Parakeet and Whisper small: from the end of a finished sentence to `end_of_turn` 0.58 to 0.67 s, to `final` 0.77 to 0.94 s (medians).
+
+Not measured: real phones and their microphones, noisy rooms, other languages.
 
 One socket, many turns, no button: the server hears where a turn ends. Send audio as binary frames, 16 kHz mono signed 16-bit little-endian, any frame size up to 1 MB. Sending nothing between turns is fine, for hours; then start again about half a second before the first word.
 

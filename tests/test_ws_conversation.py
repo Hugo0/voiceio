@@ -16,6 +16,7 @@ pytest.importorskip("aiohttp", reason="server extra not installed")
 from aiohttp import WSMsgType, WSServerHandshakeError  # noqa: E402
 from aiohttp.test_utils import TestClient  # noqa: E402
 
+from voiceio.core.decoders.base import DecodeError  # noqa: E402
 from voiceio.server import app as server_app  # noqa: E402
 from voiceio.server import conversation  # noqa: E402
 from voiceio.server.config import ServerConfig  # noqa: E402
@@ -168,6 +169,20 @@ def test_pongs_do_not_keep_a_stalled_dictation_alive(decoder):
             finally:
                 task.cancel()
     assert serve(go, stall_secs=0.4)["cut_short"] is True
+
+
+@pytest.mark.parametrize("fails", [True, False])
+def test_a_dictation_says_that_its_decode_failed(decoder, fails):
+    decoder.transcribe.side_effect = DecodeError("timeout") if fails else None
+
+    async def go(client):
+        async with client.ws_connect("/ws/transcribe") as ws:
+            await ws.send_bytes(SPEECH)
+            await ws.send_json({"type": "stop"})
+            return (await until(ws, "final"))[-1]
+    final = serve(go)
+    assert final["text"] == ("" if fails else SECRET) and final["cut_short"] is False
+    assert final.get("failed", False) is fails
 
 
 def test_a_client_that_leaves_a_slow_decoder_frees_the_place(decoder):

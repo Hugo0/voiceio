@@ -47,6 +47,7 @@ class FakeSession:
         self._on_interim = on_interim
         self._interims = interims
         self.raw_final_text = "hello world raw"
+        self.final_latency = {}
         self.interim_text = ""
         self.started = False
         self.stopped_with = None

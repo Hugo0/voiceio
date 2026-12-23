@@ -8,7 +8,7 @@ talking to an assistant, every pause marked as the end of the turn or not.
 Runs the server's own `Conversation` with its voice detector and its turn-end
 model, but no decoder, so the text holds nothing back. "cut" is the share of
 the pauses inside a turn (0.2 to 5 s) in which the turn ended, "wait" the time
-from the end of speech to end_of_turn.
+from the end of speech to end_of_turn. The results are in docs/phone.md.
 """
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ _FILES = {"en": ("en/validation-00000-of-00002", "en/validation-00001-of-00002")
 
 class NoDecoder:
     interim_text = raw_final_text = ""
+    final_latency: dict = {}
 
     def __init__(self, *_):
         pass

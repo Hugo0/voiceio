@@ -244,7 +244,7 @@ class VocabularyLoader:
 
     def __init__(self, model_cfg: ModelConfig, *, usage: bool = True):
         self._model_cfg = model_cfg
-        self.usage = usage      # False: file order, and nothing is counted
+        self.usage = usage      # False: file order, and nothing of what was said is kept
         self._mtime: float | None = None
         self._stats_mtime: float | None = None
         self._budget: int | None = None
@@ -326,15 +326,16 @@ class NearMisses:
 
     The decoder's hotwords get most terms right; what is left is mostly this.
     A word the language has is never touched, nor one as close to two terms.
-    `keep` are more words that are right as they are."""
+    `keep` are more words that are right as they are. `remember=False`: the
+    words looked up are forgotten after each text."""
 
-    def __init__(self, terms: list[str], keep: list[str], language: str):
+    def __init__(self, terms: list[str], keep: list[str], language: str, *, remember: bool = True):
         self._language = language
         self._known = {w.lower() for t in (*terms, *keep) for w in _WORD.findall(t)}
         self._targets = list({
             w.lower(): w for t in terms for w in _WORD.findall(t)
             if len(w) >= _MIN_LETTERS and (w == t or w != w.lower())}.values())
-        self._seen: dict[str, str | None] = {}
+        self._seen: dict[str, str | None] | None = {} if remember else None
 
     def _listed(self, word: str) -> str | None:
         from voiceio.wordfreq import levenshtein, zipf
@@ -354,11 +355,13 @@ class NearMisses:
         return found
 
     def apply(self, text: str) -> str:
+        seen = {} if self._seen is None else self._seen
+
         def spell(m: re.Match) -> str:
             word = m.group()
             if len(word) < _MIN_LETTERS:
                 return word
-            if word not in self._seen:
-                self._seen[word] = self._listed(word)
-            return self._seen[word] or word
+            if word not in seen:
+                seen[word] = self._listed(word)
+            return seen[word] or word
         return _WORD.sub(spell, text)

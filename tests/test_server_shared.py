@@ -17,6 +17,7 @@ pytest.importorskip("aiohttp", reason="server extra not installed")
 from aiohttp.test_utils import TestClient  # noqa: E402
 
 from voiceio import config  # noqa: E402
+from voiceio.core.engine import Engine  # noqa: E402
 from voiceio.server import app as server_app  # noqa: E402
 from voiceio.server import runtime as runtime_module  # noqa: E402
 from voiceio.server.app import build_app  # noqa: E402
@@ -217,6 +218,16 @@ def test_a_shared_server_keeps_nothing_anyone_said(monkeypatch):
     assert after == before      # no usage counts, no history, no recording
 
 
+@pytest.mark.parametrize("usage", [True, False])
+def test_the_spelling_of_listed_terms_remembers_no_words_of_a_shared_server(usage):
+    config.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    (config.CONFIG_DIR / "vocabulary.txt").write_text("Quillhaven\n")
+    engine = Engine.from_config(config.Config(), decoder=FakeDecoder(), prefix=False, usage=usage)
+    assert "Quillhaven" in engine.pipeline("My swordfish is in Quilhaven.").text
+    stage = next(s for s in engine.pipeline.stages if s.name == "vocabulary")
+    assert ("swordfish" in repr(vars(stage._built[1]))) is usage
+
+
 def test_without_it_the_server_learns_as_before(monkeypatch):
     """The same requests do leave traces: the test above can fail."""
     biases, before, after, health = _use_every_route(monkeypatch, shared=False)
@@ -229,13 +240,11 @@ def test_without_it_the_server_learns_as_before(monkeypatch):
     assert any(n.endswith(".wav") or n.endswith(".flac") for n in names)
 
 
-def test_a_turn_without_a_full_stop_is_no_example_for_the_next(monkeypatch):
+def test_a_text_without_a_full_stop_is_no_example_for_the_next(monkeypatch):
     """Whisper copies the style of its prompt, so one would do for all that follow."""
     monkeypatch.setitem(globals(), "SAID", SAID.rstrip("."))
     biases, _, after, _ = _use_every_route(monkeypatch, shared=False)
-    # Five requests; the last two were turns, and only the three before them
-    # are in the prompt.
-    assert biases[-1].prompt.count("swordfish") == 3
+    assert {b.prompt for b in biases} == {None}
     assert any(p.name == "vocab_stats.json" for p in after)     # still counted
 
 
