@@ -145,7 +145,7 @@ C["wispr-flow"] = dict(
         ("Does Wispr Flow work offline?",
          "No. Its documentation says transcription always occurs in the cloud and needs an internet connection. voiceio decodes on your computer and works offline after downloading the model once."),
         ("Does voiceio clean up filler words like Wispr Flow?",
-         "voiceio removes filler sounds, turns spoken numbers into digits and handles dictation commands with rules. An optional LLM pass (text only, off by default) can polish the final transcript. It does not offer Wispr's Command Mode or formatting per app."),
+         "Yes, on your own computer. It drops um and uh and turns spoken numbers into digits. At the level \"clean\" (voiceio polish clean, English) \"at 3, no wait, 4\" becomes \"at 4\", and repeated words go. The level \"polish\" adds a language model of your choice, and refuses its edit when it drops a \"not\" or changes a number or a name you did not correct. voiceio style on fits the text to the app: no final full stop in chat, plain commands in a terminal. On GNOME with Wayland it does not see browsers and other apps that hide from it. It has no Command Mode, and Wispr's model rewrites more freely."),
         ("How much does Wispr Flow cost?",
          "As listed on wisprflow.ai/pricing on {checked}: a free plan with a weekly dictation limit, Pro at $15 per user per month ($12 billed yearly), Growth from $23 ($18 yearly), and custom Enterprise pricing. voiceio is free."),
     ],
