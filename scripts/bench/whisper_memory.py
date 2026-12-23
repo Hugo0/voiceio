@@ -15,6 +15,7 @@ words said after a cut that is still being decoded.
 from __future__ import annotations
 
 import argparse
+import os
 import random
 import re
 import statistics
@@ -26,8 +27,20 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from decoder_memory import RATE, speech  # noqa: E402
 
+import voiceio  # noqa: E402
 from voiceio.config import ModelConfig  # noqa: E402
 from voiceio.core.decoders import build_decoder  # noqa: E402
+
+
+def use_one_tree() -> None:
+    """Make the worker processes import the same voiceio as this one. Up to
+    1.27.0 they start with `python -m`, which looks in the current folder
+    before PYTHONPATH: started in a checkout, they ran the checkout's code
+    whichever version was asked for."""
+    tree = Path(voiceio.__file__).resolve().parents[1]
+    os.environ["PYTHONPATH"] = str(tree)
+    os.chdir(tree)
+    print(f"voiceio from {tree}", flush=True)
 
 
 def own_mb(transcriber) -> int:
@@ -80,6 +93,7 @@ def main() -> None:
     ap.add_argument("--rounds", type=int, default=0, help="both processes, as dictations use them")
     ap.add_argument("--shared", type=float, default=0.0)
     args = ap.parse_args()
+    use_one_tree()
     cfg = ModelConfig()
     cfg.name, cfg.device = args.model, "cpu"
     dec = build_decoder(cfg)
