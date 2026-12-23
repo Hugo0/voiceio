@@ -193,7 +193,7 @@ def note_decodes(decoder, emit: Events):
                     emit("decode", start=t0, secs=round(time.monotonic() - t0, 3), lane=lane,
                          final=True, audio=round(len(audio) / RATE, 2))
             one.decode_once = decode_once
-    if getattr(decoder, "draft", None) is not None:
+    if hasattr(decoder, "final"):   # Parakeet's draft lane is the decoder itself
         watch("draft", decoder.draft)
         watch("final", decoder.final)
     else:
