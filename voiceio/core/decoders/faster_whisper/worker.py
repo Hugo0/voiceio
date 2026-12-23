@@ -111,6 +111,40 @@ def _transcribe(model: WhisperModel, audio: np.ndarray, kwargs: dict) -> list:
         return list(segs)
 
 
+def _clean(segs: list) -> bool:
+    from voiceio.learn.metrics import count_repetitions
+    # A loop can also span several short segments that each look fine.
+    return not (any(_failed(s) for s in segs)
+                or count_repetitions(" ".join(s.text for s in segs)))
+
+
+# The encoder always gets 30 s, most of it padding for a short clip, and that
+# is where a short decode spends its time. It takes less, but not just the
+# speech: with 1 s of padding `small` said whole sentences twice (19% of the
+# words wrong). With 5 s, and at least 10 s in all, it matched the full window
+# (4.1% against 4.2%, 150 LibriSpeech clips) in 0.73 s instead of 1.66 s.
+_FRAMES_PER_SEC = 100
+_WINDOW_SECS = 30
+_PAD_SECS = 5
+_MIN_WINDOW_SECS = 10
+
+
+def decode_draft(model: WhisperModel, audio: np.ndarray, kwargs: dict) -> list:
+    """`decode` for text that is only shown, not kept: the encoder sees the
+    speech and a little padding. A result that looks failed is decoded again
+    the full way. Not when the language is to be detected: that is untested."""
+    secs = max(_MIN_WINDOW_SECS, math.ceil(len(audio) / 16000) + _PAD_SECS)
+    if secs >= _WINDOW_SECS or not kwargs.get("language"):
+        return decode(model, audio, kwargs)
+    full = model.encode
+    model.encode = lambda features: full(features[..., :secs * _FRAMES_PER_SEC])
+    try:
+        segs = _transcribe(model, audio, {**kwargs, "temperature": 0.0})
+    finally:
+        del model.encode    # the instance's; the class has the real one
+    return segs if _clean(segs) else decode(model, audio, kwargs)
+
+
 def decode(model: WhisperModel, audio: np.ndarray, kwargs: dict) -> list:
     """Transcribe; with hotwords, never let the fallback *sample* with them.
 
@@ -123,11 +157,8 @@ def decode(model: WhisperModel, audio: np.ndarray, kwargs: dict) -> list:
     """
     if not kwargs.get("hotwords"):
         return _transcribe(model, audio, kwargs)
-    from voiceio.learn.metrics import count_repetitions
     segs = _transcribe(model, audio, {**kwargs, "temperature": 0.0})
-    # A loop can also span several short segments that each look fine.
-    if not (any(_failed(s) for s in segs)
-            or count_repetitions(" ".join(s.text for s in segs))):
+    if _clean(segs):
         return segs
     return _transcribe(model, audio, {**kwargs, "hotwords": None,
                                       "max_new_tokens": max_new_tokens(
@@ -215,7 +246,7 @@ def main() -> None:
             vad_filter=True,
             vad_parameters={"min_silence_duration_ms": 300},
         )
-        seg_list = decode(model, audio, kwargs)
+        seg_list = (decode_draft if options.get("draft") else decode)(model, audio, kwargs)
         text = " ".join(s.text.strip() for s in seg_list).strip()
         segments = [
             {

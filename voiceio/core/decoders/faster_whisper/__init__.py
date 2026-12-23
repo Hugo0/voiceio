@@ -238,7 +238,8 @@ class Transcriber:
 
             audio = normalize_audio(audio)
             audio_b64 = base64.b64encode(audio.tobytes()).decode("ascii")
-            req = {"audio_b64": audio_b64, "options": {"beam_size": self._cfg.beam_size if final else 1}}
+            req = {"audio_b64": audio_b64, "options": {
+                "beam_size": self._cfg.beam_size if final else 1, "draft": not final}}
             # Cap the combined prompt. initial_prompt (recent transcripts) and
             # `context` (streaming's frozen-text tail) are both bounded in CHARS
             # by their callers, but nothing bounded their SUM in tokens — and
