@@ -3,12 +3,17 @@ from __future__ import annotations
 
 import sys
 import time
+from typing import TYPE_CHECKING
 
 from voiceio.setup.hotkey import _test_hotkey
 from voiceio.setup.languages import WHISPER_LANGUAGES
 from voiceio.setup.ui import Spinner, _ask_choice
 from voiceio.ui import BOLD, CYAN, DIM, GREEN, RESET, YELLOW
 
+if TYPE_CHECKING:
+    from voiceio.config import Config, ModelConfig
+    from voiceio.core.decoders.base import Decoder
+    from voiceio.core.engine import Engine
 
 MODELS = [
     ("tiny", "75 MB", "Fastest, basic accuracy"),
@@ -94,19 +99,6 @@ def _install_sherpa() -> bool:
     return True
 
 
-class _SherpaModel:
-    """The wizard's mic test calls faster-whisper's `transcribe`; give a
-    sherpa-onnx decoder that shape."""
-
-    def __init__(self, decoder):
-        self._decoder = decoder
-
-    def transcribe(self, audio, **_):
-        import types
-        text = self._decoder.decode(audio, final=True).text
-        return [types.SimpleNamespace(text=text)], None
-
-
 # The language menu: English, the most used Whisper languages by name, then
 # "type any code" and auto-detect. Every Whisper language is reachable through
 # OTHER_LANGUAGE (voiceio/setup/languages.py).
@@ -126,90 +118,154 @@ def language_menu(current: str = "") -> list[tuple[str, str]]:
     return list(LANGUAGES)
 
 
-_cached_model = None
-_cached_model_name: str | None = None
-# The language a sherpa/cohere model was built for (None for Whisper, which
-# takes the language per call): a cached build is only reused for that language.
-_cached_model_language: str | None = None
+# The one speech model this process holds, with the settings it was built with:
+# the microphone test and the selftest at the end of setup share it.
+_loaded: tuple[ModelConfig, Decoder] | None = None
 
 
-def _get_or_load_model(model_name: str | None = None, language: str | None = None):
-    """Get or load a whisper model. Caches in module global. `language`: the
-    wizard's in-progress choice, which the final config does not have yet."""
-    global _cached_model, _cached_model_name, _cached_model_language
-
+def _model_config(name: str | None, language: str | None) -> ModelConfig:
+    """The user's own [model] settings (device, compute_type, ...), with the
+    wizard's in-progress answers, which the config file does not have yet."""
     import dataclasses
+
     from voiceio.config import ModelConfig, load
     try:
-        model_cfg = load().model
+        cfg = load().model
     except Exception:  # a broken config.toml: setup is about to rewrite it
-        model_cfg = ModelConfig()
-    if model_name is None:
-        model_name = model_cfg.name
-    language = language or model_cfg.language
+        cfg = ModelConfig()
+    return dataclasses.replace(cfg, name=name or cfg.name, language=language or cfg.language,
+                               decode_lanes=1)
 
-    if (_cached_model is not None and _cached_model_name == model_name
-            and _cached_model_language in (None, language)):
-        return _cached_model
+
+def _loaded_for(cfg: ModelConfig) -> Decoder | None:
+    """The model in memory, if it is the one `cfg` describes."""
+    import dataclasses
+
+    from voiceio.core.decoders.catalog import is_sherpa_cohere, runtime_of
+    if _loaded is None:
+        return None
+    have, decoder = _loaded
+    if runtime_of(cfg.name) == "sherpa-onnx" and not is_sherpa_cohere(cfg.name):
+        have = dataclasses.replace(have, language=cfg.language)   # Parakeet isn't told it
+    return decoder if have == cfg else None
+
+
+def _build(cfg: ModelConfig) -> Decoder:
+    """build_decoder, out of reach of Ctrl-C: that ends the microphone test,
+    and the terminal sends it to Whisper's process as well. A process inherits
+    the signals blocked in the thread that starts it."""
+    import signal
+    import threading
+
+    from voiceio.core.decoders import build_decoder
+    done: list = []
+
+    def run() -> None:
+        if hasattr(signal, "pthread_sigmask"):
+            signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+        try:
+            done.append((build_decoder(cfg), None))
+        except Exception as e:  # noqa: BLE001 — raised again below
+            done.append((None, e))
+    t = threading.Thread(target=run, daemon=True, name="setup-model")
+    t.start()
+    t.join()
+    decoder, error = done[0]
+    if error is not None:
+        raise error
+    return decoder
+
+
+def _get_or_load_model(name: str | None = None, language: str | None = None) -> Decoder:
+    """The decoder the daemon would run for model `name` (default: the
+    configured one), loaded at most once. `language`: see _model_config."""
+    global _loaded
+    import dataclasses
 
     from voiceio.core.decoders.catalog import runtime_of
-    if runtime_of(model_name) in ("sherpa-onnx", "cohere"):
-        from voiceio.core.decoders import build_decoder
-        # The user's [model] settings (device, compute_type), not defaults:
-        # a bare ModelConfig would run a device="cpu" model on the GPU. These
-        # runtimes fix their language at build time (not per call), so use the
-        # wizard's in-progress language, not just the saved one.
-        _cached_model = _SherpaModel(build_decoder(
-            dataclasses.replace(model_cfg, name=model_name, language=language)))
-        _cached_model_name = model_name
-        _cached_model_language = language
-        return _cached_model
-
-    from voiceio.core.decoders.faster_whisper.worker import load_model
-    # Cache-first, falling back to the network — which is what makes this the
-    # download path too (_download_model calls here for a not-yet-cached model).
-    _cached_model = load_model(model_name)
-    _cached_model_name = model_name
-    _cached_model_language = None
-    return _cached_model
+    cfg = _model_config(name, language)
+    if (decoder := _loaded_for(cfg)) is not None:
+        return decoder
+    release_cached_model()   # one model in memory at a time
+    try:
+        decoder = _build(cfg)
+    except Exception:
+        # Settings this machine can't run now (a GPU that is full or gone) must
+        # not end setup before the config is written: the selftest reports them.
+        plain = dataclasses.replace(cfg, device="cpu", compute_type="int8")
+        if (runtime_of(cfg.name) != "faster-whisper"
+                or cfg in (plain, dataclasses.replace(plain, device="auto"))):
+            raise
+        cfg, decoder = plain, _build(plain)
+    _loaded = cfg, decoder
+    return decoder
 
 
 def release_cached_model() -> None:
-    """Free the wizard's model (mic test) before something else loads one:
-    the end-of-setup selftest would otherwise hold two copies at once."""
-    global _cached_model, _cached_model_name, _cached_model_language
-    model, _cached_model = _cached_model, None
-    _cached_model_name = _cached_model_language = None
-    if isinstance(model, _SherpaModel):
+    """Free the model before something else loads one: the daemon's start would
+    otherwise hold two copies at once."""
+    global _loaded
+    loaded, _loaded = _loaded, None
+    if loaded is not None:
         try:
-            model._decoder.close()
+            loaded[1].close()
         except Exception:  # noqa: BLE001
             pass
-    del model
-    import gc
-    gc.collect()
+        from voiceio import memory
+        memory.give_back()   # Parakeet left 500 MB of freed pages in this process
 
 
-def _download_model(model_name: str, language: str | None = None) -> bool:
-    """Download the whisper model with a spinner."""
+def selftest_engine(cfg: Config) -> Engine:
+    """The selftest's Engine on the model setup already loaded, if that is the
+    one `cfg` asks for; else on a new one."""
+    from voiceio.core.engine import Engine
+    decoder = _loaded_for(cfg.model)
+    if decoder is None:
+        release_cached_model()
+    return Engine.from_config(cfg, decoder=decoder, lanes=1, prefix=False)
+
+
+def _fetch_model(name: str) -> bool:
+    """Put the model's files on disk, without loading them. True at once when
+    they are complete, and for a runtime that fetches them as it loads."""
+    from voiceio import selftest
+    from voiceio.core.decoders import check_runtime
+    from voiceio.core.decoders.catalog import runtime_of
+    if runtime_of(name) == "cohere" or selftest.model_downloaded(name):
+        return True
     print(f"  {DIM}This only happens once. The model is cached locally.{RESET}")
-
-    with Spinner(f"Downloading model '{model_name}'...") as sp:
+    with Spinner(f"Downloading model '{name}'...") as sp:
         try:
-            # Suppress HuggingFace "unauthenticated requests" warning during download
-            import logging
-            hf_logger = logging.getLogger("huggingface_hub")
-            prev_level = hf_logger.level
-            hf_logger.setLevel(logging.ERROR)
-            try:
-                _get_or_load_model(model_name, language)
-            finally:
-                hf_logger.setLevel(prev_level)
-            sp.ok(f"Model '{model_name}' ready!")
-            return True
-        except Exception as e:
+            check_runtime(name)   # no download it couldn't use
+            selftest._download(name)
+        except Exception as e:  # noqa: BLE001
             sp.fail(f"Download failed: {e}")
             return False
+        sp.ok(f"Model '{name}' downloaded")
+    return True
+
+
+def _load_model(name: str, language: str | None = None) -> bool:
+    """Load the model, with a spinner; at once when it is in memory."""
+    from voiceio import selftest
+    if _loaded_for(_model_config(name, language)) is not None:
+        return True
+    verb = "Loading" if selftest.model_downloaded(name) else "Downloading"
+    with Spinner(f"{verb} model '{name}'...") as sp:
+        try:
+            with selftest.quiet_hub():
+                _get_or_load_model(name, language)
+        except Exception as e:  # noqa: BLE001
+            sp.fail(f"Could not load model '{name}': {selftest._short(e)}\n"
+                    f"    Fix: {selftest._fix_for(e, name)}")
+            return False
+        sp.ok(f"Model '{name}' ready!")
+    return True
+
+
+def _download_model(name: str, language: str | None = None) -> bool:
+    """Get model `name` ready to use, downloaded first if needed."""
+    return _fetch_model(name) and _load_model(name, language)
 
 
 # The mic test's timing. Silence ends the test only once something has been
@@ -281,8 +337,7 @@ def _streaming_test(model=None, language: str | None = None, device: str | None 
         cfg = load()
         language = cfg.model.language
 
-    lang = language if language != "auto" else None
-    lang_str = lang or "en"
+    lang_str = language if language != "auto" else "en"
 
     audio_chunks: list[np.ndarray] = []
     silent_time = 0.0       # seconds of audio below the threshold, in a row
@@ -357,8 +412,7 @@ def _streaming_test(model=None, language: str | None = None, device: str | None 
                 continue
 
             # Transcribe everything so far
-            segments, _ = model.transcribe(audio, language=lang, beam_size=5, vad_filter=True)
-            text = " ".join(seg.text.strip() for seg in segments).strip()
+            text = model.decode(audio, final=True).text
             # Light cleanup for streaming preview (capitalization, punctuation spacing)
             text = cleanup(text, lang_str)
 
@@ -388,9 +442,7 @@ def _streaming_test(model=None, language: str | None = None, device: str | None 
     if audio_chunks:
         audio = np.concatenate(audio_chunks, axis=0).flatten()
         if len(audio) >= sample_rate * 0.3:
-            segments, _ = model.transcribe(audio, language=lang, beam_size=5, vad_filter=True)
-            final_text = " ".join(seg.text.strip() for seg in segments).strip()
-            final_text = cleanup(final_text, lang_str)
+            final_text = cleanup(model.decode(audio, final=True).text, lang_str)
             if final_text and final_text != last_text:
                 if last_text_len > 0:
                     sys.stdout.write("\b" * last_text_len + " " * last_text_len + "\b" * last_text_len)

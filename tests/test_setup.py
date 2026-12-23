@@ -840,8 +840,7 @@ def test_wizard_model_load_honours_configured_device(cfg_paths, monkeypatch):
         '[model]\nname = "cohere-transcribe-2.0-nano"\n'
         'device = "cpu"\ncompute_type = "bf16"\n'
     )
-    monkeypatch.setattr(speech, "_cached_model", None)
-    monkeypatch.setattr(speech, "_cached_model_name", None)
+    monkeypatch.setattr(speech, "_loaded", None)
     captured = {}
 
     def fake_build(model_cfg, lanes=None):
@@ -862,8 +861,7 @@ def test_wizard_model_load_uses_wizard_language(cfg_paths, monkeypatch):
     cfg_paths.write_text(
         '[model]\nname = "cohere-transcribe-2.0-nano"\nlanguage = "ja"\ndevice = "cpu"\n'
     )
-    monkeypatch.setattr(speech, "_cached_model", None)
-    monkeypatch.setattr(speech, "_cached_model_name", None)
+    monkeypatch.setattr(speech, "_loaded", None)
     captured = {}
 
     def fake_build(model_cfg, lanes=None):
@@ -881,16 +879,15 @@ def test_wizard_model_download_survives_malformed_config(cfg_paths, monkeypatch)
     existing config.toml is malformed, so _write_config can repair it."""
     cfg_paths.parent.mkdir(parents=True, exist_ok=True)
     cfg_paths.write_text("[model\nname = ???")
-    monkeypatch.setattr(speech, "_cached_model", None)
-    monkeypatch.setattr(speech, "_cached_model_name", None)
+    monkeypatch.setattr(speech, "_loaded", None)
+    monkeypatch.setattr("voiceio.selftest.model_downloaded", lambda name: True)
     loaded = {}
 
-    def fake_load_model(name, *a, **k):
-        loaded["name"] = name
+    def fake_build(model_cfg, lanes=None):
+        loaded["name"] = model_cfg.name
         return MagicMock()
 
-    monkeypatch.setattr("voiceio.core.decoders.faster_whisper.worker.load_model",
-                        fake_load_model)
+    monkeypatch.setattr("voiceio.core.decoders.build_decoder", fake_build)
     assert speech._download_model("small") is True
     assert loaded["name"] == "small"
 
@@ -898,9 +895,7 @@ def test_wizard_model_download_survives_malformed_config(cfg_paths, monkeypatch)
 def test_wizard_model_cache_rebuilds_for_another_language(cfg_paths, monkeypatch):
     """A sherpa/cohere build is fixed to one language: asking for the same
     model in another language must rebuild it, not reuse the cached one."""
-    monkeypatch.setattr(speech, "_cached_model", None)
-    monkeypatch.setattr(speech, "_cached_model_name", None)
-    monkeypatch.setattr(speech, "_cached_model_language", None)
+    monkeypatch.setattr(speech, "_loaded", None)
     built = []
 
     def fake_build(model_cfg, lanes=None):

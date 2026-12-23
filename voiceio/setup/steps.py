@@ -13,8 +13,8 @@ from voiceio.setup.configfile import _record_cloud_consent, _write_config
 from voiceio.setup.extras import _run_advanced_options, _setup_ollama, _tts_demo
 from voiceio.setup.hotkey import _setup_gnome_shortcut, _test_hotkey, _wm_bind_lines
 from voiceio.setup.speech import (
-    OTHER_LANGUAGE, _download_model, _get_or_load_model, _streaming_test, default_choice,
-    language_menu, model_choices,
+    OTHER_LANGUAGE, _download_model, _fetch_model, _get_or_load_model, _load_model,
+    _streaming_test, default_choice, language_menu, model_choices,
 )
 from voiceio.setup.languages import language_name, normalize_language
 from voiceio.setup.system import _check_system, _preflight_deps, _wait_for_service_ready
@@ -112,12 +112,9 @@ def run_wizard() -> None:
     _step_llm(state)             # 6
     _step_advanced(state)        # 7
     _step_finalize(state)        # 8
-    # One model in memory at a time: the wizard's copy goes before the
-    # selftest loads its own, and the daemon (a third) starts after it.
     from voiceio.selftest import after_setup
-    from voiceio.setup.speech import release_cached_model
-    release_cached_model()
-    result = after_setup(interactive=True)
+    result = after_setup(interactive=True, build=speech.selftest_engine)
+    speech.release_cached_model()   # the daemon loads its own copy
     if state.autostart and not state.app_missing:
         if not getattr(result, "model_loaded", True):
             print(f"  {YELLOW}ℹ{RESET}  The model isn't fully downloaded yet: the service downloads it "
@@ -354,17 +351,20 @@ def _step_model(state: SetupState) -> None:
         state.model_name = models[model_idx][0]
 
     # Download immediately
-    if not _download_model(state.model_name, state.language):
+    if not _fetch_model(state.model_name):
+        sys.exit(1)
+    # Quick mic test + satisfaction loop to try different models
+    test = _ask_yn("Test it with your microphone?")
+    # Loaded once for this setup: in the user's language for that test, else in
+    # English for the selftest's clip. A model that can't run is known now.
+    if not _load_model(state.model_name, state.language if test else "en"):
         sys.exit(1)
 
-    # Quick mic test + satisfaction loop to try different models
-    if _ask_yn("Test it with your microphone?"):
+    if test:
         def _stt_demo_fn(idx: int) -> bool:
             name = models[idx][0]
-            # Already-downloaded models are cached; only download new ones
-            if speech._cached_model_name != name:
-                if not _download_model(name, state.language):
-                    return False
+            if not _download_model(name, state.language):
+                return False
             result = _streaming_test(model=_get_or_load_model(name, state.language),
                                      language=state.language)
             return bool(result)

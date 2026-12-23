@@ -17,8 +17,10 @@ see selftest-en.txt) is English, so the decode runs with language "en".
 """
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import difflib
+import logging
 import re
 import time
 import wave
@@ -127,8 +129,9 @@ def model_downloaded(name: str) -> bool | None:
         return None
     try:
         from faster_whisper.utils import download_model
-        download_model(name, local_files_only=True)
-        return True
+        d = Path(download_model(name, local_files_only=True))
+        # A cut download leaves the snapshot directory without them.
+        return (d / "model.bin").is_file() and any(d.glob("vocabulary.*"))
     except Exception:  # noqa: BLE001 — not cached (or not a valid name)
         return False
 
@@ -232,6 +235,18 @@ def model_size(name: str) -> str:
     return sizes.get(name) or sizes.get(base, "")
 
 
+@contextlib.contextmanager
+def quiet_hub():
+    """No Hugging Face "unauthenticated requests" warning during a download."""
+    hf = logging.getLogger("huggingface_hub")
+    prev = hf.level
+    hf.setLevel(logging.ERROR)
+    try:
+        yield
+    finally:
+        hf.setLevel(prev)
+
+
 def _download(name: str) -> None:
     """Fetch a model that is not on disk (raises on failure)."""
     from voiceio.core.decoders.catalog import info, runtime_of
@@ -240,15 +255,9 @@ def _download(name: str) -> None:
         from voiceio.core.decoders import fetch
         fetch.download(name)
     elif rt == "faster-whisper":
-        import logging
         from faster_whisper.utils import download_model
-        hf = logging.getLogger("huggingface_hub")
-        prev = hf.level
-        hf.setLevel(logging.ERROR)
-        try:
+        with quiet_hub():
             download_model(name)
-        finally:
-            hf.setLevel(prev)
     # Other runtimes fetch on first load.
 
 
@@ -541,11 +550,13 @@ def _health():
     return health, missing, [p for p, _, _ in config.check_permissions()]
 
 
-def after_setup(*, interactive: bool, progress: Callable[..., None] | None = None) -> Result:
+def after_setup(*, interactive: bool, progress: Callable[..., None] | None = None,
+                build=None) -> Result:
     """End of `voiceio setup`: model + transcribe on the saved config, never a
-    download, never fatal. Prints `voiceio heard: "…"` or the failing stage."""
+    download, never fatal. Prints `voiceio heard: "…"` or the failing stage.
+    `build`: Engine factory, on the model setup has in memory."""
     try:
-        result = run(download=False, typers=False, out=lambda _line: None)
+        result = run(download=False, typers=False, out=lambda _line: None, build=build)
     except Exception as e:  # noqa: BLE001 — setup must finish regardless
         result = Result([Stage("model", False, f"selftest crashed: {_short(e)}", REPORT_CMD,
                                public=f"selftest crashed ({_kind(e)})")])

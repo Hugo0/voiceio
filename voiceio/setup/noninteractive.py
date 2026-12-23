@@ -8,7 +8,9 @@ from voiceio.config import CONFIG_PATH
 from voiceio.setup.configfile import _record_cloud_consent, _write_config
 from voiceio.setup.hotkey import _setup_gnome_shortcut
 from voiceio.setup.languages import normalize_language
-from voiceio.setup.speech import _download_model, default_choice, model_choices
+from voiceio.setup.speech import (
+    _download_model, default_choice, model_choices, release_cached_model, selftest_engine,
+)
 from voiceio.setup.system import _check_system
 
 
@@ -151,8 +153,9 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
         _progress("model", name=model, status="skipped", reason="'system unusable'")
     elif answers.get("download_model", True):
         _progress("model", name=model, status="downloading")
-        if not _download_model(model, language):
-            return _fail("model", f"could not download model '{model}'", 7)
+        # Loaded once, here, in the language of the selftest's clip.
+        if not _download_model(model, "en"):
+            return _fail("model", f"could not download or load model '{model}'", 7)
         _progress("model", name=model, status="ready")
     else:
         _progress("model", name=model, status="ready")
@@ -193,9 +196,8 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
 
     # ── First-dictation selftest (model + bundled clip; never downloads) ──
     from voiceio.selftest import after_setup
-    from voiceio.setup.speech import release_cached_model
-    release_cached_model()   # the download step's copy: one model at a time
-    selftest = after_setup(interactive=False, progress=_progress)
+    selftest = after_setup(interactive=False, progress=_progress, build=selftest_engine)
+    release_cached_model()   # the daemon loads its own copy
     downloads = bool(answers.get("download_model", True))
     # Downloads off: only a model the selftest loaded offline may be started
     # (or set to start at login); anything else would fetch it on start.

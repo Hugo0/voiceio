@@ -10,6 +10,7 @@ import types
 import numpy as np
 import pytest
 
+from voiceio.core.decoders.base import Bias, DecodeResult
 from voiceio.setup import speech
 
 SR = 16000
@@ -70,11 +71,12 @@ class _Model:
     def __init__(self):
         self.calls = 0
 
-    def transcribe(self, audio, **_):
+    def decode(self, audio, *, final=False, bias=Bias()):
+        assert final   # the text the user would keep
         self.calls += 1
         if np.max(np.abs(audio), initial=0.0) > 1e-3:
-            return [types.SimpleNamespace(text="hello world")], None
-        return [], None
+            return DecodeResult("hello world")
+        return DecodeResult("")
 
 
 @pytest.fixture
