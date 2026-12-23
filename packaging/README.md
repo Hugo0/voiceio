@@ -4,6 +4,10 @@
 
 `/usr/lib/voiceio/voiceio-packaged` (`deb`|`rpm`|`aur`) tells voiceio the package manager owns the install (no `~/.local/bin` symlinks, no pip upgrades).
 
+## What goes in
+
+`requirements.txt` lists every bundled Python package with its exact version and SHA-256 sums; the build takes nothing else (`--require-hashes`). Refresh it before a release with `packaging/lock.sh` (it skips versions younger than a week) and read the diff.
+
 ## Local builds
 
 ```bash

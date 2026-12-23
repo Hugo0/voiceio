@@ -30,13 +30,15 @@ optdepends=(
 # Prebuilt wheels: stripping can corrupt their patchelf-ed libraries.
 options=('!strip' '!debug')
 source=("https://files.pythonhosted.org/packages/py3/${_name::1}/python-voiceio/${_name}-${pkgver}-py3-none-any.whl"
-        "build-bundle.sh")
+        "build-bundle.sh"
+        "requirements.txt")
 noextract=("${_name}-${pkgver}-py3-none-any.whl")
 sha256sums=('1bc82e8de97c833f44ae216969851e5369d9cf5eaed9a9628d16d2e6c91acb9a'
-            '72c0cf73afdd409266b3f98ecab7823a5f14f2215d7ca44ff45fa8f3af895660')
+            '72c0cf73afdd409266b3f98ecab7823a5f14f2215d7ca44ff45fa8f3af895660'
+            '0000000000000000000000000000000000000000000000000000000000000000')
 
 build() {
-  # Fetches CPython and the Python dependencies from PyPI.
+  # Fetches CPython, and the Python dependencies requirements.txt lists from PyPI.
   UV_CACHE_DIR="$srcdir/uv-cache" \
     bash "$srcdir/build-bundle.sh" "$srcdir/root" "$srcdir/${_name}-${pkgver}-py3-none-any.whl" aur
 }

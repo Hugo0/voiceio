@@ -21,7 +21,9 @@ pkgbase = voiceio
 	options = !debug
 	source = https://files.pythonhosted.org/packages/py3/p/python-voiceio/python_voiceio-1.11.0-py3-none-any.whl
 	source = build-bundle.sh
+	source = requirements.txt
 	sha256sums = 1bc82e8de97c833f44ae216969851e5369d9cf5eaed9a9628d16d2e6c91acb9a
 	sha256sums = 72c0cf73afdd409266b3f98ecab7823a5f14f2215d7ca44ff45fa8f3af895660
+	sha256sums = 0000000000000000000000000000000000000000000000000000000000000000
 
 pkgname = voiceio

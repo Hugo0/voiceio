@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Push PKGBUILD, .SRCINFO and build-bundle.sh to the AUR (voiceio).
+# Push PKGBUILD, .SRCINFO, build-bundle.sh and requirements.txt to the AUR (voiceio).
 #
 #   packaging/aur/publish.sh
 #
@@ -12,10 +12,11 @@ repo=${AUR_REPO:-ssh://aur@aur.archlinux.org/voiceio.git}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 git clone -q "$repo" "$work/aur"
-# -L: build-bundle.sh is a symlink here; the AUR needs the file.
-cp -L "$here/PKGBUILD" "$here/.SRCINFO" "$here/build-bundle.sh" "$work/aur/"
+# -L: the last two are symlinks here; the AUR needs the files.
+cp -L "$here/PKGBUILD" "$here/.SRCINFO" "$here/build-bundle.sh" \
+    "$here/requirements.txt" "$work/aur/"
 cd "$work/aur"
-git add PKGBUILD .SRCINFO build-bundle.sh
+git add PKGBUILD .SRCINFO build-bundle.sh requirements.txt
 if git diff --cached --quiet; then
     echo "AUR already up to date"
     exit 0

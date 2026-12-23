@@ -5,7 +5,8 @@
 #
 # Lays out DESTDIR/usr/lib/voiceio: a standalone CPython (python-build-standalone,
 # fetched by uv) with voiceio[desktop,tts,sherpa] and all its Python dependencies
-# installed into it, plus /usr/bin/voiceio and /usr/bin/voiceio-toggle symlinks.
+# installed into it, in the versions and with the SHA-256 sums that
+# requirements.txt next to this script lists (packaging/lock.sh), plus /usr/bin/voiceio and /usr/bin/voiceio-toggle symlinks.
 #
 # Why bundle the interpreter instead of using the distro's python3: the heavy
 # dependencies (ctranslate2, onnxruntime, PyAV, tokenizers) are binary wheels
@@ -22,7 +23,6 @@
 # installs into it, and "upgrade/uninstall with your package manager" hints).
 #
 # Needs: uv, a C compiler and kernel headers (evdev has no binary wheel).
-# Env: VOICEIO_PYTHON (default 3.12), VOICEIO_EXTRAS (default desktop,tts,sherpa).
 set -euo pipefail
 
 if [[ $# -ne 3 ]]; then
@@ -34,10 +34,8 @@ wheel=$(realpath "$2")
 packager=$3
 
 prefix=/usr/lib/voiceio
-pyver=${VOICEIO_PYTHON:-3.12}
-# sherpa: nothing can be pip-installed into a package later, and without it a
-# package only has Whisper, several times slower to put text down than Parakeet.
-extras=${VOICEIO_EXTRAS:-desktop,tts,sherpa}
+pyver=3.12   # the one lock.sh resolves for
+reqs=$(realpath "$(dirname "${BASH_SOURCE[0]}")/requirements.txt")
 root="$dest$prefix"
 
 work=$(mktemp -d)
@@ -58,8 +56,12 @@ rm -rf "$root"/lib/python3.*/{test,idlelib,tkinter,turtledemo,ensurepip,lib2to3}
        "$root"/lib/{libtcl,libtk,tcl,tk,itcl,thread}* "$root/share"
 rm -f "$root"/lib/python3.*/EXTERNALLY-MANAGED
 
-uv pip install --python "$py" --link-mode copy \
-    "$wheel[$extras]"
+# Only what requirements.txt names, checked against its sums; then voiceio itself.
+uv pip install --python "$py" --link-mode copy --require-hashes \
+    --build-constraints "$reqs" -r "$reqs"
+uv pip install --python "$py" --link-mode copy --no-deps "$wheel"
+uv pip uninstall --python "$py" setuptools
+uv pip check --python "$py"
 # Headers were only needed to compile evdev; direct_url.json records the
 # wheel's build-machine path.
 rm -rf "$root/include"
