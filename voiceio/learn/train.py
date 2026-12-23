@@ -84,7 +84,22 @@ _DECODER_TARGETS = (r".*decoder\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|
                     r"|encoder_attn\.(q_proj|out_proj)|fc1|fc2)")
 
 
-TRAIN_HINT = "pip install 'python-voiceio[train]'"
+
+
+def train_hint() -> str:
+    """How to add the training packages to this install."""
+    from voiceio.cli.upgrade import detect_install
+    kind = detect_install().kind
+    if kind == "pipx":
+        return "pipx install --force 'python-voiceio[desktop,sherpa,cohere,train]'"
+    if kind == "uv-tool":
+        return ("uv tool install --force --python '>=3.11,<3.15' "
+                "'python-voiceio[desktop,sherpa,cohere,train]'")
+    if kind in ("deb", "rpm", "aur", "nix"):
+        return (f"the .{kind} package" if kind in ("deb", "rpm") else "this package") + (
+            " can't add them; use the pipx install instead (github.com/Hugo0/voiceio#install)")
+    return "pip install 'python-voiceio[train]' in voiceio's environment"
+
 
 
 def missing_train_deps() -> list[str]:
@@ -97,7 +112,7 @@ def require_train_deps() -> None:
     missing = missing_train_deps()
     if missing:
         raise RuntimeError(
-            f"training needs {', '.join(missing)}: pip install 'python-voiceio[train]'")
+            f"training needs {', '.join(missing)}: {train_hint()}")
 
 
 def run_model_spec(run: Path, *, strict: bool = True) -> str | None:

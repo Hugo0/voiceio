@@ -258,6 +258,7 @@ class VoiceIO:
             # Socket backend has no physical hotkey listener — user must bind
             # `voiceio toggle` to a key in their WM config.
             from voiceio.hotkeys.evdev import access_hint as evdev_access_hint
+            from voiceio.setup.hotkey import _wm_bind_lines
             log.warning(
                 "Hotkey backend is 'socket' on desktop '%s'. "
                 "Physical hotkey capture is not available. "
@@ -268,9 +269,8 @@ class VoiceIO:
             )
             print(
                 f"\n  NOTE: No physical hotkey listener available on '{platform.desktop}'.\n"
-                f"  Bind 'voiceio toggle' to a key in your WM config, e.g.:\n"
-                f"    i3/sway:  bindsym Ctrl+Alt+v exec voiceio toggle\n"
-                f"    hyprland: bind = CTRL ALT, V, exec, voiceio toggle\n"
+                f"  Bind 'voiceio toggle' to a key in your WM config:\n"
+                + "".join(f"    {wm + ':':<15}{line}\n" for wm, line in _wm_bind_lines(cfg.hotkey.key)) +
                 f"  Or enable evdev hotkeys: {evdev_access_hint()}\n",
             )
 

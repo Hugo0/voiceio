@@ -293,7 +293,25 @@ def _missing_train_deps(base: str) -> tuple[list[str], str]:
             f"install them in an environment of their own ({parakeet.PARAKEET_HINT}) and point "
             f"[learn] python at it: voiceio config set learn.python /path/to/venv/bin/python "
             f"(now {python})")
-    return train.missing_train_deps(), train.TRAIN_HINT
+    return train.missing_train_deps(), train.train_hint()
+
+
+def retrain_blocker(learn_cfg=None) -> str:
+    """Why scheduled learning would only label clips on this machine, or ""."""
+    from voiceio.learn import parakeet
+    base = _retrain_base(learn_cfg or _cfg().learn)
+    if base is None:
+        # Labels still pay off (evals, a later switch back); nightly training
+        # of a model dictation doesn't use would only burn the CPU.
+        return f"not retraining — {_whisper_unused()}. `voiceio learn train` trains anyway."
+    if parakeet.is_parakeet_base(base) and not _cfg().learn.python and not _train_accelerator():
+        # A CPU fine-tune of a 600M model would hold the machine for hours.
+        return (f"not retraining {base}: no CUDA GPU or Apple MPS here. Set [learn] python "
+                "to fine-tune anyway; `voiceio learn train` trains now.")
+    missing, hint = _missing_train_deps(base)
+    if missing:
+        return f"fine-tuning {base} needs {', '.join(missing)}: {hint}"
+    return ""
 
 
 def _vocabulary() -> list[str]:
@@ -786,22 +804,10 @@ def _maintain(args: argparse.Namespace, learn_cfg) -> None:
         _announce_learning(learn_cfg.min_new)
     cmd_label(argparse.Namespace(teacher=learn_cfg.teacher or None, limit=None, relabel=False))
     base = _retrain_base(learn_cfg)
-    if base is None:
-        # Labels still pay off (evals, a later switch back); nightly training
-        # of a model dictation doesn't use would only burn the CPU.
-        print(f"labeled; not retraining — {_whisper_unused()}. `voiceio learn train` trains anyway.")
-        return
-    from voiceio.learn import parakeet
-    if parakeet.is_parakeet_base(base) and not _cfg().learn.python and not _train_accelerator():
-        # A CPU fine-tune of a 600M model would hold the machine for hours.
-        print(f"labeled; not retraining {base}: no CUDA GPU or Apple MPS here. Set [learn] python "
-              "to fine-tune anyway; `voiceio learn train` trains now.")
-        return
-    missing, hint = _missing_train_deps(base)
-    if missing:
-        # Labeling alone is worth it; retraining waits for the packages. Exit
-        # 0: a nightly timer must not fail every night over an optional install.
-        print(f"labeled; fine-tuning {base} needs {', '.join(missing)}: {hint}")
+    if blocker := retrain_blocker(learn_cfg):
+        # Labeling alone is worth it. Exit 0: a nightly timer must not fail
+        # every night over an optional install or a missing GPU.
+        print(f"labeled; {blocker}")
         return
     ds = _pending_dataset()
     if ds is not None:
@@ -963,11 +969,8 @@ def cmd_schedule(args: argparse.Namespace) -> None:
         if not config.load().data.retain_audio:
             print("note: [data] retain_audio is off, so there is nothing new to learn from;\n"
                   "      turn it on with: voiceio config set data.retain_audio true")
-        base = _retrain_base(learn_cfg)
-        missing, hint = _missing_train_deps(base) if base else ([], "")
-        if missing:
-            print(f"note: until {', '.join(missing)} are installed it only labels new clips;\n"
-                  f"      to also retrain: {hint}")
+        if blocker := retrain_blocker(learn_cfg):
+            print(f"note: for now it only labels new clips; {blocker}")
         if not service.install_learn_timer(auto_promote=args.auto_promote):
             raise SystemExit("could not load the launchd agent" if service._IS_MAC
                              else "could not enable the timer (needs systemd --user)")

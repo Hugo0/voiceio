@@ -640,13 +640,13 @@ def _offer_nightly_learning(state: SetupState) -> None:
         return
     print(f"  {DIM}Every night, only while you're away: transcribe new recordings with a bigger model,")
     print(f"  retrain once enough are new, and tell you if the result is better.{RESET}")
+    from voiceio.cli.learn import retrain_blocker
+    if blocker := retrain_blocker():
+        print(f"  {YELLOW}ℹ{RESET}  For now it would only transcribe them: {blocker}")
     if not _ask_yn("Learn from them every night?", default=True):
         return
     if service.install_learn_timer():
         print(f"  {GREEN}✓{RESET} {DIM}Nightly learning on (voiceio learn schedule off to stop){RESET}")
-        from voiceio.learn import train
-        if missing := train.missing_train_deps():
-            print(f"  {DIM}Retraining also needs {', '.join(missing)}: {train.TRAIN_HINT}{RESET}")
     else:
         print(f"  {YELLOW}⚠{RESET}  {DIM}Could not enable it; try: voiceio learn schedule on{RESET}")
 
@@ -667,8 +667,8 @@ def _setup_desktop_shortcut(state: SetupState) -> None:
     elif backend == "socket":
         print(f"\n  {YELLOW}ℹ{RESET}  Add a keyboard shortcut in your window manager config:")
         for wm, line in _wm_bind_lines(hotkey):
-            print(f"    {DIM}{wm + ':':<10}{RESET} {line}")
-        print(f"    {DIM}{'other:':<10}{RESET} bind {BOLD}{hotkey}{RESET} → {BOLD}voiceio toggle{RESET}")
+            print(f"    {DIM}{wm + ':':<15}{RESET} {line}")
+        print(f"    {DIM}{'other:':<15}{RESET} bind {BOLD}{hotkey}{RESET} → {BOLD}voiceio toggle{RESET}")
         from voiceio.hotkeys.evdev import access_hint as evdev_access_hint
         print(f"\n    {DIM}Or enable evdev (no WM config needed):{RESET}")
         print(f"    {evdev_access_hint()}")

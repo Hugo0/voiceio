@@ -4,7 +4,7 @@ Terse Linux install guide for AI agents. (macOS/NixOS: see [README.md](README.md
 
 ## 1. Install
 
-Preferred (picks `.deb`, `.rpm`, AUR, or `uv tool`/`pipx`, verifies SHA-256):
+Preferred (picks `.deb`, `.rpm`, or `uv tool`/`pipx`, verifies SHA-256):
 
 ```bash
 curl -fsSL https://voiceio.dev/install.sh | sh

@@ -20,7 +20,10 @@ def _wm_bind_lines(hotkey: str) -> list[tuple[str, str]]:
     hypr_mods = " ".join(hypr.get(m, m.upper()) for m in mods)
     sway_combo = "+".join([*(sway.get(m, m) for m in mods), key])
     return [
-        ("hyprland", f"bind = {hypr_mods}, {key.upper()}, exec, voiceio toggle"),
+        # Hyprland writes and prefers hyprland.lua since 0.55 (May 2026).
+        ("hyprland.lua", f'hl.bind("{" + ".join([*hypr_mods.split(), key.upper()])}", '
+                         'hl.dsp.exec_cmd("voiceio toggle"))'),
+        ("hyprland.conf", f"bind = {hypr_mods}, {key.upper()}, exec, voiceio toggle"),
         ("i3/sway", f"bindsym {sway_combo} exec voiceio toggle"),
     ]
 

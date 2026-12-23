@@ -1,7 +1,7 @@
 from common import page, write, cta, faq_html
 
 INSTALL_STEPS = """<ol class="steps">
-  <li><b>Install voiceio.</b> The installer picks the .deb, the .rpm, the AUR package, or <code>uv</code>/<code>pipx</code> for your system and checks the package's SHA-256. <a href="/install.sh">Read it first</a> if you like, or add <code>-s -- --dry-run</code> to see the steps:
+  <li><b>Install voiceio.</b> The installer picks the .deb, the .rpm, or <code>uv</code>/<code>pipx</code> for your system and checks the package's SHA-256. <a href="/install.sh">Read it first</a> if you like, or add <code>-s -- --dry-run</code> to see the steps:
 <pre><code><span class="p">$</span> curl -fsSL https://voiceio.dev/install.sh | sh</code></pre>
   By hand, on Debian or Ubuntu (other distributions are in the <a href="https://github.com/Hugo0/voiceio#install">README</a>):
 <pre><code><span class="p">$</span> sudo apt install pipx build-essential python3-dev \\
@@ -181,7 +181,7 @@ def wayland():
         ("Does it work with fcitx5 (Omarchy)?",
          "Yes. If fcitx5 is your input method, voiceio leaves it alone and types the words as you speak, with wtype or ydotool."),
         ("How do I bind the hotkey on Hyprland or sway?",
-         "Use the built-in evdev hotkey, or bind <code>voiceio toggle</code> in your compositor, e.g. <code>bind = CTRL ALT, V, exec, voiceio toggle</code> on Hyprland."),
+         "Use the built-in evdev hotkey, or bind <code>voiceio toggle</code> in your compositor's config; the lines for Hyprland and sway are above."),
     ]
     body = f"""<header class="head">
   <span class="label">// guide · wayland</span>
@@ -197,7 +197,9 @@ def wayland():
   {INSTALL_STEPS}
   <h3>Hotkeys on Wayland</h3>
   <p>The evdev backend reads the keyboard directly. <code>voiceio doctor --fix</code> installs a udev rule that gives the logged-in user access, with no logout needed. On GNOME, setup can add a shortcut instead. On Hyprland or sway, bind <code>voiceio toggle</code>:</p>
-<pre><code><span class="c"># ~/.config/hypr/hyprland.conf</span>
+<pre><code><span class="c">-- ~/.config/hypr/hyprland.lua (Hyprland 0.55 and later)</span>
+hl.bind("CTRL + ALT + V", hl.dsp.exec_cmd("voiceio toggle"))
+<span class="c"># ~/.config/hypr/hyprland.conf (older setups)</span>
 bind = CTRL ALT, V, exec, voiceio toggle
 <span class="c"># ~/.config/sway/config</span>
 bindsym Ctrl+Alt+v exec voiceio toggle</code></pre>

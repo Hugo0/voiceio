@@ -408,14 +408,17 @@ def test_noninteractive_fails_on_model_download(cfg_paths, monkeypatch, capsys):
     assert "download" in capsys.readouterr().out.lower()
 
 
-@pytest.mark.parametrize("hotkey,hypr,sway", [
-    ("ctrl+alt+v", "bind = CTRL ALT, V, exec, voiceio toggle",
+@pytest.mark.parametrize("hotkey,lua,hypr,sway", [
+    ("ctrl+alt+v", 'hl.bind("CTRL + ALT + V", hl.dsp.exec_cmd("voiceio toggle"))',
+     "bind = CTRL ALT, V, exec, voiceio toggle",
      "bindsym Ctrl+Alt+v exec voiceio toggle"),
-    ("super+shift+d", "bind = SUPER SHIFT, D, exec, voiceio toggle",
+    ("super+shift+d", 'hl.bind("SUPER + SHIFT + D", hl.dsp.exec_cmd("voiceio toggle"))',
+     "bind = SUPER SHIFT, D, exec, voiceio toggle",
      "bindsym Mod4+Shift+d exec voiceio toggle"),
 ])
-def test_wm_bind_lines_use_chosen_hotkey(hotkey, hypr, sway):
-    assert dict(_wm_bind_lines(hotkey)) == {"hyprland": hypr, "i3/sway": sway}
+def test_wm_bind_lines_use_chosen_hotkey(hotkey, lua, hypr, sway):
+    assert dict(_wm_bind_lines(hotkey)) == {
+        "hyprland.lua": lua, "hyprland.conf": hypr, "i3/sway": sway}
 
 
 def test_write_config_with_api_key_records_consent_and_is_private(tmp_path, monkeypatch):
@@ -456,6 +459,35 @@ def test_setup_offers_nightly_learning_once(monkeypatch):
     steps._offer_nightly_learning(state)
     steps._offer_nightly_learning(state)      # already on: not asked again
     assert installed == [1] and len(asked) == 1
+
+
+def test_setup_says_when_nightly_learning_cannot_retrain(monkeypatch, capsys):
+    """Parakeet, the default, needs a GPU to fine-tune: say it before the question."""
+    from voiceio import service
+    from voiceio.cli import learn
+    from voiceio.setup import steps
+    monkeypatch.setattr(service, "has_systemd", lambda: True)
+    monkeypatch.setattr(service, "learn_timer_enabled", lambda: False)
+    monkeypatch.setattr(steps, "_ask_yn", lambda q, default=True: False)
+    monkeypatch.setattr(learn, "_retrain_base", lambda c: "parakeet-tdt-0.6b-v2")
+    state = steps.SetupState(checks={"is_linux": True})
+    for gpu, missing, said in ((False, [], "no CUDA GPU"), (True, ["nemo"], "needs nemo"), (True, [], "")):
+        monkeypatch.setattr(learn, "_train_accelerator", lambda gpu=gpu: gpu)
+        monkeypatch.setattr(learn, "_missing_train_deps", lambda b, m=missing: (m, "how"))
+        steps._offer_nightly_learning(state)
+        out = capsys.readouterr().out
+        assert ("only transcribe" in out) == bool(said) and said in out
+
+
+@pytest.mark.parametrize("kind,said", [
+    ("pipx", "pipx install --force"), ("uv-tool", "uv tool install --force"),
+    ("deb", "can't add them"), ("aur", "can't add them"), ("source", "pip install")])
+def test_the_training_hint_fits_the_install(monkeypatch, kind, said):
+    from voiceio.cli import upgrade
+    from voiceio.learn import train
+    monkeypatch.setattr(upgrade, "detect_install",
+                        lambda: upgrade.InstallMethod(kind, None, ""))
+    assert said in train.train_hint()
 
 
 # ── root commands with no terminal (agent, launcher, GUI) ────────────
