@@ -52,11 +52,19 @@ def start(
                 open_in_terminal(cli_cmd, hold=True)
         return _handler
 
+    def _polish_item(level: str):
+        from voiceio import tray
+        return pystray.MenuItem(level.capitalize(), lambda: tray._choose_polish(level),
+                                checked=lambda _: tray._polish == level, radio=True)
+
+    from voiceio.config import POLISH_LEVELS
     _icon = pystray.Icon(
         "voiceio",
         icon=_idle_img,
         title="voiceio - idle",
         menu=pystray.Menu(
+            pystray.MenuItem("Polish", pystray.Menu(*map(_polish_item, POLISH_LEVELS))),
+            pystray.Menu.SEPARATOR,
             pystray.MenuItem("Review corrections...", _open_terminal("correct")),
             pystray.MenuItem("View history...", _open_terminal("history")),
             pystray.Menu.SEPARATOR,
@@ -113,6 +121,11 @@ def _animate() -> None:
 def set_title(title: str) -> None:
     if _icon is not None:
         _icon.title = title
+
+
+def refresh_menu() -> None:
+    if _icon is not None:
+        _icon.update_menu()
 
 
 def stop() -> None:

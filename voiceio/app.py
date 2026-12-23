@@ -1002,6 +1002,7 @@ class VoiceIO:
         self._quiet.start(duck_after=max(0.0, self._start_cue_secs() - since_cue))
         log.debug("Recording %.0f ms after the start cue", since_cue * 1000)
         tray.set_recording(True)
+        tray.set_polish(self.cfg.polish.level)
         if self._streaming:
             self._session = self.engine.session(
                 self.recorder, self._typers.typer, bias=bias,
@@ -1571,7 +1572,8 @@ class VoiceIO:
         self._idle_audio.start()
 
         if self.cfg.tray.enabled:
-            tray.start(self.request_shutdown, self.on_hotkey)
+            tray.start(self.request_shutdown, self.on_hotkey, self.cfg.polish.level,
+                       lambda level: config.set_value("polish", "level", level, self.cfg.path))
         if self.cfg.bubble.enabled:
             bubble.start(show_text=self.cfg.bubble.show_text)
 

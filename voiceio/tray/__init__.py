@@ -22,6 +22,8 @@ import threading
 from pathlib import Path
 from typing import Callable
 
+from voiceio.config import POLISH_LEVELS
+
 log = logging.getLogger(__name__)
 
 _proc: subprocess.Popen | None = None
@@ -29,6 +31,8 @@ _theme_dir: Path | None = None
 _backend: str | None = None  # "indicator" | "pystray" | None
 _icon_names: list[str] = []  # frame order matters: idle, rec, proc (see _start_indicator)
 _stdout_thread: threading.Thread | None = None
+_polish = "tidy"                                   # the level the menu shows as chosen
+_on_polish: Callable[[str], None] | None = None    # the user chose another one
 
 # AppKit status items must be created and updated on the main thread (macOS
 # traps otherwise), and the daemon's main thread waits for shutdown.
@@ -115,6 +119,8 @@ def _start_indicator(
             "--rec-icons", rec_icons,
             "--proc-icons", proc_icons,
             "--interval", str(interval_ms),
+            "--polish-levels", ",".join(POLISH_LEVELS),
+            "--polish", _polish,
         ],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -164,6 +170,8 @@ def _read_stdout(proc: subprocess.Popen, toggle_cb: Callable[[], None]) -> None:
             cmd = line.decode().strip()
             if cmd == "toggle":
                 toggle_cb()
+            elif cmd.startswith("polish:"):
+                _choose_polish(cmd[7:])
             elif cmd.startswith("menu:"):
                 action = cmd[5:]
                 cli_cmd = _MENU_COMMANDS.get(action)
@@ -172,6 +180,13 @@ def _read_stdout(proc: subprocess.Popen, toggle_cb: Callable[[], None]) -> None:
                         log.warning("Failed to open terminal for: %s", action)
     except (OSError, ValueError):
         pass
+
+
+def _choose_polish(level: str) -> None:
+    global _polish
+    if level != _polish and level in POLISH_LEVELS and _on_polish is not None:
+        _polish = level
+        _on_polish(level)
 
 
 def _send(command: str) -> None:
@@ -197,9 +212,12 @@ def _cleanup() -> None:
 def start(
     quit_callback: Callable[[], None],
     toggle_callback: Callable[[], None] | None = None,
+    polish: str = "tidy",
+    polish_callback: Callable[[str], None] | None = None,
 ) -> None:
     """Start the tray icon using the best available backend."""
-    global _proc, _theme_dir, _backend, _stdout_thread, _icon_names
+    global _proc, _theme_dir, _backend, _stdout_thread, _icon_names, _polish, _on_polish
+    _polish, _on_polish = polish, polish_callback
 
     if sys.platform == "darwin":
         log.warning("Tray: %s, tray icon disabled", _MACOS_UNSUPPORTED)
@@ -272,6 +290,19 @@ def set_recording(recording: bool) -> None:
     elif _backend == "pystray":
         from voiceio.tray._pystray import set_recording as pystray_set
         pystray_set(recording)
+
+
+def set_polish(level: str) -> None:
+    """Mark the polish level in the menu (it was changed elsewhere)."""
+    global _polish
+    if level == _polish:
+        return
+    _polish = level
+    if _backend == "indicator":
+        _send(f"polish {level}")
+    elif _backend == "pystray":
+        from voiceio.tray._pystray import refresh_menu
+        refresh_menu()
 
 
 def set_processing(processing: bool) -> None:

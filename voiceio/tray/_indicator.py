@@ -8,8 +8,8 @@ Left-click opens menu with "Toggle Recording" as the first item.
 Middle-click also toggles (via secondary-activate).
 
 Protocol:
-  stdin  (parent -> child): "recording\n", "idle\n", "quit\n"
-  stdout (child -> parent): "toggle\n" when user clicks toggle
+  stdin  (parent -> child): "recording\n", "idle\n", "quit\n", "polish LEVEL\n"
+  stdout (child -> parent): "toggle\n" when user clicks toggle, "polish:LEVEL\n"
 
 Args:
   --theme-dir PATH       icon theme directory (hicolor structure)
@@ -32,6 +32,8 @@ def main() -> None:
     parser.add_argument("--rec-icons", required=True, help="comma-separated")
     parser.add_argument("--proc-icons", default="", help="comma-separated processing icons")
     parser.add_argument("--interval", type=int, default=120)
+    parser.add_argument("--polish-levels", default="", help="comma-separated")
+    parser.add_argument("--polish", default="", help="the level chosen now")
     args = parser.parse_args()
 
     idle_icon_names = args.idle_icons.split(",")
@@ -65,6 +67,21 @@ def main() -> None:
     toggle_item = Gtk.MenuItem(label="Start recording")
     toggle_item.connect("activate", _emit("toggle"))
     menu.append(toggle_item)
+
+    polish_items = {}
+    if args.polish_levels:
+        polish_menu, group = Gtk.Menu(), None
+        for level in args.polish_levels.split(","):
+            item = Gtk.RadioMenuItem.new_with_label_from_widget(group, level.capitalize())
+            group = group or item
+            item.set_active(level == args.polish)
+            polish_items[level] = item
+            polish_menu.append(item)
+        for level, item in polish_items.items():
+            item.connect("toggled", lambda it, lv=level: it.get_active() and _emit(f"polish:{lv}")())
+        polish_item = Gtk.MenuItem(label="Polish")
+        polish_item.set_submenu(polish_menu)
+        menu.append(polish_item)
 
     menu.append(Gtk.SeparatorMenuItem())
 
@@ -175,6 +192,8 @@ def main() -> None:
         elif cmd == "error":
             _go_idle()
             toggle_item.set_label("Error - click to retry")
+        elif cmd.startswith("polish ") and cmd[7:] in polish_items:
+            polish_items[cmd[7:]].set_active(True)
         elif cmd == "quit":
             Gtk.main_quit()
 

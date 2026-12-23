@@ -9,6 +9,7 @@
 | `voiceio doctor [--fix\|--selftest\|--live\|--report]` | Check backends, auto-fix, headless selftest, or post anonymous install report |
 | `voiceio replies` | Read maintainer replies to posted install reports |
 | `voiceio service install\|uninstall\|start\|stop\|restart\|status\|logs` | Manage systemd / launchd daemon |
+| `voiceio polish [raw\|tidy\|up\|down\|next]` | Show or set how much dictated text is edited, from the next dictation on |
 | `voiceio models list\|bench\|use\|sherpa` | Manage speech models ([docs/models.md](models.md)) |
 | `voiceio vocab` / `voiceio corrections` | Manage hotword vocabulary and replacement rules |
 | `voiceio learn …` | Personalize: label, review, augment, build, eval, train, promote, schedule |

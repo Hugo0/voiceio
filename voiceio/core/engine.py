@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from voiceio.config import refresh_polish
 from voiceio.core.decoders.base import Bias, Decoder
 
 if TYPE_CHECKING:
@@ -68,6 +69,8 @@ class Engine:
         # Held across one final pass's post-processing, with that
         # recording's context set (see final_pass).
         self._final_lock = threading.Lock()
+        # Builds the pipeline anew after the polish level changed.
+        self._build_pipeline: Callable[[], Pipeline] | None = None
 
     @classmethod
     def from_config(
@@ -96,15 +99,19 @@ class Engine:
             VocabularyLoader(cfg.model), corrections, PromptBuilder(),
             language=cfg.model.language,
         )
-        pipeline = Pipeline.from_config(
-            cfg, corrections=corrections, commands=commands,
-            postcorrect=postcorrect, llm=llm, prefix=prefix,
-        )
+        def build_pipeline() -> Pipeline:
+            return Pipeline.from_config(
+                cfg, corrections=corrections, commands=commands,
+                postcorrect=postcorrect, llm=llm, prefix=prefix,
+            )
+
         if decoder is None:
             decoder = build_decoder(cfg.model, lanes=lanes)
-        return cls(cfg, decoder, pipeline=pipeline, bias=bias, corrections=corrections,
-                   prefix=cfg.output.voice_input_prefix if prefix else "",
-                   postcorrect=postcorrect, llm=llm)
+        engine = cls(cfg, decoder, pipeline=build_pipeline(), bias=bias, corrections=corrections,
+                     prefix=cfg.output.voice_input_prefix if prefix else "",
+                     postcorrect=postcorrect, llm=llm)
+        engine._build_pipeline = build_pipeline
+        return engine
 
     # ── personalization ──────────────────────────────────────────────────
     @property
@@ -115,9 +122,12 @@ class Engine:
         return self._bias.recent(n)
 
     def bias(self, screen_terms: Sequence[str] = ()) -> Bias:
-        """Biasing for the next recording/request. Corrections and vocabulary
-        are mtime-cached, so edits apply without a restart. `screen_terms`
-        (from `screen_terms()`) take a small share of the hotword budget."""
+        """Biasing for the next recording/request. Corrections, vocabulary and
+        the polish level are mtime-cached, so edits apply without a restart
+        (a session under way keeps its pipeline). `screen_terms` (from
+        `screen_terms()`) take a small share of the hotword budget."""
+        if self._build_pipeline is not None and refresh_polish(self.cfg):
+            self.pipeline = self._build_pipeline()
         self.corrections.load()
         return self._bias.bias_for(self.decoder.capabilities, screen_terms)
 

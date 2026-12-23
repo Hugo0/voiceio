@@ -77,6 +77,12 @@ terminal_paste_keys = "ctrl+shift+v"  # instead of ctrl+v while a terminal has f
 restore_clipboard = true      # clipboard typer: give back your clipboard text after pasting
                               # (only with copy_to_clipboard = "off"; text only, not images)
 
+[polish]
+level = "tidy"                # raw: the words as recognised (only your corrections and voice commands apply)
+                              # tidy: drops um and uh, fixes spacing, capitals and numbers
+                              # Applies from the next dictation, no restart. Also: `voiceio polish`,
+                              # the tray menu, or a desktop shortcut for `voiceio polish next`
+
 [commands]
 enabled = true                # "new line", "period", "comma"…
 editing = false               # also "scratch that" and "correct that"

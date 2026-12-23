@@ -9,6 +9,7 @@ import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import ClassVar
 
 from voiceio import runtime_dir
 
@@ -411,12 +412,33 @@ class TelemetryConfig:
     ping: bool | None = None
 
 
+# How much a dictation is edited before it is typed, least first.
+POLISH_LEVELS = {
+    "raw": "the words as recognised; only your corrections and voice commands apply",
+    "tidy": "drops um and uh; fixes spacing, capitals and numbers",
+}
+
+
+@dataclass
+class PolishConfig:
+    # "tidy" is what voiceio did before there were levels, and keeps to the
+    # switches in [output] and to [postcorrect] and [llm] as configured.
+    level: str = "tidy"
+
+    def __post_init__(self) -> None:
+        if self.level not in POLISH_LEVELS:
+            log.warning("Unknown polish.level %r (expected one of %s); using tidy",
+                        self.level, ", ".join(POLISH_LEVELS))
+            self.level = "tidy"
+
+
 @dataclass
 class Config:
     hotkey: HotkeyConfig = field(default_factory=HotkeyConfig)
     model: ModelConfig = field(default_factory=ModelConfig)
     audio: AudioConfig = field(default_factory=AudioConfig)
     output: OutputConfig = field(default_factory=OutputConfig)
+    polish: PolishConfig = field(default_factory=PolishConfig)
     feedback: FeedbackConfig = field(default_factory=FeedbackConfig)
     tray: TrayConfig = field(default_factory=TrayConfig)
     bubble: BubbleConfig = field(default_factory=BubbleConfig)
@@ -431,6 +453,9 @@ class Config:
     history: HistoryConfig = field(default_factory=HistoryConfig)
     learn: LearnConfig = field(default_factory=LearnConfig)
     telemetry: TelemetryConfig = field(default_factory=TelemetryConfig)
+    # Not settings: the file load() read, and which version of it.
+    path: ClassVar[Path | None] = None
+    stamp: ClassVar[int] = 0
 
 
 _REMOVED_KEYS = {
@@ -474,6 +499,31 @@ def _migrate_v1(raw: dict) -> dict:
     return raw
 
 
+def _stamp(path: Path) -> int:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return 0
+
+
+def refresh_polish(cfg: Config) -> bool:
+    """Re-read [polish] when the config file changed since; True if it did.
+
+    The one section that applies without a restart: a level is something you
+    change between two dictations. A file that does not parse (an editor
+    halfway through saving) changes nothing."""
+    if cfg.path is None or (stamp := _stamp(cfg.path)) == cfg.stamp:
+        return False
+    try:
+        with open(cfg.path, "rb") as f:
+            raw = tomllib.load(f)
+    except (OSError, ValueError):
+        return False
+    cfg.polish = _build(PolishConfig, raw.get("polish", {}))
+    cfg.stamp = stamp
+    return True
+
+
 def _build(cls, section: dict):
     """Build a dataclass from a dict, ignoring unknown keys."""
     valid = {f.name for f in dataclasses.fields(cls)}
@@ -488,6 +538,7 @@ def load(path: Path | None = None) -> Config:
     path = path or CONFIG_PATH
     raw: dict = {}
 
+    stamp = _stamp(path)
     try:
         with open(path, "rb") as f:
             raw = tomllib.load(f)
@@ -495,11 +546,12 @@ def load(path: Path | None = None) -> Config:
     except FileNotFoundError:
         pass
 
-    return Config(
+    cfg = Config(
         hotkey=_build(HotkeyConfig, raw.get("hotkey", {})),
         model=_build(ModelConfig, raw.get("model", {})),
         audio=_build(AudioConfig, raw.get("audio", {})),
         output=_build(OutputConfig, raw.get("output", {})),
+        polish=_build(PolishConfig, raw.get("polish", {})),
         feedback=_build(FeedbackConfig, raw.get("feedback", {})),
         tray=_build(TrayConfig, raw.get("tray", {})),
         bubble=_build(BubbleConfig, raw.get("bubble", {})),
@@ -515,6 +567,8 @@ def load(path: Path | None = None) -> Config:
         learn=_build(LearnConfig, raw.get("learn", {})),
         telemetry=_build(TelemetryConfig, raw.get("telemetry", {})),
     )
+    cfg.path, cfg.stamp = path, stamp
+    return cfg
 
 
 # ── File permission hardening ────────────────────────────────────────────

@@ -94,11 +94,14 @@ class Pipeline:
     ) -> Pipeline:
         out = cfg.output
         stages: list[Stage] = []
-        if out.remove_disfluencies:
+        raw = cfg.polish.level == "raw"
+        if raw:     # what the user set up by hand still applies: corrections, commands
+            postcorrect = llm = None
+        if out.remove_disfluencies and not raw:
             stages.append(Disfluency())
-        if out.punctuation_cleanup:
+        if out.punctuation_cleanup and not raw:
             stages.append(Cleanup())
-        if out.number_conversion:
+        if out.number_conversion and not raw:
             stages.append(Numbers())
         if commands is not None:
             stages.append(Commands(commands))
