@@ -252,6 +252,20 @@ def test_origin_and_token_are_checked(decoder):
     assert serve(go, token="s3cret") == [401, 101, 101, 403]
 
 
+def test_without_a_token_a_web_page_is_refused_all_the_same(decoder):
+    """Any page open in a browser on this machine could connect."""
+    async def go(client):
+        async def status(**headers):
+            try:
+                async with client.ws_connect("/ws/conversation", headers=headers):
+                    return 101
+            except WSServerHandshakeError as e:
+                return e.status
+        return [await status(Origin=origin) for origin in
+                ("https://evil.example", "null", "http://localhost:3000", "https://mine.example")]
+    assert serve(go, allowed_origins=("https://mine.example",)) == [403, 403, 403, 101]
+
+
 def test_a_message_that_is_too_large_ends_the_conversation(decoder):
     async def go(client):
         async with client.ws_connect("/ws/conversation") as ws:
