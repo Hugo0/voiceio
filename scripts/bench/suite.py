@@ -506,16 +506,21 @@ def suite_dictate(arms: list[Arm], a) -> dict:
                         "draft_gaps": [y - x for x, y in zip(drafts, drafts[1:])],
                         "errors": al.errors, "ref_words": al.ref_words})
                     time.sleep(1.0)   # past the 0.8 s debounce, and let decodes drain
-                    # [asked for at (0 is the stop), seconds, of audio, lane, final]
                     runs[arm.label][-1].update(
-                        memory_mb=_memory_mb(d.pids()),
-                        decodes=[[round(e["start"] - stop, 2), e["secs"], e["audio"], e["lane"],
-                                  e["final"]] for e in d.events()
-                                 if e["event"] == "decode" and e["start"] > begin])
+                        memory_mb=_memory_mb(d.pids()), at=(begin, stop, done["t"]))
             print(f"  dictation {i + 1}/{len(rows)} ({row['kind']}): " + ", ".join(
                 f"{label} {r[-1]['stop_to_text']:.2f}s" for label, r in runs.items()), flush=True)
         for label, d in daemons.items():
             memory[label]["after_mb"] = _memory_mb(d.pids())
+        time.sleep(15)      # a decode is noted when it ends, which can be long after the stop
+        for label, d in daemons.items():
+            decodes = [e for e in d.events() if e["event"] == "decode"]
+            for r in runs[label]:
+                begin, stop, done = r.pop("at")
+                # [asked for at (0 is the stop), seconds, of audio, lane, final]
+                r["decodes"] = [
+                    [round(e["start"] - stop, 2), e["secs"], e["audio"], e["lane"], e["final"]]
+                    for e in decodes if e["start"] < done and e["start"] + e["secs"] > begin]
     finally:
         for d in daemons.values():
             d.stop()
