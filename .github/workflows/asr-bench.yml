@@ -1,0 +1,95 @@
+# Compares speech models on public clips. Temporary: lives on a bench branch only.
+name: asr-bench
+on:
+  push:
+    branches: ["bench/asr-*"]
+permissions:
+  contents: read
+env:
+  ASR_MODELS: /tmp/asr-models
+  SHERPA: sherpa-onnx==2.0.4
+  HF_HUB_DISABLE_TELEMETRY: "1"
+jobs:
+  data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy: { matrix: { part: [en, eu, world] } }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with: { python-version: "3.12" }
+      - run: pip install -q numpy soundfile soxr pyarrow
+      - run: python asrbench/data.py ${{ matrix.part }} data
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: "data-${{ matrix.part }}", path: data, retention-days: 3, compression-level: 0 }
+  requant:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { model: [v2, ultra, unified, p110m] } }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with: { python-version: "3.12" }
+      - run: pip install -q numpy huggingface_hub onnx==1.23.2 onnxruntime==1.31.1
+      - run: python asrbench/requant.py ${{ matrix.model }} requant
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: "requant-${{ matrix.model }}", path: requant, retention-days: 3 }
+  wheel:   # Cohere Transcribe 2.0 needs the unreleased 2.0.5
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with: { python-version: "3.12" }
+      - run: pip wheel -q --no-deps -w wheel "git+https://github.com/k2-fsa/sherpa-onnx@ad851e937bf70b2f8fa6eb6d94aa52c1989d86e4"
+        env: { SHERPA_ONNX_MAKE_ARGS: "-j4" }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: wheel, path: wheel, retention-days: 3 }
+  accuracy:
+    needs: [data, requant, wheel]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [v2, v2@2, v2-fixed, v3, v3@2, ultra, ultra-fixed, redux, unified, unified-fixed, unified-s240,
+              unified-s560, unified-s1120, p110m, p110m-fixed, nemo-en-stream, nemotron35, moonshine-tiny,
+              moonshine-small, moonshine-medium, whisper-small, cohere-torch, cohere-verbatim, cohere-onnx-int8,
+              qwen3, rumble2, sensevoice, x-asr, omni300, gigaam4, haas-ja, gigaam-multi, granite]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with: { python-version: "3.12" }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { path: art }
+      - run: asrbench/setup.sh ${{ matrix.arm }}
+      - run: python asrbench/hotword_check.py
+        if: matrix.arm == 'unified-s560'
+      - run: python asrbench/accuracy.py "${{ matrix.arm }}" data results $(cat asrbench/LIMIT)
+        env: { ASR_REQUANT: "${{ github.workspace }}/requant" }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with: { name: "acc-${{ matrix.arm }}", path: results, retention-days: 7 }
+  latency:
+    needs: [data, requant, wheel]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix: { machine: [1, 2, 3] }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with: { python-version: "3.12" }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { path: art }
+      - run: |
+          lscpu | grep -E "Model name|^CPU\(s\)|Thread|Flags" | cut -c1-2000; free -g; df -h
+          asrbench/setup.sh latency
+          lscpu | grep "Model name" > results/cpu-${{ matrix.machine }}.txt
+      - run: python asrbench/latency.py data results/latency-${{ matrix.machine }}.jsonl $(cat asrbench/ROUNDS) $(cat asrbench/LATENCY_ARMS)
+        env: { ASR_REQUANT: "${{ github.workspace }}/requant", ASR_THREADS: "2" }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with: { name: "lat-${{ matrix.machine }}", path: results, retention-days: 7 }
