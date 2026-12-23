@@ -1,7 +1,7 @@
 """The text post-processing pipeline as composable stages.
 
 Raw decoder text → [disfluency → cleanup → numbers → commands → corrections →
-postcorrect → llm → prefix] → what gets typed. Each stage is a small object
+vocabulary → postcorrect → llm → prefix] → what gets typed. Each stage is a small object
 that can be configured, tested and timed on its own; front ends pick a stack
 with `Pipeline.from_config(..., profile=...)`.
 
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from voiceio.corrections import CorrectionDict
     from voiceio.llm import LLMProcessor
     from voiceio.postcorrect import PostCorrector
+    from voiceio.vocabulary import NearMisses, VocabularyLoader
 
 log = logging.getLogger(__name__)
 
@@ -87,6 +88,7 @@ class Pipeline:
         cfg: Config,
         *,
         corrections: CorrectionDict | None = None,
+        vocabulary: VocabularyLoader | None = None,
         commands: CommandProcessor | None = None,
         postcorrect: PostCorrector | None = None,
         llm: LLMProcessor | None = None,
@@ -104,6 +106,8 @@ class Pipeline:
             stages.append(Commands(commands))
         if corrections is not None:
             stages.append(Corrections(corrections))
+        if vocabulary is not None and out.vocabulary_spelling:
+            stages.append(Vocabulary(vocabulary, corrections))
         if postcorrect is not None:
             stages.append(PostCorrect(postcorrect))
         if llm is not None:
@@ -170,6 +174,30 @@ class Corrections:
 
     def __call__(self, text: str, ctx: StageContext) -> StageResult:
         return StageResult(self._corrections.apply(text))
+
+
+class Vocabulary:
+    """Listed terms the decoder nearly got, spelled as listed. On every pass:
+    a name must not change under the reader when the final text comes."""
+    name = "vocabulary"
+    final_only = False
+
+    def __init__(self, vocabulary: VocabularyLoader, corrections: CorrectionDict | None = None):
+        self._vocabulary = vocabulary
+        self._corrections = corrections
+        self._built: tuple[object, NearMisses] | None = None
+
+    def __call__(self, text: str, ctx: StageContext) -> StageResult:
+        from voiceio.vocabulary import NearMisses
+        terms = self._vocabulary.get_all()
+        if not terms:
+            return StageResult(text)
+        keep = self._corrections.vocabulary_terms() if self._corrections is not None else []
+        key = (terms, keep, ctx.language)
+        built = self._built
+        if built is None or built[0] != key:
+            built = self._built = (key, NearMisses(terms, keep, ctx.language))
+        return StageResult(built[1].apply(text))
 
 
 class PostCorrect:

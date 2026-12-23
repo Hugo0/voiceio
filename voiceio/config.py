@@ -193,6 +193,9 @@ class OutputConfig:
     streaming: bool = True
     punctuation_cleanup: bool = True
     number_conversion: bool = True
+    # A non-word one or two letters off a vocabulary.txt term is written as
+    # that term ("Quilhaven" → "Quillhaven"). Words the language has stay.
+    vocabulary_spelling: bool = True
     # Strip spoken disfluencies so dictation reads as writing. Delete-only and
     # meaning-preserving: a free regex layer removes filler sounds (um/uh/er)
     # and duplicate re-decode sentences on every pass; when [postcorrect] is

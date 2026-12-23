@@ -67,6 +67,7 @@ method = "auto"               # auto | ibus | ydotool | wtype | xdotool | clipbo
 streaming = true              # show text while you speak
 punctuation_cleanup = true    # capitalization and spacing
 number_conversion = true      # "twenty five" → "25"
+vocabulary_spelling = true    # a non-word one or two letters off a vocabulary.txt term becomes that term
 remove_disfluencies = true    # drop "um", "uh" and duplicated sentences
 voice_input_prefix = ""       # e.g. "[voice]" to mark dictated text
 streaming_freeze_secs = 8.0   # finalize long dictations in chunks; 0 = all at stop

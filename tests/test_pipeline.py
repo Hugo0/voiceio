@@ -74,3 +74,20 @@ def test_a_dictation_of_only_fillers_types_nothing_not_the_prefix():
     pipe = Pipeline.from_config(cfg, commands=CommandProcessor())
     for text in ("Mm-hmm.", "Mm-hmm. Mm-hmm.", "Um. Uh. Mm-hmm!"):
         assert pipe(text, final=True).text == "", text
+
+
+def test_near_misses_of_listed_terms_are_spelled_after_corrections(tmp_path):
+    from voiceio.config import ModelConfig
+    from voiceio.corrections import CorrectionDict
+    from voiceio.vocabulary import VocabularyLoader
+    listed = tmp_path / "vocabulary.txt"
+    listed.write_text("Quillhaven\n")
+    corrections = CorrectionDict(tmp_path / "corrections.json")
+    corrections.add("Quilhavn", "Quilhaven")    # another place: the user's rule wins
+    cfg = Config()
+    loader = VocabularyLoader(ModelConfig(vocabulary_file=str(listed)))
+    pipe = Pipeline.from_config(cfg, corrections=corrections, vocabulary=loader)
+    assert pipe("Ask Quillhavn or Quilhavn.").text == "Ask Quillhaven or Quilhaven."
+    cfg.output.vocabulary_spelling = False
+    pipe = Pipeline.from_config(cfg, corrections=corrections, vocabulary=loader)
+    assert pipe("Ask Quillhavn.").text == "Ask Quillhavn."

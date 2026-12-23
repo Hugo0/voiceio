@@ -307,3 +307,56 @@ class VocabularyLoader:
     def get(self) -> str:
         """Full vocabulary as a string (NOT budget-safe — see get_selected)."""
         return ", ".join(self.get_all())
+
+
+# A run of letters, not part of an address, a path or an identifier.
+_WORD = re.compile(r"(?<![\w@/\\.])[^\W\d_]+(?![\w@/\\]|\.\w)")
+# Below this Zipf frequency English (or whatever is dictated) hardly has the
+# word: what a decoder writes for a name it nearly got ("Quilhaven").
+_NON_WORD_ZIPF = 1.5
+_MIN_LETTERS = 5
+_TWO_EDITS_FROM = 7
+
+
+class NearMisses:
+    """Non-words one letter off a listed term (two from 7 letters on), spelled
+    as listed: "Quilhaven" → "Quillhaven".
+
+    The decoder's hotwords get most terms right; what is left is mostly this.
+    A word the language has is never touched, nor one as close to two terms.
+    `keep` are more words that are right as they are."""
+
+    def __init__(self, terms: list[str], keep: list[str], language: str):
+        self._language = language
+        self._known = {w.lower() for t in (*terms, *keep) for w in _WORD.findall(t)}
+        self._targets = list({
+            w.lower(): w for t in terms for w in _WORD.findall(t)
+            if len(w) >= _MIN_LETTERS and (w == t or w != w.lower())}.values())
+        self._seen: dict[str, str | None] = {}
+
+    def _listed(self, word: str) -> str | None:
+        from voiceio.wordfreq import levenshtein, zipf
+        low = word.lower()
+        if low in self._known or low.removesuffix("s") in self._known:
+            return None
+        freq = zipf(low, self._language)
+        if freq is None or freq >= _NON_WORD_ZIPF:
+            return None
+        best, found = 3, None
+        for term in self._targets:
+            limit = 2 if min(len(low), len(term)) >= _TWO_EDITS_FROM else 1
+            d = levenshtein(low, term.lower(), limit)
+            if d > limit or d > best:
+                continue
+            best, found = d, term if d < best else None     # None: a tie
+        return found
+
+    def apply(self, text: str) -> str:
+        def spell(m: re.Match) -> str:
+            word = m.group()
+            if len(word) < _MIN_LETTERS:
+                return word
+            if word not in self._seen:
+                self._seen[word] = self._listed(word)
+            return self._seen[word] or word
+        return _WORD.sub(spell, text)
