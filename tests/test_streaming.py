@@ -5,7 +5,7 @@ import json
 import threading
 import time
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 from fakes import FakeDecoder
 
@@ -81,10 +81,13 @@ class TestApplyCorrection:
         )
 
     def test_initial_type(self):
-        """First transcription: type everything."""
+        """First transcription: all but the last word, which is a guess."""
         s = self._make_session()
+        s._apply_correction("Hello wor")
+        s._display.typer.type_text.assert_called_once_with("Hello")
         s._apply_correction("Hello world")
-        s._display.typer.type_text.assert_called_once_with("Hello world")
+        s._apply_correction("Hello world")
+        assert s._display.typer.type_text.call_args_list[1:] == [call(" world")]
         s._display.typer.delete_chars.assert_not_called()
         assert s._display.text == "Hello world"
 
@@ -92,7 +95,8 @@ class TestApplyCorrection:
         """New text extends typed words: append only new part."""
         s = self._make_session()
         s._display.text = "Hello world foo"  # >2 words to skip short-text path
-        s._apply_correction("Hello, world, foo, how are you")
+        for _ in range(2):
+            s._apply_correction("Hello, world, foo, how are you")
         s._display.typer.type_text.assert_called_once_with(" how are you")
         s._display.typer.delete_chars.assert_not_called()
         assert s._display.text == "Hello world foo how are you"
@@ -101,7 +105,8 @@ class TestApplyCorrection:
         """Whisper changes commas - word match ignores this, appends new."""
         s = self._make_session()
         s._display.text = "Testing, testing, testing"  # >2 words
-        s._apply_correction("Testing testing testing hello")
+        for _ in range(2):
+            s._apply_correction("Testing testing testing hello")
         s._display.typer.type_text.assert_called_once_with(" hello")
         s._display.typer.delete_chars.assert_not_called()
 
@@ -109,7 +114,8 @@ class TestApplyCorrection:
         """Words don't match: skip entirely (no append, no delete)."""
         s = self._make_session()
         s._display.text = "Hello world foo"
-        s._apply_correction("Hello world bar baz")
+        for _ in range(2):
+            s._apply_correction("Hello world bar baz")
         # "foo" vs "bar" - mismatch at word 3 (matched 2 < 3 typed)
         s._display.typer.type_text.assert_not_called()
         s._display.typer.delete_chars.assert_not_called()
@@ -127,7 +133,8 @@ class TestApplyCorrection:
         """Shorter new text: skip (no deletions during streaming)."""
         s = self._make_session()
         s._display.text = "Hello world how are you"
-        s._apply_correction("Hello world")
+        for _ in range(2):
+            s._apply_correction("Hello world")
         # All words match but no new words → skip
         s._display.typer.type_text.assert_not_called()
         s._display.typer.delete_chars.assert_not_called()
@@ -151,7 +158,8 @@ class TestApplyCorrection:
         s._display.typer.delete_chars.assert_not_called()
 
     def test_no_deletions_after_warmup(self):
-        """After initial warmup (>2 words), streaming never deletes."""
+        """After initial warmup (>2 words), streaming never deletes where the
+        session cannot tell which window has focus."""
         s = self._make_session()
         # Simulate warmup
         s._display.text = "Testing testing testing"
@@ -163,6 +171,7 @@ class TestApplyCorrection:
             "Testing, testing, testing! Hello Hello.",
         ]
         for text in sequence:
+            s._apply_correction(text)
             s._apply_correction(text)
         s._display.typer.delete_chars.assert_not_called()
 
@@ -550,7 +559,12 @@ class TestWorkerLoop:
 
         assert waiting.wait(timeout=2)
         session._pending.set()
-        assert typed.wait(timeout=2)
+        deadline = time.monotonic() + 2     # the second draft agrees: typed
+        while not typed.is_set() and time.monotonic() < deadline:
+            session._last_decode_end = 0    # as if new audio had come
+            session._pending.set()
+            typed.wait(timeout=0.02)
+        assert typed.is_set()
 
         session._stop_event.set()
         session._pending.set()
@@ -675,8 +689,8 @@ class TestOnInterim:
         assert s.interim_text == "Hello world"
 
     def test_fires_with_the_decoded_text_when_the_typer_skips_it(self):
-        """A keystroke typer appends only; a revision of typed words is not
-        typed, but the bubble must still show what was heard."""
+        """A keystroke typer holds words back; the bubble must still show
+        what was heard."""
         calls = []
         s, tr = self._make_session(calls.append)
         tr.transcribe.return_value = "Hello there world"
@@ -684,7 +698,8 @@ class TestOnInterim:
         s._recorder.get_audio_so_far.return_value = np.zeros(16000 * 4, dtype=np.float32)
         tr.transcribe.return_value = "Hullo there world and more"
         s._transcribe_and_apply()
-        assert s.interim_text == "Hello there world"   # the typer kept the old words
+        assert s._display.text == "Hello there"        # the typer kept the old words
+        assert s.interim_text == "Hullo there world and more"
         assert calls == ["Hello there world", "Hullo there world and more"]
 
 
@@ -825,7 +840,7 @@ class TestSegmentFreeze:
         sent_audio = tr.transcribe.call_args.args[0]
         assert len(sent_audio) == SR * 1.5  # only the un-frozen tail
         assert "hello there friend" in tr.transcribe.call_args.kwargs["context"]
-        assert s._display.text == "hello there friend how are"
+        assert s.interim_text == "hello there friend how are"
 
     def test_final_decodes_only_tail_and_merges(self):
         s, tr, rec = self._make_session(freeze_secs=2.0)
@@ -1359,3 +1374,84 @@ def test_whisper_decodes_no_window():
     before = dec.transcribe.call_count
     s._prepare_join()
     assert dec.transcribe.call_count == before
+
+
+# ── what a keystroke typer types while the user speaks ───────────────────
+
+class _Field:
+    name = "keys"
+
+    def __init__(self):
+        self.text, self.deleted = "", []
+
+    def probe(self):
+        return MagicMock(ok=True)
+
+    def type_text(self, text):
+        self.text += text
+
+    def delete_chars(self, n):
+        self.deleted.append(n)
+        self.text = self.text[:-n]
+
+
+def _typed(drafts, final=None, focus="window"):
+    from voiceio.display import TypedText
+    field = _Field()
+    display = TypedText(field, focus_probe=lambda: focus)
+    for draft in drafts:
+        display.apply(draft)
+    if final is not None:
+        display.apply(final, final=True)
+    return field
+
+
+GUESSES = ["It was the manner of light.", "It was the manner of life. I saw the ship.",
+           "It was the manner of life. I saw the sheep, not", ]
+
+
+def test_a_draft_s_last_word_is_a_guess_and_is_not_typed():
+    field = _typed(GUESSES)
+    assert field.text == "It was the manner of life. I saw the"
+    assert field.deleted == []
+
+
+def test_stop_then_types_only_what_is_missing():
+    field = _typed(GUESSES, final="It was the manner of life. I saw the sheep.")
+    assert field.text == "It was the manner of life. I saw the sheep." and field.deleted == []
+
+
+def test_a_word_that_changes_later_is_corrected_while_speaking():
+    before, after = "They were a good many sheep here", "There were a good many sheep here and"
+    field = _typed([before, before, after, after])
+    assert field.text == after and field.deleted == [len(before) - len("The")]
+
+
+def test_a_change_far_back_is_left_to_the_final_pass():
+    from voiceio.display import MAX_DRAFT_DELETE
+    rest = " word" * (MAX_DRAFT_DELETE // 5)
+    field = _typed(["They" + rest] * 2 + ["There" + rest + " more"] * 2)
+    assert field.text == "They" + rest and field.deleted == []
+
+
+def test_nothing_is_deleted_while_speaking_where_focus_is_unknown():
+    before, after = "They were a good many sheep here", "There were a good many sheep here and"
+    field = _typed([before, before, after, after], focus=None)
+    assert field.text == before and field.deleted == []
+
+
+def test_a_draft_never_types_a_line_break():
+    text = "Dear all\n\nthe build is green"
+    field = _typed([text] * 3)
+    assert field.text == "Dear all"
+    assert _typed([text] * 3, final=text).text == text
+
+
+def test_words_held_back_are_typed_when_the_final_decode_fails():
+    from voiceio.display import TypedText
+    field = _Field()
+    display = TypedText(field, focus_probe=lambda: "window")
+    display.apply("hello there friend")
+    assert field.text == "hello there"
+    display.commit_preview()
+    assert field.text == "hello there friend"

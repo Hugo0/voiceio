@@ -52,12 +52,18 @@ def _display(screen, probe=None):
     return TypedText(screen, focus_probe=probe or (lambda: screen.focus))
 
 
+def _drafts(display, text):
+    """Two drafts that agree: every word of `text` is typed."""
+    display.apply(text)
+    display.apply(text)
+
+
 # ── F1: never delete in a window other than the one typed into ─────────
 
 def test_f1_final_correction_after_focus_moved_deletes_nothing():
     screen = _Screen()
     d = _display(screen)
-    d.apply("abc")
+    _drafts(d, "abc")
     screen.focus = "B"
     d.apply("def", final=True)
     assert screen.windows == {"A": "abc", "B": "123456"}
@@ -66,7 +72,7 @@ def test_f1_final_correction_after_focus_moved_deletes_nothing():
 def test_f1_focus_moved_types_only_new_words():
     screen = _Screen()
     d = _display(screen)
-    d.apply("one two three")
+    _drafts(d, "one two three")
     screen.focus = "B"
     d.apply("One, two, tree four", final=True)
     assert screen.windows["A"] == "one two three"
@@ -78,7 +84,7 @@ def test_f1_focus_unknown_after_known_is_not_safe():
     screen = _Screen()
     answers = iter(["A", None])
     d = _display(screen, probe=lambda: next(answers, None))
-    d.apply("abc")
+    _drafts(d, "abc")
     d.apply("xyz", final=True)
     assert screen.windows["A"] == "abc"
 
@@ -86,9 +92,9 @@ def test_f1_focus_unknown_after_known_is_not_safe():
 def test_f1_focus_moved_away_and_back_stays_unsafe():
     screen = _Screen()
     d = _display(screen)
-    d.apply("one two three")
+    _drafts(d, "one two three")
     screen.focus = "B"
-    d.apply("one two three four")      # appended into B (as before)
+    _drafts(d, "one two three four")      # appended into B (as before)
     screen.focus = "A"
     d.apply("one two tree four", final=True)
     assert screen.windows["A"] == "one two three"
@@ -97,7 +103,7 @@ def test_f1_focus_moved_away_and_back_stays_unsafe():
 def test_f1_cancel_after_focus_moved_deletes_nothing():
     screen = _Screen()
     d = _display(screen)
-    d.apply("abc")
+    _drafts(d, "abc")
     screen.focus = "B"
     d.clear()
     assert screen.windows == {"A": "abc", "B": "123456"}
@@ -107,20 +113,20 @@ def test_f1_cancel_after_focus_moved_deletes_nothing():
 def test_f1_same_window_correction_unchanged():
     screen = _Screen()
     d = _display(screen)
-    d.apply("abc")
+    _drafts(d, "abc")
     d.apply("abd", final=True)
     assert screen.windows["A"] == "abd"
     d2 = _display(screen)
     screen.windows["A"] = ""
-    d2.apply("one")
-    d2.apply("two")                    # short-text replacement
+    _drafts(d2, "one")
+    _drafts(d2, "two")                    # short-text replacement
     assert screen.windows["A"] == "two"
 
 
 def test_f1_no_focus_detection_keeps_todays_behaviour():
     screen = _Screen()
     d = _display(screen, probe=lambda: None)
-    d.apply("abc")
+    _drafts(d, "abc")
     screen.focus = "B"                 # unknowable: corrected as before
     d.apply("abd", final=True)
     assert screen.windows["B"] == "12345d"
@@ -136,7 +142,7 @@ def test_f5_failed_type_after_delete_never_deletes_user_text():
     screen.windows["A"] += "abc"
     screen.fail_type = True
     with pytest.raises(OSError):
-        d.apply("xyz")                 # deletes abc, then typing fails
+        _drafts(d, "xyz")                 # deletes abc, then typing fails
     assert screen.windows["A"] == "123456"
     screen.fail_type = False
     d.apply("ghi", final=True)
@@ -187,7 +193,8 @@ def test_f10_next_session_shows_nothing_until_previous_is_done():
     b._process_and_display("dog", np.zeros(16000, np.float32), final=False)
     b_typer.type_text.assert_not_called()
     a.finish_output()
-    b._process_and_display("dog", np.zeros(16000, np.float32), final=False)
+    for _ in range(2):      # two drafts that agree
+        b._process_and_display("dog", np.zeros(16000, np.float32), final=False)
     b_typer.type_text.assert_called_once_with("dog")
 
 
@@ -661,7 +668,7 @@ def test_f7_cancel_sends_one_backspace_per_cluster(cluster):
     assert grapheme_len(cluster) == 1
     typer = MagicMock(spec=TyperBackend)
     d = TypedText(typer, focus_probe=lambda: None)
-    d.apply("ok " + cluster)
+    _drafts(d, "ok " + cluster)
     d.clear()
     typer.delete_chars.assert_called_once_with(4)
 

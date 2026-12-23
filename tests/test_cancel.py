@@ -40,7 +40,8 @@ def test_cancel_clears_the_preedit_and_suppresses_the_final():
 def test_cancel_deletes_interim_words_a_keystroke_typer_typed():
     typer = MagicMock(spec=TyperBackend)
     session = _session(typer)
-    session._display.apply("hello there")
+    for _ in range(2):      # two drafts that agree
+        session._display.apply("hello there")
     assert session.cancel()
     typer.delete_chars.assert_called_once_with(len("hello there"))
 
