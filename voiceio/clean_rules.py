@@ -9,10 +9,12 @@ guard agree on what a number, a name and a correction cue are.
 """
 from __future__ import annotations
 
+import logging
 import re
 
 from voiceio import guard
 
+log = logging.getLogger(__name__)
 _EN = guard.LANGUAGES["en"]
 
 # Twice in a row these are always a stumble. Not "had had", "that that",
@@ -29,6 +31,13 @@ _PREPOSITIONS = frozenset("in on at to of for with from by about".split())
 # "whatever it is it is", "if you can you can"
 _CLAUSE_STARTS = frozenset("what whatever who whoever where wherever when whenever how however which as if "
                            "all more than".split())
+# "I know I know nothing": the second one opens what is known.
+_CLAUSE_VERBS = frozenset("know knew think thought hope hoped said say says believe guess feel felt wish see saw "
+                          "hear heard mean suppose swear remember promise bet".split())
+_AFTER_TO_BE = frozenset("honest fair clear sure frank precise exact safe".split())
+# After a subject: "Monday, I mean, Tuesday, is" has a comma too many.
+_AUXILIARIES = frozenset("is isn't was wasn't are aren't were will won't would has had can can't could should "
+                         "must may might does did works work".split())
 _JOINERS = frozenset("and or by after to".split())
 # What may follow a replaced number or day for it to be the whole replacement:
 # "3, no wait, 4 people are coming" may not be about the same thing.
@@ -39,7 +48,11 @@ _AFTER = frozenset("in on at for with to and or but so because pm am a.m p.m o'c
 def clean(text: str, language: str = "en") -> str:
     if guard.language_of(text, language) is not _EN:
         return text
-    return "\n".join(_clean_line(line) for line in text.split("\n"))
+    try:
+        return "\n".join(_clean_line(line) for line in text.split("\n"))
+    except Exception as e:  # noqa: BLE001 — a text the rules cannot read must not cost the dictation
+        log.warning("clean rules failed (%s), text left as it was", type(e).__name__)
+        return text
 
 
 def _clean_line(line: str) -> str:
@@ -77,11 +90,15 @@ def _take_back(raws: list[str]) -> list[str]:
         found = _find_take_back(raws)
         if found is None:
             break
-        raws = _delete(raws, *found)
+        start, end, comma = found
+        if comma is not None:
+            raws = [*raws[:comma], raws[comma][:-1], *raws[comma + 1:]]
+        raws = _delete(raws, start, end)
     return raws
 
 
-def _find_take_back(raws: list[str]) -> tuple[int, int] | None:
+def _find_take_back(raws: list[str]) -> tuple[int, int, int | None] | None:
+    """raws[start:end] was taken back; and where a comma now is one too many."""
     toks = guard.tokens(" ".join(raws))
     if len(toks) != len(raws):      # a lone dash: positions would not match
         return None
@@ -114,7 +131,9 @@ def _find_take_back(raws: list[str]) -> tuple[int, int] | None:
                 and (a.start - 1 <= f.start < b.start or b.end <= f.start <= b.end + 2)]
         if near or a.kind == "name" and not cue.strong:     # "3 and 5, sorry, 4 and 6"
             continue
-        return a.start, b.start
+        subject = not a.start or words[a.start - 1] not in _PREPOSITIONS
+        stray = subject and raws[b.end - 1].endswith(",") and b.end < len(words) and words[b.end] in _AUXILIARIES
+        return a.start, b.start, b.end - 1 if stray else None
     return None
 
 
@@ -188,6 +207,11 @@ def _stumbled(raws: list[str], i: int, n: int) -> bool:
         return not (run[0] == "i" and previous[:1].isupper())       # "World War I I think"
     if guard.facts_in(guard.tokens(" ".join(raws[i:i + n])), _EN):
         return False                                    # a phone number, "Monday to Monday to"
+    if n == 2 and run[1] in _CLAUSE_VERBS and (run[1] in ("know", "knew") or not _pause(raws[i + 1])):
+        return False
+    if run == ["to", "be"] and ({_word(r) for r in raws[i + 4:i + 5]} & _AFTER_TO_BE
+                                or "to be" in " ".join(_word(r) for r in raws[:i])):
+        return False
     if run[-1] in ("and", "or", "by") or run[-1] in _JOINERS and run[0] not in _PHRASE_STARTS:
         return False
     if run[-1] == "of" and not _pause(raws[i + n - 1]):       # "the best of the best of them"

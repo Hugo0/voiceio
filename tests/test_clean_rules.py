@@ -5,6 +5,7 @@ in a thousand dictations is worse than one that leaves a stutter in.
 """
 from __future__ import annotations
 
+import random
 import time
 
 import pytest
@@ -172,3 +173,47 @@ def _timed(text):
     start = time.perf_counter()
     clean(text)
     return time.perf_counter() - start
+
+
+@pytest.mark.parametrize("text", [
+    "If the limit is 10, make it 20.",
+    "When it says 3, make it 4.",
+    "Unless it is Friday, make it Monday.",
+    "I know I know nothing.",
+    "I know, I know nothing.",
+    "He said he said no.",
+    "To be or not to be, to be honest.",
+    "I want to be, to be honest.",
+])
+def test_what_only_looks_like_a_slip_stays(text):
+    assert clean(text) == text
+
+
+def test_no_stray_comma_after_a_new_subject():
+    assert clean("Monday, I mean, Tuesday, is fine.") == "Tuesday is fine."
+    assert clean("On Monday, I mean, Tuesday, we leave.") == "On Tuesday, we leave."
+    assert clean("If it is 10, no wait, make it 20, tell me.") == "If it is 20, tell me."
+
+
+def test_an_error_inside_leaves_the_text(monkeypatch, caplog):
+    monkeypatch.setattr(guard, "facts_in", lambda *a: 1 / 0)
+    text = "Meet Anna at 3, no wait, 4."
+    assert clean(text) == text
+    assert "failed" in caplog.text and "Anna" not in caplog.text
+
+
+def test_no_text_breaks_them(caplog):
+    """Seeded: words of the texts above cut, doubled, swapped and mangled."""
+    rng = random.Random(7)
+    texts = [t for row in CLEANED for t in row] + list(UNTOUCHED)
+    odd = ["1.2.3", "-", "—", "%", "-5%", "3k", "'s", "minus", "wan-", "sorry,", "no,", "I mean,", "you know,", "it", "²"]
+    for _ in range(3000):
+        words = rng.choice(texts).split(" ")
+        for _ in range(rng.randint(1, 5)):
+            i = rng.randrange(len(words) + 1)
+            words[i:i + rng.randint(0, 2)] = rng.choice(([], [rng.choice(odd)], words[i:i + 2] * 2, words[:2][::-1]))
+        text = " ".join(words)
+        said = [w.lower().strip(".,") for w in text.split()]
+        for word in clean(text).split():       # only ever deleted
+            assert word.lower().strip(".,") in said
+    assert "clean rules failed" not in caplog.text
