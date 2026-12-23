@@ -184,6 +184,15 @@ def note_decodes(decoder, emit: Events):
                 emit("decode", start=t0, secs=round(time.monotonic() - t0, 3), lane=lane,
                      final=final, audio=round(len(audio) / RATE, 2))
         one.decode = decode
+        if once := getattr(one, "decode_once", None):
+            def decode_once(audio, **k):
+                t0 = time.monotonic()
+                try:
+                    return once(audio, **k)
+                finally:
+                    emit("decode", start=t0, secs=round(time.monotonic() - t0, 3), lane=lane,
+                         final=True, audio=round(len(audio) / RATE, 2))
+            one.decode_once = decode_once
     if getattr(decoder, "draft", None) is not None:
         watch("draft", decoder.draft)
         watch("final", decoder.final)

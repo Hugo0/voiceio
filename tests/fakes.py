@@ -20,6 +20,7 @@ class FakeDecoder(MagicMock):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.last_segments = []
+        self.decode_once = None     # Whisper's alone
         self.draft = None   # one lane, like a real single decoder; a mock's would exist
         self.biases: list[Bias] = []
 

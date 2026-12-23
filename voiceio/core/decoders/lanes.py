@@ -31,6 +31,11 @@ class DualLane:
         lane = self.final if final else self.draft
         return lane.decode(audio, final=final, bias=bias)
 
+    def decode_once(self, audio: np.ndarray, *, bias: Bias = Bias()) -> DecodeResult | None:
+        """See Transcriber.decode_once: a decoder that never retries has none."""
+        once = getattr(self.final, "decode_once", None)
+        return once(audio, bias=bias) if once else self.final.decode(audio, final=True, bias=bias)
+
     def healthy(self) -> bool:
         return self.final.healthy() and self.draft.healthy()
 

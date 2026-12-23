@@ -127,6 +127,17 @@ def test_a_failed_pause_decode_is_not_silence(take):
     assert _stop(s, src) == "Send it."
 
 
+def test_a_pause_that_looks_failed_is_decoded_in_full_at_the_stop(take):
+    """Whisper: one pass at the pause, its retries only once the text is final."""
+    s, src, dec = take
+    dec.decode_once = MagicMock(return_value=None)
+    s._transcribe_and_apply()
+    assert dec.decode_once.call_count == 1 and not dec.transcribe.called
+    s._display.typer.update_preedit.assert_not_called()
+    assert _stop(s, src) == "Send it."
+    assert dec.transcribe.call_args.kwargs["final"] is True
+
+
 def test_a_long_pause_is_not_decoded_every_second(take):
     s, src, dec = take
     s._transcribe_and_apply()

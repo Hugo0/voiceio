@@ -228,6 +228,15 @@ class Transcriber:
         conditions a tail decode on the already-frozen transcript so sentences
         stay coherent across the cut.
         """
+        result = self._decode(audio, "final" if final else "draft", bias)
+        assert result is not None   # only a "once" pass gives up
+        return result
+
+    def decode_once(self, audio: np.ndarray, *, bias: Bias = Bias()) -> DecodeResult | None:
+        """A final decode without retries: None if the text looks failed."""
+        return self._decode(audio, "once", bias)
+
+    def _decode(self, audio: np.ndarray, kind: str, bias: Bias) -> DecodeResult | None:
         if not self.capabilities.bias:
             bias = Bias()   # a model that can't take a prompt gets none at all
         with self._lock:
@@ -239,7 +248,7 @@ class Transcriber:
             audio = normalize_audio(audio)
             audio_b64 = base64.b64encode(audio.tobytes()).decode("ascii")
             req = {"audio_b64": audio_b64, "options": {
-                "beam_size": self._cfg.beam_size if final else 1, "draft": not final}}
+                "beam_size": 1 if kind == "draft" else self._cfg.beam_size, "pass": kind}}
             # Cap the combined prompt. initial_prompt (recent transcripts) and
             # `context` (streaming's frozen-text tail) are both bounded in CHARS
             # by their callers, but nothing bounded their SUM in tokens — and
@@ -289,6 +298,9 @@ class Transcriber:
             except (json.JSONDecodeError, TypeError):
                 log.warning("Invalid response from worker: %s", repr(result_line)[:100])
                 raise DecodeError("invalid worker response")
+            if result.get("failed"):
+                self._restarts = 0
+                return None
             text = result.get("text", "")
 
             elapsed = time.monotonic() - t0

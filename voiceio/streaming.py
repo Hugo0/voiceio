@@ -550,14 +550,17 @@ class StreamingSession:
     def _settle(self, audio: np.ndarray, voiced: np.ndarray) -> DecodeResult | None:
         """Decode the tail as the final pass would and keep the result for it:
         at a pause the user has often finished, and pressing stop then needs
-        no decode at all. None when stop came first."""
+        no decode at all. None when stop came first, or when Whisper's first
+        pass looks failed: its retries are for text that is certainly final."""
         settled = _Settled(self._frozen_samples, len(audio), self._tail_bias())
         with self._freeze_lock:     # stop() either sees this decode or prevents it
             if self._stop_event.is_set():
                 return None
             self._settled = settled
         try:
-            settled.result = self._decoder.decode(voiced, final=True, bias=settled.bias)
+            once = getattr(self._decoder, "decode_once", None)
+            settled.result = (once(voiced, bias=settled.bias) if once
+                              else self._decoder.decode(voiced, final=True, bias=settled.bias))
             return settled.result
         finally:
             settled.done.set()
