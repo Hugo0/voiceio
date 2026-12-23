@@ -46,7 +46,7 @@ def test_decode_failure_is_not_silence():
 
 def test_record_usage_feeds_prompt():
     eng, dec = _engine()
-    eng.record_usage("we deployed the Kalshi bot")
+    eng.record_usage("We deployed the Kalshi bot.")
     assert "Kalshi" in (eng.bias().prompt or "")
 
 
@@ -68,9 +68,9 @@ def test_commit_strips_prefix_learns_and_keeps_history():
     from voiceio import config
     eng, _ = _engine(voice_input_prefix="[voice]")
     eng.cfg.data.retain_audio = True
-    stored = eng.commit("[voice] we deployed the Kalshi bot", raw="we deployed the kalshi bot",
+    stored = eng.commit("[voice] We deployed the Kalshi bot.", raw="we deployed the kalshi bot",
                         duration=2.0, audio=np.zeros(16000, dtype=np.float32))
-    assert stored == "we deployed the Kalshi bot"
+    assert stored == "We deployed the Kalshi bot."
     assert "Kalshi" in (eng.bias().prompt or "")
     row = json.loads(config.HISTORY_PATH.read_text().splitlines()[-1])
     assert row["text"] == stored and (config.RECORDINGS_DIR / row["audio"]).exists()
@@ -79,7 +79,7 @@ def test_commit_strips_prefix_learns_and_keeps_history():
 def test_commit_without_persist_learns_but_writes_nothing():
     from voiceio import config
     eng, _ = _engine()
-    eng.commit("ship the Kalshi fix", raw="ship the kalshi fix", duration=1.0, persist=False)
+    eng.commit("Ship the Kalshi fix.", raw="ship the kalshi fix", duration=1.0, persist=False)
     assert "Kalshi" in (eng.bias().prompt or "")
     assert not config.HISTORY_PATH.exists()
 
@@ -120,12 +120,12 @@ def test_the_model_is_asked_for_only_when_allowed():
 
 def test_a_raw_dictation_never_becomes_context_for_a_model():
     eng, pc = _with_model("raw")
-    eng.commit("raw words", raw="raw words", duration=1.0, persist=False)
+    eng.commit("Raw words.", raw="Raw words.", duration=1.0, persist=False)
     eng.commit("shared words", raw="", duration=1.0, persist=False, private=False)
     eng.commit("password words", raw="", duration=1.0, persist=False, private=True)
     eng.prepare_final()
     assert pc.set_context.call_args.kwargs["recent"] == ["shared words"]
-    assert "raw words" in eng.bias().prompt     # the decoder on this computer, as ever
+    assert "Raw words" in eng.bias().prompt     # the decoder on this computer, as ever
 
 
 def test_a_stage_that_fails_costs_its_edit_not_the_dictation(caplog):

@@ -155,5 +155,5 @@ class TestPromptBudget:
         from voiceio.prompt import PromptBuilder
         pb = PromptBuilder()
         for i in range(10):
-            pb.add_transcript("word " * 120)
+            pb.add_transcript("Word " * 120 + "end.")
         assert len(pb.build()) <= 300
