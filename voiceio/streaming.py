@@ -206,6 +206,8 @@ class StreamingSession:
         on_interim: Callable[[str], None] | None = None,
         freeze_secs: float = 15.0,
         bias: Bias | None = None,
+        on_settled: Callable[[str | None, str, int], None] | None = None,
+        pause_backoff_secs: float = _PAUSE_CUT_BACKOFF_SECS,
     ):
         self._decoder = decoder
         # Captured once per session: vocabulary/prompt changes made while this
@@ -231,6 +233,15 @@ class StreamingSession:
         self._pipeline = pipeline
         self._on_typer_broken = on_typer_broken
         self._on_interim = on_interim
+        # Called once per speech pause the recorder reports, from the worker
+        # thread: the decoder's text of everything said up to it (None if that
+        # decode failed), the same after the pipeline, and the pause's sample
+        # offset. With it, every pause is decoded, however short the speech
+        # before it. The server's hands-free conversation needs it to tell
+        # whether a turn has ended.
+        self._on_settled = on_settled
+        self._pause_taken: int | None = None    # the pause this pass answers
+        self._pause_backoff_secs = pause_backoff_secs
         self._typer_fail_count = 0
         self._typer_broken_signalled = False
         self._pending = threading.Event()
@@ -431,10 +442,13 @@ class StreamingSession:
                     # Not the transcript: a typer error can carry its argv.
                     log.error("Final transcribe/apply error (%s)", type(e).__name__)
                     log.debug("Final transcribe/apply error", exc_info=True)
+                    if self._result is None:
+                        self.final_latency["decode_failed"] = True
                 finally:
                     self._freeze_lock.release()
             else:
                 log.warning("Freeze pass did not finish in time (gen=%d)", self._generation)
+                self.final_latency["decode_failed"] = True
                 self._commit_interim_on_final()
         finally:
             self._final_audio = None  # release memory
@@ -512,8 +526,13 @@ class StreamingSession:
     def _worker_loop(self) -> None:
         """Worker thread: wake on Event, transcribe, apply diff."""
         while not self._stop_event.is_set():
-            self._pending.clear()
+            if self._on_settled is None:
+                self._pending.clear()
             self._pending.wait(timeout=1.0)
+            if self._on_settled is not None:
+                # After the wait: a pause reported during the last decode must
+                # not wait for the next tick.
+                self._pending.clear()
             if self._stop_event.is_set():
                 break
             try:
@@ -534,6 +553,27 @@ class StreamingSession:
                                   self._typer_fail_count, _TYPER_FAIL_THRESHOLD)
             except Exception:
                 log.exception("Streaming transcribe/apply error (non-fatal)")
+            if self._on_settled is not None:
+                self._report_settled()
+
+    def _report_settled(self) -> None:
+        """Tell on_settled what the pass that has just run made of its pause."""
+        pause, self._pause_taken = self._pause_taken, None
+        recorder = self._recorder
+        audio = recorder.get_audio_so_far() if recorder is not None else None
+        if pause is None or audio is None:
+            return
+        s, raw = self._settled, None
+        if self._frozen_samples >= pause - int(self._pause_backoff_secs * self._sample_rate):
+            raw = self._frozen_raw
+        elif (s is not None and s.result is not None and s.start == self._frozen_samples
+                and (s.end >= pause or self._still_stands(s, audio, pause, final=False))):
+            raw = _join_text(self._frozen_raw, s.result.text)
+        text = ""
+        if raw:
+            with self._pipeline_lock:
+                text = self._pipeline(raw).text
+        self._on_settled(raw, text, pause)
 
     def _voiced(self, audio: np.ndarray, start: int, end: int, final: bool) -> np.ndarray:
         """audio[start:end], less the silent part of a stop tail (see
@@ -657,10 +697,11 @@ class StreamingSession:
         """Tail offset to freeze at: the latest reported speech pause, once
         the speech before it is long enough to decode on its own."""
         pause, self._pause_at = self._pause_at, None
+        self._pause_taken = pause
         if self._freeze_secs <= 0 or pause is None:
             return None
         # Cut inside the pause, not at its end: speech may resume right there.
-        cut = pause - self._frozen_samples - int(_PAUSE_CUT_BACKOFF_SECS * self._sample_rate)
+        cut = pause - self._frozen_samples - int(self._pause_backoff_secs * self._sample_rate)
         if cut < _PAUSE_FREEZE_MIN_SECS * self._sample_rate or cut > tail_len:
             return None
         return cut
@@ -724,6 +765,8 @@ class StreamingSession:
         O(recording).
         """
         recorder = self._recorder
+        # Asked before the audio is read, which then goes past the pause.
+        awaited = not final and self._on_settled is not None and self._pause_at is not None
         if final:
             # Only the snapshot passed to stop(): the recorder may be on the
             # next dictation already.
@@ -735,6 +778,8 @@ class StreamingSession:
 
         if audio is None:
             return
+        if awaited:
+            min_seconds = 0.0
         if len(audio) < self._sample_rate * min_seconds:
             return
 
@@ -751,7 +796,8 @@ class StreamingSession:
         reason = "pause"
         if cut is None and not final:
             grown_secs = (len(audio) - self._last_decode_end) / self._sample_rate
-            if grown_secs < max(0 if paused else min_seconds, self._last_decode_secs):
+            if not awaited and grown_secs < max(
+                    0 if paused else min_seconds, self._last_decode_secs):
                 return  # backpressure: don't decode faster than we can keep up
             if self._said_nothing_new(audio):
                 return

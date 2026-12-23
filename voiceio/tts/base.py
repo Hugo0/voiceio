@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from typing import Protocol
 
 import numpy as np
@@ -19,8 +20,15 @@ def check(stop: threading.Event | None) -> None:
         raise SynthesisStopped
 
 
+OnAudio = Callable[[np.ndarray, int], None]     # int16 mono samples, sample rate
+
+
 class TTSEngine(Protocol):
-    """Interface that all TTS engines implement."""
+    """Interface that all TTS engines implement.
+
+    An engine that makes its audio in pieces says so with `streams = True`:
+    its `synthesize` then also takes `on_audio: OnAudio`, hands it each piece
+    as soon as it is made, and returns only what it did not hand over."""
 
     name: str
 

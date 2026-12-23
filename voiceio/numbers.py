@@ -1,7 +1,7 @@
 """Convert spoken number words to digits in transcribed text.
 
-English only for v1. Handles cardinals up to 999,999,999, percentages,
-and basic ordinals. Zero external dependencies.
+English only for v1. Handles cardinals up to 999,999,999, decimals,
+percentages, and basic ordinals. Zero external dependencies.
 """
 from __future__ import annotations
 
@@ -147,12 +147,149 @@ def _match_year(words: list[str], i: int) -> tuple[int, int] | None:
     return None
 
 
+def _cardinal(words: list[str]) -> int | None:
+    """The one number that all of `words` spell ("a hundred and two" → 102),
+    or None: "one two" and "nineteen ninety" are two."""
+    total, part, room, below = 0, None, 100, 10 ** 12
+    for k, w in enumerate(words):
+        if w == "and" and 0 < k < len(words) - 1 and words[k - 1] in _SCALES:
+            continue
+        if w == "a" and k == 0:
+            part, room = 1, 0
+        elif w in _ONES or w in _TENS:
+            n = _ONES.get(w, _TENS.get(w))
+            if n >= room or (n == 0 and len(words) > 1):
+                return None
+            part, room = (part or 0) + n, 10 if w in _TENS else 0
+        elif w == "hundred" and part and part < 100:
+            part, room = part * 100, 100
+        elif w in _SCALES and w != "hundred" and part and part < 1000 and _SCALES[w] < below:
+            below = _SCALES[w]
+            total, part, room = total + part * below, None, 100
+        else:
+            return None
+    if not words or words == ["a"] or (part or 0) >= below:
+        return None
+    return total + (part or 0)
+
+
+def _digit_string(words: list[str]) -> str:
+    """"zero five" → "05"; "" if there is anything but digits."""
+    digits = ["0" if w in ("oh", "o") else str(_ONES.get(w, "")) for w in words]
+    return "".join(digits) if all(len(d) == 1 for d in digits) else ""
+
+
+def _below_1000(words: list[str]) -> str:
+    n = _cardinal(words)
+    return str(n) if n is not None and n < 1000 and words[0] != "a" else ""
+
+
+def _dotted(groups: list[list[str]]) -> str:
+    """"one point two point three" → "1.2.3", or "" if a part is unclear."""
+    first, rest = _below_1000(groups[0]), [_digit_string(g) or _below_1000(g) for g in groups[1:]]
+    if first and all(rest):
+        return ".".join([first, *rest])
+    if len(groups) == 4:    # an address: "one nine two", "one sixty eight"
+        parts = [_digit_string(g) or _below_1000(g)
+                 or (_digit_string(g[:1]) and _digit_string(g[:1]) + _below_1000(g[1:]).rjust(2, "x"))
+                 for g in groups]
+        if all(x.isdigit() and int(x) <= 255 for x in parts):
+            return ".".join(parts)
+    return ""
+
+
+def _match_decimal(words: list[str], i: int) -> tuple[str, int] | None:
+    """The number with a "point" in it at words[i]: (what to write, words
+    consumed), or None if there is none. "two point five" → "2.5", "two point
+    five thousand" → "2500", "one point two point three" → "1.2.3". Half a
+    number is worse than none: unless all of it is clear, it stays in words."""
+    def clean(k: int) -> str:
+        return words[k].lower().rstrip(_PUNCT) if k < len(words) else ""
+
+    def open_at(k: int) -> bool:    # words[k] is there, and no punctuation ends it
+        return k < len(words) and words[k][-1:] not in _PUNCT
+
+    # Everything that may belong to it, split at each "point".
+    groups: list[list[str]] = [[]]
+    last_and = 0
+    j = i
+    while j == i or open_at(j - 1):
+        w = clean(j)
+        if w == "point" and groups[0]:
+            groups.append([])
+        elif (w in _ONES or w in _TENS or w in _SCALES
+                or (w in ("oh", "o") and j > i)
+                or (w == "a" and j == i and clean(i + 1) in _SCALES)):
+            groups[-1].append(w)
+        elif (w == "and" and j > i and (clean(j - 1) == "hundred"
+                              or (clean(j - 1) in _SCALES and len(groups) == 1))
+                and (clean(j + 1) in _ONES or clean(j + 1) in _TENS) and open_at(j)):
+            groups[-1].append(w)
+            if clean(j - 1) != "hundred":
+                last_and = j
+        else:
+            break
+        j += 1
+    while groups and not groups[-1]:    # "two point plan"
+        groups.pop()
+        j -= 1
+    if len(groups) < 2:
+        return None
+
+    as_said = " ".join(words[i:j]), j - i
+    end = words[j - 1][len(words[j - 1].rstrip(_PUNCT)):]
+    goes_on = not end and j < len(words)
+    percent = goes_on and clean(j) == "percent"
+    before = words[i - 1].lower() if i else ""
+    if before == "point":
+        return as_said
+    if len(groups) > 2:
+        out = _dotted(groups)
+        if not out or (before == "at" and groups[0] == ["one"] and goes_on):
+            return as_said
+        return out + end, j - i
+
+    # "At one point five people left": a moment, not 1.5. Unless a unit
+    # follows ("at one point five percent"), the sentence ends there, or it
+    # can't be a count ("the one point zero release").
+    whole, rest = groups
+    moment = (before in ("at", "this", "that", "the") and whole == ["one"]
+              and rest[0] not in ("zero", "oh", "o") and goes_on and not percent)
+    scale = rest[-1] if rest[-1] in _SCALES and rest[-1] != "hundred" else ""
+    spoken = rest[:-1] if scale else rest
+    digits = _digit_string(spoken)
+    if not digits and len(_below_1000(spoken) if spoken else "") == 2:
+        digits = _below_1000(spoken)        # "point twenty five"
+    n = _cardinal(whole)
+    if not digits or n is None:
+        return None if moment else as_said
+    if moment and not scale:
+        return None
+    if moment and before == "at":       # 1.5 million, or then five million?
+        return as_said
+    if n >= (1000 if scale else 1_000_000):
+        if scale and last_and:      # "five million and two point five million"
+            return convert_numbers(" ".join(words[i:last_and])), last_and - i
+        return as_said
+    if scale == "thousand":
+        if len(digits) > 3:
+            return as_said
+        n, digits, scale = int(f"{n}{digits:0<3}"), "", ""
+    out = (f"{n:,}" if n >= 10_000 else str(n)) + (f".{digits}" if digits else "")
+    if scale:
+        out += f" {scale}"
+    if percent and rest[-1] not in _SCALES:
+        return out + "%" + words[j][len("percent"):], j - i + 1
+    return out + end, j - i
+
+
 def convert_numbers(text: str, language: str = "en") -> str:
     """Replace spoken number words with digits in text.
 
     Compounds and anything ten or above become digits ("twenty five" → "25",
-    "three hundred" → "300", "tenth" → "10th"), as do percentages ("five
-    percent" → "5%"); a lone zero–nine or first–ninth is left as a word.
+    "three hundred" → "300", "tenth" → "10th"), as do decimals ("two point
+    five" → "2.5") and percentages ("five percent" → "5%"); a lone zero–nine
+    or first–ninth is left as a word.
     Only processes English. Other languages pass through unchanged.
     """
     if language not in ("en", "auto"):
@@ -165,6 +302,13 @@ def convert_numbers(text: str, language: str = "en") -> str:
     i = 0
 
     while i < len(words):
+        decimal = _match_decimal(words, i)
+        if decimal is not None:
+            digits, used = decimal
+            result.append(digits)
+            i += used
+            continue
+
         year = _match_year(words, i)
         if year is not None:
             value, used = year

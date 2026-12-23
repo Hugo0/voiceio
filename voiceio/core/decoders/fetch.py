@@ -146,6 +146,7 @@ def _fetch_files(hub: HubFiles, dest: Path, progress: Callable[[int, int], None]
     dest.mkdir()
     for name, sha256, _size in hub.files:
         req = urllib.request.Request(hub.url(name), headers={"User-Agent": "voiceio"})
+        (dest / name).parent.mkdir(exist_ok=True)
         with opener.open(req, timeout=_TIMEOUT) as resp:
             got = _save(resp, dest / name, step)
         if got != sha256:
@@ -198,12 +199,12 @@ def download_archive(name: str, url: str, sha256: str | tuple[str, ...], size_mb
     else the sherpa-onnx release tarball at `url`. `sha256` is one known-good
     digest or a tuple of them; the tarball must match one. `complete` says
     whether a directory holds the whole model (`what` names its files for the
-    error)."""
+    error). Without a `url`, `hub` is the only source."""
     dest = model_path(name)
     if complete(dest):
         return dest
     known = pins(sha256)
-    if not known:
+    if url and not known:
         raise OSError(f"{name}: no pinned sha256 — not downloading")
     root = models_dir()
     root.mkdir(parents=True, exist_ok=True)
@@ -211,9 +212,12 @@ def download_archive(name: str, url: str, sha256: str | tuple[str, ...], size_mb
     # once, in one process too (a read-aloud cancelled and started again).
     work = Path(tempfile.mkdtemp(prefix=f".{name}.", dir=root))
     part, staging = work / "archive", work / "model"
-    sources = [("github.com", url, lambda: _fetch_archive(url, known, size_mb, part, staging, progress))]
+    sources = []
     if hub is not None:
-        sources.insert(0, ("huggingface.co", hub.repo, lambda: _fetch_files(hub, staging, progress)))
+        sources.append(("huggingface.co", hub.repo, lambda: _fetch_files(hub, staging, progress)))
+    if url:
+        sources.append(("github.com", url, lambda: _fetch_archive(url, known, size_mb, part, staging,
+                                                                  progress)))
     failed: list[str] = []
     try:
         for site, where, fetch in sources:

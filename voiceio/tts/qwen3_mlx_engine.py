@@ -30,6 +30,11 @@ log = logging.getLogger(__name__)
 
 BASE_MODEL = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16"
 DESIGN_MODEL = "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16"
+# What was tested: a later upload under the same name is not taken unseen.
+_REVISIONS = {
+    BASE_MODEL: "a6eb4f68e4b056f1215157bb696209bc82a6db48",
+    DESIGN_MODEL: "7d3824abff87e49756bb0f83fb5411de75d160c4",
+}
 DEFAULT_VOICE = (
     "A warm, natural woman in her mid-thirties with a soft, slightly low voice. Relaxed "
     "conversational pace, natural breaths and pauses, close-microphone studio recording.")
@@ -84,7 +89,7 @@ class Qwen3MLXEngine:
 
         self._tts, self._loaded = None, ""   # free one model before loading the other
         log.info("TTS: loading %s (the first time downloads several GB)…", name)
-        self._tts = load_model(name)
+        self._tts = load_model(name, revision=_REVISIONS.get(name))
         self._loaded = name
 
     def _request(self, voice: str) -> tuple[str, dict]:

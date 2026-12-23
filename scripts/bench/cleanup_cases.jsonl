@@ -55,3 +55,5 @@
 {"kind": "keep", "said": "Can you send me the file by Friday?", "want": "Can you send me the file by Friday?"}
 {"kind": "keep", "said": "It's fine, really.", "want": "It's fine, really."}
 {"kind": "keep", "said": "The server runs on localhost:8080.", "want": "The server runs on localhost:8080."}
+{"kind": "number", "said": "Set it to two point five.", "want": "Set it to 2.5."}
+{"kind": "number", "said": "At this point five people left.", "want": "At this point five people left."}

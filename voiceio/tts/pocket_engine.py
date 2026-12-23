@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 
 from voiceio.backends import ProbeResult
-from voiceio.tts.base import check
+from voiceio.tts.base import OnAudio, check
 
 log = logging.getLogger(__name__)
 
@@ -100,10 +100,15 @@ def _samples(audio) -> np.ndarray:
     return np.asarray(audio, dtype=np.float32).reshape(-1)
 
 
+def _pcm16(samples: np.ndarray) -> np.ndarray:
+    return (np.clip(samples, -1.0, 1.0) * 32767.0).astype(np.int16)
+
+
 class PocketTTSEngine:
     """Local CPU TTS engine backed by Kyutai Pocket TTS (109M FlowLM + Mimi)."""
 
     name = "pocket"
+    streams = True
 
     def __init__(
         self,
@@ -273,7 +278,8 @@ class PocketTTSEngine:
         return state
 
     def synthesize(self, text: str, voice: str, speed: float,
-                   stop: threading.Event | None = None) -> tuple[np.ndarray, int]:
+                   stop: threading.Event | None = None,
+                   on_audio: OnAudio | None = None) -> tuple[np.ndarray, int]:
         if not text or not text.strip():
             return np.array([], dtype=np.int16), self._sample_rate
 
@@ -284,8 +290,20 @@ class PocketTTSEngine:
             if stop is not None and _can_stop(self._tts):
                 # To its own end, never a `break`: the model works on threads
                 # of its own, and must be idle before the lock is released.
-                pieces = [_samples(piece) for piece in self._tts.generate_audio_stream(
-                    voice_state, text.strip(), copy_state=True, stop=stop)]
+                # So an on_audio that raises (nobody listens) must wait too.
+                pieces, failed = [], None
+                for piece in self._tts.generate_audio_stream(
+                        voice_state, text.strip(), copy_state=True, stop=stop):
+                    if on_audio is None:
+                        pieces.append(_samples(piece))
+                    elif failed is None:
+                        try:
+                            on_audio(_pcm16(_samples(piece)), self._sample_rate)
+                        except Exception as e:  # noqa: BLE001 — raised below
+                            failed = e
+                            stop.set()
+                if failed is not None:
+                    raise failed
                 check(stop)
                 samples = np.concatenate(pieces) if pieces else np.zeros(0, np.float32)
             else:
@@ -297,8 +315,7 @@ class PocketTTSEngine:
 
         if samples.size == 0:
             return np.array([], dtype=np.int16), self._sample_rate
-        pcm16 = (np.clip(samples, -1.0, 1.0) * 32767.0).astype(np.int16)
-        return pcm16, self._sample_rate
+        return _pcm16(samples), self._sample_rate
 
     def shutdown(self) -> None:
         with self._lock:

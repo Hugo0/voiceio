@@ -72,6 +72,8 @@ def module(monkeypatch):
 @pytest.fixture
 def served(module, monkeypatch, tmp_path):
     """The engine behind its real socket."""
+    if sys.platform != "linux":
+        pytest.skip("IBus and the socket addresses it is asked over are Linux's")
     path = tmp_path / "engine.sock"
     monkeypatch.setattr(module, "SOCKET_PATH", path)
     monkeypatch.setattr("voiceio.ibus.SOCKET_PATH", path)

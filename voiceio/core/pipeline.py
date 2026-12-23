@@ -281,7 +281,8 @@ class Vocabulary:
         key = (terms, keep, ctx.language)
         built = self._built
         if built is None or built[0] != key:
-            built = self._built = (key, NearMisses(terms, keep, ctx.language))
+            built = self._built = (key, NearMisses(
+                terms, keep, ctx.language, remember=self._vocabulary.usage))
         return StageResult(built[1].apply(text))
 
 

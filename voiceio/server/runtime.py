@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import io
 import logging
+import re
 import subprocess
 import threading
 import time
 import wave
+from collections.abc import Callable
 
 import numpy as np
 
@@ -95,6 +97,18 @@ def wav_bytes(audio: np.ndarray, sample_rate: int) -> bytes:
     return buf.getvalue()
 
 
+def sentences(text: str) -> list[str]:
+    """`text` in pieces to speak one after another. A short one ("Dr.", "2.")
+    stays with what follows it."""
+    out: list[str] = []
+    for part in re.split(r"(?<=[.!?…])\s+|\n+", text):
+        if out and len(out[-1]) < 12:
+            out[-1] += " " + part
+        elif part.strip():
+            out.append(part)
+    return out
+
+
 class ServerRuntime:
     """What a server adds around `core.Engine` (which does the dictation):
     config overrides from the environment, text-to-speech, health, and
@@ -118,9 +132,8 @@ class ServerRuntime:
         model_cfg.device = self.device
         self.model_cfg = model_cfg
 
-        self.threads = self.cfg.threads
-        if self.threads and self.threads != "0":
-            model_cfg.cpu_threads = int(self.threads)
+        model_cfg.cpu_threads = int(self.cfg.threads or 0) or model_cfg.cpu_threads
+        self.threads = str(model_cfg.cpu_threads or "auto")
 
         from voiceio.core.engine import Engine
 
@@ -131,14 +144,18 @@ class ServerRuntime:
         # commands (no cursor), no cloud stages, no voice prefix (clients mark
         # text themselves).
         self.engine = Engine.from_config(
-            self.vio_cfg, lanes=self.cfg.lanes, prefix=False)
+            self.vio_cfg, lanes=self.cfg.lanes, prefix=False, usage=not self.cfg.shared)
         self.load_secs = time.monotonic() - t0
 
         self._tts = None
         self._tts_probed = False
         self._tts_lock = threading.Lock()
+        self._turn_voice = None
+        self._turn_voice_loading: threading.Thread | None = None
 
-        if self.vio_cfg.data.retain_audio:
+        if self.cfg.shared:
+            log.info("shared server: nothing said is kept or used for another request")
+        elif self.vio_cfg.data.retain_audio:
             from voiceio import retention
             log.info("retaining dictations for `voiceio learn` ([data] retain_audio)")
             threading.Thread(target=retention.prune, args=(self.vio_cfg.data,),
@@ -156,8 +173,11 @@ class ServerRuntime:
         """After the reply: learn from the utterance (vocabulary usage, prompt
         history), and keep it for `voiceio learn` only if the server's owner
         opted in with `[data] retain_audio = true` — a server keeps no
-        history otherwise. Tagged source="phone"."""
-        if not text:
+        history otherwise. Tagged source="phone".
+
+        This is the only place where a request leaves anything behind, so a
+        shared server stops here."""
+        if not text or self.cfg.shared:
             return
         keep = self.vio_cfg.data.retain_audio
         try:
@@ -201,7 +221,7 @@ class ServerRuntime:
         }
 
     # ── streaming ────────────────────────────────────────────────────────
-    def new_streaming_session(self, on_interim=None):
+    def new_streaming_session(self, on_interim=None, source=None, **options):
         """A `StreamingSession` wired to a push-fed audio source.
 
         Returns `(session, source, typer)`. The caller feeds PCM into `source`
@@ -210,10 +230,33 @@ class ServerRuntime:
         from voiceio.audio_source import PushAudioSource
         from voiceio.typers.collecting import CollectingTyper
 
-        source = PushAudioSource(SAMPLE_RATE)
+        source = source or PushAudioSource(SAMPLE_RATE)
         typer = CollectingTyper()
-        session = self.engine.session(source, typer, on_interim=on_interim)
+        session = self.engine.session(source, typer, on_interim=on_interim, **options)
         return session, source, typer
+
+    def new_vad(self):
+        """A voice detector for one conversation, with no memory of another."""
+        from voiceio.vad import load_vad
+        return load_vad(self.vio_cfg.audio)
+
+    def new_turn_voice(self):
+        """What hears whether a turn has ended (turn_voice.py), for one turn.
+        None until the model is there: the first call fetches and loads it on
+        a thread of its own, and until then the text decides."""
+        if self._turn_voice is not None:
+            return self._turn_voice.stream()
+        if self._turn_voice_loading is None or not self._turn_voice_loading.is_alive():
+            self._turn_voice_loading = threading.Thread(target=self._load_turn_voice, daemon=True)
+            self._turn_voice_loading.start()
+        return None
+
+    def _load_turn_voice(self) -> None:
+        from voiceio.server.turn_voice import TurnVoice
+        try:
+            self._turn_voice = TurnVoice.fetch()
+        except Exception as e:  # noqa: BLE001 — conversations work without it
+            log.warning("no turn-end model, so the text decides when a turn ends: %s", e)
 
     # ── text to speech ───────────────────────────────────────────────────
     @property
@@ -251,10 +294,7 @@ class ServerRuntime:
         """text → (WAV bytes, sample_rate, engine name). Raises
         `tts.base.SynthesisStopped` once `stop` is set, as soon as the engine
         allows. One call at a time, but beside a transcription is fine."""
-        engine = self.tts
-        if engine is None:
-            raise TTSUnavailable(
-                "no TTS engine available (install piper-tts or espeak-ng)")
+        engine = self._tts_or_raise()
         audio, rate = engine.synthesize(
             text,
             voice or self.cfg.tts_voice,
@@ -262,6 +302,29 @@ class ServerRuntime:
             stop=stop,
         )
         return wav_bytes(audio, rate), rate, engine.name
+
+    def stream_speech(self, text: str, voice: str, speed: float,
+                      on_audio: Callable[[np.ndarray, int, str], None],
+                      stop: threading.Event | None = None) -> None:
+        """`synthesize`, but each piece goes to `on_audio(int16 samples, rate,
+        engine name)` as soon as it is made. An engine that can't hand over
+        pieces gets the text a sentence at a time."""
+        engine = self._tts_or_raise()
+        how = (voice or self.cfg.tts_voice, speed or self.cfg.tts_speed)
+        if getattr(engine, "streams", False):
+            rest, rate = engine.synthesize(
+                text, *how, stop=stop, on_audio=lambda a, r: on_audio(a, r, engine.name))
+            on_audio(rest, rate, engine.name)
+            return
+        for sentence in sentences(text):
+            audio, rate = engine.synthesize(sentence, *how, stop=stop)
+            on_audio(audio, rate, engine.name)
+
+    def _tts_or_raise(self):
+        if self.tts is None:
+            raise TTSUnavailable(
+                "no TTS engine available (install piper-tts or espeak-ng)")
+        return self.tts
 
     # ── introspection ────────────────────────────────────────────────────
     def health(self) -> dict:
@@ -290,6 +353,9 @@ class ServerRuntime:
             "tts_configured": self.cfg.tts_engine,
             "tts_allow_network": self.cfg.tts_allow_network,
             "voiceio_version": _version(),
+            "max_queue": self.cfg.max_queue,    # null: no limit
+            "shared": self.cfg.shared,
+            "turn_voice": self._turn_voice is not None,     # loaded by the first conversation
         }
 
     def shutdown(self) -> None:

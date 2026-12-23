@@ -4,7 +4,8 @@ Routes
     GET  /health          → model, device, uptime, TTS engine
     POST /transcribe      → buffered: audio bytes in, transcript JSON out
     WS   /ws/transcribe   → streaming: PCM in, interim transcripts + a final
-    POST /tts             → text in, WAV out
+    WS   /ws/conversation → hands-free: PCM in, one final per turn, no button
+    POST /tts             → text in, WAV out (or raw PCM as it is made)
 
 aiohttp rather than a heavier framework: it is one dependency, it speaks
 WebSocket natively (so streaming needs nothing extra), and the transcription
@@ -18,24 +19,29 @@ bearer token (header, or `?token=` for WebSocket clients).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
+import re
 import subprocess
 import threading
 import time
 import hmac
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from aiohttp import WSMsgType, web
 
 from voiceio.server.config import SAMPLE_RATE, ServerConfig
 from voiceio.privacy import describe_transcript
+from voiceio.server.conversation import PAUSE_BACKOFF_SECS, Conversation
 from voiceio.server.runtime import (
     AudioTooLong,
     DecodeError,
     TTSUnavailable,
     ServerRuntime,
 )
+from voiceio.tts.base import SynthesisStopped, check
 
 log = logging.getLogger("voiceio.server")
 
@@ -45,14 +51,34 @@ EXECUTOR = web.AppKey("executor", ThreadPoolExecutor)
 TTS_EXECUTOR = web.AppKey("tts_executor", ThreadPoolExecutor)
 LOCK = web.AppKey("lock", asyncio.Lock)
 STREAM_SEM = web.AppKey("stream_sem", asyncio.Semaphore)
+TURN_EXECUTOR = web.AppKey("turn_executor", ThreadPoolExecutor)
+CONVERSATION_SEM = web.AppKey("conversation_sem", asyncio.Semaphore)
+QUEUE = web.AppKey("queue", dict)
 
 GONE_CHECK_SECS = 0.05   # how soon a synthesis notices that its client has left
+RETRY_AFTER_SECS = 2     # what a client is told when the /transcribe queue is full
+
+# A conversation is pinged this often and has half as long to answer, so the
+# place of a client that is gone is free again within about 10 s.
+PING_SECS = 6.5
+MAX_CONVERSATION_MESSAGE = 1024 * 1024      # 32 s of audio in one message
+MAX_UNREAD_MESSAGES = 1000      # messages a client may leave unread
+MAX_UNHEARD_BYTES = 16 * 1024 * 1024        # sent ahead of a slow decoder
+MESSAGE_BYTES = 1024            # what a message costs beside its data
+FEED_BYTES = SAMPLE_RATE * 2    # judged in one go; the event loop runs in between
+
+# Speech made but not yet taken by the client, for a "stream": true request:
+# 16 MB, over 5 minutes. Past that the engine waits, and gives up on a client
+# that takes nothing for TTS_STALL_SECS.
+TTS_CHUNK_BYTES = 64 * 1024
+TTS_CHUNKS_AHEAD = 256
+TTS_STALL_SECS = 30.0
 
 __all__ = ["build_app", "run"]
 
 
-def _error(status: int, message: str) -> web.Response:
-    return web.json_response({"ok": False, "error": message}, status=status)
+def _error(status: int, message: str, headers: dict | None = None) -> web.Response:
+    return web.json_response({"ok": False, "error": message}, status=status, headers=headers)
 
 
 # ── health ───────────────────────────────────────────────────────────────
@@ -62,12 +88,47 @@ async def handle_health(request: web.Request) -> web.Response:
     return web.json_response(health, status=200 if health["ok"] else 503)
 
 
+# ── clients that leave ───────────────────────────────────────────────────
+class _ClientGone(Exception):
+    """The client closed the connection before its answer was ready."""
+
+
+def _check_connected(request: web.Request) -> None:
+    if request.transport is None or request.transport.is_closing():
+        raise _ClientGone
+
+
+async def _while_connected(request: web.Request, work: asyncio.Future):
+    """What `work` returns; it is cancelled when the client leaves.
+
+    aiohttp could cancel handlers on a disconnect, but only for every route at
+    once, and a stream whose client is gone must still be finalized.
+    """
+    try:
+        while not (await asyncio.wait({work}, timeout=GONE_CHECK_SECS))[0]:
+            _check_connected(request)
+        return work.result()
+    finally:   # also when the server shuts down and cancels this handler
+        work.cancel()
+
+
 # ── buffered transcription ───────────────────────────────────────────────
 async def handle_transcribe(request: web.Request) -> web.Response:
     runtime: ServerRuntime = request.app[RUNTIME]
     cfg: ServerConfig = request.app[CONFIG]
     t0 = time.monotonic()
+    queue = request.app[QUEUE]
 
+    def full() -> web.Response | None:
+        if cfg.max_queue is None or queue["transcribe"] <= cfg.max_queue:
+            return None
+        return _error(503, "too many requests are waiting, try again soon",
+                      {"Retry-After": str(RETRY_AFTER_SECS)})
+
+    # Before the upload, which would be for nothing, and again after it: only
+    # a request that is ready to be decoded takes a place.
+    if refused := full():
+        return refused
     try:
         data = await request.read()
     except web.HTTPRequestEntityTooLarge:
@@ -80,15 +141,27 @@ async def handle_transcribe(request: web.Request) -> web.Response:
         return _error(400, "empty body: POST the audio bytes as the request body")
     if len(data) > cfg.max_bytes:
         return _error(413, f"audio too large ({len(data)} bytes, max {cfg.max_bytes})")
+    if refused := full():
+        return refused
 
     loop = asyncio.get_running_loop()
+    queue["transcribe"] += 1    # the one being decoded and those waiting for it
     try:
         # One utterance at a time: the whisper worker is a single subprocess,
         # and queueing here keeps latency honest instead of thrashing the CPU.
-        async with request.app[LOCK]:
+        # A client that leaves gives its place to the next one.
+        lock = request.app[LOCK]
+        await _while_connected(request, asyncio.ensure_future(lock.acquire()))
+        try:
+            _check_connected(request)   # it may have left since the last look
             result = await loop.run_in_executor(
                 request.app[EXECUTOR], runtime.transcribe, data,
             )
+        finally:
+            lock.release()
+    except _ClientGone:
+        log.info("transcribe: the client left the queue")
+        return _error(499, "client closed the request")   # nobody reads it
     except AudioTooLong as exc:
         log.warning("rejected long audio: %s", exc)
         return _error(413, str(exc))
@@ -101,6 +174,8 @@ async def handle_transcribe(request: web.Request) -> web.Response:
     except Exception as exc:  # noqa: BLE001 — never crash the service
         log.exception("transcription failed")
         return _error(500, f"transcription failed: {type(exc).__name__}: {exc}")
+    finally:
+        queue["transcribe"] -= 1
 
     result["ms"] = round((time.monotonic() - t0) * 1000)
     log.info(
@@ -127,7 +202,8 @@ async def handle_ws_transcribe(request: web.Request) -> web.WebSocketResponse:
         {"type":"ready","sample_rate":16000,"format":"pcm_s16le","channels":1}
         {"type":"partial","text":...,"audio_secs":...}
         {"type":"final","text":...,"raw":...,"audio_secs":...,"ms":...,
-         "cut_short":false}
+         "cut_short":false}   ("failed":true too when a decode failed: "text"
+                              is then what was understood before it)
         {"type":"error","error":...}
 
     The final frame is sent before the socket closes. A stream that sends
@@ -208,7 +284,8 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
         })
         while True:
             try:
-                msg = await ws.receive(timeout=cfg.stall_secs or None)
+                # Not receive(timeout=…): every pong would start that one again.
+                msg = await asyncio.wait_for(ws.receive(), cfg.stall_secs or None)
             except TimeoutError:
                 cut_short = f"no audio or stop for {cfg.stall_secs:g} s"
                 break
@@ -244,7 +321,7 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
             audio = audio[:int(cfg.max_audio_secs * SAMPLE_RATE)]
         secs = len(audio) / SAMPLE_RATE if audio is not None else 0.0
 
-        text = ""
+        text, failed = "", False
         try:
             if started:
                 # stop() joins the worker thread through a final beam-search decode:
@@ -253,9 +330,10 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
                     text = await loop.run_in_executor(
                         app[EXECUTOR], session.stop, audio,
                     )
+                    failed = bool(session.final_latency.get("decode_failed"))
                 except Exception as exc:  # noqa: BLE001
                     log.exception("streaming finalization failed")
-                    text = session.interim_text
+                    text, failed = session.interim_text, True
                     if not ws.closed:
                         try:
                             await ws.send_json({
@@ -278,14 +356,15 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
                     "ms": round((time.monotonic() - t0) * 1000),
                     "cut_short": bool(cut_short),
                     **({"why": cut_short} if cut_short else {}),
+                    **({"failed": True} if failed else {}),
                 })
             except (ConnectionError, RuntimeError):
                 pass
         if text:   # after the reply: retention must not add to the user's wait
             await loop.run_in_executor(app[EXECUTOR], runtime.commit, audio, text,
                                        session.raw_final_text or "")
-        log.info("streaming %.1fs audio → %s%s", secs, describe_transcript(text),
-                 f" (cut short: {cut_short})" if cut_short else "")
+        log.info("streaming %.1fs audio → %s%s%s", secs, describe_transcript(text),
+                 f" (cut short: {cut_short})" if cut_short else "", " (decode failed)" if failed else "")
         if not ws.closed:
             try:
                 await ws.close()
@@ -293,35 +372,209 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
                 pass
 
 
-# ── text to speech ───────────────────────────────────────────────────────
-class _ClientGone(Exception):
-    """The client closed the connection before its answer was ready."""
-
-
-async def _while_connected(request: web.Request, executor, fn, *args):
-    """`fn(*args, stop)` on `executor`, for as long as the client waits for it.
-
-    When the client leaves, a call still in the queue is dropped and a running
-    one gets its `stop` set. aiohttp could cancel handlers on a disconnect, but
-    only for every route at once, and a stream whose client is gone must still
-    be finalized.
-    """
-    stop = threading.Event()
-    work = asyncio.get_running_loop().run_in_executor(executor, fn, *args, stop)
-    try:
-        while not (await asyncio.wait({work}, timeout=GONE_CHECK_SECS))[0]:
-            if request.transport is None or request.transport.is_closing():
-                raise _ClientGone
-        return work.result()
-    finally:   # also when the server shuts down and cancels this handler
-        if not work.done():
-            stop.set()
-            work.cancel()
-
-
-async def handle_tts(request: web.Request) -> web.Response:
-    """JSON {text, voice?, speed?} → audio/wav. Closing the request stops it."""
+# ── hands-free conversation ──────────────────────────────────────────────
+async def handle_ws_conversation(request: web.Request) -> web.WebSocketResponse:
+    """Many turns over one WebSocket; the server hears where each one ends.
+    The messages are described in docs/phone.md, what they mean is decided in
+    conversation.py: here is only the socket."""
     runtime: ServerRuntime = request.app[RUNTIME]
+    ws = web.WebSocketResponse(heartbeat=PING_SECS, max_msg_size=MAX_CONVERSATION_MESSAGE,
+                               timeout=2.0)     # a goodbye the client may not answer
+    await ws.prepare(request)
+
+    # One at a time, like /ws/transcribe, and beside it.
+    sem = request.app[CONVERSATION_SEM]
+    if sem.locked():
+        await ws.send_json({"type": "error", "code": "busy",
+                            "error": "another conversation is active"})
+        await ws.close()
+        return ws
+    async with sem:
+        try:
+            await _converse(ws, runtime, request.app)
+        except ConnectionError:
+            pass    # the client is gone
+        except Exception:  # noqa: BLE001 — never crash the service
+            log.exception("conversation failed")
+            if not ws.closed:
+                with contextlib.suppress(ConnectionError):
+                    await ws.send_json({"type": "error", "code": "failed",
+                                        "error": "the conversation failed, connect again"})
+    await ws.close()
+    return ws
+
+
+async def _converse(ws: web.WebSocketResponse, runtime: ServerRuntime, app) -> None:
+    cfg: ServerConfig = app[CONFIG]
+    loop = asyncio.get_running_loop()
+    outbox: asyncio.Queue[dict] = asyncio.Queue()
+
+    def post(fn) -> None:
+        with contextlib.suppress(RuntimeError):     # the loop has closed: shutdown
+            loop.call_soon_threadsafe(fn)
+
+    def new_session(source, on_interim, on_settled):
+        return runtime.new_streaming_session(
+            on_interim=on_interim, source=source, on_settled=on_settled,
+            pause_backoff_secs=PAUSE_BACKOFF_SECS)[0]
+
+    async def send() -> None:
+        while True:
+            await ws.send_json(await outbox.get())
+
+    # Read all the time, so that a client that leaves is noticed (and its
+    # pongs are) while the decoder is behind.
+    inbox: asyncio.Queue = asyncio.Queue()
+    unheard = 0
+
+    async def receive() -> None:
+        nonlocal unheard
+        while (msg := await ws.receive()).type in (WSMsgType.BINARY, WSMsgType.TEXT):
+            unheard += len(msg.data) + MESSAGE_BYTES
+            inbox.put_nowait(msg)
+            if unheard > MAX_UNHEARD_BYTES:
+                # Waiting here would also wait with the goodbye of a client that left.
+                await ws.send_json({"type": "error", "code": "failed",
+                                    "error": "sent much faster than speech, connect again"})
+                return
+
+    async def talk() -> None:
+        nonlocal unheard
+        while outbox.qsize() < MAX_UNREAD_MESSAGES:
+            due = conversation.check_in()
+            try:
+                msg = await asyncio.wait_for(inbox.get(), None if due is None else max(due, 0))
+            except TimeoutError:
+                conversation.check()
+                continue
+            if msg.type == WSMsgType.BINARY:
+                for i in range(0, len(msg.data), FEED_BYTES):
+                    while conversation.behind:
+                        await asyncio.sleep(GONE_CHECK_SECS)
+                    conversation.feed(msg.data[i:i + FEED_BYTES])
+                    await asyncio.sleep(0)
+            else:
+                conversation.control(msg.data)
+                conversation.check()
+            unheard -= len(msg.data) + MESSAGE_BYTES
+
+    conversation = Conversation(
+        new_session, await loop.run_in_executor(None, runtime.new_vad),
+        outbox.put_nowait, post=post, run=app[TURN_EXECUTOR].submit, commit=runtime.commit,
+        voice=runtime.new_turn_voice, language=runtime.model_cfg.language,
+        max_secs=cfg.max_audio_secs)
+    runtime.new_turn_voice()    # load it now, not at the first word
+    outbox.put_nowait({"type": "ready", "sample_rate": SAMPLE_RATE, "format": "pcm_s16le",
+                       "channels": 1, "max_audio_secs": cfg.max_audio_secs})
+    tasks = [asyncio.create_task(part()) for part in (receive, talk, send)]
+    log.info("conversation started")
+    try:    # the first to end ends the conversation, whatever the others wait for
+        for task in (await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED))[0]:
+            task.result()
+    finally:
+        conversation.close()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        log.info("conversation ended")
+
+
+# ── text to speech ───────────────────────────────────────────────────────
+async def _speak(request: web.Request, fn, *args):
+    """`fn(*args, stop)` on the speech thread, `stop` being set once the client
+    has left: a call still in the queue is dropped, a running one gives up."""
+    stop = threading.Event()
+    try:
+        return await _while_connected(request, asyncio.get_running_loop().run_in_executor(
+            request.app[TTS_EXECUTOR], fn, *args, stop))
+    finally:
+        stop.set()
+
+
+async def _stream_speech(request: web.Request, runtime: ServerRuntime, text: str,
+                         voice: str, speed: float) -> web.StreamResponse:
+    """Raw s16le mono, sent as the engine makes it. A failure before the first
+    sound raises, as without streaming; one after it cuts the connection, so
+    that half a sentence never passes for a whole one."""
+    loop = asyncio.get_running_loop()
+    chunks: asyncio.Queue = asyncio.Queue()
+    room = threading.Semaphore(TTS_CHUNKS_AHEAD)
+    stopped = threading.Event()     # nobody takes chunks any more
+    resp: web.StreamResponse | None = None
+    sent = 0
+
+    def on_audio(audio, rate: int, name: str) -> None:      # on the engine's thread
+        data = audio.astype("<i2").tobytes()
+        for i in range(0, max(len(data), 1), TTS_CHUNK_BYTES):
+            give_up = time.monotonic() + TTS_STALL_SECS
+            while not room.acquire(timeout=GONE_CHECK_SECS):
+                check(stopped)
+                if time.monotonic() > give_up:
+                    raise SynthesisStopped
+            loop.call_soon_threadsafe(chunks.put_nowait, (data[i:i + TTS_CHUNK_BYTES], rate, name))
+
+    async def send() -> None:
+        nonlocal resp, sent
+        while (chunk := await chunks.get()) is not None:
+            data, rate, name = chunk
+            if resp is None:
+                resp = web.StreamResponse(headers={
+                    "Content-Type": "application/octet-stream", "X-TTS-Engine": name,
+                    "X-TTS-Sample-Rate": str(rate), "Cache-Control": "no-store"})
+                await resp.prepare(request)
+            if data:
+                await taken(resp.write(data))
+                sent += len(data)
+            room.release()
+        await taken(resp.write_eof())
+
+    async def taken(write) -> None:
+        try:
+            await asyncio.wait_for(write, TTS_STALL_SECS)
+        except TimeoutError:
+            if request.transport is not None:
+                request.transport.abort()       # which also stops the engine
+            raise SynthesisStopped from None
+
+    sender = asyncio.create_task(send())
+    try:
+        await _speak(request, runtime.stream_speech, text, voice, speed, on_audio)
+        chunks.put_nowait(None)
+        await sender
+    except Exception as exc:  # noqa: BLE001
+        if resp is None:
+            raise
+        if isinstance(exc, (_ClientGone, ConnectionError, SynthesisStopped)):
+            log.info("tts %d chars: the client left or stopped reading, stopped", len(text))
+        else:
+            log.exception("synthesis failed after %d bytes", sent)
+        if request.transport is not None:
+            request.transport.abort()
+        return resp
+    finally:
+        stopped.set()
+        sender.cancel()
+        await asyncio.gather(sender, return_exceptions=True)
+    log.info("tts %d chars → %d bytes streamed", len(text), sent)
+    return resp
+
+
+_FILE_LIKE = re.compile(r"[/\\\0]|^~|\.(wav|flac|mp3|ogg|safetensors|pt|ya?ml)$", re.IGNORECASE)
+
+
+def _names_a_file(voice: str) -> bool:
+    """Some engines open the recording that `voice` names (Pocket, Qwen3)."""
+    try:
+        return bool(_FILE_LIKE.search(voice.strip())) or Path(voice.strip()).is_file()
+    except OSError:     # too long for a file name: a description
+        return False
+
+
+async def handle_tts(request: web.Request) -> web.StreamResponse:
+    """JSON {text, voice?, speed?} → audio/wav, or with "stream": true raw
+    samples as they are made. Closing the request stops it."""
+    runtime: ServerRuntime = request.app[RUNTIME]
+    cfg: ServerConfig = request.app[CONFIG]
 
     try:
         body = await request.json()
@@ -341,6 +594,9 @@ async def handle_tts(request: web.Request) -> web.Response:
         voice = raw_voice
     else:
         return _error(400, "field 'voice' must be a string")
+    # A caller who isn't the owner may not pick from the owner's files.
+    if (cfg.shared or cfg.token) and _names_a_file(voice):
+        return _error(400, "field 'voice' must be the name of a voice, not a file")
     raw_speed = body.get("speed")
     if raw_speed is None or raw_speed == "":
         speed = 0.0
@@ -353,10 +609,14 @@ async def handle_tts(request: web.Request) -> web.Response:
             return _error(400, "field 'speed' must be a number")
         if not (0.5 <= speed <= 2.0):
             return _error(400, "field 'speed' must be between 0.5 and 2.0")
+    stream = body.get("stream", False)
+    if not isinstance(stream, bool):
+        return _error(400, "field 'stream' must be true or false")
 
     try:
-        wav, rate, name = await _while_connected(
-            request, request.app[TTS_EXECUTOR], runtime.synthesize, text, voice, speed)
+        if stream:
+            return await _stream_speech(request, runtime, text, voice, speed)
+        wav, rate, name = await _speak(request, runtime.synthesize, text, voice, speed)
     except _ClientGone:
         log.info("tts %d chars: the client left, stopped", len(text))
         return _error(499, "client closed the request")   # nobody reads it
@@ -433,12 +693,18 @@ def build_app(cfg: ServerConfig | None = None,
     app[EXECUTOR] = ThreadPoolExecutor(max_workers=1, thread_name_prefix="whisper")
     # And one for speech, so a long reply being spoken delays no transcription.
     app[TTS_EXECUTOR] = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tts")
+    # And one for the ends of a conversation's turns: most need no decode, so
+    # they should not wait behind a dictation that does.
+    app[TURN_EXECUTOR] = ThreadPoolExecutor(max_workers=1, thread_name_prefix="turn")
     app[LOCK] = asyncio.Lock()
+    app[QUEUE] = {"transcribe": 0}
     app[STREAM_SEM] = asyncio.Semaphore(1)
+    app[CONVERSATION_SEM] = asyncio.Semaphore(1)
 
     app.router.add_get("/health", handle_health)
     app.router.add_post("/transcribe", handle_transcribe)
     app.router.add_get("/ws/transcribe", handle_ws_transcribe)
+    app.router.add_get("/ws/conversation", handle_ws_conversation)
     app.router.add_post("/tts", handle_tts)
 
     if runtime is not None:
@@ -454,6 +720,7 @@ def build_app(cfg: ServerConfig | None = None,
             eng.shutdown()
         app[EXECUTOR].shutdown(wait=False)
         app[TTS_EXECUTOR].shutdown(wait=False, cancel_futures=True)
+        app[TURN_EXECUTOR].shutdown(wait=False, cancel_futures=True)
 
     app.on_startup.append(_startup)
     app.on_cleanup.append(_cleanup)
