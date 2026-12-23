@@ -15,24 +15,32 @@ Or install manually with Python 3.11+ (`pipx` or `uv tool`, never `uvx` — its 
 ```bash
 # System deps (needed to compile evdev + PortAudio + IBus):
 sudo apt update && sudo apt install -y pipx build-essential python3-dev portaudio19-dev ibus gir1.2-ibus-1.0 python3-gi   # Debian/Ubuntu
-sudo dnf install -y pipx gcc gcc-c++ make python3-devel portaudio-devel ibus ibus-libs python3-gobject                   # Fedora (45+: add python3.14 python3.14-devel)
+sudo dnf install -y pipx gcc gcc-c++ make python3-devel portaudio-devel ibus ibus-libs python3-gobject                   # Fedora (45+: see below)
 sudo pacman -S --noconfirm python-pipx base-devel portaudio ibus python-gobject                                          # Arch
 
-pipx install 'python-voiceio[desktop,cohere]'   # or [desktop,sherpa] or [desktop]
+# One command with every extra the user wants: sherpa = Parakeet, cohere = Cohere Transcribe,
+# train = fine-tuning, tts = `voiceio say`. Only [desktop] = Whisper.
+pipx install 'python-voiceio[desktop,cohere]'   # or [desktop,sherpa], [desktop,cohere,train], ...
 pipx ensurepath
 ```
+
+Fedora 45+ has Python 3.15, for which onnxruntime has no wheels yet: `sudo dnf install -y python3.14 python3.14-devel`, then `pipx install --python python3.14 'python-voiceio[desktop,cohere]'`.
+
+To change extras later, repeat the `pipx install` with `--force`; a bare `pip install` does not reach pipx's environment. The `.deb`, `.rpm` and AUR packages include Parakeet, Whisper and text-to-speech.
 
 Run `voiceio` as the normal user, never `sudo`.
 
 ## 2. Configure (non-interactive)
 
+Ask the user for the hotkey, the model, and whether to keep their recordings on this computer so voiceio can learn their voice. Always pass `retain_audio` as they answered: leaving it out keeps whatever the config says.
+
 ```bash
 voiceio setup --defaults   # prints [voiceio-setup] step=... status=...
 # Or override keys (add --yes to auto-install missing system deps):
-voiceio setup --answers '{"model":"cohere-transcribe-2.0-nano","language":"en","hotkey":"ctrl+alt+v","install_service":true}'
+voiceio setup --answers '{"model":"cohere-transcribe-2.0-nano","language":"en","hotkey":"ctrl+alt+v","retain_audio":false,"install_service":true}'
 ```
 
-Accepted `--answers` keys: `model`, `language`, `hotkey`, `backend` (`auto|evdev|socket|pynput`), `streaming`, `tts_enabled`, `tts_engine`, `tts_speed`, `llm_enabled`, `llm_model`, `cloud_api_key`, `cloud_base_url`, `cloud_model`, `sound_enabled`, `notify_clipboard`, `commands_enabled`, `punctuation_cleanup`, `number_conversion`, `voice_input_prefix`, `tray_enabled`, `install_service`, `download_model`, `install_system_deps`.
+Accepted `--answers` keys: `model`, `language`, `hotkey`, `retain_audio`, `backend` (`auto|evdev|socket|pynput`), `streaming`, `tts_enabled`, `tts_engine`, `tts_speed`, `llm_enabled`, `llm_model`, `cloud_api_key`, `cloud_base_url`, `cloud_model`, `sound_enabled`, `notify_clipboard`, `commands_enabled`, `punctuation_cleanup`, `number_conversion`, `voice_input_prefix`, `tray_enabled`, `install_service`, `download_model`, `install_system_deps`.
 
 Re-running `voiceio setup` merges over `~/.config/voiceio/config.toml` without wiping hand-edited keys.
 
@@ -56,4 +64,4 @@ voiceio service status      # expect running
 | `step=install` (exit 3) | Installed via `uvx` cache; reinstall with `uv tool` or `pipx` |
 | `sounddevice` missing | Reinstall with `[desktop]` extra |
 
-Data stays local in `~/.config/voiceio/` and `~/.local/state/voiceio/`.
+Dictation is decoded locally. Data lives in `~/.config/voiceio/`, `~/.local/state/voiceio/` and `~/.local/share/voiceio/`. Training with `--colab` or `--remote` sends the training recordings to that machine: ask first.

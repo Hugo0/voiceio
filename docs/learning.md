@@ -4,7 +4,7 @@ Three layers for fixing proper nouns and jargon:
 
 1. **Vocabulary** (`~/.config/voiceio/vocabulary.txt`, `voiceio vocab`): passed as hotwords (unbounded on Cohere/Parakeet; ~35-term token cap on Whisper).
 2. **Corrections** (`voiceio corrections add WRONG RIGHT`, `voiceio vocab suggest`, `voiceio corrections audit`).
-3. **Fine-tuning** (`voiceio learn`): trains a personal LoRA on your retained audio and only promotes it when it beats your current model on held-out clips.
+3. **Fine-tuning** (`voiceio learn`): trains a personal LoRA on your retained audio and tells you when it does at least as well as your current model on held-out clips; you promote it with one command, or automatically with `--auto-promote`.
 
 ```bash
 voiceio learn import DIR --source phone   # optional external clips
@@ -13,7 +13,7 @@ voiceio learn review [--test|--web]       # verify/fix disputed words
 voiceio learn augment                     # synthetic TTS examples of rare terms
 voiceio learn build                       # freeze versioned train/dev/test dataset
 voiceio learn eval [--streaming|--pipeline]
-voiceio learn train [--base cohere-transcribe-2.0-nano] [--colab|--remote]
+voiceio learn train --base cohere-transcribe-2.0-nano   # add --colab or --remote to train elsewhere
 voiceio learn promote <run>               # voiceio learn rollback undoes it
 voiceio learn maintain                    # label new clips, retrain once >= min_new (50)
 voiceio learn schedule on [--at 02:00 --every day] [--auto-promote]
