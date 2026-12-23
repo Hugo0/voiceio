@@ -229,6 +229,22 @@ def test_the_engine_says_that_focus_left_a_password_field(served):
     assert typer._field(1.0) == "unfocused"
 
 
+def test_a_window_without_a_text_field_is_no_focus(served, module):
+    """ibus says focus-in there too, with a client that swallows the text."""
+    typer = IBusTyper()
+    served.do_focus_in_id("/path/1", "gnome-shell")
+    assert typer._field(1.0) == "focused"
+    served.commit(LONG)
+    served.do_focus_out_id("/path/1")
+    served.do_focus_in_id("/path/2", "fake")
+    assert typer._field(1.0) == "unfocused"
+    timer = module.GLib.timers[0]
+    assert all(timer() for _ in range(4)) and len(served.out) == 1
+    served.do_focus_in_id("/path/1", "gnome-shell")
+    _ticks(module)
+    assert "".join(text for _, text in served.out) == LONG
+
+
 def test_an_engine_that_wakes_up_during_the_copy_is_heard(monkeypatch):
     answers = iter([None, "password"])
     monkeypatch.setattr("voiceio.typers.ibus.ask_engine", lambda query, secs: next(answers))

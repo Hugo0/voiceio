@@ -89,6 +89,18 @@ class VoiceIOEngine(IBus.Engine):
         self._focus_count += 1
         self._around = ("", "")
 
+    def do_focus_in_id(self, path, client):
+        # Where no text field has the focus, ibus gives the engine a stand-in
+        # that swallows what is typed.
+        if client == "fake":
+            self.do_focus_out()
+            self._left_secret = False
+        else:
+            self.do_focus_in()
+
+    def do_focus_out_id(self, path):
+        self.do_focus_out()
+
     def do_set_surrounding_text(self, text, cursor, anchor):
         # Some apps count the preview in: the text from before it is the one.
         if _continue_in and not self._previewing:
@@ -219,6 +231,8 @@ class VoiceIOEngineFactory(IBus.Factory):
             engine_name=engine_name,
             object_path=obj_path,
             connection=self._bus.get_connection(),
+            # ibus 1.5.27: focus comes with whose it is
+            **({"has_focus_id": True} if IBus.Engine.find_property("has-focus-id") else {}),
         )
         _engine = engine
         # Signal readiness to the voiceio daemon
