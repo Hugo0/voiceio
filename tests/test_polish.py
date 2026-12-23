@@ -186,7 +186,7 @@ def test_a_keystroke_typer_types_once_when_the_level_rewrites():
     assert typed == [("type_text", "We should meet at four.")]
     assert bubble == ["We should meet", "We should meet at three.", "We should meet at four."]
     typed, _ = _session(MagicMock(spec=TyperBackend), "tidy", INTERIMS, INTERIMS[-1])
-    assert typed[0] == ("type_text", "We should meet")     # as ever
+    assert typed[0] == ("type_text", "We should")     # while speaking, less the last word
 
 
 def test_what_was_held_back_is_typed_when_the_final_decode_fails():

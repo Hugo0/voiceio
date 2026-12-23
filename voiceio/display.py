@@ -3,9 +3,12 @@
 Text reaches the focused app one of two ways. An IBus typer shows a preedit
 (an underlined preview the app can't see yet) and commits once; the session
 just replaces the preview. A keystroke typer has already typed every word it
-showed, so a revision must be applied as an edit: append when the new text
-extends what's there, and on the final pass a character-level diff that
-deletes back to the first difference and retypes the rest.
+showed, so a revision must be applied as an edit: delete back to the first
+difference and type the rest again. At 5-10 ms a key that was most of the wait
+after stop (300-600 keys for a 40 s dictation), so while the user speaks only
+words that two drafts in a row agree on are typed (the last one or two of a
+draft are guesses: "the manner of light", then "of life"), and one that
+changes later is corrected at once, while it is still near the end.
 """
 from __future__ import annotations
 
@@ -23,6 +26,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 DELETE_SETTLE_SECS = 0.05  # delay between delete and type for ydotool reliability
+# The most a correction deletes while the user speaks.
+MAX_DRAFT_DELETE = 160
 
 
 def _common_prefix_len(a: str, b: str) -> int:
@@ -136,9 +141,9 @@ class TypedText:
     def __init__(self, typer: TyperBackend, focus_probe=None, *, hold: bool = False):
         self.typer = typer
         self.text = ""
-        # With `hold`, a keystroke typer shows no interim text (it is only kept
-        # here): the final text would delete too much of it.
-        self.held = ""
+        self.latest = ""           # the last text given, typed in full or not
+        # With `hold`, a keystroke typer types nothing before the final text,
+        # which would delete too much of it.
         self._hold = hold and not isinstance(typer, StreamingTyper)
         self._probe = focus_probe or _default_focus_probe
         self._target = _UNSET      # focus identity when text was first typed
@@ -217,20 +222,19 @@ class TypedText:
     # ── edits ───────────────────────────────────────────────────────────
 
     def commit_preview(self) -> None:
-        """Commit a preview that only exists as a preedit — when the final
-        pass yields nothing, so a decode timeout doesn't drop it. Keystroke
-        typers already typed it, unless it was held back."""
+        """Commit the last draft — when the final pass yields nothing, so a
+        decode timeout doesn't drop it: the preedit, or what a keystroke
+        typer still held back."""
         if self.text and isinstance(self.typer, StreamingTyper):
             log.warning("Final transcription empty; committing interim preedit text (%d chars)",
                         len(self.text))
             self.typer.commit_text(self.text)
-        elif self.held and not self.text:
-            self._type(self.held)
-            self.text = self.held
+        elif self.latest and self.latest != self.text:
+            self._final_correction(self.latest)
 
     def clear(self) -> None:
         """Take back everything shown (a voice command discarded it)."""
-        self.held = ""
+        self.latest = ""
         if isinstance(self.typer, StreamingTyper):
             self.typer.clear_preedit()
         elif self.text:
@@ -246,9 +250,10 @@ class TypedText:
         """Show `new_text` in place of what is on screen.
 
         With StreamingTyper (IBus): use preedit during streaming, commit on final.
-        Without: append-only via word-level matching, char-level diff on final.
+        Without: the words two drafts agree on, char-level diff on final.
         """
-        old = self.text
+        old, before = self.text, self.latest
+        self.latest = new_text
 
         # Preedit path: trivial, just replace the preview text
         if isinstance(self.typer, StreamingTyper):
@@ -262,49 +267,56 @@ class TypedText:
                 log.debug("Preedit update: %s", describe_transcript(new_text))
             return
 
-        if self._hold and not final:
-            self.held = new_text
-            return
-
-        if new_text == old:
-            return
-
         if final:
-            self._final_correction(new_text)
+            if new_text != old:
+                self._final_correction(new_text)
             return
+        if not self._hold:
+            self._type_draft(self._sure(before, new_text))
 
-        if not old:
-            # First transcription, just type it
-            self._type(new_text)
-            self.text = new_text
-            log.debug("Initial: %s", describe_transcript(new_text))
-            return
+    def _sure(self, before: str, draft: str) -> str:
+        """The start of `draft` worth typing: whole words that the draft
+        before it has too, punctuation and case included. Nothing past a line
+        break, which can send a message. For the first words, all but the
+        last one, so that something shows at once."""
+        draft = draft.partition("\n")[0]
+        ends = [m.end() for m in re.finditer(r"\S+", draft)]
+        same = _common_prefix_len(before, draft)
+        agreed = [e for e in ends if e <= same and not before[e:e + 1].strip()]
+        if not self.text:
+            agreed = max(agreed, ends[:-1], key=len)
+        return draft[:agreed[-1]] if agreed else ""
 
-        # Short text: allow full replacement (Whisper still warming up)
-        if len(old.split()) <= 2 and self.may_delete():
-            self._delete(len(old))
+    def _type_draft(self, sure: str) -> None:
+        old = self.text
+        if old.startswith(sure):
+            return      # nothing new is sure: what is typed stays
+        keep = _grapheme_prefix_len(old, sure)
+        if keep == len(old):
+            self._type(sure[keep:])
+            self.text = sure
+            log.debug("Appended: %s", describe_transcript(sure[keep:]))
+        elif len(sure) >= len(old) and len(old) - keep <= MAX_DRAFT_DELETE and self._may_correct():
+            self._delete(len(old) - keep)
             time.sleep(DELETE_SETTLE_SECS)
-            self._type(new_text)
-            self.text = new_text
-            log.debug("Replaced short text: %s", describe_transcript(new_text))
-            return
-
-        # Word-level append-only
-        old_words = old.split()
-        new_words = new_text.split()
-        matched = _word_match_len(old_words, new_words)
-
-        if matched >= len(old_words) and len(new_words) > matched:
-            new_tail = " ".join(new_words[matched:])
-            to_type = " " + new_tail
-            self._type(to_type)
-            self.text = old + to_type
-            log.debug("Appended: %s", describe_transcript(to_type.strip()))
+            self._type(sure[keep:])
+            self.text = sure
+            log.debug("Corrected the last %d chars", len(old) - keep)
         else:
-            log.debug(
-                "Skipping (matched %d/%d words)",
-                matched, len(old_words),
-            )
+            # Append only: the words past the ones typed, if those still match
+            # but for punctuation and case.
+            old_words, words = old.split(), sure.split()
+            if len(words) > len(old_words) == _word_match_len(old_words, words):
+                tail = " " + " ".join(words[len(old_words):])
+                self._type(tail)
+                self.text = old + tail
+
+    def _may_correct(self) -> bool:
+        """Whether to delete while the user speaks, when they may click into
+        another window at any moment: only where the session can tell which
+        one has focus, or the first two words."""
+        known = self._target is not _UNSET and self._target is not None
+        return (known or len(self.text.split()) <= 2) and self.may_delete()
 
     def _final_correction(self, new_text: str) -> None:
         """Final pass: char-level diff to fix accumulated drift."""

@@ -184,10 +184,8 @@ _OMITTED = object()
 class StreamingSession:
     """Manages one streaming transcription cycle.
 
-    During streaming: append-only with word-level fuzzy matching.
-    Whisper changes punctuation/capitalization between passes, so word-level
-    matching ignores these, so text keeps growing even when Whisper
-    flip-flops on commas vs periods.
+    What each pass decoded is shown by display.TypedText: replaced as a whole
+    in a preedit, typed as far as two passes agree by a keystroke typer.
 
     On stop: one final char-level diff correction to fix accumulated drift.
 
@@ -323,7 +321,7 @@ class StreamingSession:
     @property
     def interim_text(self) -> str:
         """Best-so-far text (post-pipeline). Safe to read while finalizing."""
-        return self._display.text or self._display.held
+        return self._display.latest or self._display.text
 
     def set_is_current(self, is_current: Callable[[], bool]) -> None:
         """Install the output-ownership gate (see __init__).
@@ -383,7 +381,8 @@ class StreamingSession:
         no screen: it is still to be typed if the final decode fails."""
         old = self._display
         self._display = TypedText(typer, hold=self._hold)
-        self._display.held = old.held or (old.text if isinstance(old.typer, StreamingTyper) else "")
+        if isinstance(old.typer, StreamingTyper) or not old.text:
+            self._display.latest = old.latest
 
     def _detach_recorder(self) -> None:
         """Release the recorder reference without clobbering a newer session's
@@ -1012,7 +1011,7 @@ class StreamingSession:
                 # A superseded session must not touch the typer on the final
                 # path (would corrupt the newer session's output).
                 if final and not self._may_show_final():
-                    self._display.text = ""
+                    self._display.text = self._display.latest = ""
                     return
                 if final:
                     self._final_shown = True
@@ -1053,7 +1052,7 @@ class StreamingSession:
             log.debug("Final output suppressed: session superseded or cancelled")
             if not self._cancelled:
                 self._result = new_text
-                self._display.text = new_text
+                self._display.text = self._display.latest = new_text
             return
         if final:
             self._final_shown = True
