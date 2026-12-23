@@ -33,6 +33,14 @@ class _Text:
 class _Recorder:
     """Stands in for ``self``, recording what the engine sends to IBus."""
 
+    _purpose = 0
+
+    def _joined(self, text: str) -> str:
+        return text
+
+    def clear(self) -> None:
+        self.hide_preedit_text()
+
     def __init__(self):
         self.committed: list[str] = []
         self.preedits: list[str] = []

@@ -18,6 +18,7 @@ def typer_options(cfg: Config) -> dict:
         "restore_clipboard": (cfg.output.restore_clipboard
                               and cfg.output.copy_to_clipboard == "off"
                               and not cfg.feedback.notify_clipboard),
+        "continue_sentence": cfg.output.continue_sentence and cfg.model.language or "",
     }
 
 

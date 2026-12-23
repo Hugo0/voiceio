@@ -43,6 +43,24 @@ def acquire_singleton_lock() -> int | None:
     return fd
 
 
+def ask_engine(query: str, timeout: float) -> str | None:
+    """The live engine's answer to `query` on SOCKET_PATH, None without one."""
+    import socket
+
+    if not SOCKET_PATH.exists():
+        return None
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    try:
+        sock.settimeout(timeout)
+        sock.bind("")  # Linux autobind: gives us an address for the reply
+        sock.sendto(query.encode(), str(SOCKET_PATH))
+        return sock.recv(65536).decode("utf-8", "replace")
+    except OSError:
+        return None
+    finally:
+        sock.close()
+
+
 def ping_engine(timeout: float = 2.0) -> bool:
     """True if a live engine answers a ping on SOCKET_PATH.
 
@@ -51,21 +69,7 @@ def ping_engine(timeout: float = 2.0) -> bool:
     path would silently starve the healthy instance (its listener stays
     blocked on a socket inode that no longer receives anything).
     """
-    import socket
-
-    if not SOCKET_PATH.exists():
-        return False
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-    try:
-        sock.settimeout(timeout)
-        sock.bind("")  # Linux autobind: gives us an address for the reply
-        sock.sendto(b"ping", str(SOCKET_PATH))
-        data, _ = sock.recvfrom(64)
-        return data == b"pong"
-    except OSError:
-        return False
-    finally:
-        sock.close()
+    return ask_engine("ping", timeout) == "pong"
 
 
 ENGINE_MODULE = "voiceio.ibus.engine"

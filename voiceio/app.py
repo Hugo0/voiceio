@@ -1014,6 +1014,23 @@ class VoiceIO:
             # this one shows nothing until that is done.
             self._session.set_after(self._finalizing)
             self._session.start()
+        if self._typers.typer.name == "ibus":
+            threading.Thread(target=self._check_field, args=(rid, self._typers.typer),
+                             daemon=True, name="text-field").start()
+
+    def _check_field(self, rid: int, typer) -> None:
+        """Cancel a dictation into a password or PIN field: nothing decoded
+        is kept, and nothing reaches a model."""
+        typer.prepare()
+        if not typer.into_password_field(wait=0.5):
+            return
+        with self._hotkey_lock:
+            sm = self._get_sm()
+            if sm.state is not DaemonState.RECORDING or sm.recording_id != rid:
+                return   # over already; the typer refuses the text
+            self._cancel_recording()
+        from voiceio import feedback
+        feedback.notify("VoiceIO: that is a password field", "Nothing was recorded.", urgent=True)
 
     def _do_stop(self) -> None:
         """Transition from RECORDING to FINALIZING (or IDLE for batch)."""

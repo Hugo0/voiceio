@@ -30,6 +30,7 @@ from voiceio.ibus import (
     SOCKET_PATH,
     acquire_singleton_lock,
 )
+from voiceio.ibus.joining import join
 from voiceio.ibus.pending import PendingBuffer
 from voiceio.ibus.textlimit import COMMIT_GAP_MS, split_utf8, tail_utf8
 
@@ -45,12 +46,19 @@ COMPONENT_NAME = "org.voiceio.ibus"
 # largest datagram a sender can produce (SO_SNDBUF, ~208K by default) so that
 # cannot happen.
 RECV_BYTES = 262144
+# IBus.InputPurpose values: what a text field says it is for.
+_SECRET = (8, 9)          # password, PIN
+_HIDDEN = 1 << 12         # IBus.InputHints: the field shows dots
+_ONE_LINERS = (5, 6, 10)  # URL, e-mail address, terminal: no sentence to continue
 
 
 class VoiceIOEngine(IBus.Engine):
     """IBus engine that receives text injection commands via socket."""
 
     __gtype_name__ = "VoiceIOEngine"
+    _purpose = 0            # what the text field is for (IBus.InputPurpose)
+    _around = ("", "")      # the text before and after the cursor
+    _previewing = False
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -62,10 +70,31 @@ class VoiceIOEngine(IBus.Engine):
         # mode), so log them — a flickering preedit is usually focus churn.
         log.debug("focus_in")
         self._focused = True
+        self._around = ("", "")
+        if _continue_in:
+            self.get_surrounding_text()   # asks the app for it
 
     def do_focus_out(self):
         log.debug("focus_out (preedit discarded by client if visible)")
         self._focused = False
+        self._around = ("", "")
+
+    def do_set_surrounding_text(self, text, cursor, anchor):
+        # Some apps count the preview in: the text from before it is the one.
+        if _continue_in and not self._previewing:
+            text = text.get_text()
+            self._around = (text[:min(cursor, anchor)], text[max(cursor, anchor):])
+
+    def do_set_content_type(self, purpose, hints):
+        # Sent when it changes only: keep it over a change of focus.
+        # GNOME drops the purpose "PIN", so a field that hides its text counts too.
+        self._purpose = _SECRET[0] if int(hints) & _HIDDEN else int(purpose)
+
+    def _joined(self, text: str) -> str:
+        if not _continue_in or self._purpose in _ONE_LINERS:
+            return text
+        before, after = self._around
+        return join(before, text, after, _continue_in)
 
     def do_process_key_event(self, keyval, keycode, state):
         # CRITICAL: Always pass all keys through. Never intercept typing.
@@ -81,10 +110,11 @@ class VoiceIOEngine(IBus.Engine):
         Asks for an underline; whether one is drawn is up to the client and its
         theme (a GTK 4 theme without `preedit.*` rules shows plain text).
         """
-        if not text:
-            self.hide_preedit_text()
+        if not text or self._purpose in _SECRET:
+            self.clear()
             return
-        shown = tail_utf8(text)
+        shown = tail_utf8(self._joined(text))
+        self._previewing = True
         ibus_text = IBus.Text.new_from_string(shown)
         ibus_text.append_attribute(
             IBus.AttrType.UNDERLINE,
@@ -103,10 +133,14 @@ class VoiceIOEngine(IBus.Engine):
         first — committing chunks back to back delivered only the last one
         (a long dictation pasted as its final ~2KB).
         """
-        self.hide_preedit_text()
-        chunks = split_utf8(text)
+        self.clear()
+        if self._purpose in _SECRET:
+            log.warning("Not typing into a password field")
+            return
+        chunks = split_utf8(self._joined(text))
         if not chunks:
             return
+        self._around = ("", "")   # until the app sends what it is now
         self.commit_text(IBus.Text.new_from_string(chunks[0]))
         rest = iter(chunks[1:])
 
@@ -122,6 +156,7 @@ class VoiceIOEngine(IBus.Engine):
 
     def clear(self) -> None:
         """Clear preedit without committing."""
+        self._previewing = False
         self.hide_preedit_text()
 
 
@@ -167,6 +202,9 @@ class VoiceIOEngineFactory(IBus.Factory):
 
 # Global engine reference (set when factory creates the engine)
 _engine: VoiceIOEngine | None = None
+# The dictation language, when the text is to continue what is before the cursor
+# ([output] continue_sentence). Sent before every dictation, "" = off.
+_continue_in = ""
 # Commands that arrived before the engine instance existed. Stale entries are
 # dropped and the whole buffer is cleared on engine creation (see PendingBuffer).
 _pending = PendingBuffer()
@@ -195,7 +233,7 @@ _stopping = threading.Event()
 
 def _socket_listener(mainloop: GLib.MainLoop, stopping: threading.Event = _stopping) -> None:
     """Listen for commands on Unix DGRAM socket. Runs in a thread."""
-    global _bound_ino
+    global _bound_ino, _continue_in
     try:
         SOCKET_PATH.unlink(missing_ok=True)
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
@@ -237,11 +275,18 @@ def _socket_listener(mainloop: GLib.MainLoop, stopping: threading.Event = _stopp
         if msg == "focus?":
             # Quick focus query — no need to go through GLib
             if addr and _engine is not None:
-                reply = b"focused" if _engine._focused else b"unfocused"
+                reply = (b"unfocused" if not _engine._focused
+                         else b"password" if _engine._purpose in _SECRET else b"focused")
                 try:
                     sock.sendto(reply, addr)
                 except OSError:
                     pass
+            continue
+
+        if kind == "continue":
+            _continue_in = body
+            if body and _engine is not None:   # it may have had its focus-in already
+                GLib.idle_add(lambda engine: engine.get_surrounding_text() and False, _engine)
             continue
 
         # Dispatch to engine on GLib main thread

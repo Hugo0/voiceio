@@ -9,7 +9,7 @@ import subprocess
 import time
 
 from voiceio.backends import ProbeResult
-from voiceio.ibus import SOCKET_PATH, install
+from voiceio.ibus import SOCKET_PATH, ask_engine, install
 from voiceio.ibus.textlimit import commit_secs
 from voiceio.typers import paste
 from voiceio.typers.ydotool import ydotoold_running
@@ -36,7 +36,8 @@ class IBusTyper:
     _PROBE_CACHE_TTL = 300.0
 
     def __init__(self, platform=None, paste_keys: str = "ctrl+v",
-                 terminal_paste_keys: str = "", **kwargs):
+                 terminal_paste_keys: str = "", continue_sentence: str = "", **kwargs):
+        self._continue = continue_sentence   # the dictation language, or "" for off
         self._wl_copy = shutil.which("wl-copy")
         self._ydotool = shutil.which("ydotool")
         self._wtype = shutil.which("wtype")
@@ -129,6 +130,23 @@ class IBusTyper:
     def delete_chars(self, n: int) -> None:
         pass  # Not needed: preedit handles corrections atomically
 
+    def into_password_field(self, wait: float = 0.0) -> bool:
+        """The focused field asks for a password. A field that just got focus
+        has not said so yet: `wait` is how long to give it."""
+        until = time.monotonic() + wait
+        while True:
+            answer = ask_engine("focus?", 0.5)
+            if answer == "password":
+                return True
+            if time.monotonic() >= until:
+                return False
+            time.sleep(0.05)
+
+    def prepare(self) -> None:
+        """At the start of a dictation: tell the engine, which may be a new one,
+        or an old one that was told otherwise."""
+        self._send(f"continue:{self._continue}")
+
     def update_preedit(self, text: str) -> None:
         self._send(f"preedit:{text}")
 
@@ -152,6 +170,14 @@ class IBusTyper:
         And the paste happens only if the copy did: otherwise the chord
         pastes whatever was on the clipboard before.
         """
+        if self.into_password_field():
+            # Focus moved there while speaking; at the start it is refused.
+            log.warning("Not typing into a password field")
+            from voiceio import feedback
+            feedback.notify("VoiceIO: not typed into the password field",
+                            "`voiceio paste-last` types it where you want it.", urgent=True)
+            self._send("clear")
+            return
         copied = self._copy_to_clipboard(text)
         if self._engine_has_focus() and self._send(f"commit:{text}"):
             # A long note goes out in timed chunks; returning early would let

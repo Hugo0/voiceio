@@ -215,6 +215,10 @@ class OutputConfig:
     #   "live"  — also the best-so-far text at each streaming update and the
     #             instant recording stops (pasteable while the final decode runs)
     copy_to_clipboard: str = "final"
+    # Fit a dictation to the sentence it continues: a space where one is
+    # missing, a small letter for "The" after "I think that". IBus only, in
+    # apps that tell it what is before the cursor.
+    continue_sentence: bool = False
     # The paste keystroke (Linux), for the clipboard typer and for IBus when
     # the focused app has no input method (terminals): "ctrl+v",
     # "ctrl+shift+v" or "shift+insert".

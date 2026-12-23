@@ -70,6 +70,7 @@ number_conversion = true      # "twenty five" → "25"
 remove_disfluencies = true    # drop "um", "uh" and duplicated sentences
 voice_input_prefix = ""       # e.g. "[voice]" to mark dictated text
 streaming_freeze_secs = 8.0   # finalize long dictations in chunks; 0 = all at stop
+continue_sentence = false     # in the middle of a sentence: add the missing space, no capital (IBus only)
 copy_to_clipboard = "final"   # off | final | live
 paste_keys = "ctrl+v"         # Linux paste chord (clipboard typer, IBus in terminals): or ctrl+shift+v, shift+insert
 terminal_paste_keys = "ctrl+shift+v"  # instead of ctrl+v while a terminal has focus

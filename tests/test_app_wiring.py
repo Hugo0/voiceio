@@ -304,6 +304,7 @@ class TestIBusWiring:
     def _vio_ibus(self):
         vio, mock_typer, _ = _make_vio()
         mock_typer.name = "ibus"
+        mock_typer.into_password_field.return_value = False
         # The typer manager and watchdog hold the same session object.
         vio._ibus = vio._typers._ibus = vio._watchdog._ibus = MagicMock()
         return vio

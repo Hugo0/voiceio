@@ -11,6 +11,8 @@
 | NixOS | As above | As above | Flake udev rule (`github:Hugo0/voiceio`) |
 
 - **Input methods:** IBus is required for Wayland underlined preedit; fcitx5 is left untouched (falls back to wtype/ydotool). Terminals fall back to clipboard.
+- **Password fields:** where the text field says it is one (IBus: GTK 4 apps, browsers on Wayland), a dictation is cancelled and nothing is kept.
+- **Mid-sentence:** `voiceio config set output.continue_sentence true` adds the missing space and drops the capital of a small word ("I think that" + "The plan works"). It reads the text around the cursor from the app, in memory only.
 - **evdev / ydotool permissions:** `voiceio doctor --fix` installs `/etc/udev/rules.d/60-voiceio-uaccess.rules` (works immediately without re-login). Fallback: `sudo usermod -aG input $USER`.
 - **Tap vs hold:** `[hotkey] mode = "auto"` taps to toggle and holds (`>= hold_ms`, 1s) for push-to-talk. For Bluetooth/KVM latency, set `audio.input_latency_ms` (up to 5000).
 
