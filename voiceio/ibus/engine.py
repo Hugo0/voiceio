@@ -63,6 +63,7 @@ class VoiceIOEngine(IBus.Engine):
     _around = ("", "")      # the text before and after the cursor
     _previewing = False
     _focus_count = 0        # goes up whenever focus comes or goes
+    _left_secret = False    # focus went from a password field, to where we are not told
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -74,6 +75,7 @@ class VoiceIOEngine(IBus.Engine):
         # mode), so log them — a flickering preedit is usually focus churn.
         log.debug("focus_in")
         self._focused = True
+        self._left_secret = False
         self._focus_count += 1
         self._around = ("", "")
         if _continue_in:
@@ -82,6 +84,8 @@ class VoiceIOEngine(IBus.Engine):
     def do_focus_out(self):
         log.debug("focus_out (preedit discarded by client if visible)")
         self._focused = False
+        # GNOME takes the engine away in a password field: it still has the focus then.
+        self._left_secret = self._purpose in _SECRET
         self._focus_count += 1
         self._around = ("", "")
 
@@ -303,7 +307,8 @@ def _socket_listener(mainloop: GLib.MainLoop, stopping: threading.Event = _stopp
         if msg == "focus?":
             # Quick focus query — no need to go through GLib
             if addr and _engine is not None:
-                reply = (b"unfocused" if not _engine._focused
+                reply = (b"left password" if _engine._left_secret
+                         else b"unfocused" if not _engine._focused
                          else b"password" if _engine._purpose in _SECRET else b"focused")
                 try:
                     sock.sendto(reply, addr)
@@ -327,6 +332,8 @@ def _socket_listener(mainloop: GLib.MainLoop, stopping: threading.Event = _stopp
 
         if kind == "continue":
             _continue_in = body
+            if _engine is not None:     # a new dictation
+                _engine._left_secret = False
             if body and _engine is not None:   # it may have had its focus-in already
                 GLib.idle_add(lambda engine: engine.get_surrounding_text() and False, _engine)
             continue

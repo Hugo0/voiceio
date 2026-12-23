@@ -191,6 +191,44 @@ def test_a_deaf_engine_is_waited_for_once(monkeypatch, before_the_model):
     assert asked[-1] == 0.5
 
 
+@pytest.mark.parametrize("now,typed,pasted", [
+    ("password", 0, 0), ("focused", 1, 0), ("left password", 0, 1)])
+@pytest.mark.parametrize("during_the_copy", [False, True])
+def test_gnome_takes_the_engine_away_in_a_password_field(monkeypatch, now, typed, pasted, during_the_copy):
+    """Then it is taken back, to ask whether that field still has the focus:
+    in an app that IBus does not reach nothing new is heard."""
+    typer, field, sent, done, clock = IBusTyper(), ["left password"], [], [], [0.0]
+    monkeypatch.setattr("voiceio.typers.ibus.set_global_engine", lambda name: field.append(now))
+    monkeypatch.setattr("voiceio.typers.ibus.ask_engine", lambda query, secs: field[-1])
+    monkeypatch.setattr("voiceio.typers.ibus.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("voiceio.typers.ibus.time.sleep", lambda secs: clock.append(clock.pop() + secs))
+    if during_the_copy:
+        field.append("focused")
+    monkeypatch.setattr(typer, "_copy_to_clipboard",
+                        lambda text: (field.append("left password") if during_the_copy else None) or True)
+    monkeypatch.setattr(typer, "_send", lambda msg: sent.append(msg) or True)
+    monkeypatch.setattr(typer, "_simulate_paste", lambda: done.append(1))
+    typer.commit_text("hello")
+    assert (sent.count("commit:hello"), len(done)) == (typed, pasted)
+    assert typer.refused == (now == "password")
+    assert typer.into_password_field() == (now == "password")
+
+
+def test_the_engine_says_that_focus_left_a_password_field(served):
+    typer = IBusTyper()
+    served.do_focus_in()
+    served.do_set_content_type(8, 0)
+    served.do_focus_out()
+    assert typer._field(1.0) == "left password"
+    typer.prepare()     # a new dictation: that was before
+    assert typer._field(1.0) == "unfocused"
+    served.do_focus_in()
+    assert typer._field(1.0) == "password"
+    served.do_set_content_type(0, 0)
+    served.do_focus_out()
+    assert typer._field(1.0) == "unfocused"
+
+
 def test_an_engine_that_wakes_up_during_the_copy_is_heard(monkeypatch):
     answers = iter([None, "password"])
     monkeypatch.setattr("voiceio.typers.ibus.ask_engine", lambda query, secs: next(answers))

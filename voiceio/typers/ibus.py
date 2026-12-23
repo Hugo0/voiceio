@@ -10,12 +10,14 @@ import time
 
 from voiceio.backends import ProbeResult
 from voiceio.ibus import SOCKET_PATH, ask_engine, install
+from voiceio.ibus.session import ENGINE_NAME, set_global_engine
 from voiceio.ibus.textlimit import COMMIT_GAP_MS, TAIL_WAIT_SECS, commit_secs
 from voiceio.typers import paste
 from voiceio.typers.ydotool import ydotoold_running
 
 log = logging.getLogger(__name__)
 PING_TIMEOUT = 2.0
+LEFT_PASSWORD = "left password"
 FIELD_SECS = 0.5    # in all, for what one commit asks about the text field,
 LAST_ASK_SECS = 0.2     # of which this much is left for after the clipboard copy
 
@@ -154,18 +156,29 @@ class IBusTyper:
             answer, now = self._field(FIELD_SECS), time.monotonic()
             if answer != last:
                 if not last:
-                    limit = now - start + 1.5
+                    # "left password" is from before: the claim has not worked yet.
+                    limit = now - start + (3.0 if answer == LEFT_PASSWORD else 1.5)
                 last, since = answer, now
             if now - start >= limit or answer in ("focused", "password") and now - since >= 0.3:
-                return answer
+                return "unfocused" if answer == LEFT_PASSWORD else answer
             time.sleep(0.05)
+
+    def _reclaimed_field(self) -> str:
+        """The field, when the last one we heard of was for a password. GNOME
+        takes our engine away there, so we do not know whether it still has
+        the focus: take the engine back, and ask that."""
+        set_global_engine(ENGINE_NAME)
+        return self.claimed_field()
 
     def into_password_field(self, wait: float = 0.0) -> bool:
         """The focused field asks for a password. A field that just got focus
         has not said so yet: `wait` is how long to give it."""
         until = time.monotonic() + wait
         while True:
-            if self._field(FIELD_SECS) == "password":
+            field = self._field(FIELD_SECS)
+            if field == LEFT_PASSWORD and not wait:
+                field = self._reclaimed_field()
+            if field == "password":
                 return True
             if time.monotonic() >= until:
                 return False
@@ -204,9 +217,14 @@ class IBusTyper:
         self.unfinished = False
         # An engine that just gave no answer (before the model) is not waited for again.
         field = "" if self._unanswered else self._field(FIELD_SECS - LAST_ASK_SECS)
+        left = field == LEFT_PASSWORD
+        if left:
+            field = self._reclaimed_field()
         copied = field != "password" and self._copy_to_clipboard(text)
         if field != "password":     # the copy takes a moment, and may move the focus
-            field = self._field(LAST_ASK_SECS)
+            before, field = field, self._field(LAST_ASK_SECS)
+            if field == LEFT_PASSWORD:      # just now, or the same as above
+                field = before if left and before == "unfocused" else self._reclaimed_field()
         self.refused = field == "password"
         if self.refused:
             log.warning("Not typing into a password field")
