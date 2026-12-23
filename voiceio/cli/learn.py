@@ -584,8 +584,10 @@ def _eval_pipeline() -> None:
     from voiceio.core.pipeline import Pipeline
     from voiceio.corrections import CorrectionDict
     from voiceio.learn import evaluate
+    from voiceio.vocabulary import VocabularyLoader
     cfg = _cfg()
     pipeline = Pipeline.from_config(cfg, corrections=CorrectionDict(),
+                                    vocabulary=VocabularyLoader(cfg.model),
                                     commands=CommandProcessor(), prefix=False)
     audit = evaluate.pipeline_audit(store.clips(), store.load_labels(), pipeline)
     print(audit.summary())

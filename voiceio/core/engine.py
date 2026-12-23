@@ -97,13 +97,14 @@ class Engine:
         from voiceio.vocabulary import VocabularyLoader
 
         corrections = CorrectionDict()
+        vocabulary = VocabularyLoader(cfg.model)
         bias = BiasProvider(
-            VocabularyLoader(cfg.model), corrections, PromptBuilder(),
+            vocabulary, corrections, PromptBuilder(),
             language=cfg.model.language,
         )
         def build_pipeline(profile: Profile | None = None) -> Pipeline:
             return Pipeline.from_config(
-                cfg, corrections=corrections, commands=commands,
+                cfg, corrections=corrections, vocabulary=vocabulary, commands=commands,
                 postcorrect=postcorrect, llm=llm, prefix=prefix, profile=profile,
                 may_use_model=lambda: engine._may_use_model(),
             )

@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 import time
 
+import pytest
+
 from voiceio.config import ModelConfig
 from voiceio.vocabulary import VocabularyLoader, add_terms, load_terms
 
@@ -256,3 +258,44 @@ class TestSelectTerms:
 
         assert select_terms([], token_budget=100, model_name="small") == []
         assert select_terms(["A"], token_budget=0, model_name="small") == []
+
+
+class TestNearMisses:
+    TERMS = ["Quillhaven", "Vantongeren", "Hyprland", "Redis", "Kestelwin", "Orla Thornimere",
+             "quarterly plan", "kubectl"]
+
+    def _apply(self, text, terms=None, keep=(), language="en"):
+        from voiceio.vocabulary import NearMisses
+        return NearMisses(terms or self.TERMS, list(keep), language).apply(text)
+
+    @pytest.mark.parametrize("said, want", [
+        ("Tell Quilhaven today.", "Tell Quillhaven today."),
+        ("Ask Vantingren.", "Ask Vantongeren."),            # two letters, long enough
+        ("It works on hyperland,", "It works on Hyprland,"),
+        ("Quilhaven's office", "Quillhaven's office"),
+        ("the Quilhaven-based team", "the Quillhaven-based team"),
+        ("in Fornimere", "in Thornimere"),                  # a word of a listed name
+        ("run kubectel now", "run kubectl now"),
+    ])
+    def test_a_near_miss_is_spelled_as_listed(self, said, want):
+        assert self._apply(said) == want
+
+    @pytest.mark.parametrize("text", [
+        "Tell Quillhaven and KESTELWIN.",       # as listed, whatever the case
+        "Three Kestelwins came.",               # its plural
+        "The radish is red, reads the label.",  # words English has
+        "See quilhaven.com, me@quilhaven, /srv/quilhaven and quilhaven_2.",
+        "Send me the quartrly numbers.",        # a common word of a listed phrase
+    ])
+    def test_everything_else_stays(self, text):
+        assert self._apply(text) == text
+
+    def test_a_word_as_close_to_two_terms_stays(self):
+        assert self._apply("Ask Zorvale.", ["Zorvala", "Zorvalo"]) == "Ask Zorvale."
+
+    def test_a_correction_target_stays(self):
+        assert self._apply("Ask Quilhaven.", keep=["Quilhaven"]) == "Ask Quilhaven."
+
+    @pytest.mark.parametrize("language", ["auto", "", "xx"])
+    def test_without_a_word_list_nothing_changes(self, language):
+        assert self._apply("Ask Quilhaven.", language=language) == "Ask Quilhaven."

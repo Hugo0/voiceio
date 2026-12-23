@@ -4,6 +4,8 @@ from __future__ import annotations
 import collections
 import threading
 
+_ENDINGS = (".", "!", "?", "…", "。", "！", "？", "।")
+
 
 class PromptBuilder:
     """Builds initial_prompt combining static vocabulary with recent history.
@@ -28,11 +30,16 @@ class PromptBuilder:
 
     def add_transcript(self, text: str, *, private: bool = False) -> None:
         """Append a transcript segment to history. A private one primes only
-        the speech decoder, on this computer; recent() leaves it out."""
+        the speech decoder, on this computer; recent() leaves it out.
+
+        Whisper writes the way its prompt is written: after a text without a
+        full stop it drops them too, and that text becomes the next prompt.
+        So only sentences prime it."""
         if not text:
             return
         with self._lock:
-            self._history.append(text)
+            if text.rstrip("\"')»”’ \n").endswith(_ENDINGS) and not text[0].islower():
+                self._history.append(text)
             if not private:
                 self._shareable.append(text)
 

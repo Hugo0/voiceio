@@ -53,6 +53,15 @@ def _zipf(word: str, language: str) -> float:
         return 0.0
 
 
+def zipf(word: str, language: str) -> float | None:
+    """Zipf frequency (0.0: not in the list), or None when there is no word
+    list to judge by: an unlisted language, or "auto"."""
+    try:
+        return zipf_frequency(word.lower(), language) if language not in ("", "auto") else None
+    except LookupError:
+        return None
+
+
 def is_common(word: str, language: str = "en", threshold: float = _ZIPF_COMMON_THRESHOLD) -> bool:
     """Check if a word is common (high frequency). Used for suggesting corrections."""
     return _zipf(word, language) >= threshold
