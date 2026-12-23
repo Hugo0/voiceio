@@ -17,6 +17,7 @@ import sys
 
 import numpy as np
 from faster_whisper import WhisperModel
+from faster_whisper.tokenizer import _LANGUAGE_CODES
 
 from voiceio.core.decoders.faster_whisper import auto_cpu_threads
 
@@ -322,11 +323,20 @@ def main() -> None:
     install_stderr_hook()
 
     args = json.loads(sys.argv[1])
+    if (language := args.get("language")) and language not in _LANGUAGE_CODES:
+        print(f"ERROR Whisper has no language {language!r} (use a code such as en or pt, "
+              "or auto)", flush=True)
+        return
     model, fallback = load_ready(args)
     print(f"READY cpu-fallback: {fallback}" if fallback else "READY", flush=True)
     if model.model.device == "cpu":
         _warm_up(model, args)
-    print("WARM", flush=True)     # it decodes: from here on a death is a crash
+    # It decodes: from here on a death is a crash. Only for a parent that asks:
+    # a daemon from before 1.28.0, still running after an upgrade, starts this
+    # worker from disk and would take the line for the answer to its first
+    # request, then type every dictation one late.
+    if args.get("report_warm"):
+        print("WARM", flush=True)
 
     for line in sys.stdin:
         if line.strip() == "QUIT":

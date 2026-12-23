@@ -761,17 +761,21 @@ class TestSegmentFreeze:
         s._transcribe_and_apply()
         assert s._frozen_raw == "hello there friend"
 
-    def test_pause_after_too_little_speech_is_not_frozen(self):
+    @pytest.mark.parametrize("vad", [True, False])
+    def test_pause_after_too_little_speech_is_not_frozen(self, vad):
+        from voiceio.audio_source import SpeechSpans
         from voiceio.streaming import _PAUSE_FREEZE_MIN_SECS
         s, tr, rec = self._make_session(freeze_secs=8.0)
+        rec.speech_spans.return_value = SpeechSpans() if vad else None
         rec.get_audio_so_far.return_value = np.concatenate(
             [_loud(_PAUSE_FREEZE_MIN_SECS - 1), _silent(0.7)])
         s._on_vad_pause()
         tr.transcribe.return_value = "hello"
         s._transcribe_and_apply()
         assert s._frozen_samples == 0
-        # shown as an interim, decoded as the final would be (_settle)
-        assert tr.transcribe.call_args.kwargs["final"] is True
+        # Shown as an interim, decoded as the final would be (_settle). Without
+        # a VAD (the server) stop() could not reuse that decode: a draft does.
+        assert tr.transcribe.call_args.kwargs["final"] is vad
         assert s._pause_at is None   # consumed: a later pause is judged afresh
 
     def test_no_pause_freeze_when_freezing_disabled(self):

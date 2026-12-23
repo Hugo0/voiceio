@@ -135,15 +135,19 @@ class Transcriber:
             "Loading model '%s' (device=%s, compute_type=%s)...",
             self._cfg.name, self._cfg.device, self._cfg.compute_type,
         )
-        language = self._cfg.language if self._cfg.language != "auto" else None
+        # Whisper's codes have no region: "pt-BR" is "pt".
+        language = self._cfg.language.strip().lower().replace("_", "-").split("-")[0]
+        if language == "auto":
+            language = ""
 
         args = json.dumps({
             "model": self._cfg.name,
             "device": self._cfg.device,
             "compute_type": self._cfg.compute_type,
             "cpu_threads": self._cfg.cpu_threads,
-            "language": language,
+            "language": language or None,
             "local_files_only": self._local_only,
+            "report_warm": True,
         })
         from voiceio.config import LOG_DIR, private_dir
         private_dir(LOG_DIR)
@@ -169,6 +173,8 @@ class Transcriber:
         ready = self._read_with_timeout(WORKER_START_TIMEOUT)
         if ready is None or ready.split(" ", 1)[0].strip() != "READY":
             self._kill_worker()
+            if ready and ready.startswith("ERROR "):
+                raise DecodeError(ready.removeprefix("ERROR ").strip())
             detail = "timed out" if ready is None else f"said {ready.strip()!r}"
             raise DecodeError(
                 f"worker failed to start ({detail} after {time.monotonic() - t0:.0f}s)"

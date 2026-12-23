@@ -141,10 +141,49 @@ def test_a_cpu_worker_reports_ready_before_its_warm_up(monkeypatch, device, orde
     monkeypatch.setattr("voiceio.safelog.install_stderr_hook", lambda: None)
     monkeypatch.setattr(worker, "print", lambda *a, **k: seen.append(a[0]), raising=False)
     monkeypatch.setattr(sys, "argv", ["worker", '{"model": "small", "device": "auto", '
-                                                '"compute_type": "int8"}'])
+                                                '"compute_type": "int8", "report_warm": true}'])
     monkeypatch.setattr(sys, "stdin", iter(()))
     worker.main()
     assert seen == order
+    # A daemon from before 1.28.0 that starts this worker after an upgrade
+    # would take WARM for the answer to its first request.
+    seen.clear()
+    monkeypatch.setattr(sys, "argv", ["worker", '{"model": "small", "device": "auto", '
+                                                '"compute_type": "int8"}'])
+    worker.main()
+    assert seen == [x for x in order if x != "WARM"]
+
+
+def test_an_unknown_language_is_named_at_start(monkeypatch):
+    worker = pytest.importorskip("voiceio.core.decoders.faster_whisper.worker")
+    said = []
+    monkeypatch.setattr(worker, "load_ready", lambda a: pytest.fail("loaded the model"))
+    monkeypatch.setattr(worker.faulthandler, "enable", lambda: None)
+    monkeypatch.setattr(worker.faulthandler, "register", lambda *a, **k: None)
+    monkeypatch.setattr("voiceio.safelog.install_stderr_hook", lambda: None)
+    monkeypatch.setattr(worker, "print", lambda *a, **k: said.append(a[0]), raising=False)
+    monkeypatch.setattr(sys, "argv", ["worker", '{"model": "small", "language": "xx"}'])
+    worker.main()
+    assert len(said) == 1 and said[0].startswith("ERROR ") and "'xx'" in said[0]
+
+    _worker_starts(monkeypatch, _Proc([said[0] + "\n"]))
+    with pytest.raises(DecodeError, match="no language 'xx'"):
+        fw.Transcriber(ModelConfig(name="small", language="xx"))
+
+
+@pytest.mark.parametrize("setting, sent", [("pt-BR", "pt"), ("zh_CN", "zh"), ("EN", "en"),
+                                           ("auto", None), ("", None), ("yue", "yue")])
+def test_the_language_setting_is_sent_as_whisper_s_code(monkeypatch, setting, sent):
+    import json
+    seen = []
+
+    def popen(cmd, **k):
+        seen.append(json.loads(cmd[-1]))
+        return _Proc(["READY\n"])
+    _worker_starts(monkeypatch, _Proc(["READY\n"]))
+    monkeypatch.setattr(fw.subprocess, "Popen", popen)
+    fw.Transcriber(ModelConfig(name="small", language=setting))
+    assert seen[0]["language"] == sent and seen[0]["report_warm"] is True
 
 
 def test_two_starts_rotate_the_worker_s_log_once(monkeypatch, tmp_path):

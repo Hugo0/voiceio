@@ -768,7 +768,10 @@ class StreamingSession:
                     result = pre[1]  # decoded in parallel with the last freeze
                 elif final:
                     result = self._decode_final(audio, voiced)
-                elif paused or self._drafts_are_final:
+                # Without a VAD (the server) no later stop can trust a settled
+                # decode (see _quiet_after): a draft will do.
+                elif (paused and speech_of(self._recorder) is not None
+                        or self._drafts_are_final):
                     result = self._settle(audio, voiced)
                     if result is None:
                         return
