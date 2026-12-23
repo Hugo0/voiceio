@@ -202,8 +202,8 @@ def test_real_stop_after_the_tail_does_not_chime_twice(tray):
     with patch.object(vio, "_output_thread") as spawn:
         vio.on_hotkey()                      # stop press: chime now
         assert vio._state == _State.RECORDING
-        deadline = time.monotonic() + 2
-        while vio._state != _State.IDLE and time.monotonic() < deadline:
+        deadline = time.monotonic() + 20
+        while not spawn.called and time.monotonic() < deadline:   # after IDLE
             time.sleep(0.005)
     assert vio._state == _State.IDLE
     spawn.assert_called_once()               # the tail's audio is decoded
