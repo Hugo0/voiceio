@@ -506,6 +506,12 @@ def suite_dictate(arms: list[Arm], a) -> dict:
                         "draft_gaps": [y - x for x, y in zip(drafts, drafts[1:])],
                         "errors": al.errors, "ref_words": al.ref_words})
                     time.sleep(1.0)   # past the 0.8 s debounce, and let decodes drain
+                    # [asked for at (0 is the stop), seconds, of audio, lane, final]
+                    runs[arm.label][-1].update(
+                        memory_mb=_memory_mb(d.pids()),
+                        decodes=[[round(e["start"] - stop, 2), e["secs"], e["audio"], e["lane"],
+                                  e["final"]] for e in d.events()
+                                 if e["event"] == "decode" and e["start"] > begin])
             print(f"  dictation {i + 1}/{len(rows)} ({row['kind']}): " + ", ".join(
                 f"{label} {r[-1]['stop_to_text']:.2f}s" for label, r in runs.items()), flush=True)
         for label, d in daemons.items():
@@ -810,7 +816,7 @@ def main() -> None:
         print("\n\n".join(show(json.loads(Path(f).read_text())) for f in a.files))
     else:
         if {"dictate", "accuracy", "server"} & set(a.suite or DEFAULT_SUITES):
-            fetch(a.data)
+            fetch(a.data, max(200, a.utterances))
         run(a)
 
 

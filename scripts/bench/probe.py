@@ -170,6 +170,28 @@ class NotingTyper:
     def clear_preedit(self) -> None: ...
 
 
+def note_decodes(decoder, emit: Events):
+    """Emit a "decode" event for each decode of each lane: when it was asked
+    for, how long that took (waiting for the lane included), of how much audio."""
+    def watch(lane: str, one) -> None:
+        real = one.decode
+
+        def decode(audio, *, final=False, **k):
+            t0 = time.monotonic()
+            try:
+                return real(audio, final=final, **k)
+            finally:
+                emit("decode", start=t0, secs=round(time.monotonic() - t0, 3), lane=lane,
+                     final=final, audio=round(len(audio) / RATE, 2))
+        one.decode = decode
+    if getattr(decoder, "draft", None) is not None:
+        watch("draft", decoder.draft)
+        watch("final", decoder.final)
+    else:
+        watch("only", decoder)
+    return decoder
+
+
 def after_import(name: str, fn) -> None:
     """Call fn(module) once `name` has been imported, whoever imports it."""
     class Finder(importlib.abc.MetaPathFinder):
@@ -208,6 +230,8 @@ def daemon(events: str, argv: list[str]) -> None:
                 emit(event)
                 return out
             setattr(cls_or_mod, name, wrapper)
+        build = app.build_decoder
+        app.build_decoder = lambda *a, **k: note_decodes(build(*a, **k), emit)
         noted(app, "build_decoder", "model")
         noted(app, "load_vad", "vad")
         noted(app.VoiceIO, "__init__", "init")
