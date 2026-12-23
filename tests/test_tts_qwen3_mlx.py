@@ -22,8 +22,9 @@ def mlx():
         yield SimpleNamespace(audio=[0.0, 0.5], sample_rate=24000)
         yield SimpleNamespace(audio=[-2.0], sample_rate=24000)
 
-    def load_model(name):
+    def load_model(name, revision=None):
         seen.loaded.append(name)
+        assert (revision is None) == (name not in (q.BASE_MODEL, q.DESIGN_MODEL)), "ours are pinned"
         return SimpleNamespace(generate=generate)
 
     utils = SimpleNamespace(load_model=load_model)
