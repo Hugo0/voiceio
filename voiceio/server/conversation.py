@@ -150,6 +150,10 @@ class Conversation:
         elif kind == "end_turn":
             if self._turn is not None:
                 self._end()
+            elif not self._ending:      # nothing was heard: say so, someone waits
+                self._forget()
+                self._turns += 1
+                self._emit({"type": "dropped", "turn": self._turns})
         elif kind == "discard":
             self._discard()
         else:

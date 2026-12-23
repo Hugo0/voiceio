@@ -22,11 +22,13 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 import subprocess
 import threading
 import time
 import hmac
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from aiohttp import WSMsgType, web
 
@@ -502,10 +504,22 @@ async def _stream_speech(request: web.Request, runtime: ServerRuntime, text: str
     return resp
 
 
+_FILE_LIKE = re.compile(r"[/\\\0]|^~|\.(wav|flac|mp3|ogg|safetensors|pt|ya?ml)$", re.IGNORECASE)
+
+
+def _names_a_file(voice: str) -> bool:
+    """Some engines open the recording that `voice` names (Pocket, Qwen3)."""
+    try:
+        return bool(_FILE_LIKE.search(voice.strip())) or Path(voice.strip()).is_file()
+    except OSError:     # too long for a file name: a description
+        return False
+
+
 async def handle_tts(request: web.Request) -> web.StreamResponse:
     """JSON {text, voice?, speed?} → audio/wav, or with "stream": true raw
     samples as they are made. Closing the request stops it."""
     runtime: ServerRuntime = request.app[RUNTIME]
+    cfg: ServerConfig = request.app[CONFIG]
 
     try:
         body = await request.json()
@@ -525,6 +539,9 @@ async def handle_tts(request: web.Request) -> web.StreamResponse:
         voice = raw_voice
     else:
         return _error(400, "field 'voice' must be a string")
+    # A caller who isn't the owner may not pick from the owner's files.
+    if (cfg.shared or cfg.token) and _names_a_file(voice):
+        return _error(400, "field 'voice' must be the name of a voice, not a file")
     raw_speed = body.get("speed")
     if raw_speed is None or raw_speed == "":
         speed = 0.0

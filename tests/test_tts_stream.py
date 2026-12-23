@@ -59,7 +59,17 @@ class Whole:
         return np.arange(100_000, dtype=np.int16), RATE
 
 
-def serve(coro_fn, engine):
+class Voices(Whole):
+    def __init__(self):
+        super().__init__()
+        self.voices: list[str] = []
+
+    def synthesize(self, text, voice, speed, stop=None):
+        self.voices.append(voice)
+        return super().synthesize(text, voice, speed, stop)
+
+
+def serve(coro_fn, engine, **settings):
     pytest.importorskip("aiohttp", reason="server extra not installed")
     from aiohttp.test_utils import TestClient, TestServer
 
@@ -68,7 +78,7 @@ def serve(coro_fn, engine):
     from voiceio.server.runtime import ServerRuntime
 
     runtime = ServerRuntime.__new__(ServerRuntime)      # no model load
-    runtime.cfg = ServerConfig()
+    runtime.cfg = ServerConfig(**settings)
     runtime._tts, runtime._tts_probed = engine, True
     runtime.shutdown = lambda: None
 
@@ -258,3 +268,36 @@ def test_pocket_hands_over_each_frame_and_waits_for_its_library():
     with pytest.raises(SynthesisStopped):
         engine.synthesize("Hi.", "", 1.0, stop=threading.Event(), on_audio=gone)
     assert ended == [True, True] and not engine._lock.locked()
+
+
+@pytest.mark.parametrize("settings", [{"shared": True}, {"token": "s3cret"}])
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_caller_may_not_name_a_file_as_the_voice(settings, stream, tmp_path, monkeypatch):
+    """Pocket and Qwen3 would open it and speak in the voice of the recording."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "plain").write_bytes(b"")
+    files = ["/home/me/me.wav", "~/me", "../me", "me.WAV ", "C:\\me", "me.safetensors", "plain",
+             "hf://someone/voices/me"]
+    engine = Voices()
+
+    async def go(client):
+        async def ask(**voice):
+            body = {"text": "Hi.", "stream": stream, **voice}
+            async with client.post("/tts", json=body, headers={"Authorization": "Bearer s3cret"}) as r:
+                await r.read()
+                return r.status
+        return [await ask(voice=v) for v in files], await ask(voice="alba"), await ask(
+            voice="A calm British woman in her forties. " * 20), await ask()
+
+    refused, name, description, default = serve(go, engine, tts_voice="/home/me/me.wav", **settings)
+    assert refused == [400] * len(files) and (name, description, default) == (200, 200, 200)
+    assert [v[:6] for v in engine.voices] == ["alba", "A calm", "/home/"]    # the owner's may
+
+
+def test_on_your_own_machine_a_voice_may_be_a_file():
+    engine = Voices()
+
+    async def go(client):
+        async with client.post("/tts", json={"text": "Hi.", "voice": "/home/me/me.wav"}) as r:
+            return r.status
+    assert serve(go, engine) == 200 and engine.voices == ["/home/me/me.wav"]

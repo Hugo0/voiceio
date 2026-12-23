@@ -326,9 +326,8 @@ def test_what_came_before_a_gap_is_forgotten():
 
 def test_end_turn_and_discard():
     call = Call("Two.")
-    call.say(type="end_turn")
     call.say(type="discard")
-    assert call.sent == []              # no turn: nothing to end or drop
+    assert call.sent == []              # no turn: nothing to drop
     call.hear(1.0)
     call.say(type="end_turn")
     assert call.kinds() == ["speech_start", "end_of_turn", "final"]
@@ -341,6 +340,22 @@ def test_end_turn_and_discard():
     call.quiet(1.0)
     assert call.sent[-1] == {"type": "final", "turn": 3, "text": "Two.", "ms": 0,
                              "cut_short": False}
+
+
+def test_end_turn_is_always_answered():
+    """Whoever let go of a button waits for something."""
+    call = Call("Two.")
+    call.quiet(1.0)
+    call.say(type="end_turn")
+    assert call.take() == [{"type": "dropped", "turn": 1}]
+    call.hear(1.0)
+    call.hold = True
+    call.say(type="end_turn")
+    call.say(type="end_turn")           # the final of turn 2 is the answer
+    call.hold = False
+    call.work()
+    assert [(m["type"], m["turn"]) for m in call.take()] == [
+        ("speech_start", 2), ("end_of_turn", 2), ("final", 2)]
 
 
 def test_discard_between_the_end_and_the_final():

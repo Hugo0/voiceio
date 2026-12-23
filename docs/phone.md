@@ -23,7 +23,7 @@ You may send, at any time:
 
 - `config` counts from the next turn. `end_of_turn` is how many seconds of silence end a turn whose text sounds `finished` ("Lights off."), `unclear` ("lights off") or `trailing` ("Check the tests and"). `finished` and `unclear` take 0.4 to 2, `trailing` 0.4 to 5; one you leave out gets the value above.
 - `language` (default: the server's) picks the word list for that judgement and nothing else: the model's language is the server's. There are lists for `en` and `es`; any other language is always `unclear`.
-- `end_turn` ends the current turn now. `discard` drops it, without an `end_of_turn` or a `final`; right after `end_of_turn` it drops that turn's `final`, unless it is already on its way. Without a turn, both do nothing.
+- `end_turn` ends the current turn now. `discard` drops it, without an `end_of_turn` or a `final`; right after `end_of_turn` it drops that turn's `final`, unless it is already on its way. Without a turn, `end_turn` is answered by `dropped` (nothing was heard) and `discard` does nothing.
 
 You get:
 
@@ -41,14 +41,14 @@ You get:
 - `at` is seconds of audio received since the socket opened.
 - `maybe_end`: the speaker paused, and the turn ends in `ends_in` seconds unless more is said. Prepare an answer, but don't give it yet; on `resumed`, throw it away. There may be several, or none.
 - `end_of_turn` is binding: what is said later is a new turn. `final` follows, with `text` `""` if it was no speech. `ms` is the time between the two. A turn as long as `max_audio_secs` ends there, with `"cut_short":true` and a `"why"`.
-- `{"type":"dropped","turn":1}`: no audio for 10 s in the middle of a turn. It gets no `final`; the socket stays usable.
+- `{"type":"dropped","turn":1}`: this turn gets no `final`. Either no audio came for 10 s in the middle of it, or you sent `end_turn` and nothing had been heard (then there was no `speech_start`). The socket stays usable.
 - `{"type":"error","code":"...","error":"..."}`: `busy` (another conversation is active; the socket closes), `failed` (the socket closes), `bad_config` (nothing was changed) or `bad_message`.
 
 One conversation runs at a time; dictation and `/tts` go on beside it. The place of a client that stops answering pings is free again within about 10 s. Remove your own speaker's sound before you send, or your answers will start turns. The waits need a model that is fast enough: with a slow one a turn ends when its text is there.
 
 ## Speech (`POST /tts`)
 
-`{"text":"...","voice":"...","speed":1.0}` answers with a WAV file. With `"stream":true` it answers with raw signed 16-bit little-endian mono samples as they are made, at the rate in the `X-TTS-Sample-Rate` header. They come a sentence at a time, with Pocket in smaller pieces. Close the request and synthesis stops. If synthesis fails halfway, the connection breaks off instead of ending normally.
+`{"text":"...","voice":"...","speed":1.0}` answers with a WAV file. With `"stream":true` it answers with raw signed 16-bit little-endian mono samples as they are made, at the rate in the `X-TTS-Sample-Rate` header. They come a sentence at a time, with Pocket in smaller pieces. Close the request and synthesis stops. With `VOICE_TOKEN` or `VOICE_SHARED=1` set, `voice` can't name a file; `VOICE_TTS_VOICE` still can. If synthesis fails halfway, the connection breaks off instead of ending normally.
 
 ## One server for several people
 

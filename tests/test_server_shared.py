@@ -174,6 +174,16 @@ def test_without_it_the_server_learns_as_before(monkeypatch):
     assert any(n.endswith(".wav") or n.endswith(".flac") for n in names)
 
 
+def test_a_turn_without_a_full_stop_is_no_example_for_the_next(monkeypatch):
+    """Whisper copies the style of its prompt, so one would do for all that follow."""
+    monkeypatch.setitem(globals(), "SAID", SAID.rstrip("."))
+    biases, _, after, _ = _use_every_route(monkeypatch, shared=False)
+    # Five requests; the last two were turns, and only the three before them
+    # are in the prompt.
+    assert biases[-1].prompt.count("swordfish") == 3
+    assert any(p.name == "vocab_stats.json" for p in after)     # still counted
+
+
 def test_a_broken_answer_of_the_whisper_worker_is_not_logged(caplog):
     """A line cut short by a crash still holds what was said."""
     from voiceio.core.decoders.base import DecodeError
