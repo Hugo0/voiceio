@@ -386,7 +386,9 @@ async def _converse(ws: web.WebSocketResponse, runtime: ServerRuntime, app) -> N
     conversation = Conversation(
         new_session, await loop.run_in_executor(app[TURN_EXECUTOR], runtime.new_vad),
         outbox.put_nowait, post=post, run=app[TURN_EXECUTOR].submit, commit=runtime.commit,
-        language=runtime.model_cfg.language, max_secs=cfg.max_audio_secs)
+        voice=runtime.new_turn_voice, language=runtime.model_cfg.language,
+        max_secs=cfg.max_audio_secs)
+    runtime.new_turn_voice()    # load it now, not at the first word
     outbox.put_nowait({"type": "ready", "sample_rate": SAMPLE_RATE, "format": "pcm_s16le",
                        "channels": 1, "max_audio_secs": cfg.max_audio_secs})
     sender = asyncio.create_task(send())

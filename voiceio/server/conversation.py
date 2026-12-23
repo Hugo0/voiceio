@@ -4,8 +4,9 @@
 knows nothing of sockets (app.py) and measures silence in received audio, not
 on the wall clock, so it is as testable as a parser. What it adds to a
 dictation is only the turn: each one is a `StreamingSession` of its own, whose
-decode at a pause says how the sentence ends (turn_end.py), and is the final
-text too if nothing more is said.
+decode at a pause is the final text too if nothing more is said. The voice says
+when a turn is over (turn_voice.py), and the text where that can't
+(turn_end.py).
 """
 from __future__ import annotations
 
@@ -21,7 +22,8 @@ import numpy as np
 from voiceio.audio_source import PushAudioSource, SpeechSpans, pcm16_to_float32
 from voiceio.privacy import describe_transcript
 from voiceio.server.config import SAMPLE_RATE
-from voiceio.server.turn_end import turn_kind
+from voiceio.server.turn_end import Kind, turn_kind
+from voiceio.server.turn_voice import LANGUAGES, voice_kind
 
 __all__ = ["Conversation"]
 
@@ -63,7 +65,7 @@ class _TurnAudio(PushAudioSource):
 
 
 class _Turn:
-    def __init__(self, number: int, waits: dict[str, float], language: str) -> None:
+    def __init__(self, number: int, waits: dict[str, float], language: str, voice) -> None:
         self.number = number
         self.waits = waits
         self.language = language
@@ -71,16 +73,31 @@ class _Turn:
         self.session = None
         self.last_speech = 0            # samples up to the end of the last speech
         self.paused = False             # the text was asked for since then
-        self.wait: float | None = None  # silence that ends the turn, once known
+        self.voice = voice              # a VoiceStream, or None
+        self.text_kind: Kind | None = None      # None until the decoder answers
         self.maybe_ended = False
         self.discarded = False
         self.why = ""                   # why it was cut short, if it was
         self.ended_at = 0.0
         self.text = ""
 
+    def add(self, window: np.ndarray, speech: bool) -> None:
+        self.audio.add(window, speech)
+        if self.voice is not None:
+            self.voice.add(window)
+
     @property
     def quiet_secs(self) -> float:
         return (self.audio.n_samples - self.last_speech) / SAMPLE_RATE
+
+    @property
+    def kind(self) -> Kind | None:
+        """How the turn sounds by now. None: nobody has said yet."""
+        # Being cut off is worse than waiting: an "and" at the end of the text
+        # holds the turn open whatever the voice says.
+        if self.voice is not None and self.text_kind != "trailing":
+            return voice_kind(self.voice.score())
+        return self.text_kind
 
 
 class Conversation:
@@ -89,13 +106,14 @@ class Conversation:
     fn on one that may block, one call at a time and in order, and
     `post(fn)` brings its result back to the conversation's thread.
 
-    `new_session(source, on_interim, on_settled)` makes a `StreamingSession`;
+    `new_session(source, on_interim, on_settled)` makes a `StreamingSession`
+    and `voice()` a `VoiceStream`, or None to go by the text alone;
     `commit(audio, text, raw)` runs after each final.
     """
 
     def __init__(self, new_session: Callable, vad, emit: Callable[[dict], None], *,
                  post: Callable[[Callable], None], run: Callable[[Callable], None],
-                 commit: Callable, language: str = "en", max_secs: float = 120.0,
+                 commit: Callable, voice: Callable = lambda: None, language: str = "en", max_secs: float = 120.0,
                  clock: Callable[[], float] = time.monotonic) -> None:
         self._new_session = new_session
         self._vad = vad
@@ -103,6 +121,7 @@ class Conversation:
         self._post = post
         self._run = run
         self._commit = commit
+        self._new_voice = voice
         self._max_samples = int(max_secs * SAMPLE_RATE)
         self._max_secs = max_secs
         self._clock = clock
@@ -238,7 +257,7 @@ class Conversation:
             if self._speaking >= STARTS_AFTER:
                 self._start()
             return
-        turn.audio.add(window, speech)
+        turn.add(window, speech)
         if self._speaking >= STARTS_AFTER:
             self._spoke(turn)
         if turn.audio.n_samples >= self._max_samples:
@@ -250,7 +269,8 @@ class Conversation:
 
     def _start(self) -> None:
         self._turns += 1
-        turn = _Turn(self._turns, self._waits, self._language)
+        heard = re.split(r"[-_]", self._language.lower())[0] in LANGUAGES
+        turn = _Turn(self._turns, self._waits, self._language, self._new_voice() if heard else None)
 
         def on_interim(text: str) -> None:
             self._post(lambda: self._partial(turn, text))
@@ -260,7 +280,7 @@ class Conversation:
 
         turn.session = self._new_session(turn.audio, on_interim, on_settled)
         for window, speech in self._before:
-            turn.audio.add(window, speech)
+            turn.add(window, speech)
         self._before.clear()
         turn.last_speech = turn.audio.n_samples
         self._turn = turn
@@ -271,7 +291,7 @@ class Conversation:
 
     def _spoke(self, turn: _Turn) -> None:
         turn.last_speech = turn.audio.n_samples
-        turn.paused, turn.wait = False, None
+        turn.paused, turn.text_kind = False, None
         if turn.maybe_ended:
             turn.maybe_ended = False
             self._emit({"type": "resumed", "turn": turn.number})
@@ -284,20 +304,22 @@ class Conversation:
         """The decoder's text of everything said before the pause at `at`."""
         if turn is not self._turn or at < turn.last_speech:
             return      # over, or more was said since
-        kind = turn_kind(raw or "", turn.language)
-        turn.wait = turn.waits[kind]
+        turn.text_kind = turn_kind(raw or "", turn.language)
         if raw:
             turn.maybe_ended = True
+            kind = turn.kind
             self._emit({"type": "maybe_end", "turn": turn.number, "text": text, "kind": kind,
-                        "ends_in": round(max(0.0, turn.wait - turn.quiet_secs), 2)})
+                        "ends_in": round(max(0.0, turn.waits[kind] - turn.quiet_secs), 2)})
         self._end_if_quiet(turn)
 
     def _end_if_quiet(self, turn: _Turn) -> None:
         if turn is not self._turn or self._speaking:    # maybe a word begins right now
             return
+        if turn.quiet_secs < min(turn.waits.values()):
+            return
         # Without an answer yet, the longest wait ends the turn all the same.
-        wait = max(turn.waits.values()) if turn.wait is None else turn.wait
-        if turn.quiet_secs >= wait:
+        kind = turn.kind
+        if turn.quiet_secs >= (max(turn.waits.values()) if kind is None else turn.waits[kind]):
             self._end()
 
     def _end(self, why: str = "") -> None:

@@ -40,6 +40,7 @@ def decoder(monkeypatch):
     fake.healthy.return_value = True
     monkeypatch.setattr("voiceio.core.decoders.build_decoder", lambda *a, **k: fake)
     monkeypatch.setattr(ServerRuntime, "new_vad", lambda self: LevelVad())
+    monkeypatch.setattr(ServerRuntime, "new_turn_voice", lambda self: None)
     return fake
 
 

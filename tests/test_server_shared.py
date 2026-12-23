@@ -109,6 +109,7 @@ def _use_every_route(monkeypatch, shared):
     fake.healthy.return_value = True
     monkeypatch.setattr("voiceio.core.decoders.build_decoder", lambda *a, **k: fake)
     monkeypatch.setattr(ServerRuntime, "new_vad", lambda self: LevelVad())
+    monkeypatch.setattr(ServerRuntime, "new_turn_voice", lambda self: None)
     monkeypatch.setattr(runtime_module, "decode_audio",
                         lambda data: np.frombuffer(data, "<i2").astype(np.float32) / 32768)
     committed = []      # commits run beside the reply: wait for them

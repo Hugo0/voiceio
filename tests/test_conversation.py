@@ -342,6 +342,61 @@ def test_end_turn_and_discard():
                              "cut_short": False}
 
 
+class Voice:
+    """A VoiceStream that says what the test says."""
+
+    def __init__(self, score):
+        self.now, self.heard = score, 0
+
+    def add(self, audio):
+        self.heard += len(audio)
+
+    def score(self):
+        return self.now
+
+
+@pytest.mark.parametrize("score, text, secs", [
+    (0.9, "Check the tests.", 0.5), (0.25, "Check the tests.", 0.7), (0.05, "Check the tests.", 2.0),
+    (0.9, "lights off", 0.5),               # the text may not say it is over...
+    (0.9, "Check the tests and", 2.0),      # ...but it may say it is not
+])
+def test_the_voice_says_when_a_turn_is_over(score, text, secs):
+    call = Call(text, voice=lambda: Voice(score))
+    call.hear(1.0)
+    assert call.quiet_until("end_of_turn") == pytest.approx(secs, abs=STEP)
+
+
+def test_the_voice_does_not_wait_for_the_text():
+    call = Call(SLOW, voice=lambda: Voice(0.9))
+    call.hear(1.0)
+    assert call.quiet_until("end_of_turn") == pytest.approx(0.5, abs=STEP)
+    assert "maybe_end" not in call.kinds()
+
+
+def test_the_voice_may_make_up_its_mind_during_the_pause():
+    voice = Voice(0.05)
+    call = Call("Yes.", voice=lambda: voice)
+    call.hear(1.0)
+    call.quiet(1.0)
+    assert call.sent[-1]["type"] == "maybe_end" and call.sent[-1]["kind"] == "trailing"
+    voice.now = 0.4
+    call.quiet(STEP)
+    assert call.kinds()[-2:] == ["end_of_turn", "final"]
+
+
+def test_each_turn_has_its_own_voice_and_hears_all_of_it():
+    voices = []
+    call = Call(voice=lambda: voices.append(Voice(0.9)) or voices[-1])
+    for _ in range(2):
+        call.hear(1.0)
+        call.quiet(1.0)
+    assert [v.heard for v in voices] == [len(s.audio) for s in call.sessions]
+    # Nobody has measured the model in this language: the text decides.
+    call = Call("Oui.", language="fr", voice=lambda: voices.append(Voice(0.9)) or voices[-1])
+    call.hear(1.0)
+    assert call.quiet_until("end_of_turn") == pytest.approx(0.7, abs=STEP) and len(voices) == 2
+
+
 def test_end_turn_is_always_answered():
     """Whoever let go of a button waits for something."""
     call = Call("Two.")

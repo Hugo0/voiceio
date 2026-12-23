@@ -151,6 +151,8 @@ class ServerRuntime:
         self._tts = None
         self._tts_probed = False
         self._tts_lock = threading.Lock()
+        self._turn_voice = None
+        self._turn_voice_loading: threading.Thread | None = None
 
         if self.cfg.shared:
             log.info("shared server: nothing said is kept or used for another request")
@@ -238,6 +240,24 @@ class ServerRuntime:
         """A voice detector for one conversation, with no memory of another."""
         from voiceio.vad import load_vad
         return load_vad(self.vio_cfg.audio)
+
+    def new_turn_voice(self):
+        """What hears whether a turn has ended (turn_voice.py), for one turn.
+        None until the model is there: the first call fetches and loads it on
+        a thread of its own, and until then the text decides."""
+        if self._turn_voice is not None:
+            return self._turn_voice.stream()
+        if self._turn_voice_loading is None or not self._turn_voice_loading.is_alive():
+            self._turn_voice_loading = threading.Thread(target=self._load_turn_voice, daemon=True)
+            self._turn_voice_loading.start()
+        return None
+
+    def _load_turn_voice(self) -> None:
+        from voiceio.server.turn_voice import TurnVoice
+        try:
+            self._turn_voice = TurnVoice.fetch()
+        except Exception as e:  # noqa: BLE001 — conversations work without it
+            log.warning("no turn-end model, so the text decides when a turn ends: %s", e)
 
     # ── text to speech ───────────────────────────────────────────────────
     @property
@@ -336,6 +356,7 @@ class ServerRuntime:
             "voiceio_version": _version(),
             "max_queue": self.cfg.max_queue,    # null: no limit
             "shared": self.cfg.shared,
+            "turn_voice": self._turn_voice is not None,     # loaded by the first conversation
         }
 
     def shutdown(self) -> None:
