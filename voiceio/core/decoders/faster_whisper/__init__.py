@@ -326,7 +326,8 @@ class Transcriber:
             try:
                 result = json.loads(result_line)
             except (json.JSONDecodeError, TypeError):
-                log.warning("Invalid response from worker: %s", repr(result_line)[:100])
+                # Its length only: a line cut short can hold the transcript.
+                log.warning("Invalid response from worker (%d characters)", len(result_line))
                 raise DecodeError("invalid worker response")
             if result.get("failed"):
                 self._restarts = 0

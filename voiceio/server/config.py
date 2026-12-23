@@ -23,6 +23,9 @@ DEFAULT_PORT = 8788
 DEFAULT_THREADS = "4"
 
 
+_OFF = ("0", "false", "no", "")
+
+
 def _env(prefix: str, name: str, default: str) -> str:
     value = os.environ.get(f"{prefix}{name}", "").strip()
     return value or default
@@ -62,6 +65,15 @@ class ServerConfig:
     # A stream that sends neither audio nor stop for this long is finalized
     # with what it has (marked cut_short). 0 waits forever.
     stall_secs: float = 30.0
+    # How many requests may wait for /transcribe while one is being decoded;
+    # one more gets 503 with Retry-After. None: no limit.
+    max_queue: int | None = None
+
+    # ── many people on one server ────────────────────────────────────────
+    # Nothing a request said outlives it: no prompt from earlier texts, no
+    # vocabulary usage counts, no history or recordings kept (see
+    # ServerRuntime.commit).
+    shared: bool = False
 
     # ── tts ──────────────────────────────────────────────────────────────
     tts_engine: str = "auto"
@@ -104,8 +116,9 @@ class ServerConfig:
             tts_voice=e(prefix, "TTS_VOICE", ""),
             tts_speed=float(e(prefix, "TTS_SPEED", "1.0")),
             tts_model=e(prefix, "TTS_MODEL", ""),
-            tts_allow_network=e(prefix, "TTS_ALLOW_NETWORK", "0")
-            not in ("0", "false", "no", ""),
+            max_queue=int(q) if (q := e(prefix, "MAX_QUEUE", "")) else None,
+            shared=e(prefix, "SHARED", "0").lower() not in _OFF,
+            tts_allow_network=e(prefix, "TTS_ALLOW_NETWORK", "0") not in _OFF,
             log_level=e(prefix, "LOG_LEVEL", "INFO"),
         )
         return cfg

@@ -564,6 +564,7 @@ def test_retain_is_opt_in_and_tags_phone(tmp_path):
     from voiceio.server.runtime import ServerRuntime
 
     eng = ServerRuntime.__new__(ServerRuntime)   # no model load
+    eng.cfg = ServerConfig()
     eng.vio_cfg = config.Config()
     eng.model_cfg = eng.vio_cfg.model
     bias = MagicMock()

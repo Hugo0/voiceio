@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from voiceio.backends import ProbeResult
-from voiceio.tts.base import check
+from voiceio.tts.base import OnAudio, check
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +30,7 @@ def _models_dir() -> Path:
 
 class PiperEngine:
     name = "piper"
+    streams = True
 
     def __init__(self, model: str = ""):
         self._model_name = model or _DEFAULT_MODEL
@@ -102,7 +103,8 @@ class PiperEngine:
         log.info("TTS: piper model ready (sr=%d)", self._sample_rate)
 
     def synthesize(self, text: str, voice: str, speed: float,
-                   stop: threading.Event | None = None) -> tuple[np.ndarray, int]:
+                   stop: threading.Event | None = None,
+                   on_audio: OnAudio | None = None) -> tuple[np.ndarray, int]:
         from piper import SynthesisConfig
 
         check(stop)
@@ -114,7 +116,10 @@ class PiperEngine:
         chunks = []
         for chunk in self._voice.synthesize(text, syn_config=syn_config):   # per sentence
             check(stop)
-            chunks.append(chunk.audio_int16_array)
+            if on_audio is not None:
+                on_audio(chunk.audio_int16_array, self._sample_rate)
+            else:
+                chunks.append(chunk.audio_int16_array)
         if not chunks:
             return np.array([], dtype=np.int16), self._sample_rate
 

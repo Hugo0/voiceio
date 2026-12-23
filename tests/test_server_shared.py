@@ -1,0 +1,192 @@
+"""A server that several people use: a bounded queue, and nothing that one
+request said reaching another (VOICE_MAX_QUEUE, VOICE_SHARED)."""
+from __future__ import annotations
+
+import asyncio
+import threading
+from unittest.mock import MagicMock
+
+import numpy as np
+import pytest
+from fakes import FakeDecoder, LevelVad
+
+pytest.importorskip("aiohttp", reason="server extra not installed")
+
+from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
+
+from voiceio import config  # noqa: E402
+from voiceio.server import runtime as runtime_module  # noqa: E402
+from voiceio.server.app import build_app  # noqa: E402
+from voiceio.server.config import ServerConfig  # noqa: E402
+from voiceio.server.runtime import ServerRuntime  # noqa: E402
+
+SAID = "The Kalshi password is swordfish."
+
+
+# ── the queue ────────────────────────────────────────────────────────────
+
+class Slow:
+    """A runtime whose transcriptions wait for the test."""
+
+    def __init__(self):
+        self.go = threading.Event()
+        self.started = 0
+
+    def transcribe(self, data):
+        self.started += 1
+        assert self.go.wait(20)
+        return {"text": "Hi.", "raw": "hi", "empty": False, "audio_secs": 1.0}
+
+    def shutdown(self):
+        self.go.set()
+
+
+def _queue(max_queue, requests):
+    """Statuses of `requests` sent while one is being decoded, and of one more
+    after the queue has drained."""
+    slow = Slow()
+
+    async def main():
+        client = TestClient(TestServer(build_app(ServerConfig(max_queue=max_queue), runtime=slow)))
+        await client.start_server()
+
+        async def post():
+            async with client.post("/transcribe", data=b"x") as r:
+                return r.status, r.headers.get("Retry-After"), await r.json()
+        try:
+            tasks = [asyncio.create_task(post())]
+            while not slow.started:
+                await asyncio.sleep(0.01)
+            tasks += [asyncio.create_task(post()) for _ in range(requests)]
+            if max_queue is not None:   # the refused ones answer at once
+                while sum(t.done() for t in tasks) < requests - max_queue:
+                    await asyncio.sleep(0.01)
+            slow.go.set()
+            return await asyncio.gather(*tasks), await post()
+        finally:
+            await client.close()
+    return asyncio.run(asyncio.wait_for(main(), 30))
+
+
+@pytest.mark.parametrize("max_queue, refused", [(0, 4), (2, 2), (None, 0)])
+def test_only_so_many_may_wait(max_queue, refused):
+    during, after = _queue(max_queue, 4)
+    full = [r for r in during if r[0] == 503]
+    assert len(full) == refused and len(during) - refused == sum(r[0] == 200 for r in during)
+    assert all(int(retry) >= 1 and body["ok"] is False for _, retry, body in full)
+    assert after[0] == 200
+
+
+def test_settings_from_the_environment(monkeypatch):
+    assert (ServerConfig.from_env().max_queue, ServerConfig.from_env().shared) == (None, False)
+    monkeypatch.setenv("VOICE_MAX_QUEUE", "0")
+    monkeypatch.setenv("VOICE_SHARED", "1")
+    assert (ServerConfig.from_env().max_queue, ServerConfig.from_env().shared) == (0, True)
+    monkeypatch.setenv("VOICE_SHARED", "False")
+    assert ServerConfig.from_env().shared is False
+
+
+# ── nothing survives a request ───────────────────────────────────────────
+
+def _files():
+    roots = (config.CONFIG_DIR, config.LOG_DIR, config.RECORDINGS_DIR, config.HISTORY_PATH.parent)
+    return {p: p.read_bytes() for root in roots if root.exists()
+            for p in root.rglob("*") if p.is_file()}
+
+
+def _use_every_route(monkeypatch, shared):
+    """Say SAID over each route in turn, on a server whose owner keeps
+    recordings. Returns the bias of every decode, and /health."""
+    config.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    (config.CONFIG_DIR / "vocabulary.txt").write_text("HyperNEAT\nKalshi\n")
+    (config.CONFIG_DIR / "vocab_stats.json").unlink(missing_ok=True)
+    config.HISTORY_PATH.unlink(missing_ok=True)
+    cfg = config.Config()
+    cfg.data.retain_audio = True
+    monkeypatch.setattr(config, "load", lambda *a, **k: cfg)
+    fake = FakeDecoder()
+    fake.transcribe.return_value = SAID
+    fake.healthy.return_value = True
+    monkeypatch.setattr("voiceio.core.decoders.build_decoder", lambda *a, **k: fake)
+    monkeypatch.setattr(ServerRuntime, "new_vad", lambda self: LevelVad())
+    monkeypatch.setattr(runtime_module, "decode_audio",
+                        lambda data: np.frombuffer(data, "<i2").astype(np.float32) / 32768)
+    committed = []      # commits run beside the reply: wait for them
+    commit = ServerRuntime.commit
+    monkeypatch.setattr(ServerRuntime, "commit",
+                        lambda self, *a: (commit(self, *a), committed.append(a[1])))
+    speech = (np.where(np.arange(16000) % 40 < 20, 0.5, -0.5) * 32767).astype("<i2").tobytes()
+
+    async def main():
+        app = build_app(ServerConfig(shared=shared, threads="1", device="cpu"))
+        client = TestClient(TestServer(app))
+        await client.start_server()
+
+        async def all_committed(n):
+            while len(committed) < n:
+                await asyncio.sleep(0.01)
+        try:
+            before = _files()
+            for n in (1, 2):
+                async with client.post("/transcribe", data=speech) as r:
+                    assert (await r.json())["text"] == SAID
+                await all_committed(n)
+            async with client.ws_connect("/ws/transcribe") as ws:
+                await ws.send_bytes(speech)
+                await ws.send_json({"type": "stop"})
+                while (await ws.receive_json(timeout=20))["type"] != "final":
+                    pass
+            await all_committed(3)
+            async with client.ws_connect("/ws/conversation") as ws:
+                for n in (4, 5):
+                    await ws.send_bytes(speech)
+                    await ws.send_json({"type": "end_turn"})
+                    while (await ws.receive_json(timeout=20))["type"] != "final":
+                        pass
+                    await all_committed(n)
+            health = await (await client.get("/health")).json()
+            return before, _files(), health
+        finally:
+            await client.close()
+    before, after, health = asyncio.run(asyncio.wait_for(main(), 60))
+    return fake.biases, before, after, health
+
+
+def test_a_shared_server_keeps_nothing_anyone_said(monkeypatch):
+    biases, before, after, health = _use_every_route(monkeypatch, shared=True)
+    assert health["shared"] is True and health["max_queue"] is None
+    # Every decode is steered as the first one was: by the owner's vocabulary,
+    # in the owner's order, and by no text of an earlier request.
+    assert len(biases) >= 5 and set(biases) == {biases[0]}
+    assert biases[0].prompt is None and "Kalshi" in biases[0].hotwords
+    assert after == before      # no usage counts, no history, no recording
+
+
+def test_without_it_the_server_learns_as_before(monkeypatch):
+    """The same requests do leave traces: the test above can fail."""
+    biases, before, after, health = _use_every_route(monkeypatch, shared=False)
+    assert health["shared"] is False
+    assert biases[0].prompt is None and "swordfish" in biases[-1].prompt
+    assert biases[0].hotwords.startswith("HyperNEAT")
+    assert biases[-1].hotwords.startswith("Kalshi")     # used, so ranked first
+    names = {p.name for p in after} - {p.name for p in before}
+    assert {"vocab_stats.json", config.HISTORY_PATH.name} <= names
+    assert any(n.endswith(".wav") or n.endswith(".flac") for n in names)
+
+
+def test_a_broken_answer_of_the_whisper_worker_is_not_logged(caplog):
+    """A line cut short by a crash still holds what was said."""
+    from voiceio.core.decoders.base import DecodeError
+    from voiceio.core.decoders.faster_whisper import Transcriber
+
+    tr = Transcriber.__new__(Transcriber)
+    tr._cfg, tr._lock, tr._closed = config.ModelConfig(name="small"), threading.Lock(), True
+    tr._warm, tr._restarts = True, 0
+    tr._proc = MagicMock()
+    tr._ensure_worker = lambda: None
+    tr._ask = lambda *a: '{"text": "' + SAID
+    with pytest.raises(DecodeError):
+        tr.decode(np.zeros(1600, dtype=np.float32))
+    assert "Invalid response" in caplog.text and "swordfish" not in caplog.text
+
+

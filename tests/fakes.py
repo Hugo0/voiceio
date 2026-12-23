@@ -28,3 +28,13 @@ class FakeDecoder(MagicMock):
         self.biases.append(bias)
         text = self.transcribe(audio, final=final, context=bias.context)
         return DecodeResult(text, tuple(self.last_segments))
+
+
+class LevelVad:
+    """A voice detector for tests: loud is speech."""
+
+    def is_speech(self, chunk):
+        return float(abs(chunk).max()) > 0.1
+
+    def reset(self):
+        pass

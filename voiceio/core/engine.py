@@ -251,8 +251,10 @@ class Engine:
         generation: int = 0,
         on_interim: Callable[[str], None] | None = None,
         on_typer_broken: Callable[[], None] | None = None,
+        **options,
     ) -> StreamingSession:
-        """A streaming session reading `source` and writing to `typer`."""
+        """A streaming session reading `source` and writing to `typer`
+        (`options`: StreamingSession's own, for the server's conversation)."""
         from voiceio.streaming import StreamingSession
         return StreamingSession(
             self.decoder, typer, source,
@@ -262,6 +264,7 @@ class Engine:
             on_typer_broken=on_typer_broken,
             freeze_secs=self.cfg.output.streaming_freeze_secs,
             bias=bias or self.bias(),
+            **options,
         )
 
     def close(self) -> None:
