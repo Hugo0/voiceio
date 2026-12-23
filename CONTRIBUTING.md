@@ -35,7 +35,8 @@ Extras: `desktop`, `server`, `tts`, `sherpa`, `cohere`, `train`, `dev`. The base
 
 - `uv run pytest tests/ -x -q` (`tests/conftest.py` sandboxes `HOME` and XDG dirs).
 - Mock external deps; use `spec=TyperBackend` on `MagicMock` (Python 3.11 protocol quirk).
-- Accuracy/latency changes: benchmark on real held-out clips with `voiceio learn eval [--streaming]` or `scripts/bench/finalize_latency.py`.
+- Start, idle, toggle, latency or accuracy changes: `scripts/bench/suite.py run --arm old=<ref> --arm new=WORKTREE` compares two versions on public speech, with no microphone or display. Only compare arms of one run.
+- Your own held-out clips: `voiceio learn eval [--streaming]` or `scripts/bench/finalize_latency.py`.
 
 ## Releasing
 
