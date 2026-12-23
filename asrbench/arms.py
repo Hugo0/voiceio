@@ -18,7 +18,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))   # voiceio itself, for its own decoders
 MODELS = Path(os.environ.get("ASR_MODELS", "/tmp/asr-models"))
-THREADS = int(os.environ.get("ASR_THREADS", "4"))
+THREADS = int(os.environ.get("ASR_THREADS", "2"))
 RATE = 16000
 REL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
 UNI = "sherpa-onnx-nemo-parakeet-unified-en-0.6b-int8-"
@@ -37,7 +37,7 @@ TARS = {
     "cohere-onnx-int8": ("sherpa-onnx-cohere-transcribe-2.0-nano-int8", "9ebcb7a6e2717f685111d515e39e872bc54e9c2bd45c2b16a52e8b619b9cafb3"),
     "qwen3": ("sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25", "393f8a14e2f5fb96746aaab342997a40641001fbd5bf9592a080a8329178ee96"),
     "rumble2": ("sherpa-onnx-rumble-2-flash-int8-2026-12-04", "c79f486d5a042af4c1ab7b53e481422fa7692a02a5f3bc8985e2c984439d1c41"),
-    "sensevoice": ("sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09", "7305f7905bfcf77fa0b39388a313f3da35c68d971661a65475b56fb2162c8e63"),
+    "sensevoice": ("sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17", "7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e"),
     "gigaam4": ("sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28", "e4221f872c942dd8b552df3c855eb7a7a01ab11893a0aceae7578bef2b5b2b23"),
     "haas-ja": ("sherpa-onnx-nemo-haas-ja-v1.0-int8", "a5e4c4a05ea49587b4c3b1b269aad3e247f0f19d966f9df3d6813210a0f2edb1"),
     "x-asr": ("sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03", "5d02c36d7b44e886b7c8f0d8e051f8713acab96c264bb6ef9e718be39a6a2224"),
@@ -95,8 +95,8 @@ class Transducer:
     """voiceio's own Parakeet decoder with its own settings (beam 4, length
     reward 0.5, hotword score 2.0)."""
 
-    def __init__(self, key, fixed=False):
-        self.key, self.fixed = key, fixed
+    def __init__(self, key, fixed=False, lowram=False):
+        self.key, self.fixed, self.lowram = key, fixed, lowram
 
     def prepare(self):
         d = tar_model(self.key)
@@ -109,10 +109,28 @@ class Transducer:
                         (new / p.name).symlink_to(p)
                 (new / "encoder.int8.onnx").symlink_to(Path(os.environ["ASR_REQUANT"]) / self.key / "encoder.int8.onnx")
             d = new
+        if self.lowram:   # k2-fsa/sherpa-onnx#4557: weights mapped from disk, not copied
+            new = MODELS / f"{self.key}-lowram"
+            if not new.is_dir():
+                import onnx
+                new.mkdir()
+                for p in d.iterdir():
+                    if p.is_file() and not p.name.startswith("encoder"):
+                        (new / p.name).symlink_to(p)
+                onnx.save(onnx.load(str(d / "encoder.int8.onnx")), str(new / "encoder.int8.onnx"),
+                          save_as_external_data=True, all_tensors_to_one_file=True, location="encoder.int8.weights")
+                (new / "ort.config").write_text("SessionConfig.session.disable_prepacking=1\n")
+                os.execv(sys.executable, [sys.executable, *sys.argv])   # a clean process for the memory figure
+            d = new
         self.dir = d
 
     def load(self):
+        import sherpa_onnx
         from voiceio.core.decoders.sherpa import SherpaTransducer
+        if self.lowram:
+            import functools
+            R = sherpa_onnx.OfflineRecognizer
+            R.from_transducer = functools.partial(R.from_transducer, provider=f"cpu:{self.dir}/ort.config")
         self.dec = SherpaTransducer(self.dir, threads=THREADS)
 
     def decode(self, pcm, lang, names=()):
@@ -344,13 +362,14 @@ class Simple:
     def prepare(self):
         self.dir = tar_model(self.key)
 
-    def load(self):
+    def load(self, lang="en"):
         import sherpa_onnx
+        self.lang = lang
         d, R = self.dir, sherpa_onnx.OfflineRecognizer
         model = next(iter(sorted(d.glob("model*.onnx"), key=lambda p: "int8" not in p.name)), None)
         tok = str(d / "tokens.txt")
         if self.key == "sensevoice":
-            self.rec = R.from_sense_voice(model=str(model), tokens=tok, num_threads=THREADS, use_itn=True)
+            self.rec = R.from_sense_voice(model=str(model), tokens=tok, num_threads=THREADS, use_itn=True, language=lang)
         elif self.key == "omni300":
             self.rec = R.from_omnilingual_asr_ctc(model=str(model), tokens=tok, num_threads=THREADS)
         else:
@@ -359,6 +378,8 @@ class Simple:
                                          joiner=_find(d, "joiner"), tokens=tok, num_threads=THREADS)
 
     def decode(self, pcm, lang, names=()):
+        if self.key == "sensevoice" and lang != self.lang:
+            self.load(lang)
         out = []
         for c in chunks30(pcm):
             s = self.rec.create_stream()
@@ -425,16 +446,18 @@ def arm(name):
     T = Transducer
     make = {
         "v2": lambda: (T("v2"), EN + RAW), "v2-fixed": lambda: (T("v2", True), EN + RAW),
+        "v2-lowram": lambda: (T("v2", lowram=True), EN),
         "v3": lambda: (T("v3"), EN + EU24), "ultra": lambda: (T("ultra"), EN + EU24),
         "ultra-fixed": lambda: (T("ultra", True), EN + RAW + EU24), "redux": lambda: (T("redux"), EN + EU24),
         "unified": lambda: (T("unified"), EN + RAW), "unified-fixed": lambda: (T("unified", True), EN + RAW),
-        "unified-s240": lambda: (Online("unified-s240", True), EN),
-        "unified-s560": lambda: (Online("unified-s560", True), EN + RAW),
-        "unified-s1120": lambda: (Online("unified-s1120", True), EN),
+        "unified-s240": lambda: (Online("unified-s240", True), ["test-clean", "test-other", "dictations"]),
+        "unified-s560": lambda: (Online("unified-s560", True), EN),
+        "unified-s1120": lambda: (Online("unified-s1120", True), EN + RAW),
         "p110m": lambda: (T("p110m"), EN), "p110m-fixed": lambda: (T("p110m", True), EN),
         "gigaam4": lambda: (T("gigaam4"), fl("ru")), "haas-ja": lambda: (T("haas-ja"), fl("ja")),
         "nemo-en-stream": lambda: (Online("nemo-en-stream"), EN),
-        "nemotron35": lambda: (Online("nemotron35"), EN + EU24 + fl("zh ja ko ar hi vi tr th")),
+        "nemotron35": lambda: (Online("nemotron35"), EN + fl("zh ja ko ar hi vi tr th")),
+        "nemotron35-eu": lambda: (Online("nemotron35"), EU24),
         "moonshine-tiny": lambda: (Moonshine("tiny"), EN + fl("es de ja zh ar vi")),
         "moonshine-small": lambda: (Moonshine("small"), EN + fl("es de ja")),
         "moonshine-medium": lambda: (Moonshine("medium"), EN),

@@ -29,8 +29,12 @@ with open(out / f"{name}.jsonl", "w") as f:
             for r in rows[:limit or None]:
                 pcm, _ = sf.read(data / s / f"{r['id']}.flac", dtype="float32")
                 t = time.perf_counter()
+                given = names
+                if names and name == "rumble2":   # 200 names overflow its prompt: 40, the spoken ones among them
+                    own = [n for n in names if n.lower() in r["text"].lower()]
+                    given = sorted((own + [n for n in names if n not in own])[:40])
                 try:
-                    hyp = a.decode(pcm, r["lang"], names)
+                    hyp = a.decode(pcm, r["lang"], given)
                 except Exception as e:  # noqa: BLE001
                     hyp = ""
                     failed.append((label, r["id"], repr(e)[:300]))

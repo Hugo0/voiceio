@@ -93,7 +93,7 @@ def child(name, data, out):
         if first is not None:
             res["first"].append(round(first, 3))
         res["hyps"][r["id"]] = text
-    res["rss_peak"] = mem("VmHWM")
+    res["rss_peak"], res["rss_anon"] = mem("VmHWM"), mem("RssAnon")
     with open(out, "a") as f:
         f.write(json.dumps(res) + "\n")
 
