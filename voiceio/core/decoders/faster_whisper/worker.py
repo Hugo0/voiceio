@@ -326,6 +326,7 @@ def main() -> None:
     print(f"READY cpu-fallback: {fallback}" if fallback else "READY", flush=True)
     if model.model.device == "cpu":
         _warm_up(model, args)
+    print("WARM", flush=True)     # it decodes: from here on a death is a crash
 
     for line in sys.stdin:
         if line.strip() == "QUIT":

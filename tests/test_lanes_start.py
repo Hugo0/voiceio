@@ -4,9 +4,11 @@ from __future__ import annotations
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 import voiceio.core.decoders.faster_whisper as fw
@@ -35,10 +37,37 @@ def _fake(monkeypatch, start):
 
 
 def test_both_lanes_load_at_the_same_time(monkeypatch):
+    monkeypatch.setattr("voiceio.platform.nvidia_gpu_present", lambda: False)
     both = threading.Barrier(2, timeout=10)     # breaks if one waits for the other
     made = _fake(monkeypatch, lambda local: both.wait())
     dec = build_decoder(ModelConfig(name="small"), lanes=2)
     assert isinstance(dec, DualLane) and len(made) == 2
+
+
+@pytest.mark.parametrize("device, gpu", [("cuda", True), ("auto", True)])
+def test_on_a_gpu_the_final_lane_is_served_first(monkeypatch, device, gpu):
+    """With room for one copy the draft one could take it: "cuda" then did not
+    start at all, "auto" decoded the final text on the CPU."""
+    monkeypatch.setattr("voiceio.platform.nvidia_gpu_present", lambda: gpu)
+    in_use, order = threading.Lock(), []
+
+    def start(local_only):
+        assert in_use.acquire(blocking=False), "two copies at once"
+        order.append(local_only)
+        time.sleep(0.05)
+        in_use.release()
+        if len(order) > 1:
+            raise DecodeError("CUDA out of memory")
+    made = _fake(monkeypatch, start)
+    assert build_decoder(ModelConfig(name="small", device=device), lanes=2) is made[0]
+    assert len(made) == 1 and len(order) == 2
+
+
+def test_no_gpu_means_both_at_once_with_the_default_device(monkeypatch):
+    monkeypatch.setattr("voiceio.platform.nvidia_gpu_present", lambda: False)
+    both = threading.Barrier(2, timeout=10)
+    _fake(monkeypatch, lambda local: both.wait())
+    assert isinstance(build_decoder(ModelConfig(name="small", device="auto"), lanes=2), DualLane)
 
 
 def test_first_run_downloads_once_then_starts_the_draft(monkeypatch):
@@ -92,7 +121,8 @@ def test_the_daemon_never_loads_the_worker_s_libraries():
     assert out.stdout.strip() == "[]"
 
 
-@pytest.mark.parametrize("device, order", [("cpu", ["READY", "warm"]), ("cuda", ["warm", "READY"])])
+@pytest.mark.parametrize("device, order", [("cpu", ["READY", "warm", "WARM"]),
+                                           ("cuda", ["warm", "READY", "WARM"])])
 def test_a_cpu_worker_reports_ready_before_its_warm_up(monkeypatch, device, order):
     """On a GPU the warm-up is what shows missing CUDA libraries, so there it
     stays part of the start."""
@@ -115,3 +145,102 @@ def test_a_cpu_worker_reports_ready_before_its_warm_up(monkeypatch, device, orde
     monkeypatch.setattr(sys, "stdin", iter(()))
     worker.main()
     assert seen == order
+
+
+def test_two_starts_rotate_the_worker_s_log_once(monkeypatch, tmp_path):
+    """Both processes start at once: one moved the full log away under the
+    other's stat() and that start failed, or a crash dump was overwritten."""
+    log = tmp_path / "worker.log"
+    log.write_bytes(b"dump" * 300_000)
+    monkeypatch.setattr("voiceio.config.LOG_DIR", tmp_path)
+    monkeypatch.setattr("voiceio.config.private_dir", lambda d: d)
+    monkeypatch.setattr(fw.subprocess, "Popen", lambda *a, **k: _Proc(["READY\n"]))
+    seen = threading.Barrier(2)
+    real = Path.replace
+
+    def slow_replace(self, target):
+        # The other start gets here too, unless something keeps it out.
+        try:
+            seen.wait(0.5)
+        except threading.BrokenBarrierError:
+            pass
+        return real(self, target)
+    monkeypatch.setattr(Path, "replace", slow_replace)
+    failed = []
+
+    def start():
+        try:
+            fw.Transcriber(ModelConfig(name="small"))
+        except OSError as e:
+            failed.append(e)
+    starts = [threading.Thread(target=start) for _ in range(2)]
+    for t in starts:
+        t.start()
+    for t in starts:
+        t.join(10)
+    assert failed == []
+    assert (tmp_path / "worker.log.1").stat().st_size == 1_200_000
+
+
+class _Proc:
+    """A worker process that says `lines` and then is gone (if `dies`)."""
+
+    def __init__(self, lines, dies=False):
+        self.lines, self.dies, self.pid = list(lines), dies, 0
+        self.stdin = SimpleNamespace(write=lambda s: None, flush=lambda: None, close=lambda: None)
+        self.stdout = SimpleNamespace(readline=self._readline, close=lambda: None)
+
+    def _readline(self):
+        return self.lines.pop(0) if self.lines else ""
+
+    def poll(self):
+        return -9 if self.dies and not self.lines else None
+
+    def terminate(self):
+        pass
+
+    def wait(self, timeout=None):
+        return 0
+
+
+def _worker_starts(monkeypatch, *procs):
+    procs, started = list(procs), []
+
+    def popen(*a, **k):
+        started.append(procs.pop(0))
+        return started[-1]
+    monkeypatch.setattr(fw.subprocess, "Popen", popen)
+    return started
+
+
+@pytest.mark.parametrize("noticed", ["before", "during"])
+def test_a_worker_that_dies_in_its_warm_up_is_a_failed_start(monkeypatch, noticed):
+    """On a CPU it says READY first. The first dictation then failed on an
+    "invalid worker response", and so did the next ones."""
+    first = _Proc(["READY\n"], dies=noticed == "before")
+    started = _worker_starts(monkeypatch, first, _Proc(["READY\n"], dies=True))
+    dec = fw.Transcriber(ModelConfig(name="small"))
+    with pytest.raises(DecodeError, match="failed to start .*first decode"):
+        dec.decode(np.zeros(16000, dtype=np.float32))
+    assert len(started) == 2
+
+
+@pytest.mark.parametrize("noticed", ["before", "during"])
+def test_a_warm_up_that_fails_once_costs_no_dictation(monkeypatch, noticed):
+    answer = '{"text": "Send it."}\n'
+    started = _worker_starts(monkeypatch, _Proc(["READY\n"], dies=noticed == "before"),
+                             _Proc(["READY\n", "WARM\n", answer, answer]))
+    dec = fw.Transcriber(ModelConfig(name="small"))
+    for _ in range(2):
+        assert dec.decode(np.zeros(16000, dtype=np.float32)).text == "Send it."
+    assert len(started) == 2
+
+
+def test_a_crash_after_the_warm_up_does_not_wait_for_another(monkeypatch):
+    """A restart in the middle of a dictation is ready when the model is."""
+    answer = '{"text": "Send it."}\n'
+    _worker_starts(monkeypatch, _Proc(["READY\n", "WARM\n", answer], dies=True),
+                   _Proc(["READY\n", answer]))
+    dec = fw.Transcriber(ModelConfig(name="small"))
+    for _ in range(2):
+        assert dec.decode(np.zeros(16000, dtype=np.float32)).text == "Send it."

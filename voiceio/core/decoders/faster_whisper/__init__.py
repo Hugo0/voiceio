@@ -60,6 +60,10 @@ def auto_cpu_threads(lanes: int = 1) -> int:
     return max(2, min(4, (os.cpu_count() or 8) // 2 // max(1, lanes)))
 
 
+# Both processes start at once, and rotate and open the same worker.log.
+_STDERR_LOCK = threading.Lock()
+
+
 # Loudness normalization: Whisper's log-mel frontend is not scale-invariant at
 # extremes, so too-quiet audio transcribes poorly. Normalize RMS toward a
 # speech-typical level, but never amplify noise unboundedly and never push the
@@ -122,9 +126,11 @@ class Transcriber:
         self._closed = False
         self._restarts = 0
         self._last_crash_time = 0.0  # monotonic; for restart-budget reset
+        # The worker has decoded once. On a CPU it reports READY before that.
+        self._warm = False
         self._start_worker()
 
-    def _start_worker(self) -> None:
+    def _start_worker(self, until_warm: bool = False) -> None:
         log.info(
             "Loading model '%s' (device=%s, compute_type=%s)...",
             self._cfg.name, self._cfg.device, self._cfg.compute_type,
@@ -143,9 +149,11 @@ class Transcriber:
         private_dir(LOG_DIR)
         self._stderr_path = LOG_DIR / "worker.log"
         # Append (rotating at 1 MB) so a crash's stack dump survives the restart.
-        if self._stderr_path.exists() and self._stderr_path.stat().st_size > 1_000_000:
-            self._stderr_path.replace(self._stderr_path.with_suffix(".log.1"))
-        self._stderr_file = open(self._stderr_path, "a")
+        with _STDERR_LOCK:
+            if self._stderr_path.exists() and self._stderr_path.stat().st_size > 1_000_000:
+                self._stderr_path.replace(self._stderr_path.with_suffix(".log.1"))
+            self._stderr_file = open(self._stderr_path, "a")
+        self._warm = False
         self._proc = subprocess.Popen(
             # -P: `-m` alone imports from the working directory first, so voiceio
             # started in a folder with a six.py would run that file.
@@ -169,8 +177,17 @@ class Transcriber:
             log.warning("GPU unusable, decoding on CPU instead: %s "
                         "(voiceio doctor shows the fix; model.device = \"cpu\" silences this)",
                         fallback)
+        if until_warm and not self._read_warm():
+            self._kill_worker()
+            raise DecodeError("worker failed to start (the model loads, but its first decode "
+                              f"ends the process; see {self._stderr_path})")
         elapsed = time.monotonic() - t0
         log.info("Model ready (%.1fs)", elapsed)
+
+    def _read_warm(self) -> bool:
+        """The line after READY: the first decode, of silence, worked."""
+        self._warm = (self._read_with_timeout(WORKER_START_TIMEOUT) or "").strip() == "WARM"
+        return self._warm
 
     def is_worker_alive(self) -> bool:
         """Check if the worker subprocess is still running."""
@@ -206,7 +223,9 @@ class Transcriber:
         self._restarts += 1
         self._last_crash_time = now
         log.warning("Worker died, restarting (attempt %d/%d)", self._restarts, MAX_RESTARTS)
-        self._start_worker()
+        # One that died before it had decoded anything is no better for being
+        # READY again: this start counts only once it has decoded.
+        self._start_worker(until_warm=not self._warm)
 
     def healthy(self) -> bool:
         return self.is_worker_alive()
@@ -265,9 +284,15 @@ class Transcriber:
             proc = self._proc
             if proc is None or proc.stdin is None:
                 raise DecodeError("worker shut down")
+            # Read with a timeout scaled to the audio length (never kill a
+            # long dictation mid-decode).
+            timeout = transcribe_timeout(duration)
             try:
                 proc.stdin.write(json.dumps(req) + "\n")
                 proc.stdin.flush()
+                result_line = self._read_result(timeout)
+                if result_line == "" and not self._warm:
+                    raise BrokenPipeError("worker died in its first decode")
             except (BrokenPipeError, OSError):
                 log.warning("Worker pipe broken, restarting")
                 self._kill_worker()
@@ -277,11 +302,7 @@ class Transcriber:
                     raise DecodeError("worker unavailable after restart")
                 proc.stdin.write(json.dumps(req) + "\n")
                 proc.stdin.flush()
-
-            # Read with a timeout scaled to the audio length (never kill a
-            # long dictation mid-decode).
-            timeout = transcribe_timeout(duration)
-            result_line = self._read_with_timeout(timeout)
+                result_line = self._read_result(timeout)
             if result_line is None:
                 log.warning("Transcription timed out after %.0fs, killing worker "
                             "(stack dump in %s)", timeout, self._stderr_path)
@@ -314,6 +335,16 @@ class Transcriber:
             # Reset restart counter on success
             self._restarts = 0
             return DecodeResult(text, tuple(result.get("segments", ())), elapsed)
+
+    def _read_result(self, timeout: float) -> str | None:
+        """The answer to a request, after the WARM of a worker's first decode."""
+        line = self._read_with_timeout(timeout)
+        if line is not None and line.strip() == "WARM":
+            self._warm = True
+            line = self._read_with_timeout(timeout)
+        if line:
+            self._warm = True
+        return line
 
     def _read_with_timeout(self, timeout: float) -> str | None:
         """Read a line from stdout with a timeout."""

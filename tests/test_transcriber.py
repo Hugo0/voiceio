@@ -43,7 +43,8 @@ class TestTranscriberProtocol:
 
         assert t._restarts == 0
 
-        # Simulate worker death
+        # Simulate worker death, after it had decoded
+        t._warm = True
         mock_proc.poll.return_value = 1  # process exited
 
         with patch("voiceio.core.decoders.faster_whisper.subprocess.Popen", return_value=mock_proc):
@@ -106,6 +107,7 @@ class TestRestartBudgetReset:
         # instead of subtracting from it: on a freshly-booted machine (CI),
         # monotonic() is small and the subtraction would go negative,
         # disabling the reset guard entirely.
+        t._warm = True
         t._restarts = MAX_RESTARTS
         t._last_crash_time = 1.0
         mock_proc.poll.return_value = 1  # worker died again
