@@ -971,7 +971,10 @@ def suite_conversation(arms: list[Arm], a) -> dict:
     """Speech from /tts, sent in real time in frames of 20 ms, silence
     included. Times count from the last loud sample. "wrong_ends" are turns
     that ended in a pause inside a sentence; "kinds" are the maybe_end
-    messages that judged a stretch as it should be."""
+    messages that judged a stretch as it should be.
+
+    Good for times. A synthetic voice says half a sentence as if it were whole,
+    so whether turns end at the right place is for turn_end.py to measure."""
     import asyncio
 
     import aiohttp
@@ -999,6 +1002,13 @@ def suite_conversation(arms: list[Arm], a) -> dict:
                 ws = await http.ws_connect(base + "/ws/conversation")
             except aiohttp.WSServerHandshakeError as e:
                 return {"skipped": f"/ws/conversation answered {e.status}"}
+            for _ in range(60):     # the first conversation fetches the voice model
+                async with http.get(base + "/health") as r:
+                    if (await r.json()).get("turn_voice", True):
+                        break
+                await asyncio.sleep(1)
+            else:
+                raise SystemExit(f"arm {arm.label}: the turn-end model did not load")
             got: list[tuple[float, dict]] = []
 
             async def listen() -> None:
