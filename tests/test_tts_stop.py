@@ -315,7 +315,7 @@ def test_an_older_pocket_runs_to_its_end():
 
 
 @pytest.mark.parametrize("name", ["piper", "supertonic", "edge-tts", "espeak", "openai", "pocket",
-                                  "qwen3-mlx"])
+                                  "qwen3-mlx", "zonos3-mlx"])
 def test_no_engine_starts_work_already_stopped(name):
     from voiceio.config import TTSConfig
     from voiceio.tts import chain
