@@ -7,7 +7,8 @@
         --arm old=v1.26.2 --arm new=WORKTREE
     python scripts/bench/suite.py show ab.json
 
-What it measures (`--suite` picks some; the default is all but server):
+What it measures (`--suite` picks some; the default is all but screen and
+server):
 
     start     `voiceio run` until the hotkey works, split into its steps, as
               an X11 session and as a Wayland session that types with ydotool
@@ -18,6 +19,12 @@ What it measures (`--suite` picks some; the default is all but server):
               socket, and the wait ends when the final text is typed. Stopped
               right at the last word and after a pause. Also draft cadence,
               word errors and memory
+    screen    the same dictations typed by the real typer into a real window:
+              from the last word, and from letting go of the hotkey (hold) or
+              pressing it (tap), to the last letter that changed in the
+              window, split into recording tail, decoding and typing. Needs a
+              running display server: X11 (xdotool, python3-tk) or sway (foot,
+              wtype)
     idle      CPU, wake-ups and helper processes started per minute while
               nobody dictates
     accuracy  one-shot decodes: word error rate, punctuation and casing
@@ -68,8 +75,8 @@ RATE = 16000
 SITES = ("https://www.openslr.org", "https://openslr.elda.org")   # the second is its EU mirror
 AUDIO = "/resources/31/dev-clean-2.tar.gz"
 TEXT = "/resources/145/manifests.tar.gz"
-SUITES = ("start", "toggle", "dictate", "idle", "accuracy", "cleanup", "server")
-DEFAULT_SUITES = SUITES[:-1]
+SUITES = ("start", "toggle", "dictate", "idle", "accuracy", "cleanup", "screen", "server")
+DEFAULT_SUITES = SUITES[:-2]
 READY_TIMEOUT = 300.0
 
 
@@ -220,7 +227,8 @@ SESSIONS = {
 class Sandbox:
     """A home of its own for one arm: config, state, sockets, stub tools."""
 
-    def __init__(self, arm: Arm, model: str, session: str | None = None) -> None:
+    def __init__(self, arm: Arm, model: str, session: str | None = None,
+                 display: dict | None = None) -> None:
         self.arm = arm
         self.dir = Path(tempfile.mkdtemp(prefix="vio-"))   # short: AF_UNIX paths
         self.run = self.dir / "run"
@@ -242,6 +250,7 @@ class Sandbox:
                     "XDG_DATA_HOME": str(self.dir / "data"), "XDG_CACHE_HOME": cache,
                     "HF_HOME": os.environ.get("HF_HOME") or cache + "/huggingface",
                     "HF_HUB_DISABLE_XET": "1"}
+        self.env.update(display or {})
         if session:
             tools = self.dir / "bin"
             tools.mkdir()
@@ -401,6 +410,7 @@ def _stats(xs: list[float], digits: int = 3) -> dict:
     s = sorted(xs)
     return {"n": len(s), "median": round(statistics.median(s), digits),
             "p90": round(s[min(len(s) - 1, int(len(s) * 0.9))], digits),
+            "p95": round(s[min(len(s) - 1, int(len(s) * 0.95))], digits),
             "min": round(s[0], digits), "max": round(s[-1], digits)}
 
 
@@ -544,6 +554,127 @@ def suite_dictate(arms: list[Arm], a) -> dict:
             "runs": [{k: [round(g, 2) for g in v] if k == "draft_gaps"
                       else round(v, 3) if isinstance(v, float) else v
                       for k, v in r.items()} for r in rs]}
+    return out
+
+
+def _display() -> tuple[dict, list[str]]:
+    """The running display server: the environment that reaches it, and the
+    command that opens window.py on it."""
+    env = os.environ
+    python = "/usr/bin/python3"     # the one that has python3-tk
+    window = str(HERE / "window.py")
+    if env.get("SWAYSOCK"):
+        return ({"XDG_SESSION_TYPE": "wayland", "XDG_CURRENT_DESKTOP": "sway",
+                 "SWAYSOCK": env["SWAYSOCK"],
+                 # Absolute: each daemon has a runtime folder of its own.
+                 "WAYLAND_DISPLAY": str(Path(env["XDG_RUNTIME_DIR"]) / env["WAYLAND_DISPLAY"])},
+                ["foot", "--app-id", "foot", "--", python, window, "tty"])
+    if env.get("DISPLAY"):
+        return {"XDG_SESSION_TYPE": "x11", "DISPLAY": env["DISPLAY"],
+                **({"XAUTHORITY": env["XAUTHORITY"]} if "XAUTHORITY" in env else {})}, [
+                python, window, "tk"]
+    raise SystemExit("the screen suite needs a display: run it under xvfb-run or sway")
+
+
+class Window:
+    """window.py on the running display, and what its text was when."""
+
+    def __init__(self, command: list[str], folder: Path) -> None:
+        self.path = folder / "window.jsonl"
+        self.path.touch()
+        self.proc = subprocess.Popen([*command, str(self.path)], start_new_session=True)
+        deadline = time.monotonic() + 30
+        while not self.changes():
+            if time.monotonic() > deadline or self.proc.poll() is not None:
+                raise RuntimeError("the window never got focus")
+            time.sleep(0.05)
+
+    def changes(self) -> list[tuple[float, str]]:
+        out, text = [], ""
+        raw = self.path.read_text(encoding="utf-8")
+        for line in raw[:raw.rfind("\n") + 1].splitlines():
+            e = json.loads(line)
+            text = text[:e["keep"]] + e["add"]
+            out.append((e["t"], text))
+        return out
+
+    def settled(self, secs: float = 1.5) -> list[tuple[float, str]]:
+        """The changes, once there was none for `secs`."""
+        while time.monotonic() - (seen := self.changes())[-1][0] < secs:
+            time.sleep(0.1)
+        return seen
+
+    def close(self) -> None:
+        self.proc.terminate()
+        self.proc.wait(10)
+
+
+def suite_screen(arms: list[Arm], a) -> dict:
+    """Two ways to stop, both 150 ms after the last sample of speech: "hold"
+    lets go of a held hotkey (the recording then goes on for
+    hotkey.release_tail_ms), "tap" presses it again."""
+    from voiceio.learn import metrics
+    rows = _pick_dictations(_rows(a.data / "dictations"), a.dictations)
+    display, command = _display()
+    folder = Path(tempfile.mkdtemp(prefix="vio-win-"))
+    window = Window(command, folder)
+    boxes = {arm.label: Sandbox(arm, a.model, display=display) for arm in arms}
+    daemons = {label: Daemon(box, typer="real") for label, box in boxes.items()}
+    runs: dict = {arm.label: [] for arm in arms}
+    try:
+        for d in daemons.values():
+            d.wait("hotkeys")
+        time.sleep(3)
+        for i, row in enumerate(rows):
+            for style, press, release in (("hold", "press", "release"), ("tap", "toggle", "toggle")):
+                k = i % len(arms)
+                for arm in arms[k:] + arms[:k]:
+                    d = daemons[arm.label]
+                    before = window.changes()[-1][1]
+                    begin = d.send(press)
+                    d.wait_state("recording")
+                    d.play(row["file_name"])
+                    end = d.wait("speech_end", after=begin)["t"]
+                    time.sleep(max(0.0, end + 0.15 - time.monotonic()))
+                    stop = d.send(release)
+                    d.wait_state("idle", timeout=180)
+                    seen = [c for c in window.settled() if c[0] >= begin]
+                    text = seen[-1][1][len(before):] if seen else ""
+                    events = d.events()
+                    typing = [e for e in events if e["event"] == "typing" and e["start"] >= stop]
+                    last = max([t for t, _ in seen if t >= stop], default=stop)
+                    first = min((e["start"] for e in typing), default=last)
+                    al = metrics.align(row["text"], text)
+                    runs[arm.label].append({
+                        "kind": row["kind"], "style": style, "secs": row["secs"],
+                        "speech_to_screen": last - end, "key_to_screen": last - stop,
+                        "key_to_typing": first - stop, "typing": last - first,
+                        "typed": sum(e["chars"] for e in typing if e["what"] != "delete_chars"),
+                        "deleted": sum(e["chars"] for e in typing if e["what"] == "delete_chars"),
+                        "chars": len(text), "errors": al.errors, "ref_words": al.ref_words,
+                        "decodes": [[round(e["start"] - stop, 2), e["secs"], e["audio"], e["final"]]
+                                    for e in events if e["event"] == "decode"
+                                    and begin < e["start"] < last and e["start"] + e["secs"] > stop]})
+            print(f"  dictation {i + 1}/{len(rows)} ({row['kind']}): " + ", ".join(
+                f"{label} {r[-1]['key_to_typing']:.2f}+{r[-1]['typing']:.2f}s"
+                for label, r in runs.items()), flush=True)
+    finally:
+        for d in daemons.values():
+            d.stop()
+        for box in boxes.values():
+            box.close()
+        window.close()
+        shutil.rmtree(folder, ignore_errors=True)
+    out = {}
+    for label, rs in runs.items():
+        out[label] = {style: {what: _stats([r[what] for r in rs if r["style"] == style])
+                              for what in ("speech_to_screen", "key_to_screen", "key_to_typing",
+                                           "typing", "typed", "deleted")}
+                      for style in ("hold", "tap")}
+        out[label]["wer"] = round(sum(r["errors"] for r in rs)
+                                  / max(1, sum(r["ref_words"] for r in rs)), 4)
+        out[label]["runs"] = [{k: round(v, 3) if isinstance(v, float) else v
+                               for k, v in r.items()} for r in rs]
     return out
 
 
@@ -737,12 +868,13 @@ def machine() -> dict:
 
 
 def _flat(d: dict, prefix: str = "") -> dict:
-    """{"start.x11.hotkeys": "1.23 (p90 1.40)"}: one line per number."""
+    """{"start.x11.hotkeys": "1.23 (p95 1.40)"}: one line per number."""
     out = {}
     for k, v in d.items():
         name = f"{prefix}{k}"
         if isinstance(v, dict) and "median" in v:
-            out[name] = f"{v['median']:g} (p90 {v['p90']:g})"
+            slow = "p95" if "p95" in v else "p90"
+            out[name] = f"{v['median']:g} ({slow} {v[slow]:g})"
         elif isinstance(v, dict) and set(v) == {"n"}:
             out[name] = "-"
         elif isinstance(v, dict):
@@ -820,7 +952,7 @@ def main() -> None:
     elif a.cmd == "show":
         print("\n\n".join(show(json.loads(Path(f).read_text())) for f in a.files))
     else:
-        if {"dictate", "accuracy", "server"} & set(a.suite or DEFAULT_SUITES):
+        if {"dictate", "accuracy", "screen", "server"} & set(a.suite or DEFAULT_SUITES):
             fetch(a.data, max(200, a.utterances))
         run(a)
 
