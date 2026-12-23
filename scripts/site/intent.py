@@ -1,14 +1,15 @@
 from common import page, write, cta, faq_html
 
 INSTALL_STEPS = """<ol class="steps">
-  <li><b>Install voiceio.</b> The installer picks the .deb, the .rpm, or <code>uv</code>/<code>pipx</code> for your system and checks the download's SHA-256. <a href="/install.sh">Read it first</a> if you like, or add <code>-s -- --dry-run</code> to see the steps:
+  <li><b>Install voiceio.</b> The installer picks the .deb, the .rpm, the AUR package, or <code>uv</code>/<code>pipx</code> for your system and checks the package's SHA-256. <a href="/install.sh">Read it first</a> if you like, or add <code>-s -- --dry-run</code> to see the steps:
 <pre><code><span class="p">$</span> curl -fsSL https://voiceio.dev/install.sh | sh</code></pre>
   By hand, on Debian or Ubuntu (other distributions are in the <a href="https://github.com/Hugo0/voiceio#install">README</a>):
 <pre><code><span class="p">$</span> sudo apt install pipx build-essential python3-dev \\
     portaudio19-dev ibus gir1.2-ibus-1.0 python3-gi
+<span class="p">$</span> pipx ensurepath   <span class="c"># then open a new terminal</span>
 <span class="p">$</span> pipx install 'python-voiceio[desktop,sherpa]'</code></pre>
-  The .deb and .rpm come with Whisper. The <code>[sherpa]</code> and <code>[cohere]</code> extras add the faster Parakeet and Cohere Transcribe models, so pick pipx or uv if you want those.</li>
-  <li><b>Run the guided setup.</b> It downloads the speech model, sets your hotkey and installs a systemd user service so voiceio starts on login:
+  The packages run Parakeet, the fast model and the default for English. It has 24 more European languages: <code>voiceio models use parakeet-tdt-0.6b-v3</code>, then <code>voiceio service restart</code>. For Cohere Transcribe, install by hand with <code>[desktop,cohere]</code>.</li>
+  <li><b>Run the guided setup.</b> It downloads the speech model, sets your hotkey and can start voiceio when you log in:
 <pre><code><span class="p">$</span> voiceio setup</code></pre></li>
   <li><b>Dictate.</b> Press the hotkey you picked in any app, speak, and press it again.</li>
   <li><b>If something is off,</b> <code>voiceio doctor</code> shows what works; <code>voiceio doctor --fix</code> repairs what it can.</li>
@@ -30,7 +31,7 @@ def linux():
         ("Is there a free dictation app for Linux?",
          "voiceio is free and MIT licensed. Other free options include <a href=\"/vs/voxtype/\">Voxtype</a> (MIT) and <a href=\"/vs/nerd-dictation/\">nerd-dictation</a> (GPL-3.0)."),
         ("Does it need an internet connection?",
-         "Only to download the speech model the first time. After that, speech is decoded on your own computer and nothing is uploaded. See <a href=\"/offline-speech-to-text/\">offline speech to text</a>."),
+         "Only to download the speech model the first time. After that, your speech is decoded on your own computer. See <a href=\"/offline-speech-to-text/\">offline speech to text</a>."),
         ("Which Linux distributions are supported?",
          "voiceio is a Python package (3.11+) installed with pipx. The README has package commands for Debian/Ubuntu, Fedora and Arch, and there is an untested flake for NixOS. The release page has a .deb and an .rpm for x86-64."),
         ("Can I dictate in languages other than English?",
@@ -39,7 +40,7 @@ def linux():
     body = f"""<header class="head">
   <span class="label">// guide · linux</span>
   <h1>Voice dictation on Linux</h1>
-  <p class="lede">To dictate on Linux, install a speech-to-text tool that types into the focused window. voiceio does this on Wayland and X11: press a hotkey, speak, and the text streams into whatever app has focus, with a live underlined preview through IBus. Speech is decoded on your own computer with Parakeet, Cohere Transcribe or Whisper, so it works offline and nothing is uploaded. It is free and MIT licensed.</p>
+  <p class="lede">To dictate on Linux, install a speech-to-text tool that types into the focused window. voiceio does this on Wayland and X11: press a hotkey, speak, and the text streams into whatever app has focus, with a live underlined preview through IBus. Speech is decoded on your own computer with Parakeet, Cohere Transcribe or Whisper, so it works offline and your audio stays with you. It is free and MIT licensed.</p>
   <div class="meta"><span class="chip on">Wayland + X11</span><span class="chip on">runs locally</span><span class="chip on">MIT</span><span class="chip">Python 3.11+</span></div>
 </header>
 
@@ -63,17 +64,17 @@ def linux():
       <tr><th scope="row">i3, other X11</th><td>IBus, xdotool</td><td>Yes, with IBus</td><td>pynput, evdev</td></tr>
     </tbody>
   </table></div>
-  <p class="note">From <a href="https://github.com/Hugo0/voiceio/blob/main/docs/linux.md">docs/linux.md</a>, which also lists what CI tests: typing with xdotool, wtype and the clipboard, not IBus or ydotool. If fcitx5 is your input method, voiceio leaves it alone and types the final text with wtype or ydotool.</p>
+  <p class="note">From <a href="https://github.com/Hugo0/voiceio/blob/main/docs/linux.md">docs/linux.md</a>, which also lists what CI tests: typing with xdotool, wtype and the clipboard, not IBus or ydotool. If fcitx5 is your input method, voiceio leaves it alone and types the words as you speak, with wtype or ydotool.</p>
 </section>
 
 <section class="part" aria-labelledby="names">
   <span class="label">// accuracy</span>
   <h2 id="names">Getting names and jargon right</h2>
-  <p>Most dictation errors are proper nouns: people, products, your stack. voiceio has three tools for them, from cheapest to strongest:</p>
+  <p>Names are where dictation trips: people, products, your stack. voiceio has three tools for them, from quickest to strongest:</p>
   <ul class="ticks">
-    <li><b>Vocabulary.</b> <code>voiceio vocab add Kalshi</code> passes your terms to the model as hotwords. Parakeet and Cohere Transcribe take any number of names; Whisper fits about 35 terms per decode, ranked by how often you use them.</li>
-    <li><b>Corrections.</b> Find-and-replace rules for words that still come out wrong, or say "correct that" right after a mistake.</li>
-    <li><b>Fine-tuning.</b> <code>voiceio learn</code> trains a LoRA fine-tune on your own kept recordings and switches to it only when it beats the current model on clips it never trained on. <code>voiceio learn schedule on</code> runs it when the machine is idle.</li>
+    <li><b>Vocabulary.</b> <code>voiceio vocab add Kalshi</code> tells the model to listen for a name. Parakeet and Cohere Transcribe take any number of capitalized names; Whisper fits about 35 terms per decode, ranked by how often you use them.</li>
+    <li><b>Corrections.</b> Find-and-replace rules for words that still come out wrong: <code>voiceio corrections add kalchi Kalshi</code>.</li>
+    <li><b>Fine-tuning.</b> <code>voiceio learn</code> trains the model on recordings you chose to keep, and tells you when the new one does at least as well on clips it never trained on. <code>voiceio learn schedule on</code> does it every week while you are away. It needs the <code>[train]</code> extra: <code>python-voiceio[desktop,cohere,train]</code>.</li>
   </ul>
 </section>
 
@@ -103,16 +104,16 @@ def offline():
         ("Can speech to text work without internet?",
          "Yes. Models such as Whisper run on an ordinary CPU. voiceio downloads the model once, from its own source, and then decodes everything on your computer."),
         ("Is offline dictation as accurate as cloud dictation?",
-         "It depends on the model and your speech. On the author's 84 held-out clips, stock Cohere Transcribe 2.0 Nano made 5.9% word errors and Parakeet 6.7%, on a laptop CPU (<a href=\"/fine-tune-cohere/\">benchmark</a>); we have not measured cloud services. voiceio's answer for names and jargon is to fine-tune the local model on your own voice; <code>voiceio learn eval</code> measures the result on your clips."),
+         "It depends on the model and your speech. On the author's 84 held-out clips, stock Cohere Transcribe 2.0 Nano made 5.9% word errors, and Parakeet with a word list 6.7%, on a laptop CPU (<a href=\"/fine-tune-cohere/\">benchmark</a>); we have not measured cloud services. voiceio's answer for names and jargon is to fine-tune the local model on your own voice; <code>voiceio learn eval</code> measures the result on your clips."),
         ("What does voiceio send over the network?",
-         "The model download, once. After that nothing by default: no account, and your audio is not uploaded. Off by default and yours to turn on: a text cleanup pass that sends text (never audio) to an LLM endpoint you configure, a cloud voice for spoken replies, Colab training, and one anonymous weekly count."),
+         "The model download, once. After that your dictation stays on your computer: no account and no audio upload. What you can choose to turn on includes a cleanup pass that sends text (never audio) to an LLM endpoint you configure, training on a Colab or remote GPU, which gets your training recordings, and one anonymous weekly count."),
         ("Do I need a GPU?",
-         "No. On a Ryzen 9 7940HS laptop CPU, an 18-second clip takes about 1.1 s with Cohere Transcribe 2.0 Nano, 1.4 s with Parakeet and 3 s with Whisper small. Fine-tuning runs on CPU too, for Whisper and Cohere. A GPU makes <code>large-v3-turbo</code> practical."),
+         "No. On a Ryzen 9 7940HS laptop CPU, an 18-second clip takes about 1.1 s with Cohere Transcribe 2.0 Nano, 1.4 s with Parakeet and 3 s with our fine-tuned Whisper small. Fine-tuning runs on CPU too, for Whisper and Cohere. A GPU makes <code>large-v3-turbo</code> practical."),
     ]
     body = f"""<header class="head">
   <span class="label">// guide · offline</span>
   <h1>Offline speech to text</h1>
-  <p class="lede">Offline speech to text means the speech model runs on your own computer, so audio never goes to a server and dictation works without a connection. On Linux and macOS, voiceio does this with Parakeet, Cohere Transcribe or Whisper: after a one-time model download it decodes your speech locally, types the text into the focused app, and has no account and no telemetry unless you opt in to one anonymous weekly count.</p>
+  <p class="lede">Offline speech to text means the speech model runs on your own computer, so your dictation never goes to a server and works without a connection. On Linux and macOS, voiceio does this with Parakeet, Cohere Transcribe or Whisper: after a one-time model download it decodes your speech locally, types the text into the focused app, and has no account and no telemetry unless you opt in to one anonymous weekly count.</p>
   <div class="meta"><span class="chip on">no upload</span><span class="chip on">no account</span><span class="chip on">telemetry off</span><span class="chip">CPU is enough</span></div>
 </header>
 
@@ -123,7 +124,8 @@ def offline():
   {INSTALL_STEPS}
   <p>Once the model is downloaded, unplug the network and dictate: nothing changes. To pick a different local model:</p>
 <pre><code><span class="p">$</span> voiceio models list          <span class="c"># known models and which is active</span>
-<span class="p">$</span> voiceio models use parakeet-tdt-0.6b-v2   <span class="c"># fast, English</span></code></pre>
+<span class="p">$</span> voiceio models use parakeet-tdt-0.6b-v2   <span class="c"># fast, English</span>
+<span class="p">$</span> voiceio service restart</code></pre>
 </section>
 
 <section class="part" aria-labelledby="models">
@@ -132,9 +134,9 @@ def offline():
   <div class="table-scroll"><table class="cmp">
     <thead><tr><th scope="col">Model</th><th scope="col">Runtime</th><th scope="col">Notes</th></tr></thead>
     <tbody>
-      <tr><th scope="row">Parakeet-TDT 0.6b v2, v3</th><td>sherpa-onnx</td><td>v2 English, v3 25 European languages. About 13x realtime (v2). The default for English once the <code>[sherpa]</code> extra is installed</td></tr>
-      <tr><th scope="row">Cohere Transcribe 2.0 Nano</th><td>PyTorch, the <code>[cohere]</code> extra</td><td>14 languages, leaves out filler words. About 22x realtime</td></tr>
-      <tr><th scope="row">Whisper small</th><td>faster-whisper</td><td>The fallback for every other language. About 6x realtime</td></tr>
+      <tr><th scope="row">Parakeet-TDT 0.6b v2, v3</th><td>sherpa-onnx</td><td>v2 English, v3 25 European languages. About 13x realtime (v2). v2 is the default for English in the .deb and .rpm, or with the <code>[sherpa]</code> extra</td></tr>
+      <tr><th scope="row">Cohere Transcribe 2.0 Nano</th><td>PyTorch, the <code>[cohere]</code> extra</td><td>14 languages, leaves out filler words. About 22x realtime. The default once installed</td></tr>
+      <tr><th scope="row">Whisper small</th><td>faster-whisper</td><td>The fallback for every other language. About 6x realtime, fine-tuned</td></tr>
       <tr><th scope="row">Whisper medium, large-v3-turbo</th><td>faster-whisper</td><td>Better on names than small, and slower; large-v3-turbo wants a GPU</td></tr>
       <tr><th scope="row">whisper.cpp server</th><td>whisper.cpp</td><td>Experimental. E.g. a Vulkan build on an AMD iGPU</td></tr>
     </tbody>
@@ -145,7 +147,7 @@ def offline():
 <section class="part" aria-labelledby="data">
   <span class="label">// your data</span>
   <h2 id="data">What stays on your disk</h2>
-  <p>Everything voiceio keeps is plain files in <code>~/.config/voiceio</code>, <code>~/.local/state/voiceio</code> and <code>~/.local/share/voiceio</code>, created readable only by you. Recordings are off unless you turn them on; you need them only for fine-tuning. Logs record sizes and timings, never your words.</p>
+  <p>Everything voiceio keeps is plain files in <code>~/.config/voiceio</code>, <code>~/.local/state/voiceio</code> and <code>~/.local/share/voiceio</code>, created readable only by you. Your dictation history is kept until you clear it (<code>voiceio history --clear</code>) or set a limit. Recordings are off unless you turn them on; you need them only for fine-tuning. While you speak, a copy of the recording protects it from a crash and is deleted once the text is typed. Logs record sizes and timings, never your words.</p>
   <p>For a phone or another device, <code>python -m voiceio.server</code> serves the same engine over HTTP and WebSocket on a machine you control. It binds to localhost by default.</p>
 </section>
 
@@ -177,7 +179,7 @@ def wayland():
         ("Why IBus instead of ydotool or wtype?",
          "An input method can show an underlined preview that is corrected in place and then committed. Keystroke tools can only type and backspace, which is slower and can drop characters on rapid corrections. voiceio uses IBus first and falls back to wtype or ydotool."),
         ("Does it work with fcitx5 (Omarchy)?",
-         "Yes. If fcitx5 is your input method, voiceio leaves it alone and types the words with wtype or ydotool as you speak, without the in-place preview."),
+         "Yes. If fcitx5 is your input method, voiceio leaves it alone and types the words as you speak, with wtype or ydotool."),
         ("How do I bind the hotkey on Hyprland or sway?",
          "Use the built-in evdev hotkey, or bind <code>voiceio toggle</code> in your compositor, e.g. <code>bind = CTRL ALT, V, exec, voiceio toggle</code> on Hyprland."),
     ]
@@ -206,8 +208,8 @@ bindsym Ctrl+Alt+v exec voiceio toggle</code></pre>
   <h2 id="inject">How the text gets in</h2>
   <ul class="ticks">
     <li><b>IBus (preferred).</b> voiceio installs its own IBus engine and activates it only while you dictate. The preview is shown as preedit text and committed at the end.</li>
-    <li><b>fcitx5.</b> Left alone; final text is typed with wtype or ydotool.</li>
-    <li><b>wtype, ydotool, xdotool.</b> Keystroke fallbacks, picked by probing what works. <code>doctor --fix</code> installs a uaccess rule for <code>/dev/uinput</code> so ydotool works.</li>
+    <li><b>fcitx5.</b> Left alone; the words are typed as you speak with wtype or ydotool.</li>
+    <li><b>wtype, ydotool, xdotool.</b> Keystroke fallbacks, picked by probing what works. <code>doctor --fix</code> gives you access to <code>/dev/uinput</code> for ydotool; ydotool 1.x also needs its <code>ydotoold</code> service running.</li>
     <li><b>Clipboard.</b> For terminals that ignore input methods.</li>
   </ul>
 </section>
@@ -215,7 +217,7 @@ bindsym Ctrl+Alt+v exec voiceio toggle</code></pre>
 <section class="part" aria-labelledby="whisper">
   <span class="label">// the model</span>
   <h2 id="whisper">Which Whisper</h2>
-  <p>Whisper <code>small</code> through faster-whisper runs at about 6x realtime on a Ryzen 9 7940HS laptop CPU. The .deb and .rpm use it as they come. With the <code>[sherpa]</code> or <code>[cohere]</code> extra installed, voiceio picks Parakeet or Cohere Transcribe instead, which are faster; <code>voiceio models use small</code> keeps you on Whisper. <code>medium</code> is better on names and slower; <code>large-v3-turbo</code> wants a GPU. Long dictations are finalized in pieces while you talk, so stopping a multi-minute note does not mean waiting for the whole recording to decode again. Read how voiceio relates to the model itself in <a href="/vs/whisper/">voiceio and Whisper</a>.</p>
+  <p>Whisper <code>small</code> through faster-whisper, fine-tuned, ran at about 6x realtime on a Ryzen 9 7940HS laptop CPU. For English the .deb and .rpm start with Parakeet, about twice as fast; <code>voiceio models use small</code> and <code>voiceio service restart</code> put you on Whisper. <code>medium</code> is better on names and slower; <code>large-v3-turbo</code> wants a GPU. Long dictations are finalized in pieces while you talk, so stopping a multi-minute note does not mean waiting for the whole recording to decode again. Read how voiceio relates to the model itself in <a href="/vs/whisper/">voiceio and Whisper</a>.</p>
 </section>
 
 <section class="part" aria-labelledby="others">

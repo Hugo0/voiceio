@@ -32,7 +32,7 @@ self.onmessage = async ({ data }) => {
     try { await load(); } catch (err) { report("load", err); postMessage({ type: "error", message: String((err && err.message) || err) }); }
   } else if (data.type === "decode") {
     const t0 = performance.now();
-    let text = "";
+    let text;  // stays undefined when the decode breaks: the page then keeps its preview
     try {
       // Moonshine can loop on silence or noise; cap output by audio length.
       text = (await asr(data.audio, { max_new_tokens: Math.ceil((data.audio.length / 16000) * 7) + 8 })).text.trim();

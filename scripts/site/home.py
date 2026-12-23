@@ -14,7 +14,7 @@ TABLE = [
     ("Speech is decoded", ["on your computer", "in the cloud", "on your computer or in the cloud", "on your computer"]),
     ("Open source", ["yes, MIT", "no", "no", "yes, GPL-3.0"]),
     ("Price", ["free", "free with a weekly limit; Pro $15/month", "free with local Whisper models; Pro $8.49/month", "free"]),
-    ("Words appear as you speak", ["yes, inside the app (Linux)", "no, inserted when you stop",
+    ("Words appear as you speak", ["yes, inside the app", "no, inserted when you stop",
                                    "in its own window (Pro), pasted when you stop", "yes, typed as you speak"]),
     ("Learns from you", ["fine-tunes the model on your recordings, opt-in", "adds words you correct to its dictionary",
                          "learns corrected words (Linux app)", "not stated"]),
@@ -28,13 +28,13 @@ FAQ = [
     ("Does it work offline?",
      "Yes. voiceio downloads a speech model once and then decodes your speech on your own computer, with no account and no audio upload. <a href=\"/offline-speech-to-text/\">More about offline use</a>."),
     ("Can I dictate to Claude Code, Codex or another coding agent?",
-     "Yes. voiceio types into the focused app, terminals included, and you can add your project's names with <code>voiceio vocab add</code> so they are spelled right. An agent can also speak back to you with <code>voiceio say</code>."),
+     "Yes. voiceio types into the focused app, terminals included, and you can add your project's names with <code>voiceio vocab add</code> to its word list. With text-to-speech on (the <code>[tts]</code> extra if you use pipx), an agent can answer out loud with <code>voiceio say</code>."),
     ("Does it work on Wayland?",
      "Yes, and on X11. On GNOME, KDE Plasma, Hyprland, sway and i3 it uses its own IBus input method to show an underlined preview in the app, with wtype, ydotool and xdotool as fallbacks. <a href=\"/whisper-dictation-wayland/\">How that works</a>."),
     ("And on macOS?",
-     "On Apple Silicon, as a best effort: Linux comes first. It runs as a login item, shows a recording bubble and types the text when you stop. Install it with pipx."),
+     "On Apple Silicon, as a best effort: Linux comes first. It runs as a login item, shows a recording bubble and types as you speak. Install it with pipx."),
     ("Can it learn my voice and vocabulary?",
-     "Yes. Words you add help at once. If you choose to keep your recordings, <code>voiceio learn</code> fine-tunes the model on them and switches only when the new one does better on clips it never trained on. <a href=\"/fine-tune-cohere/\">See the measurements</a>."),
+     "Yes, both. Give it a list of the names you use. Then keep your recordings and turn on learning: with the training packages installed (<code>python-voiceio[desktop,cohere,train]</code>), it trains the model on your own voice every week while you are away, and tells you when the new one does at least as well on clips it never trained on. You switch with one command, or let it switch by itself. <a href=\"/fine-tune-cohere/\">See the measurements</a>."),
 ]
 
 

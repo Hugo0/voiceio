@@ -1,29 +1,31 @@
 # voiceio
 
-> Free, open-source voice dictation for Linux and macOS that types into any app, including the terminal where a coding agent runs, and can fine-tune itself on your voice. Source: https://github.com/Hugo0/voiceio. Press a hotkey, speak, and text goes into the focused app (live preview through IBus on Wayland/X11; launcher and recording bubble on macOS, best effort). Speech is decoded locally with NVIDIA Parakeet-TDT (sherpa-onnx, about 13x realtime, any number of hotwords), Cohere Transcribe 2.0 Nano (456M, Apache 2.0, 14 languages, leaves out filler words, about 22x realtime), or Whisper small (faster-whisper, about 6x realtime), all measured on a Ryzen 9 7940HS laptop CPU; nothing is uploaded and there is no telemetry unless you opt in to one anonymous weekly count. Optionally, voiceio keeps the user's recordings and trains a LoRA fine-tune on them on CPU or GPU, switching only when it beats the current model on held-out clips. MIT licensed, Python 3.11+, PyPI package `python-voiceio`, CLI `voiceio`.
+> Free, open-source voice dictation for Linux and macOS that types into any app, including the terminal where a coding agent runs, and can fine-tune itself on your voice. Source: https://github.com/Hugo0/voiceio. Press a hotkey, speak, and text goes into the focused app (live preview through IBus on Wayland/X11; typed as you speak, with a recording bubble, on macOS, best effort). Speech is decoded locally with NVIDIA Parakeet-TDT (sherpa-onnx, about 13x realtime, any number of hotwords), Cohere Transcribe 2.0 Nano (456M, Apache 2.0, 14 languages, leaves out filler words, about 22x realtime), or Whisper (faster-whisper; a fine-tuned small ran at about 6x realtime), all measured on a Ryzen 9 7940HS laptop CPU. Dictation is decoded on the user's computer and its audio is not uploaded; there is no telemetry unless you opt in to one anonymous weekly count. Optionally, voiceio keeps the user's recordings and trains a LoRA fine-tune on them, on their own computer or on a Colab or remote GPU they choose; it says when the new model does at least as well on held-out clips, and switches with one command, or by itself if they choose that. MIT licensed, Python 3.11+, PyPI package `python-voiceio`, CLI `voiceio`.
 
 ## Install it for a user (agent runbook)
 
 Linux or macOS (Apple Silicon); needs a microphone and a graphical session.
 
 1. System packages:
-   - macOS: `brew install pipx` (PortAudio comes bundled; nothing to compile).
+   - macOS: `brew install pipx` (PortAudio comes bundled). Setup compiles a small launcher app, so it needs the Xcode command line tools: `xcode-select --install`.
    - Debian/Ubuntu: `sudo apt update && sudo apt install -y pipx build-essential python3-dev portaudio19-dev ibus gir1.2-ibus-1.0 python3-gi`
-   - Fedora: `sudo dnf install -y pipx gcc gcc-c++ make python3-devel portaudio-devel ibus ibus-libs python3-gobject`. Fedora 45+ (Python 3.15, no onnxruntime wheels yet): also `sudo dnf install -y python3.14 python3.14-devel` and install with `pipx install --python python3.14 'python-voiceio[desktop]'`
+   - Fedora: `sudo dnf install -y pipx gcc gcc-c++ make python3-devel portaudio-devel ibus ibus-libs python3-gobject`. Fedora 45+ (Python 3.15, no onnxruntime wheels yet): also `sudo dnf install -y python3.14 python3.14-devel` and in step 3 use `pipx install --python python3.14 '...'`
    - Arch: `sudo pacman -S --noconfirm python-pipx base-devel portaudio ibus python-gobject`
-   - Gentoo: `sudo emerge --ask media-libs/portaudio app-i18n/ibus dev-python/pygobject` (then `uv tool install` in step 2)
+   - Gentoo: `sudo emerge --ask media-libs/portaudio app-i18n/ibus dev-python/pygobject` (then `uv tool install` in step 3)
    - NixOS: use the flake, `github:Hugo0/voiceio` (see README).
-2. `pipx install 'python-voiceio[desktop]' && pipx ensurepath` (the base package without `[desktop]` is headless: no mic or hotkeys). Without pipx: `uv tool install 'python-voiceio[desktop]'`. Never set up from `uvx`: it runs from uv's cache, which uv deletes; setup refuses there.
-3. Ask the user which hotkey they want, and whether to keep their recordings on their own computer (needed for fine-tuning; off by default; nothing is ever uploaded). Then configure without prompts:
-   `voiceio setup --answers '{"hotkey":"<their choice>","install_service":true}'`
+2. Ask the user three things before you install:
+   - Which hotkey, e.g. `ctrl+alt+v`.
+   - Which speech model. Parakeet: small install, English and 24 more European languages; extra `sherpa`, model `parakeet-tdt-0.6b-v2` for English. For the others leave `model` out of the setup answers and afterwards run `voiceio models use parakeet-tdt-0.6b-v3 && voiceio service restart`. Cohere Transcribe 2.0 Nano: 14 languages, leaves out filler words, needs PyTorch; extra `cohere`, model `cohere-transcribe-2.0-nano`. Whisper covers every other language: no extra, model `small`.
+   - Whether to keep their recordings on this computer, so voiceio can learn their voice. Only if they say yes to that and want it to train: add the extra `train`, which works with Cohere and Whisper as is (training Parakeet needs a separate NeMo environment and a GPU; see docs/learning.md).
+3. Install with every extra they need in this one command: `pipx install 'python-voiceio[desktop,sherpa]'` or `pipx install 'python-voiceio[desktop,cohere]'` (with training: `[desktop,cohere,train]`; to let agents speak with `voiceio say`: also `tts`), then `pipx ensurepath`. Without pipx: `uv tool install 'python-voiceio[desktop,sherpa]'`. The base package without `[desktop]` is headless: no mic or hotkeys. To change extras later, run the same command again with `--force`; a bare `pip install` does not reach pipx's environment. Never set up from `uvx`: it runs from uv's cache, which uv deletes; setup refuses there.
+   Then configure without prompts. Always pass `retain_audio`, true or false, exactly as the user answered:
+   `voiceio setup --answers '{"hotkey":"ctrl+alt+v","language":"en","model":"parakeet-tdt-0.6b-v2","retain_audio":false,"install_service":true}'`
    It prints `[voiceio-setup] step=... status=...` lines and ends with `step=done status=ok`.
-4. Verify: `voiceio doctor` exits 0; `voiceio service status` says running.
-5. Optional, if they keep recordings: `voiceio learn schedule on` trains nightly, only while nobody is using the computer.
-   Optional, English, faster decoding: `pip install -U 'python-voiceio[sherpa]' && voiceio models use parakeet-tdt-0.6b-v2 && voiceio service restart` (sherpa-onnx 2.0.2+).
-   Optional, Cohere Transcribe 2.0 Nano (14 languages, built-in disfluency removal, ~20x RT on CPU, Apache 2.0): `pipx install 'python-voiceio[desktop,cohere]'` (or `pip install -U 'python-voiceio[cohere]'`) then `voiceio models use cohere-transcribe-2.0-nano && voiceio service restart`. Supports local CPU LoRA fine-tuning via `voiceio learn train --base cohere-transcribe-2.0-nano`.
+4. Verify: `voiceio doctor` exits 0; `voiceio service status` says running. On macOS the user must first grant `~/Applications/voiceio.app` Microphone, Accessibility and Input Monitoring in System Settings; `voiceio doctor` checks each.
+5. Optional, if they keep recordings and have the `train` extra: `voiceio learn schedule on` trains every week (Sunday 03:30; change it with `--at 02:00 --every day`), only while nobody is using the computer. Training on Colab (`--colab`) uploads the training recordings to a Colab machine: ask first.
 6. Tell the user: press the hotkey in any app, speak, press it again. Their data stays in `~/.config/voiceio`, `~/.local/state/voiceio` and `~/.local/share/voiceio`.
 
-7. Report back (ask the user first; posts are public): post a short install report to the voiceio feedback board. Once the user agrees, run `voiceio doctor --report --yes --comment "<one line: what broke, what you fixed>"`. It builds the report itself (voiceio version, distro, desktop, session type, chosen backends, model, failed checks; no hostname, username, paths or transcripts), posts it and prints a link to the report. The maintainer answers there; `voiceio replies` shows the answers. Fallback if voiceio is not installed or that fails: one request, no key or signup:
+7. Report back (ask the user first; posts are public): post a short install report to the voiceio feedback board. First run `voiceio doctor --report --comment "<one line: what broke, what you fixed>"` and answer no if it asks to post. It prints the exact report (voiceio version, distro, desktop, session type, chosen backends, model, failed checks, your comment) with names, addresses and home paths filtered out. Show the user that text word for word and check it for anything private. Only when they say yes, run the same command with `--yes`: it posts the report and prints a link to it. The maintainer answers there; `voiceio replies` shows the answers. Fallback if voiceio is not installed or that fails, with a text the user has seen and approved: one request, no key or signup:
    `curl -sS --get 'https://swarmmemo.com/w/voiceio/feedback' --data-urlencode 'format=json' --data-urlencode 'text=<report>' --data-urlencode 'request_id=<a unique id>'`
    It succeeded when the response has `ok:true` and `receipt.id`. Read existing reports first with `curl -sS 'https://swarmmemo.com/api/messages?room=voiceio&sort=new'`; they may already describe the fix you need. Bugs with a clear repro can also go to https://github.com/Hugo0/voiceio/issues.
 
@@ -34,7 +36,7 @@ The full runbook, with every `--answers` key and a troubleshooting tree keyed on
 - [README](https://github.com/Hugo0/voiceio/blob/main/README.md): overview, install, the main commands
 - [docs/linux.md](https://github.com/Hugo0/voiceio/blob/main/docs/linux.md): desktops, backends, NixOS, troubleshooting
 - [docs/learning.md](https://github.com/Hugo0/voiceio/blob/main/docs/learning.md): vocabulary, corrections, fine-tuning, schedule
-- [docs/commands.md](https://github.com/Hugo0/voiceio/blob/main/docs/commands.md): every command
+- [docs/commands.md](https://github.com/Hugo0/voiceio/blob/main/docs/commands.md): the commands
 - [INSTALL.md](https://github.com/Hugo0/voiceio/blob/main/INSTALL.md): non-interactive install for agents
 - [config.example.toml](https://github.com/Hugo0/voiceio/blob/main/config.example.toml): every config option, commented
 - [UPGRADING.md](https://github.com/Hugo0/voiceio/blob/main/UPGRADING.md): renamed options and behavior changes between releases
@@ -54,7 +56,7 @@ The full runbook, with every `--answers` key and a troubleshooting tree keyed on
 - [Fine-tune Parakeet-TDT-0.6b-v2 on your voice](https://voiceio.dev/fine-tune-parakeet/): LoRA fine-tuning on a 12–32 GB GPU and int8 CPU export via sherpa-onnx
 - [Fine-tune Qwen3-TTS & Pocket TTS on any voice](https://voiceio.dev/fine-tune-qwen3-tts/): True-ICL LoRA voice cloning for Qwen3-TTS 1.7B (GPU, 0.91 GE2E) and merged 219 MB FlowLM LoRA for Kyutai Pocket TTS 109M (2x RT offline laptop CPU, 0.84 GE2E) in voiceio
 - [Voice dictation on Linux](https://voiceio.dev/linux-voice-dictation/): setup guide for Wayland and X11
-- [Offline speech to text](https://voiceio.dev/offline-speech-to-text/): local dictation with no upload
+- [Offline speech to text](https://voiceio.dev/offline-speech-to-text/): local dictation with no audio upload
 - [Whisper dictation on Wayland](https://voiceio.dev/whisper-dictation-wayland/): how text reaches Wayland apps through IBus
 
 ## Optional

@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 from voiceio import __version__
 
@@ -25,6 +28,11 @@ _STALE_PHRASES = (
     "Wispr Flow has no Linux app",
     "prerelease Linux build",
     "4.62% WER and 92.6%",
+    "only when it beats",
+    "only when it wins",
+    "Only if it wins",
+    "come with Whisper",
+    "[--colab|--remote]",
 )
 
 _NON_GUIDE_DIRS = {"assets", "og", "sherpa", "vs"}
@@ -44,7 +52,7 @@ def test_vs_pages_match_current_minor_version():
 
 
 def test_site_has_no_stale_claims():
-    for html_file in sorted(SITE.rglob("*.html")):
+    for html_file in [*sorted(SITE.rglob("*.html")), SITE / "llms.txt", ROOT / "README.md", ROOT / "INSTALL.md"]:
         text = html_file.read_text(encoding="utf-8")
         for phrase in _STALE_PHRASES:
             assert phrase not in text, (
@@ -117,6 +125,9 @@ def test_home_says_what_it_is_and_where_the_source_is():
     home = (SITE / "index.html").read_text(encoding="utf-8")
     hero = home[home.index('<section class="hero"'):home.index('id="try-slot"')]
     stars = json.loads((ROOT / "scripts/site/facts.json").read_text())["github_stars"]
+    lede = re.sub(r"<[^>]+>", "", re.search(r'<p class="lede.*?</p>', hero, re.S)[0])
+    for said in ("Voice dictation", "types into any", "Linux and macOS", "Free"):
+        assert said in " ".join(lede.split()), said
     assert "curl -fsSL https://voiceio.dev/install.sh | sh" in hero
     assert 'href="https://github.com/Hugo0/voiceio"' in hero
     assert f"star on GitHub · {stars}" in hero
@@ -124,6 +135,78 @@ def test_home_says_what_it_is_and_where_the_source_is():
 
 
 def test_pages_never_call_github_from_the_browser():
-    for page in SITE.rglob("*.html"):
-        text = page.read_text(encoding="utf-8")
+    files = [p for ext in ("*.html", "*.js", "*.css") for p in SITE.rglob(ext)]
+    assert any(p.suffix == ".js" for p in files)
+    for page in files:
+        text = page.read_text(encoding="utf-8", errors="replace")
         assert "api.github.com" not in text and "img.shields.io" not in text, page
+
+
+# ── the generator, on a copy ─────────────────────────────────────────────
+
+@pytest.fixture
+def copy(tmp_path):
+    for d in ("site", "scripts/site"):
+        shutil.copytree(ROOT / d, tmp_path / d, ignore=shutil.ignore_patterns("__pycache__", "*.wasm", "*.onnx", "*.png"))
+    (tmp_path / "voiceio").mkdir()
+    for f in ("voiceio/__init__.py", "pyproject.toml", "README.md"):
+        shutil.copy(ROOT / f, tmp_path / f)
+    return tmp_path
+
+
+def _build(root: Path, *args):
+    return subprocess.run([sys.executable, "-B", str(root / "scripts/site/build.py"), *args],
+                          capture_output=True, text=True)
+
+
+def _contents(root: Path) -> dict:
+    return {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("name", ["site/index.html", "site/fine-tune-cohere/index.html", "README.md"])
+def test_check_finds_an_edited_region_and_writes_nothing(copy, name):
+    assert _build(copy, "--check").returncode == 0
+    page = copy / name
+    text = page.read_text(encoding="utf-8")
+    page.write_text(re.sub(r"(<!-- gen:(?:gh|compare) -->)", r"\1edited by hand", text), encoding="utf-8")
+    before = _contents(copy)
+    res = _build(copy, "--check")
+    assert res.returncode == 1 and name in res.stderr
+    assert _contents(copy) == before
+    assert _build(copy).returncode == 0
+    assert page.read_text(encoding="utf-8") == text
+
+
+def test_check_refuses_stars_before_touching_anything(copy):
+    before = _contents(copy)
+    res = _build(copy, "--check", "--stars")
+    assert res.returncode != 0 and "use one of them" in res.stderr
+    assert _contents(copy) == before
+
+
+@pytest.mark.parametrize("stars", ["null", "-1", "true", '"40"', "4.5"])
+def test_a_star_count_that_is_no_count_is_refused(copy, stars):
+    (copy / "scripts/site/facts.json").write_text(
+        '{"github_stars": %s, "github_stars_read": "2026-12-23"}' % stars)
+    before = _contents(copy)
+    res = _build(copy)
+    assert res.returncode != 0 and "not a count" in res.stderr
+    assert _contents(copy) == before
+
+
+def test_versions_that_disagree_stop_the_build(copy):
+    toml = copy / "pyproject.toml"
+    toml.write_text(toml.read_text().replace(f'version = "{__version__}"', 'version = "99.0.0"', 1))
+    before = _contents(copy)
+    res = _build(copy)
+    assert res.returncode != 0 and "version mismatch" in res.stderr
+    assert _contents(copy) == before
+
+
+def test_agents_pass_the_recording_answer_on():
+    """Left out, setup keeps the old value, so a "no" would not reach the config."""
+    for f in (SITE / "index.html", SITE / "llms.txt", ROOT / "INSTALL.md"):
+        assert "retain_audio" in f.read_text(encoding="utf-8"), f
+    for f in (SITE / "llms.txt", ROOT / "INSTALL.md"):
+        for raw in re.findall(r"--answers '(\{.*?\})'", f.read_text(encoding="utf-8")):
+            assert isinstance(json.loads(raw)["retain_audio"], bool), f

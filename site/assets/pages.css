@@ -8,7 +8,7 @@
   --line-strong: oklch(0.74 0.005 250);
   --ink: oklch(0.20 0.012 265);
   --muted: oklch(0.46 0.009 265);
-  --faint: oklch(0.62 0.006 265);
+  --faint: oklch(0.52 0.008 265);
   --miss: oklch(0.53 0.20 26);
   --gain: oklch(0.52 0.15 152);
   --signal: oklch(0.80 0.20 132);
@@ -175,3 +175,6 @@ footer .compare a:hover { color: var(--ink); }
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
   html { scroll-behavior: auto; }
 }
+
+/* on a phone, show the whole command instead of cutting it off */
+@media (max-width: 600px) { pre, pre code { white-space: pre-wrap; overflow-wrap: anywhere; } }

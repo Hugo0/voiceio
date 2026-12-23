@@ -109,7 +109,7 @@ self.onmessage = async ({ data }) => {
     try { await load(data.opts || {}); } catch (err) { report("load", err); postMessage({ type: "error", message: String((err && err.message) || err) }); }
   } else if (data.type === "decode") {
     const t0 = performance.now();
-    let text = "";
+    let text;  // stays undefined when the decode breaks: the page then keeps its preview
     try { text = decode(data.audio); } catch (err) { report("decode", err); }
     postMessage({ type: "text", id: data.id, final: data.final, text, ms: performance.now() - t0 });
   }

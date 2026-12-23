@@ -40,7 +40,7 @@
       <a href="/vs/" aria-current="page">Compare</a>
       <a class="opt" href="/#install">Install</a>
     </nav>
-    <a class="gh" href="https://github.com/Hugo0/voiceio" title="40 stars on 2026-12-23">GitHub <span class="stars" aria-label="40 stars">★ 40</span></a>
+    <a class="gh" href="https://github.com/Hugo0/voiceio" title="40 stars on 2026-12-23" aria-label="GitHub, 40 stars">GitHub <span class="stars" aria-hidden="true">★ 40</span></a>
   </div>
 </header>
 
@@ -93,10 +93,10 @@
       <tr><th scope="row">Where speech is decoded</th><td class="us">On your computer. Optional text-only cloud cleanup, off by default</td><td>Cloud; &quot;Transcription always occurs on the cloud&quot;</td></tr>
       <tr><th scope="row">Speech models</th><td class="us">Parakeet-TDT 0.6b (sherpa-onnx), Cohere Transcribe 2.0 Nano (PyTorch, 14 languages), Whisper (faster-whisper, or a whisper.cpp server)</td><td>Own model, Canto-2 (November 2026), plus third-party AI providers</td></tr>
       <tr><th scope="row">Open source</th><td class="us">Yes (MIT)</td><td>No</td></tr>
-      <tr><th scope="row">Live typing into apps</th><td class="us">Yes: underlined preview inside the app through IBus on Linux; a recording bubble on macOS, text typed when you stop</td><td>No: finished text is inserted after you stop</td></tr>
+      <tr><th scope="row">Live typing into apps</th><td class="us">Yes: underlined preview inside the app through IBus on Linux; typed as you speak on macOS, with a recording bubble</td><td>No: finished text is inserted after you stop</td></tr>
       <tr><th scope="row">Custom vocabulary</th><td class="us">A word list that steers the model: any number of names on Parakeet and Cohere, about 35 terms on Whisper. Plus find-and-replace corrections</td><td>Dictionary with corrections, snippets, team dictionaries, synced</td></tr>
-      <tr><th scope="row">Learns from you</th><td class="us">Yes, opt-in: fine-tunes the model on your own recordings and switches only if it wins on held-out clips</td><td>Adds words you correct to your dictionary (can be turned off)</td></tr>
-      <tr><th scope="row">Voice commands</th><td class="us">Dictation commands only (&quot;new line&quot;, &quot;scratch that&quot;, &quot;correct that&quot;)</td><td>Command Mode (beta, paid, Mac and Windows): edit selected text, draft replies, search</td></tr>
+      <tr><th scope="row">Learns from you</th><td class="us">Yes, opt-in: fine-tunes the model on your own recordings and scores it on clips it never trained on before you switch</td><td>Adds words you correct to your dictionary (can be turned off)</td></tr>
+      <tr><th scope="row">Voice commands</th><td class="us">Spoken punctuation and &quot;new line&quot;; &quot;scratch that&quot; and &quot;undo that&quot; if you turn on editing commands</td><td>Command Mode (beta, paid, Mac and Windows): edit selected text, draft replies, search</td></tr>
     </tbody>
   </table></div>
   <p class="note">Wispr Flow facts are from its official site, docs or repository, read on 2026-12-23 (sources below). Prices are as listed on that date and can change. voiceio facts are from its <a href="https://github.com/Hugo0/voiceio/tree/main/docs">docs</a> and <a href="/fine-tune-cohere/">benchmark</a>. Spotted something out of date? <a href="https://github.com/Hugo0/voiceio/issues/new">Open an issue</a>.</p>

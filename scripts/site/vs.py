@@ -12,10 +12,10 @@ V = {  # voiceio; sources: docs/models.md, docs/linux.md, docs/learning.md, docs
     "processing": "On your computer. Optional text-only cloud cleanup, off by default",
     "models": "Parakeet-TDT 0.6b (sherpa-onnx), Cohere Transcribe 2.0 Nano (PyTorch, 14 languages), Whisper (faster-whisper, or a whisper.cpp server)",
     "open": "Yes (MIT)",
-    "live": "Yes: underlined preview inside the app through IBus on Linux; a recording bubble on macOS, text typed when you stop",
+    "live": "Yes: underlined preview inside the app through IBus on Linux; typed as you speak on macOS, with a recording bubble",
     "vocab": "A word list that steers the model: any number of names on Parakeet and Cohere, about 35 terms on Whisper. Plus find-and-replace corrections",
-    "learns": "Yes, opt-in: fine-tunes the model on your own recordings and switches only if it wins on held-out clips",
-    "control": "Dictation commands only (\"new line\", \"scratch that\", \"correct that\")",
+    "learns": "Yes, opt-in: fine-tunes the model on your own recordings and scores it on clips it never trained on before you switch",
+    "control": "Spoken punctuation and \"new line\"; \"scratch that\" and \"undo that\" if you turn on editing commands",
 }
 
 C = {}
@@ -34,9 +34,9 @@ C["voxtype"] = dict(
         "You prefer push-to-talk (hold the key, release to type).",
     ],
     us_if=[
-        "The same names and terms keep coming out wrong: <code>voiceio learn</code> fine-tunes the model on your own recordings and only switches when it measurably wins.",
+        "The same names and terms keep coming out wrong: <code>voiceio learn</code> fine-tunes the model on your own recordings and measures it on clips it never trained on.",
         "You want to see words as you speak, as an underlined preview corrected in place rather than typed and backspaced.",
-        "You want vocabulary hotwords ranked by how often you use them, plus correction rules and a \"correct that\" voice command.",
+        "You want vocabulary hotwords ranked by how often you use them, plus find-and-replace correction rules.",
         "You want to dictate from your phone through a server you run, with the same vocabulary and model.",
     ],
     them={
@@ -54,7 +54,7 @@ C["voxtype"] = dict(
         ("Is voiceio a Voxtype alternative?",
          "Yes. Both are local, open-source dictation tools for Linux under the MIT license. voiceio adds a live IBus preview and per-user fine-tuning; Voxtype offers more engines, GPU builds, meeting mode and a macOS beta."),
         ("Which is faster?",
-         "It depends on engine and hardware. Voxtype's README reports Cohere Transcribe at 9-11x realtime on a Zen 4 CPU and supports GPU backends. On a Ryzen 9 7940HS laptop CPU voiceio measured Cohere Transcribe 2.0 Nano at about 22x realtime, Parakeet at about 13x and Whisper small at 6x (<a href=\"/fine-tune-cohere/\">benchmark</a>). Different machines and models, so measure on yours."),
+         "It depends on engine and hardware. Voxtype's README reports Cohere Transcribe at 9-11x realtime on a Zen 4 CPU and supports GPU backends. On a Ryzen 9 7940HS laptop CPU voiceio measured Cohere Transcribe 2.0 Nano at about 22x realtime, Parakeet at about 13x and a fine-tuned Whisper small at 6x (<a href=\"/fine-tune-cohere/\">benchmark</a>). Different machines and models, so measure on yours."),
         ("Do both work on Wayland?",
          "Yes. Voxtype types with wtype, dotool or ydotool and uses compositor keybindings. voiceio uses an IBus input method first, with wtype and ydotool as fallbacks."),
         ("Does Voxtype learn my voice?",
@@ -218,7 +218,7 @@ C["dragon"] = dict(
     us_if=[
         "You are on Linux, where Dragon has no version.",
         "You want something free and open source, with no license to buy.",
-        "You want voice adaptation that runs on your own hardware and that you can measure: <code>voiceio learn eval</code> scores every model on clips it never trained on.",
+        "You want voice adaptation that runs on your own hardware and that you can measure: <code>voiceio learn eval</code> scores a model on clips it never trained on.",
     ],
     them={
         "platforms": "Windows 10/11 (desktop and cloud editions); iOS and Android (Dragon Anywhere Mobile, US and Canada). No Linux; Mac discontinued 2018",
@@ -235,9 +235,9 @@ C["dragon"] = dict(
         ("Is there a Dragon NaturallySpeaking for Linux?",
          "No. Dragon's current desktop editions require Windows 10 or 11, and no Linux client is listed (checked {checked}). On Linux, voiceio, <a href=\"/vs/voxtype/\">Voxtype</a> and <a href=\"/vs/nerd-dictation/\">nerd-dictation</a> provide dictation; <a href=\"/vs/talon/\">Talon</a> provides voice control on X11."),
         ("Does voiceio replace Dragon's voice commands?",
-         "No. voiceio handles dictation and a few editing commands (\"new line\", \"scratch that\", \"correct that\"). For hands-free control of the whole computer, look at <a href=\"/vs/talon/\">Talon</a>."),
+         "No. voiceio handles dictation, spoken punctuation, \"new line\" and, if you turn them on, a few editing commands such as \"scratch that\". For hands-free control of the whole computer, look at <a href=\"/vs/talon/\">Talon</a>."),
         ("Does voiceio learn my voice like Dragon?",
-         "In a different way. Dragon adapts its profile as you dictate. voiceio keeps your recordings (only if you opt in), trains a LoRA fine-tune of its speech model on them, and switches to it only when it beats the current model on held-out clips."),
+         "In a different way. Dragon adapts its profile as you dictate. voiceio keeps your recordings (only if you opt in), trains its speech model on them, and tells you when the new one does at least as well on clips it never trained on. You switch with one command."),
         ("Is Dragon still available for Mac?",
          "No. Nuance's support site says Dragon Professional Individual for Mac was discontinued effective 22 October 2018."),
     ],
@@ -373,7 +373,7 @@ C["whisper"] = dict(
         ("Which Whisper model does voiceio use?",
          "Whisper small through faster-whisper, when neither Parakeet nor Cohere Transcribe is installed or covers your language. You can switch to medium, large-v3-turbo or distil-large-v3 with <code>voiceio models use</code>, or point it at a whisper.cpp server."),
         ("Does voiceio recommend Whisper or a newer model?",
-         "A newer one where it covers your language. On 84 held-out clips of the author's dictation, on a Ryzen 9 7940HS laptop CPU, stock Cohere Transcribe 2.0 Nano made 5.9% word errors and stock Parakeet 6.7%, both faster than a fine-tuned Whisper small (6.0%). Whisper covers far more languages. The numbers are on the <a href=\"/fine-tune-cohere/\">benchmark page</a>."),
+         "A newer one where it covers your language. On 84 held-out clips of the author's dictation, on a Ryzen 9 7940HS laptop CPU, stock Cohere Transcribe 2.0 Nano made 5.9% word errors and stock Parakeet with a word list 6.7%, both faster than a fine-tuned Whisper small (6.0%). Whisper covers far more languages. The numbers are on the <a href=\"/fine-tune-cohere/\">benchmark page</a>."),
         ("Can I use Whisper for dictation on Wayland?",
          "Yes. See <a href=\"/whisper-dictation-wayland/\">Whisper dictation on Wayland</a>."),
     ],
@@ -476,7 +476,7 @@ def build(slug):
 
 HUB_COLS = ["platforms", "price", "processing", "open", "live", "learns"]
 HUB_SHORT = {
-    "voiceio": ["Linux (Wayland, X11); macOS (best effort)", "Free", "On your computer", "Yes, MIT", "Yes, inside the app (Linux)", "Yes, opt-in: fine-tunes on your recordings"],
+    "voiceio": ["Linux (Wayland, X11); macOS (best effort)", "Free", "On your computer", "Yes, MIT", "Yes, inside the app", "Yes, opt-in: fine-tunes on your recordings"],
     "voxtype": ["Linux; macOS beta", "Free", "Local by default", "Yes, MIT", "Optional streaming mode", "Not stated"],
     "aqua-voice": ["Mac, Windows, iOS, Android", "Free tier; Pro $10/mo billed yearly", "Cloud", "No", "Max plan, in Aqua's toolbar", "Not stated"],
     "wispr-flow": ["Mac, Windows, Linux (x86-64), iOS, Android", "Free tier with a weekly limit; Pro $12/mo billed yearly", "Cloud", "No", "No, inserts after you stop", "Adds words you correct to its dictionary"],
@@ -556,7 +556,7 @@ def hub():
   <h2 id="guides">Guides</h2>
   <div class="cards">
     <a href="/linux-voice-dictation/"><span class="label">guide</span><b>Voice dictation on Linux</b><span>Set up dictation on Wayland or X11 in four steps.</span></a>
-    <a href="/offline-speech-to-text/"><span class="label">guide</span><b>Offline speech to text</b><span>Dictation that never sends audio anywhere.</span></a>
+    <a href="/offline-speech-to-text/"><span class="label">guide</span><b>Offline speech to text</b><span>Dictation that never leaves your computer.</span></a>
     <a href="/whisper-dictation-wayland/"><span class="label">guide</span><b>Whisper dictation on Wayland</b><span>How Whisper gets text into Wayland apps.</span></a>
   </div>
 </section>

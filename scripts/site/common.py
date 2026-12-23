@@ -2,6 +2,7 @@
 
 `python3 scripts/site/build.py` writes everything; `--check` only says what is stale.
 """
+import datetime
 import html
 import json
 import re
@@ -17,13 +18,25 @@ REPO = "https://github.com/Hugo0/voiceio"
 
 def _voiceio_version() -> str:
     m = re.search(r'__version__\s*=\s*"([^"]+)"', (ROOT / "voiceio" / "__init__.py").read_text())
-    assert m, "no __version__ in voiceio/__init__.py"
-    return m.group(1)
+    p = re.search(r'^version\s*=\s*"([^"]+)"', (ROOT / "pyproject.toml").read_text(), re.M)
+    if not m or not p or m[1] != p[1]:
+        sys.exit(f"version mismatch: voiceio/__init__.py says {m and m[1]}, pyproject.toml says {p and p[1]}")
+    return m[1]
+
+
+def read_facts(raw: str) -> dict:
+    """facts.json, or a refusal: these values go into every page as they are."""
+    facts = json.loads(raw)
+    stars = facts["github_stars"]
+    if type(stars) is not int or stars < 0:
+        raise ValueError(f"github_stars is not a count: {stars!r}")
+    datetime.date.fromisoformat(facts["github_stars_read"])
+    return facts
 
 
 VOICEIO_VERSION = _voiceio_version()
 # Written into the pages, so a visit asks GitHub nothing. `build.py --stars` refreshes it.
-FACTS = json.loads((Path(__file__).parent / "facts.json").read_text())
+FACTS = read_facts((Path(__file__).parent / "facts.json").read_text())
 
 FAVICON = ("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' "
            "fill='%2384cc3a'/%3E%3Cpath d='M3 7h2v2H3zM6 4h2v8H6zM9 6h2v4H9zM12 7h1v2h-1z' fill='%23151820'/%3E%3C/svg%3E")
@@ -55,8 +68,8 @@ def stars_title() -> str:
 
 def gh_link() -> str:
     n = FACTS["github_stars"]
-    return (f'<a class="gh" href="{REPO}" title="{stars_title()}">GitHub '
-            f'<span class="stars" aria-label="{n} stars">★ {n}</span></a>')
+    return (f'<a class="gh" href="{REPO}" title="{stars_title()}" aria-label="GitHub, {n} stars">GitHub '
+            f'<span class="stars" aria-hidden="true">★ {n}</span></a>')
 
 
 def header(current: str = "") -> str:
