@@ -36,7 +36,7 @@ def test_the_score_is_of_the_latest_whole_frame(size):
 
 
 def test_kinds():
-    assert [voice_kind(s) for s in (1.0, 0.3, 0.29, 0.2, 0.19, 0.0)] == [
+    assert [voice_kind(s) for s in (1.0, 0.4, 0.39, 0.3, 0.29, 0.0)] == [
         "finished", "finished", "unclear", "unclear", "trailing", "trailing"]
 
 

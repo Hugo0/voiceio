@@ -356,7 +356,7 @@ class Voice:
 
 
 @pytest.mark.parametrize("score, text, secs", [
-    (0.9, "Check the tests.", 0.5), (0.25, "Check the tests.", 0.7), (0.05, "Check the tests.", 2.0),
+    (0.9, "Check the tests.", 0.5), (0.35, "Check the tests.", 0.7), (0.05, "Check the tests.", 2.0),
     (0.9, "lights off", 0.5),               # the text may not say it is over...
     (0.9, "Check the tests and", 2.0),      # ...but it may say it is not
 ])
@@ -379,7 +379,7 @@ def test_the_voice_may_make_up_its_mind_during_the_pause():
     call.hear(1.0)
     call.quiet(1.0)
     assert call.sent[-1]["type"] == "maybe_end" and call.sent[-1]["kind"] == "trailing"
-    voice.now = 0.4
+    voice.now = 0.5
     call.quiet(STEP)
     assert call.kinds()[-2:] == ["end_of_turn", "final"]
 

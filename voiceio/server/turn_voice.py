@@ -28,7 +28,7 @@ _HUB = HubFiles(
 # Trained on English; in Spanish it measured as well as a multilingual model.
 # Nobody has measured the others.
 LANGUAGES = ("en", "es")
-_FINISHED, _UNCLEAR = 0.3, 0.2      # from these scores on
+_FINISHED, _UNCLEAR = 0.4, 0.3      # from these scores on
 
 _STEP = 2560        # samples the model takes at a time (160 ms)
 _FRAME = 320        # and it gives one score for each of these
