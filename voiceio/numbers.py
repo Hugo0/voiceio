@@ -1,7 +1,7 @@
 """Convert spoken number words to digits in transcribed text.
 
-English only for v1. Handles cardinals up to 999,999,999, percentages,
-and basic ordinals. Zero external dependencies.
+English only for v1. Handles cardinals up to 999,999,999, decimals,
+percentages, and basic ordinals. Zero external dependencies.
 """
 from __future__ import annotations
 
@@ -147,12 +147,76 @@ def _match_year(words: list[str], i: int) -> tuple[int, int] | None:
     return None
 
 
+# "At one point five people left": a moment, not 1.5. Unless a unit follows
+# ("at one point five percent"), the sentence ends there, or it can't be a
+# count ("the one point zero release").
+_A_POINT_IN_TIME = {"at", "this", "that", "the"}
+
+
+def _match_decimal(words: list[str], i: int) -> tuple[str, int] | None:
+    """A spoken decimal at words[i] ("two point five", "zero point zero five",
+    "one point twenty five percent"): (its digits, words consumed), or None.
+    More points make a version: "one point two point three" → "1.2.3"."""
+    def clean(k: int) -> str:
+        return words[k].lower().rstrip(_PUNCT) if k < len(words) else ""
+
+    def open_at(k: int) -> bool:    # words[k] is there, and no punctuation ends it
+        return k < len(words) and words[k][-1:] not in _PUNCT
+
+    # The whole part: number words right up to "point".
+    j = i
+    while open_at(j) and _is_number_word(clean(j)):
+        j += 1
+    if j == i or not open_at(j) or clean(j) != "point":
+        return None
+    if j == i + 1 and clean(i) in _ONES:
+        out = str(_ONES[clean(i)])
+    else:
+        out = convert_numbers(" ".join(words[i:j]))
+        if not out.replace(",", "").isdigit():
+            return None     # several numbers, or "five million point …"
+    parts = 0
+    while open_at(j) and clean(j) == "point":
+        digits, k = "", j + 1
+        while _ONES.get(clean(k), 10) < 10 or clean(k) in ("oh", "o"):
+            digits += str(_ONES.get(clean(k), 0))
+            k += 1
+            if not open_at(k - 1):
+                break
+        if not digits:      # "point twenty five", "point fifteen"
+            tens = clean(k)
+            if tens in _TENS:
+                units = _ONES.get(clean(k + 1), 0) if open_at(k) else 0
+                digits, k = (str(_TENS[tens] + units), k + 2) if 1 <= units <= 9 \
+                    else (str(_TENS[tens]), k + 1)
+            elif tens in _ONES:
+                digits, k = str(_ONES[tens]), k + 1
+        if not digits:
+            break           # "two point plan", "two points"
+        out += "." + digits
+        parts, j = parts + 1, k
+        if not open_at(j - 1):
+            break
+    if not parts:
+        return None
+    if (parts == 1 and out.startswith("1.") and out[2] != "0" and i and words[i - 1].lower() in _A_POINT_IN_TIME
+            and open_at(j - 1) and j < len(words)
+            and clean(j) != "percent" and clean(j) not in _SCALES):
+        return None
+    end = words[j - 1]
+    out += end[len(end.rstrip(_PUNCT)):]
+    if open_at(j - 1) and clean(j) == "percent":
+        out += "%" + words[j][len("percent"):]
+        j += 1
+    return out, j - i
+
+
 def convert_numbers(text: str, language: str = "en") -> str:
     """Replace spoken number words with digits in text.
 
     Compounds and anything ten or above become digits ("twenty five" → "25",
-    "three hundred" → "300", "tenth" → "10th"), as do percentages ("five
-    percent" → "5%"); a lone zero–nine or first–ninth is left as a word.
+    "three hundred" → "300", "tenth" → "10th"), as do decimals ("two point
+    five" → "2.5") and percentages ("five percent" → "5%"); a lone zero–nine or first–ninth is left as a word.
     Only processes English. Other languages pass through unchanged.
     """
     if language not in ("en", "auto"):
@@ -165,6 +229,13 @@ def convert_numbers(text: str, language: str = "en") -> str:
     i = 0
 
     while i < len(words):
+        decimal = _match_decimal(words, i)
+        if decimal is not None:
+            digits, used = decimal
+            result.append(digits)
+            i += used
+            continue
+
         year = _match_year(words, i)
         if year is not None:
             value, used = year

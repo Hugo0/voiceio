@@ -138,3 +138,42 @@ class TestPipeline:
     def test_sentence(self):
         result = convert_numbers("There are three hundred people here")
         assert result == "There are 300 people here"
+
+
+class TestDecimals:
+    def test_decimals(self):
+        assert convert_numbers("two point five") == "2.5"
+        assert convert_numbers("It is zero point zero five.") == "It is 0.05."
+        assert convert_numbers("Two Point Five, please") == "2.5, please"
+        assert convert_numbers("three point one four one five") == "3.1415"
+        assert convert_numbers("twenty five point five") == "25.5"
+        assert convert_numbers("one hundred and two point five") == "102.5"
+        assert convert_numbers("one point twenty five") == "1.25"
+        assert convert_numbers("one two point five") == "one 2.5"   # two numbers
+
+    def test_with_a_unit(self):
+        assert convert_numbers("up two point five percent.") == "up 2.5%."
+        assert convert_numbers("two point five million users") == "2.5 million users"
+        assert convert_numbers("a ten point five inch screen") == "a 10.5 inch screen"
+
+    def test_versions(self):
+        assert convert_numbers("version one point two point three") == "version 1.2.3"
+        assert convert_numbers("one point twenty eight point zero") == "1.28.0"
+        assert convert_numbers("two point oh") == "2.0"
+        assert convert_numbers("the one point zero release") == "the 1.0 release"
+
+    def test_point_as_a_word(self):
+        for text in ("the point is", "The point is five people left",
+                     "at this point five people left", "at one point five people left",
+                     "the two point plan", "two points five", "two point. Five more",
+                     "two, point five", "that is one point", "point five"):
+            assert convert_numbers(text) == text
+        assert convert_numbers("priced at one point five.") == "priced at 1.5."
+        assert convert_numbers("at one point five percent") == "at 1.5%"
+
+    def test_dates_stay(self):
+        assert convert_numbers("in twenty twenty five we") == "in 2025 we"
+        assert convert_numbers("on the twenty fifth of May") == "on the 25th of May"
+
+    def test_other_languages_pass(self):
+        assert convert_numbers("two point five", language="es") == "two point five"
