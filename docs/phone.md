@@ -21,8 +21,8 @@ You may send, at any time:
 {"type":"discard"}
 ```
 
-- `config` counts from the next turn. `end_of_turn` is how many seconds of silence end a turn whose text sounds `finished` ("Lights off."), `unclear` ("lights off") or `trailing` ("Check the tests and"). `finished` and `unclear` take 0.4 to 2, `trailing` 0.4 to 5; one you leave out gets the value above.
-- `language` (default: the server's) picks the word list for that judgement and nothing else: the model's language is the server's. There are lists for `en` and `es`; any other language is always `unclear`.
+- `config` counts from the next turn. `end_of_turn` is how many seconds of silence end a turn that sounds `finished`, `unclear` or `trailing` ("Check the tests and"). `finished` and `unclear` take 0.4 to 2, `trailing` 0.4 to 5; one you leave out gets the value above.
+- `language` (default: the server's) is for that judgement and nothing else: the model's language is the server's. It works for `en` and `es`; any other language is always `unclear`.
 - `end_turn` ends the current turn now. `discard` drops it, without an `end_of_turn` or a `final`; right after `end_of_turn` it drops that turn's `final`, unless it is already on its way. Without a turn, `end_turn` is answered by `dropped` (nothing was heard) and `discard` does nothing.
 
 You get:
@@ -39,12 +39,22 @@ You get:
 ```
 
 - `at` is seconds of audio received since the socket opened.
-- `maybe_end`: the speaker paused, and the turn ends in `ends_in` seconds unless more is said. Prepare an answer, but don't give it yet; on `resumed`, throw it away. There may be several, or none.
+- `maybe_end`: the speaker paused, and as things stand the turn ends in `ends_in` seconds. Prepare an answer, but don't give it yet; on `resumed`, throw it away. There may be several, or none.
 - `end_of_turn` is binding: what is said later is a new turn. `final` follows, with `text` `""` if it was no speech. `ms` is the time between the two. A turn as long as `max_audio_secs` ends there, with `"cut_short":true` and a `"why"`.
 - `{"type":"dropped","turn":1}`: this turn gets no `final`. Either no audio came for 10 s in the middle of it, or you sent `end_turn` and nothing had been heard (then there was no `speech_start`). The socket stays usable.
 - `{"type":"error","code":"...","error":"..."}`: `busy` (another conversation is active; the socket closes), `failed` (the socket closes), `bad_config` (nothing was changed) or `bad_message`.
 
-One conversation runs at a time; dictation and `/tts` go on beside it. The place of a client that stops answering pings is free again within about 10 s. Remove your own speaker's sound before you send, or your answers will start turns. The waits need a model that is fast enough: with a slow one a turn ends when its text is there.
+One conversation runs at a time; dictation and `/tts` go on beside it. The place of a client that stops answering pings is free again within about 10 s. Remove your own speaker's sound before you send, or your answers will start turns. 
+How a turn sounds is judged by the voice, with [turn-1-mini](https://huggingface.co/p99lab/turn-1-mini) by p99lab (Apache-2.0, 7 MB, fetched by the first conversation; `/health` says `"turn_voice":true` once it is loaded). A last word such as "and", or a comma, holds the turn open as well. Without the model only the text decides, which cuts people off more often and needs a fast decoder. On recorded calls with people ([eot-bench](https://github.com/livekit/eot-bench)), with the default waits:
+
+| | pauses in mid-turn that ended the turn | end of speech → `end_of_turn` (median, p90) |
+|---|---|---|
+| English | 7.4 % | 0.62 s, 1.51 s |
+| English, other accents | 9.6 % | 0.59 s, 1.56 s |
+| English, very short turns | 15.8 % | 0.50 s, 2.00 s |
+| Spanish | 17.4 % | 0.49 s, 0.86 s |
+
+Measure it with `scripts/bench/turn_end.py`. If your users pause a lot, raise `finished` and `unclear`.
 
 ## Speech (`POST /tts`)
 
