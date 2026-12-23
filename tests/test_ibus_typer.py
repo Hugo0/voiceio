@@ -1,7 +1,9 @@
 """Tests for IBus typer backend (IBus preedit + commit, clipboard backup)."""
 from __future__ import annotations
 
+import os
 import socket
+import subprocess
 import sys
 import threading
 from unittest.mock import patch
@@ -276,6 +278,22 @@ def test_stale_launcher_counts_as_not_installed(tmp_path, monkeypatch):
     ibus_mod.LAUNCHER_PATH.write_text(
         ibus_mod._launcher_script().replace("/usr/bin/python3", "/nix/store/gone/bin/python3"))
     assert not ibus_mod.component_installed()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a bash script")
+def test_launcher_runs_no_file_of_the_working_directory(tmp_path, monkeypatch):
+    from voiceio.ibus import install as m
+    monkeypatch.setattr(m, "system_python", lambda: sys.executable)
+    ran = tmp_path / "ran"
+    (tmp_path / "json.py").write_text(f"open({str(ran)!r}, 'w').close()\n")
+    # The engine itself needs a session: a module that imports json stands in.
+    script = m._launcher_script().replace("voiceio.ibus.engine", "json.tool")
+    launcher = tmp_path / "launcher"
+    launcher.write_text(script)
+    r = subprocess.run(["bash", str(launcher), "--help"], cwd=tmp_path, capture_output=True,
+                       env={**os.environ, "PYTHONPATH": ""}, timeout=30)
+    assert r.returncode == 0 and b"usage" in r.stdout, r.stderr
+    assert not ran.exists()
 
 
 def test_refresh_stale_launcher_rewrites_only_stale_paths(tmp_path, monkeypatch):

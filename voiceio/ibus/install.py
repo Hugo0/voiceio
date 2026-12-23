@@ -133,6 +133,9 @@ SYSTEM_PY="{system_py}"
 # The Python that installed voiceio (fallback).
 INSTALL_PY="{installing_python}"
 
+# Python also imports from the working directory: not the user's folder.
+cd /
+
 # Add voiceio's package root so the system Python can import it.
 export PYTHONPATH="${{VOICEIO_PKG_ROOT}}:${{PYTHONPATH}}"
 
