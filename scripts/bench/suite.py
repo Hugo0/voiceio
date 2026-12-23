@@ -626,6 +626,15 @@ class Window:
             time.sleep(0.1)
         return seen
 
+    def clear(self) -> None:
+        request = Path(f"{self.path}.clear")
+        request.touch()
+        deadline = time.monotonic() + 30
+        while request.exists() or self.changes()[-1][1]:
+            if time.monotonic() > deadline:
+                raise RuntimeError("the window did not empty its field")
+            time.sleep(0.05)
+
     def close(self) -> None:
         self.proc.terminate()
         self.proc.wait(10)
@@ -654,7 +663,7 @@ def suite_screen(arms: list[Arm], a) -> dict:
                 k = i % len(arms)
                 for arm in arms[k:] + arms[:k]:
                     d = daemons[arm.label]
-                    before = window.changes()[-1][1]
+                    window.clear()
                     begin = d.send(press)
                     d.wait_state("recording")
                     d.play(row["file_name"])
@@ -666,7 +675,7 @@ def suite_screen(arms: list[Arm], a) -> dict:
                     # A stop that changed nothing on screen settles at once:
                     # stay past the 0.8 s debounce.
                     time.sleep(max(0.0, stop + 1.5 - time.monotonic()))
-                    text = seen[-1][1][len(before):] if seen else ""
+                    text = seen[-1][1] if seen else ""
                     events = d.events()
                     typing = [e for e in events if e["event"] == "typing" and e["start"] >= stop]
                     last = max([t for t, _ in seen if t >= stop], default=stop)
@@ -678,7 +687,10 @@ def suite_screen(arms: list[Arm], a) -> dict:
                         "key_to_typing": first - stop, "typing": last - first,
                         "typed": sum(e["chars"] for e in typing if e["what"] != "delete_chars"),
                         "deleted": sum(e["chars"] for e in typing if e["what"] == "delete_chars"),
-                        "chars": len(text), "errors": al.errors, "ref_words": al.ref_words,
+                        "chars": len(text), "lost": sum(
+                            e["chars"] * (-1 if e["what"] == "delete_chars" else 1)
+                            for e in events if e["event"] == "typing" and e["start"] >= begin
+                        ) - len(text), "errors": al.errors, "ref_words": al.ref_words,
                         "decodes": [[round(e["start"] - stop, 2), e["secs"], e["audio"], e["final"]]
                                     for e in events if e["event"] == "decode"
                                     and begin < e["start"] < last and e["start"] + e["secs"] > stop]})
