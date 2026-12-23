@@ -26,6 +26,8 @@ from voiceio.tts.base import check
 log = logging.getLogger(__name__)
 
 MODEL = "mlx-community/ZONOS3-Mini"
+# What was tested: a later upload under the same name is not taken unseen.
+_REVISIONS = {MODEL: "c3b1320037be83fdbe57586bd6678573de1789f4"}
 DEFAULT_VOICE = "savannah"
 RATE = 44100
 # The model stops at about two minutes of audio per request, without an error:
@@ -65,6 +67,16 @@ def _script(text: str) -> list[tuple[float, str]]:
     return script
 
 
+def _recording(voice: str) -> str | None:
+    """The recording `voice` points at; None when it is a built-in name."""
+    path = Path(voice).expanduser() if voice else None
+    if path is None or path.suffix.lower() not in _AUDIO:
+        return None
+    if not path.is_file():
+        raise FileNotFoundError(f"Voice recording not found: {path}")
+    return str(path)
+
+
 class Zonos3MLXEngine:
     name = "zonos3-mlx"
 
@@ -90,15 +102,10 @@ class Zonos3MLXEngine:
             from mlx_audio.tts.utils import load_model
 
             log.info("TTS: loading %s (the first time downloads it)…", self._model)
-            self._tts = load_model(self._model)
+            self._tts = load_model(self._model, revision=_REVISIONS.get(self._model))
 
     def _speaker(self, voice: str) -> dict:
-        """The arguments that carry the voice."""
-        path = Path(voice).expanduser() if voice else None
-        if path is not None and path.suffix.lower() in _AUDIO:
-            if not path.is_file():
-                raise FileNotFoundError(f"Voice recording not found: {path}")
-            return {"ref_audio": str(path)}
+        """The argument for a built-in voice."""
         names = {str(v).lower(): v for v in self._tts.voices}
         wanted = (voice or DEFAULT_VOICE).lower()
         if wanted not in names:
@@ -114,8 +121,10 @@ class Zonos3MLXEngine:
             return np.zeros(0, np.int16), RATE
         with self._lock:
             check(stop)
+            recording = _recording(voice.strip())   # a wrong path fails before the download
             self._ensure()
-            speaker = self._speaker(voice.strip())
+            check(stop)
+            speaker = {"ref_audio": recording} if recording else self._speaker(voice.strip())
             pieces, rate = [], RATE
             for rest, part in script:
                 pieces.append(np.zeros(int(rate * rest), np.float32))

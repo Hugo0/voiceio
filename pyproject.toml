@@ -67,7 +67,7 @@ server = ["aiohttp>=3.9"]
 # Text-to-speech: local (piper) and cloud (edge-tts) engines.
 tts = ["piper-tts>=1.3.0", "edge-tts>=6.1.0"]
 # Natural speech on the Mac's GPU: `[tts] engine = "qwen3-mlx"` or "zonos3-mlx". Apple Silicon only.
-mlx = ["mlx-audio>=0.6; sys_platform == 'darwin' and platform_machine == 'arm64'"]
+mlx = ["mlx-audio>=0.6.6; sys_platform == 'darwin' and platform_machine == 'arm64'"]
 # `voiceio learn train`: LoRA fine-tuning (a GPU helps; see voiceio/learn/train.py)
 train = ["torch>=2.2", "transformers>=4.40", "peft>=0.10"]
 # Alternative decoder runtime (Parakeet & co.); see docs/models.md.

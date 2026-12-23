@@ -22,8 +22,9 @@ def mlx():
         yield SimpleNamespace(audio=[0.0, 0.5], sample_rate=44100)
         yield SimpleNamespace(audio=[-2.0], sample_rate=44100)
 
-    def load_model(name):
+    def load_model(name, revision=None):
         seen.loaded.append(name)
+        assert (revision is None) == (name != z.MODEL), "ours is pinned"
         return SimpleNamespace(generate=generate, voices=["jett", "savannah"])
 
     utils = SimpleNamespace(load_model=load_model)
@@ -53,6 +54,7 @@ def test_a_recording_needs_no_transcript(mlx, tmp_path):
     ref = tmp_path / "me.wav"
     with pytest.raises(FileNotFoundError):
         z.Zonos3MLXEngine().synthesize("Hello.", str(ref), 1.0)
+    assert not mlx.loaded                           # said before the model loads
     ref.write_bytes(b"")
     z.Zonos3MLXEngine().synthesize("Hello.", str(ref), 1.0)
     assert mlx.calls[0]["ref_audio"] == str(ref) and "voice" not in mlx.calls[0]
@@ -78,6 +80,21 @@ def test_a_paragraph_is_read_on_its_own_and_followed_by_a_rest(mlx):
 def test_blank_text_loads_no_model(mlx):
     audio, _ = z.Zonos3MLXEngine().synthesize(" \n", "", 1.0)
     assert len(audio) == 0 and not mlx.loaded
+
+
+def test_someones_own_model_loads_unpinned(mlx):
+    z.Zonos3MLXEngine(model="me/my-zonos3").synthesize("Hello.", "", 1.0)
+    assert mlx.loaded == ["me/my-zonos3"]
+
+
+def test_a_stop_while_the_model_loads_reads_nothing(mlx):
+    stop = threading.Event()
+    engine = z.Zonos3MLXEngine()
+    ensure = engine._ensure
+    engine._ensure = lambda: (ensure(), stop.set())
+    with pytest.raises(SynthesisStopped):
+        engine.synthesize("Hello.", "", 1.0, stop)
+    assert not mlx.calls
 
 
 def test_it_stops_at_the_next_piece(mlx):
