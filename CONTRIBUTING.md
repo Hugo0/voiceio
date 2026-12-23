@@ -9,7 +9,7 @@ uv run pytest tests/ -x -q
 ruff check voiceio/
 ```
 
-Extras: `desktop`, `server`, `tts`, `sherpa`, `cohere`, `train`, `dev`. The base install is headless — `sounddevice`, `evdev`, `pynput`, and `pystray` must be imported lazily or only inside desktop modules (enforced by CI and AST ratchets).
+Extras: `desktop`, `server`, `tts`, `mlx`, `sherpa`, `cohere`, `train`, `dev`. The base install is headless — `sounddevice`, `evdev`, `pynput`, and `pystray` must be imported lazily or only inside desktop modules (enforced by CI and AST ratchets).
 
 ## Architecture
 

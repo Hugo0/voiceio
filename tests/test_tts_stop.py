@@ -314,7 +314,8 @@ def test_an_older_pocket_runs_to_its_end():
     assert len(audio) == 4
 
 
-@pytest.mark.parametrize("name", ["piper", "supertonic", "edge-tts", "espeak", "openai", "pocket"])
+@pytest.mark.parametrize("name", ["piper", "supertonic", "edge-tts", "espeak", "openai", "pocket",
+                                  "qwen3-mlx"])
 def test_no_engine_starts_work_already_stopped(name):
     from voiceio.config import TTSConfig
     from voiceio.tts import chain

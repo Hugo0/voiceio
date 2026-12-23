@@ -96,7 +96,7 @@ voiceio corrections add kalchi Kalshi            # a fixed replacement
 voiceio say --from build-bot "tests are green"   # let an agent speak; waits while you dictate
 ```
 
-`voiceio say` needs a voice: the packages have one, with pipx add the `[tts]` extra.
+`voiceio say` needs a voice: the packages have one, with pipx add the `[tts]` extra. On Apple Silicon, the `[mlx]` extra and `engine = "qwen3-mlx"` under `[tts]` give a far more natural one, on your own GPU.
 
 Teach it your voice. Say yes to keeping recordings in setup, and install the training packages with `pipx install --force 'python-voiceio[desktop,cohere,train]'`:
 

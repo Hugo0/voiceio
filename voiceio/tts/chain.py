@@ -16,6 +16,7 @@ _ENGINES = {
     "supertonic": "voiceio.tts.supertonic_engine:SupertonicEngine",
     "pocket": "voiceio.tts.pocket_engine:PocketTTSEngine",
     "openai": "voiceio.tts.openai_engine:OpenAITTSEngine",
+    "qwen3-mlx": "voiceio.tts.qwen3_mlx_engine:Qwen3MLXEngine",
 }
 
 # Preference order when engine = "auto". Engines on this machine only: "auto"
@@ -39,6 +40,8 @@ def _create(name: str, cfg: TTSConfig):
     if name == "supertonic":
         return cls(language=cfg.language)
     if name == "pocket":
+        return cls(model=cfg.model, language=cfg.language)
+    if name == "qwen3-mlx":
         return cls(model=cfg.model, language=cfg.language)
     if name == "openai":
         return cls(base_url=cfg.base_url, api_key=cfg.api_key, model=cfg.model)
