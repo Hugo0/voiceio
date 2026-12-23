@@ -16,13 +16,6 @@ __all__ = ["ServerConfig", "DEFAULT_PORT", "SAMPLE_RATE"]
 SAMPLE_RATE = 16000
 DEFAULT_PORT = 8788
 
-# ctranslate2 reads OMP_NUM_THREADS. Left unset it takes every core, which on a
-# box that also runs production lets one dictation stall real work for seconds.
-# 4 is where the scaling flattens for the small model anyway. "0" = library
-# default (all cores).
-DEFAULT_THREADS = "4"
-
-
 _OFF = ("0", "false", "no", "")
 
 
@@ -52,7 +45,9 @@ class ServerConfig:
     language: str = ""       # "" = inherit
     compute_type: str = ""   # "" = inherit
     device: str = "auto"
-    threads: str = DEFAULT_THREADS
+    # "" or "0": as on the desktop, the config's cpu_threads or what the decoder
+    # picks for this machine (about half its logical cores).
+    threads: str = ""
     # Decoder processes: 2 adds a draft lane for interim results so a stream's
     # final never waits behind one (+~300 MB). 1 suits small shared boxes.
     lanes: int = 1
@@ -71,7 +66,7 @@ class ServerConfig:
 
     # ── many people on one server ────────────────────────────────────────
     # Nothing a request said outlives it: no prompt from earlier texts, no
-    # vocabulary usage counts, no history or recordings kept (see
+    # vocabulary usage counts (nor the owner's own), no history or recordings kept (see
     # ServerRuntime.commit).
     shared: bool = False
 
@@ -107,7 +102,7 @@ class ServerConfig:
             language=e(prefix, "LANGUAGE", ""),
             compute_type=e(prefix, "COMPUTE", ""),
             device=e(prefix, "DEVICE", "auto"),
-            threads=e(prefix, "THREADS", DEFAULT_THREADS),
+            threads=e(prefix, "THREADS", ""),
             lanes=int(e(prefix, "LANES", "1")),
             max_bytes=int(e(prefix, "MAX_BYTES", str(25 * 1024 * 1024))),
             max_audio_secs=float(e(prefix, "MAX_SECS", "120")),

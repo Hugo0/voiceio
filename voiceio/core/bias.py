@@ -92,6 +92,8 @@ class BiasProvider:
             return
         if self._prompts is not None:
             self._prompts.add_transcript(text, private=private)
+        if not self._vocab.usage:
+            return
         try:
             from voiceio import vocab_stats
             vocab_stats.update_from_text(text, self._vocab.get_all())

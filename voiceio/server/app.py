@@ -63,6 +63,8 @@ RETRY_AFTER_SECS = 2     # what a client is told when the /transcribe queue is f
 PING_SECS = 6.5
 MAX_CONVERSATION_MESSAGE = 1024 * 1024      # 32 s of audio in one message
 MAX_UNREAD_MESSAGES = 1000      # messages a client may leave unread
+MAX_UNHEARD_BYTES = 16 * 1024 * 1024        # sent ahead of a slow decoder
+MESSAGE_BYTES = 1024            # what a message costs beside its data
 FEED_BYTES = SAMPLE_RATE * 2    # judged in one go; the event loop runs in between
 
 # Speech made but not yet taken by the client, for a "stream": true request:
@@ -84,6 +86,26 @@ async def handle_health(request: web.Request) -> web.Response:
     runtime: ServerRuntime = request.app[RUNTIME]
     health = runtime.health()
     return web.json_response(health, status=200 if health["ok"] else 503)
+
+
+# ── clients that leave ───────────────────────────────────────────────────
+class _ClientGone(Exception):
+    """The client closed the connection before its answer was ready."""
+
+
+async def _while_connected(request: web.Request, work: asyncio.Future):
+    """What `work` returns; it is cancelled when the client leaves.
+
+    aiohttp could cancel handlers on a disconnect, but only for every route at
+    once, and a stream whose client is gone must still be finalized.
+    """
+    try:
+        while not (await asyncio.wait({work}, timeout=GONE_CHECK_SECS))[0]:
+            if request.transport is None or request.transport.is_closing():
+                raise _ClientGone
+        return work.result()
+    finally:   # also when the server shuts down and cancels this handler
+        work.cancel()
 
 
 # ── buffered transcription ───────────────────────────────────────────────
@@ -123,10 +145,18 @@ async def handle_transcribe(request: web.Request) -> web.Response:
     try:
         # One utterance at a time: the whisper worker is a single subprocess,
         # and queueing here keeps latency honest instead of thrashing the CPU.
-        async with request.app[LOCK]:
+        # A client that leaves gives its place to the next one.
+        lock = request.app[LOCK]
+        await _while_connected(request, asyncio.ensure_future(lock.acquire()))
+        try:
             result = await loop.run_in_executor(
                 request.app[EXECUTOR], runtime.transcribe, data,
             )
+        finally:
+            lock.release()
+    except _ClientGone:
+        log.info("transcribe: the client left the queue")
+        return _error(499, "client closed the request")   # nobody reads it
     except AudioTooLong as exc:
         log.warning("rejected long audio: %s", exc)
         return _error(413, str(exc))
@@ -248,7 +278,8 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
         })
         while True:
             try:
-                msg = await ws.receive(timeout=cfg.stall_secs or None)
+                # Not receive(timeout=…): every pong would start that one again.
+                msg = await asyncio.wait_for(ws.receive(), cfg.stall_secs or None)
             except TimeoutError:
                 cut_short = f"no audio or stop for {cfg.stall_secs:g} s"
                 break
@@ -383,21 +414,27 @@ async def _converse(ws: web.WebSocketResponse, runtime: ServerRuntime, app) -> N
         while True:
             await ws.send_json(await outbox.get())
 
-    conversation = Conversation(
-        new_session, await loop.run_in_executor(app[TURN_EXECUTOR], runtime.new_vad),
-        outbox.put_nowait, post=post, run=app[TURN_EXECUTOR].submit, commit=runtime.commit,
-        voice=runtime.new_turn_voice, language=runtime.model_cfg.language,
-        max_secs=cfg.max_audio_secs)
-    runtime.new_turn_voice()    # load it now, not at the first word
-    outbox.put_nowait({"type": "ready", "sample_rate": SAMPLE_RATE, "format": "pcm_s16le",
-                       "channels": 1, "max_audio_secs": cfg.max_audio_secs})
-    sender = asyncio.create_task(send())
-    log.info("conversation started")
-    try:
-        while not sender.done() and outbox.qsize() < MAX_UNREAD_MESSAGES:
+    # Read all the time, so that a client that leaves is noticed (and its
+    # pongs are) while the decoder is behind.
+    inbox: asyncio.Queue = asyncio.Queue()
+    unheard = 0
+
+    async def receive() -> None:
+        nonlocal unheard
+        while (msg := await ws.receive()).type in (WSMsgType.BINARY, WSMsgType.TEXT):
+            unheard += len(msg.data) + MESSAGE_BYTES
+            inbox.put_nowait(msg)
+            while unheard > MAX_UNHEARD_BYTES:
+                if ws.closed:
+                    return
+                await asyncio.sleep(GONE_CHECK_SECS)
+
+    async def talk() -> None:
+        nonlocal unheard
+        while outbox.qsize() < MAX_UNREAD_MESSAGES:
             due = conversation.check_in()
-            try:    # aiohttp takes 0 for "no timeout"
-                msg = await ws.receive(timeout=None if due is None else max(due, 0.01))
+            try:
+                msg = await asyncio.wait_for(inbox.get(), None if due is None else max(due, 0))
             except TimeoutError:
                 conversation.check()
                 continue
@@ -407,42 +444,42 @@ async def _converse(ws: web.WebSocketResponse, runtime: ServerRuntime, app) -> N
                         await asyncio.sleep(GONE_CHECK_SECS)
                     conversation.feed(msg.data[i:i + FEED_BYTES])
                     await asyncio.sleep(0)
-            elif msg.type == WSMsgType.TEXT:
+            else:
                 conversation.control(msg.data)
                 conversation.check()
-            else:   # closed, or an error
-                break
+            unheard -= len(msg.data) + MESSAGE_BYTES
+
+    conversation = Conversation(
+        new_session, await loop.run_in_executor(None, runtime.new_vad),
+        outbox.put_nowait, post=post, run=app[TURN_EXECUTOR].submit, commit=runtime.commit,
+        voice=runtime.new_turn_voice, language=runtime.model_cfg.language,
+        max_secs=cfg.max_audio_secs)
+    runtime.new_turn_voice()    # load it now, not at the first word
+    outbox.put_nowait({"type": "ready", "sample_rate": SAMPLE_RATE, "format": "pcm_s16le",
+                       "channels": 1, "max_audio_secs": cfg.max_audio_secs})
+    tasks = [asyncio.create_task(part()) for part in (receive, talk, send)]
+    log.info("conversation started")
+    try:    # the first to end ends the conversation, whatever the others wait for
+        for task in (await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED))[0]:
+            task.result()
     finally:
         conversation.close()
-        sender.cancel()
-        await asyncio.gather(sender, return_exceptions=True)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         log.info("conversation ended")
 
 
 # ── text to speech ───────────────────────────────────────────────────────
-class _ClientGone(Exception):
-    """The client closed the connection before its answer was ready."""
-
-
-async def _while_connected(request: web.Request, executor, fn, *args):
-    """`fn(*args, stop)` on `executor`, for as long as the client waits for it.
-
-    When the client leaves, a call still in the queue is dropped and a running
-    one gets its `stop` set. aiohttp could cancel handlers on a disconnect, but
-    only for every route at once, and a stream whose client is gone must still
-    be finalized.
-    """
+async def _speak(request: web.Request, fn, *args):
+    """`fn(*args, stop)` on the speech thread, `stop` being set once the client
+    has left: a call still in the queue is dropped, a running one gives up."""
     stop = threading.Event()
-    work = asyncio.get_running_loop().run_in_executor(executor, fn, *args, stop)
     try:
-        while not (await asyncio.wait({work}, timeout=GONE_CHECK_SECS))[0]:
-            if request.transport is None or request.transport.is_closing():
-                raise _ClientGone
-        return work.result()
-    finally:   # also when the server shuts down and cancels this handler
-        if not work.done():
-            stop.set()
-            work.cancel()
+        return await _while_connected(request, asyncio.get_running_loop().run_in_executor(
+            request.app[TTS_EXECUTOR], fn, *args, stop))
+    finally:
+        stop.set()
 
 
 async def _stream_speech(request: web.Request, runtime: ServerRuntime, text: str,
@@ -477,17 +514,24 @@ async def _stream_speech(request: web.Request, runtime: ServerRuntime, text: str
                     "X-TTS-Sample-Rate": str(rate), "Cache-Control": "no-store"})
                 await resp.prepare(request)
             if data:
-                await resp.write(data)
+                await taken(resp.write(data))
                 sent += len(data)
             room.release()
+        await taken(resp.write_eof())
+
+    async def taken(write) -> None:
+        try:
+            await asyncio.wait_for(write, TTS_STALL_SECS)
+        except TimeoutError:
+            if request.transport is not None:
+                request.transport.abort()       # which also stops the engine
+            raise SynthesisStopped from None
 
     sender = asyncio.create_task(send())
     try:
-        await _while_connected(request, request.app[TTS_EXECUTOR], runtime.stream_speech,
-                               text, voice, speed, on_audio)
+        await _speak(request, runtime.stream_speech, text, voice, speed, on_audio)
         chunks.put_nowait(None)
         await sender
-        await resp.write_eof()
     except Exception as exc:  # noqa: BLE001
         if resp is None:
             raise
@@ -563,8 +607,7 @@ async def handle_tts(request: web.Request) -> web.StreamResponse:
     try:
         if stream:
             return await _stream_speech(request, runtime, text, voice, speed)
-        wav, rate, name = await _while_connected(
-            request, request.app[TTS_EXECUTOR], runtime.synthesize, text, voice, speed)
+        wav, rate, name = await _speak(request, runtime.synthesize, text, voice, speed)
     except _ClientGone:
         log.info("tts %d chars: the client left, stopped", len(text))
         return _error(499, "client closed the request")   # nobody reads it

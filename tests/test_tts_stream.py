@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
+from fakes import http_server
 
 from voiceio.tts.base import SynthesisStopped, check
 
@@ -71,7 +72,7 @@ class Voices(Whole):
 
 def serve(coro_fn, engine, **settings):
     pytest.importorskip("aiohttp", reason="server extra not installed")
-    from aiohttp.test_utils import TestClient, TestServer
+    from aiohttp.test_utils import TestClient
 
     from voiceio.server.app import build_app
     from voiceio.server.config import ServerConfig
@@ -83,7 +84,7 @@ def serve(coro_fn, engine, **settings):
     runtime.shutdown = lambda: None
 
     async def main():
-        client = TestClient(TestServer(build_app(runtime.cfg, runtime=runtime)))
+        client = TestClient(http_server(build_app(runtime.cfg, runtime=runtime)))
         await client.start_server()
         try:
             return await asyncio.wait_for(coro_fn(client), SOON)
@@ -209,6 +210,38 @@ def test_a_client_that_reads_nothing_holds_no_more_than_the_limit(monkeypatch):
         r.close()
     serve(go, Endless())
     assert len(made) * app.TTS_CHUNK_BYTES < 64 * 1024 * 1024    # sockets hold a few MB
+
+
+@pytest.mark.parametrize("stuck", ["write", "write_eof"])
+def test_a_client_that_stops_reading_the_end_is_given_up(stuck, monkeypatch):
+    """All of it is made and in the queue: the engine no longer watches."""
+    pytest.importorskip("aiohttp", reason="server extra not installed")
+    from aiohttp import ClientError, web
+
+    from voiceio.server import app
+    monkeypatch.setattr(app, "TTS_STALL_SECS", 0.2)
+    real, calls = web.StreamResponse.write, []
+
+    async def write(self, data):
+        calls.append(data)
+        if len(calls) == 2:     # the socket is full, and stays so
+            await asyncio.Event().wait()
+        await real(self, data)
+
+    async def write_eof(self, data=b""):
+        await asyncio.Event().wait()
+
+    async def go(client):
+        with monkeypatch.context() as m:
+            m.setattr(web.StreamResponse, stuck, {"write": write, "write_eof": write_eof}[stuck])
+            r = await client.post("/tts", json={"text": "One. Two. Three", "stream": True})
+            with pytest.raises(ClientError):
+                await r.read()
+        async with client.post("/tts", json={"text": "Next", "stream": True}) as r:
+            return await r.read()       # and the engine is free again
+    engine = Sentences()
+    engine.may.release(4)
+    assert len(serve(go, engine)) == 2000
 
 
 def test_the_flag_must_be_a_boolean():

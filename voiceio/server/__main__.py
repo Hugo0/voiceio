@@ -19,7 +19,7 @@ def main(argv: list[str] | None = None) -> int:
             f"(default {cfg.host}:{cfg.port})\n"
             "  VOICE_MODEL, VOICE_LANGUAGE      whisper model / language\n"
             "  VOICE_COMPUTE, VOICE_DEVICE      compute type / device\n"
-            "  VOICE_THREADS                    CPU threads (default 4, 0=all)\n"
+            "  VOICE_THREADS                    CPU threads (default: about half the cores)\n"
             "  VOICE_MAX_BYTES, VOICE_MAX_SECS  request limits\n"
             "  VOICE_STALL_SECS                 end a stream silent this long (30 s; 0 never)\n"
             "  VOICE_MAX_QUEUE                  requests that may wait for /transcribe\n"

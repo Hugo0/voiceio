@@ -3,18 +3,21 @@ request said reaching another (VOICE_MAX_QUEUE, VOICE_SHARED)."""
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
+import time
 from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
-from fakes import FakeDecoder, LevelVad
+from fakes import FakeDecoder, LevelVad, http_server
 
 pytest.importorskip("aiohttp", reason="server extra not installed")
 
-from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
+from aiohttp.test_utils import TestClient  # noqa: E402
 
 from voiceio import config  # noqa: E402
+from voiceio.server import app as server_app  # noqa: E402
 from voiceio.server import runtime as runtime_module  # noqa: E402
 from voiceio.server.app import build_app  # noqa: E402
 from voiceio.server.config import ServerConfig  # noqa: E402
@@ -47,7 +50,7 @@ def _queue(max_queue, requests):
     slow = Slow()
 
     async def main():
-        client = TestClient(TestServer(build_app(ServerConfig(max_queue=max_queue), runtime=slow)))
+        client = TestClient(http_server(build_app(ServerConfig(max_queue=max_queue), runtime=slow)))
         await client.start_server()
 
         async def post():
@@ -77,6 +80,53 @@ def test_only_so_many_may_wait(max_queue, refused):
     assert after[0] == 200
 
 
+def test_a_client_that_leaves_the_queue_gives_up_its_place():
+    slow = Slow()
+
+    async def main():
+        app = build_app(ServerConfig(max_queue=1), runtime=slow)
+        client = TestClient(http_server(app))
+        await client.start_server()
+
+        async def post():
+            async with client.post("/transcribe", data=b"x") as r:
+                return r.status
+
+        async def waiting(n):
+            while app[server_app.QUEUE]["transcribe"] != n:
+                await asyncio.sleep(0.01)
+        try:
+            first, leaves = asyncio.create_task(post()), asyncio.create_task(post())
+            await waiting(2)
+            assert await post() == 503
+            leaves.cancel()
+            await waiting(1)
+            last = asyncio.create_task(post())
+            await waiting(2)
+            slow.go.set()
+            return await first, await last
+        finally:
+            slow.go.set()
+            await client.close()
+    assert asyncio.run(asyncio.wait_for(main(), 20)) == (200, 200)
+    assert slow.started == 2        # what nobody waits for is not decoded
+
+
+@pytest.mark.parametrize("env, own, used", [
+    (None, 0, 0), (None, 5, 5), ("0", 0, 0), ("3", 5, 3)])      # 0: the decoder decides
+def test_threads_are_the_desktops_unless_set(env, own, used, monkeypatch):
+    if env is not None:
+        monkeypatch.setenv("VOICE_THREADS", env)
+    cfg = config.Config()
+    cfg.model.cpu_threads = own
+    monkeypatch.setattr(config, "load", lambda *a, **k: cfg)
+    seen = []
+    monkeypatch.setattr("voiceio.core.decoders.build_decoder",
+                        lambda model, **k: seen.append(model.cpu_threads) or FakeDecoder())
+    ServerRuntime(ServerConfig.from_env())
+    assert seen == [used]
+
+
 def test_settings_from_the_environment(monkeypatch):
     assert (ServerConfig.from_env().max_queue, ServerConfig.from_env().shared) == (None, False)
     monkeypatch.setenv("VOICE_MAX_QUEUE", "0")
@@ -94,12 +144,14 @@ def _files():
             for p in root.rglob("*") if p.is_file()}
 
 
-def _use_every_route(monkeypatch, shared):
+def _use_every_route(monkeypatch, shared, stats=None):
     """Say SAID over each route in turn, on a server whose owner keeps
     recordings. Returns the bias of every decode, and /health."""
     config.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     (config.CONFIG_DIR / "vocabulary.txt").write_text("HyperNEAT\nKalshi\n")
     (config.CONFIG_DIR / "vocab_stats.json").unlink(missing_ok=True)
+    if stats:
+        (config.CONFIG_DIR / "vocab_stats.json").write_text(json.dumps(stats))
     config.HISTORY_PATH.unlink(missing_ok=True)
     cfg = config.Config()
     cfg.data.retain_audio = True
@@ -120,7 +172,7 @@ def _use_every_route(monkeypatch, shared):
 
     async def main():
         app = build_app(ServerConfig(shared=shared, threads="1", device="cpu"))
-        client = TestClient(TestServer(app))
+        client = TestClient(http_server(app))
         await client.start_server()
 
         async def all_committed(n):
@@ -154,12 +206,14 @@ def _use_every_route(monkeypatch, shared):
 
 
 def test_a_shared_server_keeps_nothing_anyone_said(monkeypatch):
-    biases, before, after, health = _use_every_route(monkeypatch, shared=True)
+    # The owner has said "Kalshi" on the desktop: nobody else's business either.
+    biases, before, after, health = _use_every_route(
+        monkeypatch, shared=True, stats={"kalshi": {"hits": 9, "last_seen_ts": time.time()}})
     assert health["shared"] is True and health["max_queue"] is None
     # Every decode is steered as the first one was: by the owner's vocabulary,
     # in the owner's order, and by no text of an earlier request.
     assert len(biases) >= 5 and set(biases) == {biases[0]}
-    assert biases[0].prompt is None and "Kalshi" in biases[0].hotwords
+    assert biases[0].prompt is None and biases[0].hotwords.startswith("HyperNEAT, Kalshi")
     assert after == before      # no usage counts, no history, no recording
 
 

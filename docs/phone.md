@@ -40,7 +40,7 @@ You get:
 
 - `at` is seconds of audio received since the socket opened.
 - `maybe_end`: the speaker paused, and as things stand the turn ends in `ends_in` seconds. Prepare an answer, but don't give it yet; on `resumed`, throw it away. There may be several, or none.
-- `end_of_turn` is binding: what is said later is a new turn. `final` follows, with `text` `""` if it was no speech. `ms` is the time between the two. A turn as long as `max_audio_secs` ends there, with `"cut_short":true` and a `"why"`.
+- `end_of_turn` is binding: what is said later is a new turn. `final` follows, with `text` `""` if it was no speech. `ms` is the time between the two. A turn as long as `max_audio_secs` ends there, with `"cut_short":true` and a `"why"`. `"failed":true` is there only when the decoder failed: `text` is then what it had understood before, maybe `""`, and not silence. Ask the speaker to say it again.
 - `{"type":"dropped","turn":1}`: this turn gets no `final`. Either no audio came for 10 s in the middle of it, or you sent `end_turn` and nothing had been heard (then there was no `speech_start`). The socket stays usable.
 - `{"type":"error","code":"...","error":"..."}`: `busy` (another conversation is active; the socket closes), `failed` (the socket closes), `bad_config` (nothing was changed) or `bad_message`.
 

@@ -85,10 +85,12 @@ class Engine:
         postcorrect: PostCorrector | None = None,
         llm: LLMProcessor | None = None,
         prefix: bool = True,
+        usage: bool = True,
     ) -> Engine:
         """Load the configured model (unless `decoder` is given) and the
         user's vocabulary, corrections and pipeline. Front ends decide which
-        cursor-bound (commands) or cloud (postcorrect, llm) stages they want."""
+        cursor-bound (commands) or cloud (postcorrect, llm) stages they want.
+        `usage=False`: no vocabulary usage statistics, neither read nor kept."""
         from voiceio.core.bias import BiasProvider
         from voiceio.core.decoders import build_decoder
         from voiceio.core.pipeline import Pipeline
@@ -97,7 +99,7 @@ class Engine:
         from voiceio.vocabulary import VocabularyLoader
 
         corrections = CorrectionDict()
-        vocabulary = VocabularyLoader(cfg.model)
+        vocabulary = VocabularyLoader(cfg.model, usage=usage)
         bias = BiasProvider(
             vocabulary, corrections, PromptBuilder(),
             language=cfg.model.language,

@@ -5,15 +5,16 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 
 import numpy as np
 import pytest
-from fakes import FakeDecoder, LevelVad
+from fakes import FakeDecoder, LevelVad, http_server
 
 pytest.importorskip("aiohttp", reason="server extra not installed")
 
 from aiohttp import WSMsgType, WSServerHandshakeError  # noqa: E402
-from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
+from aiohttp.test_utils import TestClient  # noqa: E402
 
 from voiceio.server import app as server_app  # noqa: E402
 from voiceio.server import conversation  # noqa: E402
@@ -47,7 +48,7 @@ def decoder(monkeypatch):
 def serve(coro_fn, **cfg):
     async def main():
         cfg_ = ServerConfig(threads="1", device="cpu", **cfg)
-        client = TestClient(TestServer(server_app.build_app(cfg_)))
+        client = TestClient(http_server(server_app.build_app(cfg_)))
         await client.start_server()
         try:
             return await asyncio.wait_for(coro_fn(client), 60)
@@ -139,6 +140,63 @@ def test_a_stalled_turn_is_dropped_and_the_socket_lives_on(decoder, monkeypatch)
             return await turn(ws)
     final = serve(go)[-1]
     assert (final["turn"], final["text"]) == (2, SECRET)
+
+
+def test_pongs_do_not_keep_a_stalled_turn_alive(decoder, monkeypatch):
+    monkeypatch.setattr(conversation, "NO_AUDIO_SECS", 0.5)
+    monkeypatch.setattr(server_app, "PING_SECS", 0.1)
+
+    async def go(client):
+        async with client.ws_connect("/ws/conversation") as ws:
+            await ws.send_bytes(SPEECH)
+            return (await until(ws, "dropped"))[-1]
+    assert serve(go) == {"type": "dropped", "turn": 1}
+
+
+def test_pongs_do_not_keep_a_stalled_dictation_alive(decoder):
+    async def go(client):
+        async with client.ws_connect("/ws/transcribe") as ws:
+            await ws.send_bytes(SPEECH)
+
+            async def pongs():
+                while True:
+                    await ws.pong()
+                    await asyncio.sleep(0.05)
+            task = asyncio.create_task(pongs())
+            try:
+                return (await until(ws, "final"))[-1]
+            finally:
+                task.cancel()
+    assert serve(go, stall_secs=0.4)["cut_short"] is True
+
+
+def test_a_client_that_leaves_a_slow_decoder_frees_the_place(decoder):
+    """More turns than may be unfinished, then goodbye: nobody waits for them."""
+    decoding, go_on = threading.Event(), threading.Event()
+
+    def slow(audio, **_):
+        decoding.set()
+        assert go_on.wait(60)
+        return SECRET
+    decoder.transcribe.side_effect = slow
+
+    async def go(client):
+        try:
+            async with client.ws_connect("/ws/conversation") as ws:
+                for _ in range(6):
+                    await ws.send_bytes(pcm(0.5))
+                    await ws.send_json({"type": "end_turn"})
+                for _ in range(4):
+                    await until(ws, "end_of_turn")
+                assert decoding.is_set()
+            while True:
+                async with client.ws_connect("/ws/conversation") as ws:
+                    if (await ws.receive_json(timeout=SOON))["type"] == "ready":
+                        return not go_on.is_set()
+                await asyncio.sleep(0.05)
+        finally:
+            go_on.set()
+    assert serve(go)
 
 
 def test_origin_and_token_are_checked(decoder):

@@ -242,8 +242,9 @@ class VocabularyLoader:
     happen on a cache miss, which is rare, never on every recording.
     """
 
-    def __init__(self, model_cfg: ModelConfig):
+    def __init__(self, model_cfg: ModelConfig, *, usage: bool = True):
         self._model_cfg = model_cfg
+        self.usage = usage      # False: file order, and nothing is counted
         self._mtime: float | None = None
         self._stats_mtime: float | None = None
         self._budget: int | None = None
@@ -286,13 +287,14 @@ class VocabularyLoader:
         from voiceio.vocab_stats import VocabStats, _path as stats_path
 
         self._ensure_all()
-        smtime = self._mtime_of(stats_path())
+        smtime = self._mtime_of(stats_path()) if self.usage else None
         if (self._selection_valid and smtime == self._stats_mtime
                 and self._budget == token_budget):
             return self._selected
 
-        stats = VocabStats()
-        stats.load()
+        stats = VocabStats() if self.usage else None
+        if stats is not None:
+            stats.load()
         self._selected = select_terms(
             self._all,
             token_budget=token_budget,

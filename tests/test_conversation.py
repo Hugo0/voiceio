@@ -70,6 +70,7 @@ class ScriptedSession:
         self.interim_text = ""
         self.cancelled = False
         self.audio = None
+        self.final_latency = {}
 
     def start(self):
         self.source.set_on_speech_pause(self._pause)
@@ -413,6 +414,19 @@ def test_end_turn_is_always_answered():
         ("speech_start", 2), ("end_of_turn", 2), ("final", 2)]
 
 
+def test_end_turn_is_answered_after_a_discarded_final_too():
+    call = Call()
+    call.hold = True
+    call.hear(1.0)
+    call.say(type="end_turn")
+    call.say(type="discard")
+    call.say(type="end_turn")
+    assert call.sent[-1] == {"type": "dropped", "turn": 2}
+    call.take()
+    call.work()
+    assert call.sent == []
+
+
 def test_discard_between_the_end_and_the_final():
     call = Call("One.")
     call.hold = True
@@ -480,6 +494,22 @@ def test_a_turn_always_gets_its_final():
     call.hear(1.0)
     call.quiet(1.0)
     assert call.sent[-1]["type"] == "final" and call.sent[-1]["text"] == "Lights off."
+    assert call.sent[-1]["failed"] is True
+
+
+def test_the_end_of_a_turn_is_exact_when_the_client_says_it():
+    """16,000 samples are 31 windows and a quarter: the quarter counts too."""
+    call = Call()
+    second = pcm_of(1.1)[:RATE * 2]
+    call.talk.feed(second)
+    call.say(type="end_turn")
+    call.talk.feed(second)
+    call.say(type="discard")
+    call.talk.feed(second)
+    call.say(type="end_turn")
+    first, _, last = call.sessions
+    assert len(first.audio) == RATE
+    np.testing.assert_array_equal(first.audio, last.audio)      # nothing from the discarded one
 
 
 def test_it_says_when_the_decoder_is_behind():
@@ -642,6 +672,38 @@ def test_a_failed_decode_at_the_pause_is_tried_again():
     assert [m["type"] for m in live.sent] == ["speech_start"]
     live.hear(0.4, 0)
     assert live.next("final")["text"] == "Lights off."
+
+
+@pytest.mark.parametrize("before", ["", "Lights off."])
+def test_a_failed_decode_is_not_silence(before):
+    works = bool(before)
+
+    def decode(audio, **_):
+        if not works:
+            raise DecodeError("timeout")
+        return before
+
+    live = Live(decode)
+    live.hear(0.64)
+    if before:
+        live.hear(0.45, 0)
+        live.next("maybe_end")
+        works = False
+        live.hear(0.64)
+    live.talk.control('{"type": "end_turn"}')
+    final = live.next("final")
+    assert final["failed"] is True and final["text"] == before and final["cut_short"] is False
+
+
+def test_a_failure_after_the_decode_is_not_silence_either(monkeypatch):
+    def broken(*a, **k):
+        raise RuntimeError("no rules")
+
+    live = Live("Lights off.")
+    monkeypatch.setattr("voiceio.core.pipeline.Pipeline.__call__", broken)
+    live.hear(0.64)
+    live.talk.control('{"type": "end_turn"}')
+    assert live.next("final")["failed"] is True
 
 
 def test_tiny_frames_keep_far_ahead_of_real_time():

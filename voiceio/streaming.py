@@ -442,10 +442,13 @@ class StreamingSession:
                     # Not the transcript: a typer error can carry its argv.
                     log.error("Final transcribe/apply error (%s)", type(e).__name__)
                     log.debug("Final transcribe/apply error", exc_info=True)
+                    if self._result is None:
+                        self.final_latency["decode_failed"] = True
                 finally:
                     self._freeze_lock.release()
             else:
                 log.warning("Freeze pass did not finish in time (gen=%d)", self._generation)
+                self.final_latency["decode_failed"] = True
                 self._commit_interim_on_final()
         finally:
             self._final_audio = None  # release memory

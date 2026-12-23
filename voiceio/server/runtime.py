@@ -132,9 +132,8 @@ class ServerRuntime:
         model_cfg.device = self.device
         self.model_cfg = model_cfg
 
-        self.threads = self.cfg.threads
-        if self.threads and self.threads != "0":
-            model_cfg.cpu_threads = int(self.threads)
+        model_cfg.cpu_threads = int(self.cfg.threads or 0) or model_cfg.cpu_threads
+        self.threads = str(model_cfg.cpu_threads or "auto")
 
         from voiceio.core.engine import Engine
 
@@ -145,7 +144,7 @@ class ServerRuntime:
         # commands (no cursor), no cloud stages, no voice prefix (clients mark
         # text themselves).
         self.engine = Engine.from_config(
-            self.vio_cfg, lanes=self.cfg.lanes, prefix=False)
+            self.vio_cfg, lanes=self.cfg.lanes, prefix=False, usage=not self.cfg.shared)
         self.load_secs = time.monotonic() - t0
 
         self._tts = None

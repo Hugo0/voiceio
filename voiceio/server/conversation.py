@@ -80,6 +80,7 @@ class _Turn:
         self.why = ""                   # why it was cut short, if it was
         self.ended_at = 0.0
         self.text = ""
+        self.failed = False             # the text is only what was decoded before
 
     def add(self, window: np.ndarray, speech: bool) -> None:
         self.audio.add(window, speech)
@@ -145,7 +146,7 @@ class Conversation:
         now = self._clock()
         if self._turn is None and now - self._heard_at > GAP_SECS:
             self._forget()
-            self._carry = self._carry[len(self._carry) - len(self._carry) % 2:]
+            self._take_carry()
         self._heard_at = now
         data = self._carry + data
         size = WINDOW * 2
@@ -153,6 +154,12 @@ class Conversation:
         self._carry = data[whole:]
         for i in range(0, whole, size):
             self._window(pcm16_to_float32(data[i:i + size]))
+
+    def _take_carry(self) -> bytes:
+        """The audio short of a window. Half a sample stays: the rest of it comes."""
+        whole = len(self._carry) - len(self._carry) % 2
+        taken, self._carry = self._carry[:whole], self._carry[whole:]
+        return taken
 
     def control(self, message: str) -> None:
         """A JSON message: config, end_turn or discard."""
@@ -167,9 +174,15 @@ class Conversation:
             except ValueError as e:
                 self._emit({"type": "error", "code": "bad_config", "error": str(e)})
         elif kind == "end_turn":
+            last = pcm16_to_float32(self._take_carry())     # it was sent before this
             if self._turn is not None:
+                if len(last):
+                    self._received += len(last)
+                    self._turn.add(last, self._vad.is_speech(
+                        np.pad(last, (0, WINDOW - len(last)))))
                 self._end()
-            elif not self._ending:      # nothing was heard: say so, someone waits
+            elif all(turn.discarded for turn in self._ending):
+                # Nothing was heard, and no final is coming: say so, someone waits.
                 self._forget()
                 self._turns += 1
                 self._emit({"type": "dropped", "turn": self._turns})
@@ -204,6 +217,7 @@ class Conversation:
         if self._turn is not None:
             turn, self._turn = self._turn, None
             self._forget()
+            self._take_carry()
         elif self._ending:
             turn = self._ending[-1]
         else:
@@ -338,9 +352,10 @@ class Conversation:
         try:
             turn.text = turn.session.stop(turn.audio.get_audio_so_far(),
                                           turn.audio.speech_spans())
+            turn.failed = bool(turn.session.final_latency.get("decode_failed"))
         except Exception:  # noqa: BLE001 — a turn always gets its final
             log.exception("conversation: finalization failed")
-            turn.text = turn.session.interim_text
+            turn.text, turn.failed = turn.session.interim_text, True
         self._post(lambda: self._final(turn))
 
     def _final(self, turn: _Turn) -> None:
@@ -350,9 +365,10 @@ class Conversation:
             return
         ms = round((self._clock() - turn.ended_at) * 1000)
         self._emit({"type": "final", "turn": turn.number, "text": turn.text, "ms": ms,
-                    "cut_short": bool(turn.why), **({"why": turn.why} if turn.why else {})})
-        log.info("conversation: %.1fs turn → %dms: %s", turn.audio.duration_secs, ms,
-                 describe_transcript(turn.text))
+                    "cut_short": bool(turn.why), **({"why": turn.why} if turn.why else {}),
+                    **({"failed": True} if turn.failed else {})})
+        log.info("conversation: %.1fs turn → %dms: %s%s", turn.audio.duration_secs, ms,
+                 describe_transcript(turn.text), " (decode failed)" if turn.failed else "")
         if turn.text:   # after the reply, as for every dictation
             self._run(lambda: self._commit(turn.audio.get_audio_so_far(), turn.text,
                                            turn.session.raw_final_text or ""))
