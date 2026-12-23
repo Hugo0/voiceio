@@ -284,6 +284,23 @@ def test_ctrl_c_ends_the_test_but_not_a_decode(monkeypatch):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="os.kill sends no Ctrl-C there")
+def test_nothing_said_after_ctrl_c_is_kept(monkeypatch):
+    clock, heard = _Clock(), []
+
+    class Model(_Model):
+        def decode(self, audio, **kw):
+            heard.append(len(audio))
+            if len(heard) == 1:
+                os.kill(os.getpid(), signal.SIGINT)
+                clock.sleep(5)      # the microphone goes on while this decodes
+            return super().decode(audio, **kw)
+    monkeypatch.setattr(speech, "time", clock)
+    monkeypatch.setitem(sys.modules, "sounddevice", _fake_sd(clock, _speech(0.0, 60.0)))
+    speech._streaming_test(model=Model(), language="en")
+    assert heard[1:] == heard[:1]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="os.kill sends no Ctrl-C there")
 def test_a_second_ctrl_c_leaves(monkeypatch):
     class Model(_Model):
         def decode(self, audio, **kw):

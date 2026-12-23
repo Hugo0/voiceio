@@ -125,6 +125,49 @@ def test_a_model_already_there_is_left_alone(site):
     assert (dest / "tokens.txt").read_bytes() == b"an older archive's"
 
 
+def test_a_second_download_of_the_same_model_does_not_disturb_the_first(site, monkeypatch):
+    """A read-aloud cancelled during its download and started again: both ran in
+    one process, in one directory."""
+    save, nested = fetch._save, []
+
+    def slow(resp, path, step):
+        got = save(resp, path, step)
+        if not nested:
+            nested.append(1)
+            assert _whole(site.get())
+        return got
+    monkeypatch.setattr(fetch, "_save", slow)
+    assert _whole(site.get())
+    assert [p.name for p in site.dir.iterdir()] == ["m"]
+    assert "/a.tar.bz2" not in site.asked
+
+
+def test_dead_addresses_share_one_timeout(monkeypatch):
+    """Twelve addresses at 30 s each kept the GitHub copy waiting for 6 minutes."""
+    now, given = [0.0], []
+
+    class Socket:
+        def __init__(self, *a):
+            pass
+
+        def settimeout(self, secs):
+            given.append(secs)
+
+        def connect(self, where):
+            now[0] += given[-1]
+            raise TimeoutError("timed out")
+
+        def close(self):
+            pass
+    monkeypatch.setattr(fetch.socket, "getaddrinfo", lambda *a: [
+        (socket.AF_INET, 1, 6, "", (f"192.0.2.{i}", 443)) for i in range(12)])
+    monkeypatch.setattr(fetch.socket, "socket", Socket)
+    monkeypatch.setattr(fetch, "time", type("T", (), {"monotonic": staticmethod(lambda: now[0])}))
+    with pytest.raises(TimeoutError):
+        fetch._connect(("huggingface.co", 443), 30)
+    assert now[0] == 30 and len(given) == 3
+
+
 def test_ipv4_is_tried_first(monkeypatch):
     """IPv6 to huggingface.co goes nowhere on some networks: with its eight
     addresses first, every file waited for minutes."""

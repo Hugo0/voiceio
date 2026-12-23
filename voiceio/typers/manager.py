@@ -112,10 +112,13 @@ class TyperManager:
         if not self._auto_fallback or "ibus" not in typer_chain._get_chain(self.platform):
             return None
         try:
-            return typer_chain.select(self.platform, exclude=self._excluded() | {"ibus", "clipboard"},
-                                      **self._options)
+            other = typer_chain.select(self.platform, exclude=self._excluded() | {"ibus", "clipboard"},
+                                       **self._options)
         except RuntimeError:
             return None
+        if other.name == "ydotool" and not other.can_paste():
+            return None   # its probe passes, but it may not type a word of this
+        return other
 
     def _start_ibus(self, typer: TyperBackend) -> None:
         """Start the engine (1 to 4 s, more on a busy machine) beside the
@@ -131,6 +134,9 @@ class TyperManager:
             log.warning("IBus engine did not come up; typing with %s", self.typer.name)
             return   # the watchdog tries again
         while not self._shutdown.is_set() and self.typer.name != "ibus":
+            if not self._ibus.up():
+                log.warning("IBus engine stopped again; typing with %s", self.typer.name)
+                return   # the watchdog tries again
             if self._is_idle() and self.swap_typer(typer, "ibus-ready"):
                 return
             self._shutdown.wait(0.1)

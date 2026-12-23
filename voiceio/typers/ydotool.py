@@ -211,9 +211,14 @@ class YdotoolTyper(KeystrokeTyper):
                                              **self._options)
         return self._clipboard
 
+    def can_paste(self) -> bool:
+        """Text this keyboard layout can't type (often all of it, on a layout
+        other than US) is pasted: without a copy tool it goes nowhere."""
+        return self._clipboard_typer().probe().ok
+
     def _paste(self, text: str, why: str) -> None:
         clipboard = self._clipboard_typer()
-        if not clipboard.probe().ok:
+        if not self.can_paste():
             from voiceio.typers.base import HelperError
             raise HelperError("ydotool", "type (no clipboard tool to paste with)", 1)
         log.debug("%s, pasting it", why)

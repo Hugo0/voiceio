@@ -1327,9 +1327,11 @@ class VoiceIO:
             self._copy_untyped(text)
             return False
 
-    @staticmethod
-    def _copy_untyped(text: str) -> None:
-        """No typer worked: leave the text where Ctrl+V finds it."""
+    def _copy_untyped(self, text: str) -> None:
+        """No typer worked: leave the text where Ctrl+V finds it, unless the
+        user keeps dictations off the clipboard (history has it either way)."""
+        if self.cfg.output.copy_to_clipboard == "off":
+            return
         from voiceio import clipboard_read
         if clipboard_read.copy_text(text):
             log.info("Copied the text that could not be typed to the clipboard")

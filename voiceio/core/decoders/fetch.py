@@ -18,6 +18,9 @@ import os
 import shutil
 import socket
 import tarfile
+import tempfile
+import threading
+import time
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
@@ -84,17 +87,23 @@ def _unpack(archive: Path, dest: Path) -> None:
 def _connect(address, timeout=_TIMEOUT, source_address=None):
     """socket.create_connection, IPv4 first. On some networks IPv6 to
     huggingface.co goes nowhere, and it has eight such addresses: the full
-    timeout for each, twice per file, looked like a download that hangs."""
+    timeout for each, twice per file, looked like a download that hangs. So
+    `timeout` is for all of them together, and one gets a third of it."""
     host, port = address
     error: OSError = OSError(f"no address for {host}")
     found = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+    deadline = time.monotonic() + timeout
     for family, kind, proto, _, where in sorted(found, key=lambda f: f[0] != socket.AF_INET):
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
         sock = socket.socket(family, kind, proto)
         try:
-            sock.settimeout(timeout)
+            sock.settimeout(min(left, timeout / 3))
             if source_address:
                 sock.bind(source_address)
             sock.connect(where)
+            sock.settimeout(timeout)
             return sock
         except OSError as e:
             sock.close()
@@ -178,6 +187,7 @@ def download(name: str, *, progress: Callable[[int, int], None] | None = None) -
 
 
 ISSUES = "https://github.com/Hugo0/voiceio/issues"
+_publishing = threading.Lock()   # or one download removes what another just finished
 
 
 def download_archive(name: str, url: str, sha256: str | tuple[str, ...], size_mb: int,
@@ -197,8 +207,10 @@ def download_archive(name: str, url: str, sha256: str | tuple[str, ...], size_mb
         raise OSError(f"{name}: no pinned sha256 — not downloading")
     root = models_dir()
     root.mkdir(parents=True, exist_ok=True)
-    part = root / f".{name}.{os.getpid()}.part"
-    staging = root / f".{name}.{os.getpid()}.unpack"
+    # Its own directory for each call: two downloads of one model may run at
+    # once, in one process too (a read-aloud cancelled and started again).
+    work = Path(tempfile.mkdtemp(prefix=f".{name}.", dir=root))
+    part, staging = work / "archive", work / "model"
     sources = [("github.com", url, lambda: _fetch_archive(url, known, size_mb, part, staging, progress))]
     if hub is not None:
         sources.insert(0, ("huggingface.co", hub.repo, lambda: _fetch_files(hub, staging, progress)))
@@ -221,16 +233,16 @@ def download_archive(name: str, url: str, sha256: str | tuple[str, ...], size_mb
             raise OSError(f"{name}: download failed. " + ". ".join(failed))
         # Another voiceio (setup beside the daemon) may have finished first and
         # be loading its copy already: that one stays.
-        if not complete(dest):
-            shutil.rmtree(dest, ignore_errors=True)   # an incomplete earlier copy
-            try:
-                os.replace(staging, dest)
-            except OSError:
-                if not complete(dest):
-                    raise
+        with _publishing:
+            if not complete(dest):
+                shutil.rmtree(dest, ignore_errors=True)   # an incomplete earlier copy
+                try:
+                    os.replace(staging, dest)
+                except OSError:
+                    if not complete(dest):
+                        raise
     finally:
-        part.unlink(missing_ok=True)
-        shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
     log.info("Model %s ready in %s", name, dest)
     return dest
 

@@ -400,7 +400,7 @@ def _listen(ctrl_c, model, language: str | None, device: str | None) -> str:
 
     def callback(indata, frames, time_info, status):
         nonlocal silent_time, heard_sound, samples_seen, onset
-        if not recording:
+        if not recording or ctrl_c.is_set():   # a decode may still be running
             return
         audio_chunks.append(indata.copy())
         rms = np.sqrt(np.mean(indata ** 2))

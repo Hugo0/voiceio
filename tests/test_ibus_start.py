@@ -64,6 +64,7 @@ class _Daemon:
             t = self.typers[name] = MagicMock(spec=TyperBackend)
             t.name = name
             t.probe.return_value = MagicMock(ok=True, reason="")
+            t.can_paste = MagicMock(return_value=True)
         missing = MagicMock(ok=False, reason="not installed", fix_hint="")
         absent = MagicMock(probe=MagicMock(return_value=missing))
         monkeypatch.setattr("voiceio.typers.create_typer_backend",
@@ -204,14 +205,40 @@ def test_text_no_typer_could_type_is_not_delivered(daemon):
         d.mgr.type_with_fallback("one")
 
 
+def test_an_engine_that_died_meanwhile_is_not_switched_to(daemon):
+    d = daemon()
+    d.mgr.prepare()
+    d.start_dictation(1)
+    d.ibus.launch.set()
+    d.ibus.engine = "up"
+    time.sleep(0.2)                                   # the thread now waits for idle
+    d.ibus.engine = "crashed"
+    d.end_dictation(1, "one")
+    time.sleep(0.3)
+    assert d.mgr.typer.name == "ydotool"
+
+
+def test_ydotool_with_nothing_to_paste_with_is_no_stand_in(daemon):
+    """Its probe passes, but on a German layout it can only paste."""
+    d = daemon()
+    d.typers["ydotool"].can_paste.return_value = False
+    d.idle = False                                    # a later switch can't hide it
+    d.ibus.launch.set()
+    d.ibus.engine = "up"
+    d.mgr.prepare()
+    assert d.mgr.typer.name == "ibus" and d.ibus.ensured == 1
+
+
+@pytest.mark.parametrize("setting", ["final", "off"])
 @pytest.mark.parametrize("again", [False, True], ids=["batch", "paste-last"])
-def test_the_app_says_so_and_leaves_the_text_on_the_clipboard(monkeypatch, daemon, again):
+def test_the_app_says_so_and_leaves_the_text_on_the_clipboard(monkeypatch, daemon, again, setting):
     from test_robustness import _make_vio
     d = daemon(others=("ydotool",))
     d.typers["ydotool"].type_text.side_effect = OSError("no /dev/uinput")
     d.mgr.typer = d.typers["ydotool"]
     vio, _, _ = _make_vio()
     vio._typers, vio._streaming = d.mgr, False
+    vio.cfg.output.copy_to_clipboard = setting
     copied, kept, told = [], [], []
     monkeypatch.setattr("voiceio.clipboard_read.copy_text", lambda t: copied.append(t) or True)
     monkeypatch.setattr(vio, "_notify_delivery_failed", lambda: told.append(1))
@@ -227,7 +254,7 @@ def test_the_app_says_so_and_leaves_the_text_on_the_clipboard(monkeypatch, daemo
         sm.begin_batch(gen)
         vio._finish(np.zeros(16000, np.float32), gen, rid, 1.0)
         assert kept[0]["delivery_failed"] is True and told and vio._undelivered == "one"
-    assert copied == ["one"]
+    assert copied == ([] if setting == "off" else ["one"])
 
 
 def test_output_counts_from_the_moment_it_is_handed_over(monkeypatch):
