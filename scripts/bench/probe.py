@@ -12,7 +12,8 @@ uses only names that old and new versions share. Three modes:
         BENCH_TYPER=real keeps the typer and notes each of its calls.
         Reads commands on stdin: `play <wav>`.
     probe.py decode OUT MODEL ROWS
-        Final-quality decode of each clip through Engine.transcribe.
+        Final-quality decode of each clip through Engine.transcribe. With
+        BENCH_VOCABULARY=FILE, biased with that word list.
     probe.py pipeline OUT CASES
         The default text pipeline on written cases, no model.
 
@@ -24,6 +25,7 @@ from __future__ import annotations
 import importlib.abc
 import importlib.util
 import json
+import os
 import sys
 import threading
 import time
@@ -242,7 +244,6 @@ def after_import(name: str, fn) -> None:
 
 
 def daemon(events: str, argv: list[str]) -> None:
-    import os
     emit = Events(events)
     emit("python")
     mic = Mic(emit)
@@ -298,6 +299,8 @@ def decode(out: str, model: str, rows_path: str) -> None:
     from voiceio.learn.teacher import load_wav
     cfg = Config()
     cfg.model.name = model
+    vocabulary = os.environ.get("BENCH_VOCABULARY", "")
+    cfg.model.vocabulary_file = vocabulary
     rows = [json.loads(line) for line in open(rows_path, encoding="utf-8")]
     t0 = time.monotonic()
     engine = Engine.from_config(cfg, lanes=1, prefix=False)
@@ -307,7 +310,7 @@ def decode(out: str, model: str, rows_path: str) -> None:
         for row in rows:
             audio = load_wav(row["file_name"])
             t0 = time.monotonic()
-            result = engine.transcribe(audio, bias=Bias())
+            result = engine.transcribe(audio, bias=engine.bias() if vocabulary else Bias())
             f.write(json.dumps({"secs": round(len(audio) / RATE, 2), "ref": row["text"],
                                 "raw": result.raw, "text": result.text,
                                 "took": round(time.monotonic() - t0, 4)}) + "\n")
