@@ -111,11 +111,15 @@ def _transcribe(model: WhisperModel, audio: np.ndarray, kwargs: dict) -> list:
         return list(segs)
 
 
-def _clean(segs: list) -> bool:
+def _repeats(segs: list) -> bool:
     from voiceio.learn.metrics import count_repetitions
     # A loop can also span several short segments that each look fine.
-    return not (any(_failed(s) for s in segs)
-                or count_repetitions(" ".join(s.text for s in segs)))
+    return (any(s.compression_ratio > _COMPRESSION_RATIO_MAX for s in segs)
+            or bool(count_repetitions(" ".join(s.text for s in segs))))
+
+
+def _clean(segs: list) -> bool:
+    return not (any(_failed(s) for s in segs) or _repeats(segs))
 
 
 # The encoder always gets 30 s, most of it padding for a short clip, and that
@@ -125,24 +129,43 @@ def _clean(segs: list) -> bool:
 # (4.1% against 4.2%, 150 LibriSpeech clips) in 0.73 s instead of 1.66 s.
 _FRAMES_PER_SEC = 100
 _WINDOW_SECS = 30
-_PAD_SECS = 5
 _MIN_WINDOW_SECS = 10
+_PAD_SECS = 5
 
 
-def decode_draft(model: WhisperModel, audio: np.ndarray, kwargs: dict) -> list:
-    """`decode` for text that is only shown, not kept: the encoder sees the
-    speech and a little padding. A result that looks failed is decoded again
-    the full way. Not when the language is to be detected: that is untested."""
-    secs = max(_MIN_WINDOW_SECS, math.ceil(len(audio) / 16000) + _PAD_SECS)
+def _short_window(model: WhisperModel, audio: np.ndarray, kwargs: dict, pad: int) -> list | None:
+    """One pass in which the encoder sees the speech and at least `pad` seconds
+    after it. None when only the full window holds that, or the language is to
+    be detected (untested)."""
+    secs = max(_MIN_WINDOW_SECS, math.ceil(len(audio) / 16000) + pad)
     if secs >= _WINDOW_SECS or not kwargs.get("language"):
-        return decode(model, audio, kwargs)
+        return None
     full = model.encode
     model.encode = lambda features: full(features[..., :secs * _FRAMES_PER_SEC])
     try:
-        segs = _transcribe(model, audio, {**kwargs, "temperature": 0.0})
+        return _transcribe(model, audio, kwargs)
     finally:
         del model.encode    # the instance's; the class has the real one
-    return segs if _clean(segs) else decode(model, audio, kwargs)
+
+
+def decode_draft(model: WhisperModel, audio: np.ndarray, kwargs: dict) -> list:
+    """Text that is only shown, not kept: one greedy pass over the short
+    window. If that looks failed, one more over the full window without
+    hotwords, and if that repeats itself, nothing: the next draft is a second
+    away.
+
+    Never the library's fallback, up to 25 sampled decodes: 7% of the drafts
+    went there and took 3 to 16 s, in which no new text was shown and a stop
+    had to share the CPU. No timestamps either: with them the model sometimes
+    goes through a short clip in several passes."""
+    kwargs = {**kwargs, "temperature": 0.0, "without_timestamps": True}
+    short = _short_window(model, audio, kwargs, _PAD_SECS)
+    segs = _transcribe(model, audio, kwargs) if short is None else short
+    if _clean(segs):
+        return segs
+    if short is not None or kwargs.get("hotwords"):     # else it was that already
+        segs = _transcribe(model, audio, {**kwargs, "hotwords": None})
+    return [] if _repeats(segs) else segs
 
 
 def decode(model: WhisperModel, audio: np.ndarray, kwargs: dict) -> list:

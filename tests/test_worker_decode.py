@@ -106,6 +106,25 @@ def test_a_failed_draft_is_decoded_again_with_the_full_window():
         assert m.frames == [1000, 3000]
 
 
+def test_a_draft_never_starts_the_sampling_fallback():
+    """25 sampled decodes for text that is only shown held up the next drafts
+    and the stop for up to 16 s."""
+    loop = _seg("go go go go go go go go", ratio=6.0)
+    for secs, kwargs, passes in ((5, {"language": "en"}, 2),
+                                 (40, {"language": "en"}, 1),
+                                 (40, {"language": "en", "hotwords": "Kalshi"}, 2),
+                                 (5, {"language": None}, 1)):
+        m = WindowModel([loop], [loop])
+        assert worker.decode_draft(m, _audio(secs), kwargs) == []
+        assert [c["temperature"] for c in m.calls] == [0.0] * passes
+        assert not (passes == 2 and m.calls[1].get("hotwords"))
+
+
+def test_an_unsure_draft_is_shown_all_the_same():
+    m = WindowModel([_seg("mumble", logprob=-2.0)], [_seg("mumble", logprob=-2.0)])
+    assert worker.decode_draft(m, _audio(5), {"language": "en"})[0].text == "mumble"
+
+
 def test_a_final_after_a_draft_has_the_full_window():
     m = WindowModel([_seg("a")], [_seg("b")])
     worker.decode_draft(m, _audio(5), {"language": "en"})
