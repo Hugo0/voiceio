@@ -128,9 +128,9 @@ log_level = "INFO"
 
 [tts]
 enabled = true                # read selected text aloud (auto: once an engine is installed)
-engine = "auto"               # auto | pocket | piper | supertonic | espeak | edge-tts (cloud) | openai | qwen3-mlx (Apple Silicon)
+engine = "auto"               # auto | pocket | piper | supertonic | espeak | edge-tts (cloud) | openai | qwen3-mlx | zonos3-mlx (both Apple Silicon)
 hotkey = "ctrl+alt+s"
-voice = ""                    # pocket: built-in name ("alba") or local ref .wav/.safetensors; qwen3-mlx: a recording (.wav + .txt with its words) or a description
+voice = ""                    # pocket: built-in name ("alba") or local ref .wav/.safetensors; qwen3-mlx: a recording (.wav + .txt with its words) or a description; zonos3-mlx: built-in name ("savannah") or a recording
 speed = 1.0
 model = ""                    # piper .onnx, pocket merged .safetensors, or openai model id
 language = ""                 # supertonic / pocket: language to read in (en, es, de…), empty = en

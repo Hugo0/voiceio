@@ -17,6 +17,7 @@ _ENGINES = {
     "pocket": "voiceio.tts.pocket_engine:PocketTTSEngine",
     "openai": "voiceio.tts.openai_engine:OpenAITTSEngine",
     "qwen3-mlx": "voiceio.tts.qwen3_mlx_engine:Qwen3MLXEngine",
+    "zonos3-mlx": "voiceio.tts.zonos3_mlx_engine:Zonos3MLXEngine",
 }
 
 # Preference order when engine = "auto". Engines on this machine only: "auto"
@@ -41,7 +42,7 @@ def _create(name: str, cfg: TTSConfig):
         return cls(language=cfg.language)
     if name == "pocket":
         return cls(model=cfg.model, language=cfg.language)
-    if name == "qwen3-mlx":
+    if name in ("qwen3-mlx", "zonos3-mlx"):
         return cls(model=cfg.model, language=cfg.language)
     if name == "openai":
         return cls(base_url=cfg.base_url, api_key=cfg.api_key, model=cfg.model)
