@@ -183,7 +183,7 @@ def detect_install(prefix: str | Path | None = None,
                 f"  git -C {shlex.quote(str(parent))} pull && uv sync",
             )
 
-    cmd = (sys.executable, "-m", "pip", "install", "-U", PYPI_NAME)
+    cmd = (sys.executable, "-P", "-m", "pip", "install", "-U", PYPI_NAME)
     return InstallMethod("pip", cmd, shlex.join(cmd))
 
 

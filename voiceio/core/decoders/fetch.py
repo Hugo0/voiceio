@@ -269,7 +269,7 @@ def _pip_command(reinstall: bool = False) -> list[str] | None:
     import shutil as _shutil
     import sys
     if importlib.util.find_spec("pip") is not None:
-        return [sys.executable, "-m", "pip", "install"] + \
+        return [sys.executable, "-P", "-m", "pip", "install"] + \
             (["--force-reinstall", "--no-deps"] if reinstall else [])
     if uv := _shutil.which("uv"):
         return [uv, "pip", "install", "--python", sys.executable] + \

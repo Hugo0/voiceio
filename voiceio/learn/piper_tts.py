@@ -433,7 +433,7 @@ def build_train_argv(
     """
     max_epochs = base_epoch + max(1, extra_epochs)
     return [
-        sys.executable, "-m", "piper.train", "fit",
+        sys.executable, "-P", "-m", "piper.train", "fit",
         "--data.voice_name", voice_name,
         "--data.csv_path", str(dataset_dir / "metadata.csv"),
         "--data.audio_dir", str(dataset_dir / "wavs"),
@@ -484,7 +484,7 @@ def export_onnx(ckpt_path: Path, out_onnx: Path) -> Path:
     out_onnx = Path(out_onnx).expanduser().resolve()
     out_onnx.parent.mkdir(parents=True, exist_ok=True)
     cmd = [
-        sys.executable, "-m", "piper.train.export_onnx",
+        sys.executable, "-P", "-m", "piper.train.export_onnx",
         "--checkpoint", str(ckpt_path),
         "--output-file", str(out_onnx),
     ]
