@@ -21,6 +21,7 @@ from voiceio.core.decoders.base import Bias, DecodeResult, transcribe_timeout
 from voiceio.core.decoders.catalog import runtime_of
 from voiceio.privacy import describe_transcript
 from voiceio.display import TypedText
+from voiceio.typers.base import StreamingTyper
 
 if TYPE_CHECKING:
     from voiceio.audio_source import AudioSource
@@ -294,6 +295,11 @@ class StreamingSession:
         self._t0 = time.monotonic()
 
     @property
+    def raw(self) -> bool:
+        """The words as recognised (the polish level "raw")."""
+        return self._pipeline.raw
+
+    @property
     def interim_text(self) -> str:
         """Best-so-far text (post-pipeline). Safe to read while finalizing."""
         return self._display.text or self._display.held
@@ -349,7 +355,14 @@ class StreamingSession:
         with self._apply_lock:
             if self._cancelled or self._final_shown:
                 return
-            self._display = TypedText(typer, hold=self._hold)
+            self._new_display(typer)
+
+    def _new_display(self, typer: TyperBackend) -> None:
+        """Start typing afresh. What was only shown or held back so far is on
+        no screen: it is still to be typed if the final decode fails."""
+        old = self._display
+        self._display = TypedText(typer, hold=self._hold)
+        self._display.held = old.held or (old.text if isinstance(old.typer, StreamingTyper) else "")
 
     def _detach_recorder(self) -> None:
         """Release the recorder reference without clobbering a newer session's
@@ -446,7 +459,7 @@ class StreamingSession:
             self._pipeline = pipeline
             self._hold = pipeline.rewrites
             if not self._display.text:
-                self._display = TypedText(self._display.typer, hold=self._hold)
+                self._new_display(self._display.typer)
 
     def cancel(self) -> bool:
         """Abandon the dictation: stop decoding and take back what was shown

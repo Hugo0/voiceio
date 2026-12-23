@@ -53,7 +53,7 @@ class BiasProvider:
         return self._vocab
 
     def recent(self, n: int = 3) -> list[str]:
-        """The last `n` committed utterances (oldest first)."""
+        """The last `n` committed utterances that a model may see (oldest first)."""
         return self._prompts.recent(n) if self._prompts is not None else []
 
     def screen_terms(self, texts: Sequence[str], caps: Capabilities) -> list[str]:
@@ -86,12 +86,12 @@ class BiasProvider:
             prompt = self._prompts.build()
         return Bias(hotwords=hotwords, prompt=prompt)
 
-    def record_usage(self, text: str) -> None:
+    def record_usage(self, text: str, *, private: bool = False) -> None:
         """Count which vocabulary terms this utterance used (finalize path)."""
         if not text:
             return
         if self._prompts is not None:
-            self._prompts.add_transcript(text)
+            self._prompts.add_transcript(text, private=private)
         try:
             from voiceio import vocab_stats
             vocab_stats.update_from_text(text, self._vocab.get_all())

@@ -59,10 +59,13 @@ class PipelineResult:
 
 class Pipeline:
     def __init__(self, stages: Sequence[Stage], *, language: str = "en",
-                 on_flag: Callable[[str], None] | None = None):
+                 on_flag: Callable[[str], None] | None = None,
+                 may_use_model: Callable[[], bool] | None = None, raw: bool = False):
         self.stages = list(stages)
+        self.raw = raw          # the words as recognised, for no model ever
         self._language = language
         self._on_flag = on_flag
+        self._may_use_model = may_use_model
 
     @property
     def rewrites(self) -> bool:
@@ -73,13 +76,24 @@ class Pipeline:
     def __call__(self, text: str, *, final: bool = False) -> PipelineResult:
         ctx = StageContext(final=final, language=self._language)
         timings: dict[str, float] = {}
+        allowed: bool | None = None     # asked once, right before the first model
         for stage in self.stages:
             if not text:
                 break
             if stage.final_only and not final:
                 continue
             t0 = time.monotonic()
-            result = stage(text, ctx)
+            try:
+                if isinstance(stage, (PostCorrect, LLMCleanup, Edit)):
+                    if allowed is None:
+                        allowed = self._may_use_model is None or self._may_use_model()
+                    if not allowed:
+                        continue
+                result = stage(text, ctx)
+            except Exception as e:  # noqa: BLE001 — one failed edit must not cost the dictation
+                # Not the message or the traceback's locals: they can hold the text.
+                log.error("Stage %s failed (%s), skipped", stage.name, type(e).__name__)
+                continue
             timings[stage.name] = round(time.monotonic() - t0, 3)
             if result.abort:
                 if final and result.flagged_word and self._on_flag is not None:
@@ -99,8 +113,10 @@ class Pipeline:
         llm: LLMProcessor | None = None,
         prefix: bool = True,
         profile: Profile | None = None,
+        may_use_model: Callable[[], bool] | None = None,
     ) -> Pipeline:
-        """`profile`: the style, and maybe the level, of the app the text goes to."""
+        """`profile`: the style, and maybe the level, of the app the text goes to.
+        `may_use_model` is asked before a dictation is given to a model."""
         out = cfg.output
         level = profile.level if profile is not None and profile.level else cfg.polish.level
         stages: list[Stage] = []
@@ -109,10 +125,12 @@ class Pipeline:
         if raw:     # what the user set up by hand still applies: corrections, commands
             postcorrect = llm = None
         cleaner = level in ("clean", "polish")
+        if style is not None and profile.style == "technical":
+            stages.append(LoneDots())
         if out.remove_disfluencies and not raw or cleaner:
             stages.append(Disfluency())
         if cleaner:
-            stages.append(CleanRules())
+            stages.append(CleanRules(commands))
         if out.punctuation_cleanup and not raw:
             stages.append(Cleanup())
         if out.number_conversion and not raw:
@@ -137,10 +155,22 @@ class Pipeline:
         if prefix and out.voice_input_prefix:
             stages.append(Prefix(out.voice_input_prefix))
         on_flag = corrections.flag_word if corrections is not None else None
-        return cls(stages, language=cfg.model.language, on_flag=on_flag)
+        return cls(stages, language=cfg.model.language, on_flag=on_flag,
+                   may_use_model=may_use_model, raw=raw)
 
 
 # ── stages ───────────────────────────────────────────────────────────────
+
+class LoneDots:
+    """Hides the "." of "git add ." from the stages that would join it to the
+    word before; Style puts it back."""
+    name = "dots"
+    final_only = False
+
+    def __call__(self, text: str, ctx: StageContext) -> StageResult:
+        from voiceio import style
+        return StageResult(style.hide_lone_dots(text))
+
 
 class Disfluency:
     """Delete filler sounds and duplicated re-decode sentences. Runs before
@@ -159,8 +189,13 @@ class CleanRules:
     name = "clean"
     final_only = False
 
+    def __init__(self, commands: CommandProcessor | None = None):
+        self._commands = commands
+
     def __call__(self, text: str, ctx: StageContext) -> StageResult:
         from voiceio.clean_rules import clean
+        if self._commands is not None and self._commands.parse(text).drops_all:
+            return StageResult(text)    # "scratch that": the command's, not a slip to mend
         return StageResult(clean(text, ctx.language))
 
 
@@ -206,7 +241,7 @@ class Commands:
 
     def __call__(self, text: str, ctx: StageContext) -> StageResult:
         parsed = self._processor.parse(text)
-        if parsed.undo or parsed.flagged_word is not None:
+        if parsed.drops_all:
             return StageResult("", abort=True, flagged_word=parsed.flagged_word or None)
         return StageResult(parsed.text)
 

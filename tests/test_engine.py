@@ -96,3 +96,55 @@ def test_prepare_final_gives_postcorrect_full_vocabulary_and_title():
     kw = pc.set_context.call_args.kwargs
     assert "Kalshi" in kw["vocabulary"] and kw["title"] == "editor"
     Engine.from_config(Config(), decoder=FakeDecoder()).prepare_final(title="x")  # no-op
+
+
+# ── what a model may see ─────────────────────────────────────────────────
+
+def _with_model(level="tidy"):
+    from unittest.mock import MagicMock
+
+    from voiceio.config import PolishConfig
+    pc = MagicMock(**{"correct.side_effect": lambda text, **k: text + "!", "edit.side_effect": lambda text, **k: text + "!"})
+    return Engine.from_config(Config(polish=PolishConfig(level)), decoder=FakeDecoder(), postcorrect=pc), pc
+
+
+def test_the_model_is_asked_for_only_when_allowed():
+    eng, pc = _with_model()
+    with eng.final_pass(None, lambda: False):
+        assert eng.pipeline("Hello there", final=True).text == "Hello there"
+    pc.correct.assert_not_called()
+    with eng.final_pass(None, lambda: True):
+        assert eng.pipeline("Hello there", final=True).text == "Hello there!"
+    assert eng.pipeline("Hello there", final=True).text == "Hello there!"      # as without a final pass
+
+
+def test_a_raw_dictation_never_becomes_context_for_a_model():
+    eng, pc = _with_model("raw")
+    eng.commit("raw words", raw="raw words", duration=1.0, persist=False)
+    eng.commit("shared words", raw="", duration=1.0, persist=False, private=False)
+    eng.commit("password words", raw="", duration=1.0, persist=False, private=True)
+    eng.prepare_final()
+    assert pc.set_context.call_args.kwargs["recent"] == ["shared words"]
+    assert "raw words" in eng.bias().prompt     # the decoder on this computer, as ever
+
+
+def test_a_stage_that_fails_costs_its_edit_not_the_dictation(caplog):
+    eng, pc = _with_model()
+    pc.correct.side_effect = ValueError("Hello there")
+    assert eng.pipeline("Hello there", final=True).text == "Hello there"
+    assert "ValueError" in caplog.text and "Hello" not in caplog.text
+
+
+def test_the_guard_knows_the_users_spellings(monkeypatch):
+    from voiceio.config import CloudConfig
+    from voiceio.postcorrect import PostCorrector
+    cfg = Config(cloud=CloudConfig(base_url="http://localhost:1/v1"))
+    cfg.postcorrect.enabled, cfg.postcorrect.mode = True, "fix"
+    eng = Engine.from_config(cfg, decoder=FakeDecoder(), postcorrect=PostCorrector(cfg))
+    monkeypatch.setattr("voiceio.llm_api.chat", lambda *a, **k: "I talked to Crisp chat about it")
+    said = "I talked to Chris chat about it"
+    with eng.final_pass():
+        assert eng.pipeline(said, final=True).text == said
+    monkeypatch.setattr(eng.corrections, "vocabulary_terms", lambda: ["Crisp"])
+    with eng.final_pass():
+        assert eng.pipeline(said, final=True).text == "I talked to Crisp chat about it"

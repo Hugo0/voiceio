@@ -1,6 +1,7 @@
 """Main VoiceIO engine: explicit state machine with generation-based cancellation."""
 from __future__ import annotations
 
+import dataclasses
 import faulthandler
 import functools
 import logging
@@ -40,6 +41,17 @@ _HOTKEY_MODES = ("toggle", "hold", "auto")
 
 # Historical alias kept for tests and callers inspecting the daemon state enum.
 _State = DaemonState
+
+
+@dataclasses.dataclass
+class _AppLookup:
+    """Which app a dictation goes to, looked up while it is recorded."""
+    done: threading.Event = dataclasses.field(default_factory=threading.Event)
+    level: str | None = None    # its polish level, "" = the general one; None: not known
+
+
+# How long a finished dictation may wait for it.
+_APP_LOOKUP_SECS = 1.0
 
 
 class _PendingStop:
@@ -288,6 +300,7 @@ class VoiceIO:
 
         self._recording_bias = Bias()
         self._recording_pipeline: Pipeline | None = None    # set when the app has a style
+        self._app_lookups: dict[int, _AppLookup] = {}
         from voiceio.quiet_audio import QuietAudio
         self._quiet = QuietAudio(cfg.audio.pause_media, cfg.audio.duck_volume)
         from voiceio.mic_gain import MicGain
@@ -685,6 +698,7 @@ class VoiceIO:
     # maybe the history file. In memory only, until a later dictation is
     # delivered: the notification promises that paste-last types it.
     _undelivered: str = ""
+    _app_lookups: dict = {}
 
     def paste_last(self) -> None:
         """Type the last dictation again (`voiceio paste-last`)."""
@@ -1023,6 +1037,7 @@ class VoiceIO:
         if self.cfg.style.enabled:
             # Beside the recording: until it is known, and if it never is, the
             # text gets the general form.
+            self._app_lookups[rid] = _AppLookup()
             threading.Thread(target=self._apply_style, args=(rid,), daemon=True, name="style").start()
 
     def _check_field(self, rid: int, typer) -> None:
@@ -1041,7 +1056,13 @@ class VoiceIO:
 
     def _apply_style(self, rid: int) -> None:
         from voiceio import focus, style
-        profile = style.profile_for(focus.focused_app(), self.cfg.style)
+        lookup = self._app_lookups.get(rid) or _AppLookup()
+        try:
+            window = focus.focused_app()
+            profile = style.profile_for(window, self.cfg.style)
+            lookup.level = profile.level if window is not None else None
+        finally:
+            lookup.done.set()
         if profile.style == "neutral" and not profile.level:
             return
         pipeline = self.engine.pipeline_for(profile)
@@ -1054,6 +1075,29 @@ class VoiceIO:
                 self._session.set_pipeline(pipeline)
         # Neither the app nor its title: they say what the user is doing.
         log.debug("Style: %s%s", profile.style, f", {profile.level}" if profile.level else "")
+
+    def _may_use_model(self, rid: int) -> bool:
+        """Asked when a finished dictation is about to be given to a model.
+        Not into a password field, wherever focus was before; and where some app
+        is set to "raw", only once it is known not to be this one."""
+        typer = self._typers.typer
+        if typer.name == "ibus" and typer.into_password_field():
+            log.info("Password field: no model gets this dictation")
+            return False
+        if self._may_be_raw(rid, _APP_LOOKUP_SECS):
+            log.info("Set to raw for some app, and this may be it: no model gets this dictation")
+            return False
+        return True
+
+    def _may_be_raw(self, rid: int, wait: float = 0.0) -> bool:
+        """Some app is set to "raw", and this dictation goes to it or to one
+        that is not known."""
+        from voiceio import style
+        lookup = self._app_lookups.get(rid)
+        if lookup is None or not style.keeps_raw(self.cfg.style):
+            return False
+        lookup.done.wait(wait)
+        return lookup.level in (None, "raw")
 
     def _do_stop(self) -> None:
         """Transition from RECORDING to FINALIZING (or IDLE for batch)."""
@@ -1254,6 +1298,15 @@ class VoiceIO:
         t_final = time.monotonic()
         extra: dict = {}
         classified = False
+        # What no model may see, now or as context of a later dictation.
+        private = getattr(session or pipeline or self.engine.pipeline, "raw", False) is True
+
+        def may_use_model() -> bool:
+            nonlocal private
+            allowed = self._may_use_model(rid)
+            private = private or not allowed
+            return allowed
+
         try:
             with self._hotkey_lock:
                 context_title = self._context_titles_map().pop(
@@ -1276,7 +1329,7 @@ class VoiceIO:
                 from voiceio.core.engine import Transcript
                 # This recording's context for its post-processing, set when its
                 # final pipeline runs, never one a newer stop set meanwhile.
-                session.set_final_context(lambda: self.engine.final_pass(context_title))
+                session.set_final_context(lambda: self.engine.final_pass(context_title, may_use_model))
                 text = session.stop(audio, speech)
                 result = Transcript(text, session.raw_final_text, session.final_segments,
                                     session.final_latency)
@@ -1286,7 +1339,7 @@ class VoiceIO:
                 if not len(voiced):
                     log.info("No speech heard: nothing typed")
                     return
-                with self.engine.final_pass(context_title):
+                with self.engine.final_pass(context_title, may_use_model):
                     result = self.engine.transcribe(
                         voiced, bias=bias, **({"pipeline": pipeline} if pipeline else {}))
                 text = "" if result.abort else result.text   # a voice command dropped it
@@ -1312,16 +1365,20 @@ class VoiceIO:
                          gen, self._generation, describe_transcript(text))
                 if text:
                     extra["superseded"] = True
-                    self.engine.commit(text, raw=result.raw, duration=secs, extra=extra,
+                    self.engine.commit(text, raw=result.raw, duration=secs, extra=extra, private=private or self._may_be_raw(rid),
                                        segments=() if session is not None else result.segments)
                 return
             if text:
                 delivered = self._type_batch(text) if session is None else not session.delivery_failed
-                self._undelivered = "" if delivered else text
+                refused = getattr(self._typers.typer, "refused", False) is True
+                self._undelivered = text if refused or not delivered else ""
                 if not delivered:
                     extra["delivery_failed"] = True
                     self._notify_delivery_failed()
-                if delivered or session is not None:
+                elif refused:
+                    private = True
+                    self._notify_refused()
+                if not refused and (delivered or session is not None):
                     self._copy_result_async(text)
                     self._play_feedback(text)
                 extra["latency"] = latency = dict(result.latency)
@@ -1329,7 +1386,7 @@ class VoiceIO:
                     # stop-to-commit: what the user actually waits for
                     latency["finalize_total"] = round(time.monotonic() - t_final, 3)
                 self.engine.commit(text, raw=result.raw, segments=result.segments,
-                                   duration=secs, extra=extra)
+                                   duration=secs, extra=extra, private=private or self._may_be_raw(rid))
                 if session is not None:
                     self._save_trace(session, extra, secs)
             log.info("Dictation done (%.1fs): %s", secs, describe_transcript(text))
@@ -1443,11 +1500,19 @@ class VoiceIO:
         except Exception:  # noqa: BLE001
             log.debug("delivery-failed notification failed", exc_info=True)
 
+    def _notify_refused(self) -> None:
+        from voiceio import feedback
+        kept = "in the history" if self.cfg.history.enabled else "kept until your next dictation"
+        feedback.notify("VoiceIO: not typed into the password field",
+                        f"Your words are {kept}. `voiceio paste-last` types them where you want.",
+                        urgent=True)
+
     def _end_recording(self, rid: int) -> None:
         """A dictation is over: delivered, saved to history, or cancelled.
         Exactly one call per recording."""
         self._typers.end(rid)
         self._spool.finish(rid)
+        self._app_lookups.pop(rid, None)
 
     def _recover_orphans(self) -> None:
         """Decode recordings a killed daemon left in the spool into history."""

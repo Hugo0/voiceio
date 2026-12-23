@@ -70,6 +70,7 @@ class Engine:
         # Held across one final pass's post-processing, with that
         # recording's context set (see final_pass).
         self._final_lock = threading.Lock()
+        self._may_use_model: Callable[[], bool] = lambda: True
         # Builds the pipeline anew after the polish level changed, or for one app.
         self._build_pipeline: Callable[..., Pipeline] | None = None
 
@@ -104,6 +105,7 @@ class Engine:
             return Pipeline.from_config(
                 cfg, corrections=corrections, commands=commands,
                 postcorrect=postcorrect, llm=llm, prefix=prefix, profile=profile,
+                may_use_model=lambda: engine._may_use_model(),
             )
 
         if decoder is None:
@@ -141,9 +143,9 @@ class Engine:
         context_terms), minus what the hotwords already carry."""
         return self._bias.screen_terms(texts, self.decoder.capabilities)
 
-    def record_usage(self, text: str) -> None:
+    def record_usage(self, text: str, *, private: bool = False) -> None:
         """Feed a committed utterance back: prompt history + vocab usage."""
-        self._bias.record_usage(text)
+        self._bias.record_usage(text, private=private)
 
     def prepare_final(self, title: str | None = None) -> None:
         """Freshest context for LLM post-processing on the coming final: the
@@ -156,14 +158,16 @@ class Engine:
             return
         vocab = ", ".join(self.vocabulary_terms)
         recent = self.recent(3)
+        spellings = self.corrections.vocabulary_terms() if self.corrections is not None else []
         if self._postcorrect is not None:
-            self._postcorrect.set_context(vocabulary=vocab, recent=recent, title=title)
+            self._postcorrect.set_context(vocabulary=vocab, recent=recent, title=title, spellings=spellings)
         if self._llm is not None and hasattr(self._llm, "set_context"):
-            self._llm.set_context(vocabulary=vocab, recent=recent, title=title)
+            self._llm.set_context(vocabulary=vocab, recent=recent, title=title, spellings=spellings)
 
     @contextlib.contextmanager
-    def final_pass(self, title: str | None = None):
+    def final_pass(self, title: str | None = None, may_use_model: Callable[[], bool] = lambda: True):
         """One recording's final post-processing, with ITS context.
+        `may_use_model` is asked right before a model would get the text.
 
         The post-correctors keep their context as state; two finals that
         overlap (a slow decode, a newer recording stopped meanwhile) would
@@ -176,7 +180,11 @@ class Engine:
                 self.prepare_final(title=title)
             except Exception:
                 log.exception("Final post-processing context unavailable")
-            yield
+            self._may_use_model = may_use_model
+            try:
+                yield
+            finally:
+                self._may_use_model = lambda: True
 
     # ── transcription ────────────────────────────────────────────────────
     def transcribe(self, audio: np.ndarray, *, bias: Bias | None = None,
@@ -209,18 +217,21 @@ class Engine:
         audio: np.ndarray | None = None,
         extra: dict | None = None,
         persist: bool = True,
+        private: bool | None = None,
     ) -> str:
         """What every front end does with a finished utterance: learn from it
         (prompt history, vocabulary usage) and, if `persist`, keep it — the
         history row, plus `audio` when given. Returns the text as stored: the
         voice prefix is presentation for the target app, not dictated content.
+        A `private` one (by default what the level "raw" wrote) is never shown
+        to a model as recent context.
         """
         stored = text
         if self._prefix and stored.startswith(self._prefix):
             stored = stored[len(self._prefix):].lstrip()
         if not stored:
             return stored
-        self.record_usage(stored)
+        self.record_usage(stored, private=self.pipeline.raw if private is None else private)
         if persist:
             from voiceio import history, retention
             extra = dict(extra or {})

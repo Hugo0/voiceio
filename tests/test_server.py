@@ -574,7 +574,7 @@ def test_retain_is_opt_in_and_tags_phone(tmp_path):
     eng.vio_cfg.data.retain_audio = False
     eng.commit(audio, "Ship it.", "ship it")
     assert not config.HISTORY_PATH.exists()
-    bias.record_usage.assert_called_once_with("Ship it.")   # still learns from it
+    bias.record_usage.assert_called_once_with("Ship it.", private=False)   # still learns from it
 
     eng.vio_cfg.data.retain_audio = True
     eng.commit(audio, "Ship it.", "ship it")

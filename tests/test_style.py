@@ -254,3 +254,55 @@ def test_the_command_says_what_and_why(monkeypatch, capsys, tmp_path):
     cmd_style(MagicMock(switch=None, secs=0.0))
     out = capsys.readouterr().out
     assert "casual" in out and "Slack is a known chat app" in out
+
+
+# ── a "." that is a word ─────────────────────────────────────────────────
+
+@pytest.mark.parametrize("said,typed", [
+    ("Git add .", "git add ."), ("cd ..", "cd .."), ("Git add . && git status", "git add . && git status"),
+    ("Git push origin main.", "git push origin main"), ("The build is broken .", "The build is broken"),
+])
+def test_technical_text_keeps_a_dot_on_its_own(said, typed):
+    pipeline = Pipeline.from_config(Config(), profile=style.Profile("technical"))
+    assert pipeline(said, final=True).text == typed
+    assert style.apply("technical", typed, final=True) == typed
+
+
+# ── an app set to raw ────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("window,secs,allowed", [
+    (FocusedWindow("Slack"), 0.0, True),
+    (FocusedWindow("Slack"), 0.1, True),                # answered while the model waits
+    (FocusedWindow("org.gnome.Console"), 0.1, False),
+    (FocusedWindow("Slack"), 9.0, False),               # not in time
+    (None, 0.0, False),                                 # this desktop does not say
+])
+def test_no_model_before_a_raw_app_is_ruled_out(monkeypatch, window, secs, allowed):
+    from test_cancel import _make_app
+    from voiceio import app as app_module
+    app = _make_app()
+    app.cfg = Config(style=StyleConfig(enabled=True, chat="casual", terminal="raw"))
+    app._typers.typer.name = "xdotool"
+    app._app_lookups = {4: app_module._AppLookup()}
+    monkeypatch.setattr(app_module, "_APP_LOOKUP_SECS", 0.5)
+    never = threading.Event()
+    monkeypatch.setattr(focus, "focused_app", lambda: (never.wait(secs), window)[1])
+    threading.Thread(target=app._apply_style, args=(4,), daemon=True).start()
+    if secs == 0.0:
+        app._app_lookups[4].done.wait(2)
+    assert app._may_use_model(4) is allowed
+    never.set()
+    app.cfg.style.terminal = "technical"        # no app is raw: nothing to wait for
+    app._app_lookups = {5: app_module._AppLookup()}
+    assert app._may_use_model(5)
+
+
+def test_no_model_gets_what_was_said_into_a_password_field():
+    from test_cancel import _make_app
+    app = _make_app()
+    app.cfg = Config()
+    app._typers.typer.name = "ibus"
+    app._typers.typer.into_password_field.return_value = True
+    assert not app._may_use_model(4)
+    app._typers.typer.into_password_field.return_value = False
+    assert app._may_use_model(4)

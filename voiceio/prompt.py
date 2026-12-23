@@ -23,14 +23,18 @@ class PromptBuilder:
         self._vocabulary = vocabulary
         self._max_chars = max_chars
         self._history: collections.deque[str] = collections.deque(maxlen=max_segments)
+        self._shareable: collections.deque[str] = collections.deque(maxlen=max_segments)
         self._lock = threading.Lock()
 
-    def add_transcript(self, text: str) -> None:
-        """Append a transcript segment to history."""
+    def add_transcript(self, text: str, *, private: bool = False) -> None:
+        """Append a transcript segment to history. A private one primes only
+        the speech decoder, on this computer; recent() leaves it out."""
         if not text:
             return
         with self._lock:
             self._history.append(text)
+            if not private:
+                self._shareable.append(text)
 
     def build(self) -> str | None:
         """Compose the full prompt. Returns None if empty."""
@@ -71,11 +75,13 @@ class PromptBuilder:
             return result if result else None
 
     def recent(self, n: int = 3) -> list[str]:
-        """Return up to the last ``n`` transcript segments (oldest first)."""
+        """Return up to the last ``n`` transcript segments that are not
+        private (oldest first)."""
         with self._lock:
-            return list(self._history)[-n:]
+            return list(self._shareable)[-n:]
 
     def reset(self) -> None:
         """Clear history (vocabulary is preserved)."""
         with self._lock:
             self._history.clear()
+            self._shareable.clear()

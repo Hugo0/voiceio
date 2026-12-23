@@ -8,6 +8,7 @@ import subprocess
 import sys
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pytest
 
 from voiceio import config, tray
@@ -167,7 +168,6 @@ def _session(typer, level, interims, final):
     bubble = []
     s = StreamingSession(decoder, typer, recorder, on_interim=bubble.append, freeze_secs=0,
                          pipeline=Pipeline.from_config(Config(polish=PolishConfig(level))))
-    import numpy as np
     for i, text in enumerate(interims, 1):
         s._process_and_display(text, np.zeros(16000 * i, dtype=np.float32), final=False)
     if final is None:
@@ -193,6 +193,34 @@ def test_what_was_held_back_is_typed_when_the_final_decode_fails():
     from voiceio.typers.base import TyperBackend
     typed, _ = _session(MagicMock(spec=TyperBackend), "clean", INTERIMS, None)
     assert typed == [("type_text", "We should meet at four.")]
+
+
+@pytest.mark.parametrize("change", ["pipeline", "typer"])
+def test_what_was_held_back_survives_a_change_of_style_or_typer(change):
+    """The app's style is often known only after the first words."""
+    from voiceio.core.decoders.base import DecodeError
+    from voiceio.streaming import StreamingSession
+    from voiceio.typers.base import StreamingTyper, TyperBackend
+    typer = MagicMock(spec=TyperBackend if change == "pipeline" else StreamingTyper)
+    decoder = MagicMock()
+    s = StreamingSession(decoder, typer, MagicMock(sample_rate=16000), pipeline=Pipeline.from_config(Config(polish=PolishConfig("clean"))))
+    s._process_and_display("Hello there.", np.zeros(16000), final=False)
+    if change == "pipeline":
+        s.set_pipeline(Pipeline.from_config(Config()))
+    else:       # from the IBus preview, which is gone, to a typer that presses keys
+        typer = MagicMock(spec=TyperBackend)
+        s.set_typer(typer)
+    decoder.decode.side_effect = DecodeError("timed out")
+    assert s.stop(np.ones(16000 * 2, np.float32)) == "Hello there."
+    typer.type_text.assert_called_once_with("Hello there.")
+
+
+def test_scratch_that_drops_everything_when_command_editing_is_on():
+    cfg = Config(polish=PolishConfig("clean"))
+    said = "Book it for Monday, scratch that, Tuesday."
+    editing = Pipeline.from_config(cfg, commands=CommandProcessor(editing=True))
+    assert editing(said, final=True).abort
+    assert Pipeline.from_config(cfg, commands=CommandProcessor())(said, final=True).text == "Book it for Tuesday."
 
 
 def test_an_ibus_preview_shows_what_will_be_committed():

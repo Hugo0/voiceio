@@ -137,6 +137,12 @@ def categorize(window: focus.FocusedWindow | None) -> tuple[str, str]:
     return "", f"{window.app_id or 'the app'} is not one with a style of its own"
 
 
+def keeps_raw(cfg: StyleConfig) -> bool:
+    """Some app's text is to stay as recognised, so for no model."""
+    return any("raw" in setting.lower().replace(",", " ").split() for setting in (
+        cfg.chat, cfg.email, cfg.documents, cfg.editor, cfg.terminal, *cfg.apps.values()))
+
+
 def profile_for(window: focus.FocusedWindow | None, cfg: StyleConfig) -> Profile:
     """The style for a window: the user's own entry for the app, else its category's."""
     for name in _names(window.app_id) if window is not None and window.app_id else ():
@@ -164,13 +170,23 @@ _COMMANDS = frozenset(
 _ASCII = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "—": "-", "…": "..."})
 
 
+_DOT = "\ue000"     # stands for a "." that is a word (see hide_lone_dots)
+
+
+def hide_lone_dots(text: str) -> str:
+    """"git add ." and "cd ..", for the rules that take a "." for a full stop."""
+    if not is_command(text):
+        return text
+    return re.sub(r"(?<=\s)\.{1,2}(?=\s|$)", lambda m: _DOT * len(m[0]), text)
+
+
 def apply(style: str, text: str, *, final: bool) -> str:
     """`text` in this style. The full stop goes only on the final pass: until
     then more may follow it."""
     if style == "lowercase":
         text = text.lower()
     if style == "technical":
-        text = _plain_command(text.translate(_ASCII))
+        text = _plain_command(text.replace(_DOT, ".").translate(_ASCII))
     if final and style in ("casual", "lowercase", "technical"):
         text = _without_full_stop(text)
     return text
@@ -182,14 +198,17 @@ def _without_full_stop(text: str) -> str:
     body = text.rstrip()
     if not body.endswith(".") or body.endswith("..") or re.search(r"[.!?…]\s|\n", body):
         return text
-    last = body[:-1].rsplit(None, 1)[-1:]
-    return text if not last or _not_an_ending(last[0]) else body[:-1]
+    last = body.rsplit(None, 1)[-1][:-1]
+    return text if not last or _not_an_ending(last) else body[:-1]     # "git add ."
+
+
+def is_command(text: str) -> bool:
+    """"Git push origin main", but not "Docker is down"."""
+    first, *following = text.split(None, 2)[:2] or [""]
+    return first.lower() in _COMMANDS and bool(following) \
+        and following[0].lower() not in guard.LANGUAGES["en"].common
 
 
 def _plain_command(text: str) -> str:
-    """"Git push origin main" -> "git push origin main", but "Docker is down"."""
-    first, _, rest = text.partition(" ")
-    following = rest.split(None, 1)[:1]
-    if first.lower() in _COMMANDS and following and following[0].lower() not in guard.LANGUAGES["en"].common:
-        return first.lower() + " " + rest
-    return text
+    first, space, rest = text.partition(" ")
+    return first.lower() + space + rest if is_command(text) else text

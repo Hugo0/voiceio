@@ -42,7 +42,7 @@ class _Run:
         self.kept: list[dict] = []
         self.titles: list = []
         final_pass = vio.engine.final_pass
-        vio.engine.final_pass = lambda t: self.titles.append(t) or final_pass(t)
+        vio.engine.final_pass = lambda t, ask: self.titles.append(t) or final_pass(t, ask)
 
         vio._state = DaemonState.RECORDING
         sm.recording_id = 7
@@ -185,3 +185,15 @@ def test_batch_decodes_only_up_to_the_end_of_speech(monkeypatch):
 
 def test_the_early_copy_is_only_for_the_live_clipboard(monkeypatch):
     assert "copy hel" not in _Run(monkeypatch, True, clipboard="final").did
+
+
+def test_a_refused_text_is_kept_for_paste_last_and_the_user_told(monkeypatch, streaming):
+    notes = []
+    monkeypatch.setattr("voiceio.feedback.notify", lambda *a, **k: notes.append(a))
+    r = _Run(monkeypatch, streaming, clipboard="final",
+             before=lambda vio: setattr(vio._typers.typer, "refused", True))
+    assert r.vio._undelivered == "hello there" and r.kept[0]["private"] is True
+    assert "copy hello there" not in r.did and "notify" not in r.did
+    ((title, body),) = notes
+    assert "password" in title and "history" in body and "paste-last" in body
+    assert "hello" not in title + body

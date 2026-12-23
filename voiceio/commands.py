@@ -105,6 +105,10 @@ class ParsedCommands:
     undo: bool = False              # "scratch that" / "undo that"
     flagged_word: str | None = None  # "correct that": the word before it ("" if none)
 
+    @property
+    def drops_all(self) -> bool:
+        return self.undo or self.flagged_word is not None
+
 
 class CommandProcessor:
     """Detects and replaces voice commands in transcribed text. Stateless:

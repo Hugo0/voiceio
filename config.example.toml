@@ -92,6 +92,7 @@ level = "tidy"                # raw: the words as recognised (only your correcti
 [style]                       # write text the way the focused app wants it. `voiceio style` shows what it sees
 enabled = false               # `voiceio style on` or `off`: from the next dictation
                               # Each kind of app has a style, and may have a polish level: "casual clean"
+                              # ("raw" also keeps the text from any model)
                               #   casual: a one-sentence message ends without its full stop
                               #   lowercase: the same, and no capitals at all
                               #   formal: as neutral; a model at the level polish writes full sentences
