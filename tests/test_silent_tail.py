@@ -133,10 +133,9 @@ def test_silent_tail_after_a_freeze_is_not_decoded(mode):
     rec, s, dec = _rig()
     _feed(rec, _words(*TEN))
     rec.mark_stop_press()
-    _feed(rec, _quiet(TAILS[mode]), session=s)   # pause → freeze, then interims
+    _feed(rec, _quiet(TAILS[mode]), session=s)   # pause → freeze, then silence
     assert s._frozen_raw == TEN_TEXT
-    after = s.trace[[p["kind"] for p in s.trace].index("freeze") + 1:]
-    assert after and all(p["text"] == "" and p["voiced_secs"] == 0 for p in after)
+    assert s.trace[-1]["kind"] == "freeze"       # nothing said since: no pass at all
     assert s.interim_text == TEN_TEXT
     decodes = dec.transcribe.call_count
     _stop(rec, s)
