@@ -57,7 +57,7 @@ From each project's own pages, read on 2026-12-23.
 
 The one line above installs the `.deb` on Debian and Ubuntu, the `.rpm` on Fedora and openSUSE (both x86-64) and the AUR package on Arch, and uses `uv` or `pipx` elsewhere. It checks the package's SHA-256 and starts `voiceio setup`.
 
-The packages run Parakeet, the fast model and the default for English. It has 24 more European languages: `voiceio models use parakeet-tdt-0.6b-v3`, then `voiceio service restart`. For Cohere Transcribe, or on any other system, install with pipx:
+Either way you get Parakeet, the fast model and the default for English and 24 more European languages. For Cohere Transcribe, or to install by hand, use pipx:
 
 ```bash
 # System packages:

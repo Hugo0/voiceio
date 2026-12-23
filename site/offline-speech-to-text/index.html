@@ -65,7 +65,7 @@
     portaudio19-dev ibus gir1.2-ibus-1.0 python3-gi
 <span class="p">$</span> pipx ensurepath   <span class="c"># then open a new terminal</span>
 <span class="p">$</span> pipx install 'python-voiceio[desktop,sherpa]'</code></pre>
-  The packages run Parakeet, the fast model and the default for English. It has 24 more European languages: <code>voiceio models use parakeet-tdt-0.6b-v3</code>, then <code>voiceio service restart</code>. For Cohere Transcribe, install by hand with <code>[desktop,cohere]</code>.</li>
+  It brings Parakeet, the fast model and the default for English and 24 more European languages. For Cohere Transcribe, install by hand with <code>[desktop,cohere]</code>.</li>
   <li><b>Run the guided setup.</b> It downloads the speech model, sets your hotkey and can start voiceio when you log in:
 <pre><code><span class="p">$</span> voiceio setup</code></pre></li>
   <li><b>Dictate.</b> Press the hotkey you picked in any app, speak, and press it again.</li>

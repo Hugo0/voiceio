@@ -12,7 +12,7 @@ log = logging.getLogger(__name__)
 
 # Microphone, hotkeys, tray and pynput typing ship in the `desktop` extra so a
 # headless server install stays free of audio/input libraries.
-DESKTOP_EXTRA_INSTALL = "pipx install --force 'python-voiceio[desktop]'"
+DESKTOP_EXTRA_INSTALL = "pipx install --force 'python-voiceio[desktop,sherpa]'"
 
 
 class LazySounddevice:
@@ -36,11 +36,11 @@ def desktop_dep_hint(package: str) -> str:
     from voiceio.install_env import running_ephemeral
     if running_ephemeral():
         # `uvx python-voiceio` resolves the base package only.
-        fix = ("run it as uvx 'python-voiceio[desktop]' ..., or install it: "
-               "uv tool install 'python-voiceio[desktop]'")
+        fix = ("run it as uvx 'python-voiceio[desktop,sherpa]' ..., or install it: "
+               "uv tool install 'python-voiceio[desktop,sherpa]'")
     else:
         fix = (f"{DESKTOP_EXTRA_INSTALL} (or uv tool install --force "
-               "'python-voiceio[desktop]', or pip install 'python-voiceio[desktop]' in your venv)")
+               "'python-voiceio[desktop,sherpa]', or pip install 'python-voiceio[desktop,sherpa]' in your venv)")
     return f"{package} is not installed. The dictation app needs voiceio's 'desktop' extra: {fix}"
 
 

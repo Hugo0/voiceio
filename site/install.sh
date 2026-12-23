@@ -35,7 +35,7 @@ else
 fi
 
 REPO=Hugo0/voiceio
-PYPKG='python-voiceio[desktop]'
+PYPKG='python-voiceio[desktop,sherpa]'   # what the packages carry: sherpa runs Parakeet
 DRY=${VOICEIO_DRY_RUN:-0}
 VERSION=${VOICEIO_VERSION:-}
 TMP=

@@ -166,7 +166,7 @@ def test_missing_sounddevice_is_not_missing_portaudio(monkeypatch):
     monkeypatch.setattr(plat, "_portaudio_lib_present", lambda: True)
     assert plat._probe_portaudio()
     problem = plat.audio_problem()
-    assert "sounddevice is not installed" in problem and "[desktop]" in problem
+    assert "sounddevice is not installed" in problem and "[desktop,sherpa]" in problem
     assert "PortAudio" not in problem
     monkeypatch.setattr(plat, "_portaudio_lib_present", lambda: False)
     assert not plat._probe_portaudio()  # both missing: still list the system dep
@@ -194,7 +194,7 @@ def test_desktop_hint_under_uvx_names_the_extra(monkeypatch, tmp_path):
     monkeypatch.setenv("UV_CACHE_DIR", str(cache))
     monkeypatch.setattr(sys, "prefix", str(cache / "archive-v0" / "h"))
     hint = plat.desktop_dep_hint("sounddevice")
-    assert "uvx 'python-voiceio[desktop]'" in hint and "uv tool install" in hint
+    assert "uvx 'python-voiceio[desktop,sherpa]'" in hint and "uv tool install" in hint
 
 
 def test_check_system_deps_empty_on_non_linux():

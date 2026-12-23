@@ -108,7 +108,7 @@ def test_service_install_refuses_a_uv_cache_binary(monkeypatch, tmp_path, uv_cac
     assert service.install_symlinks() == []
     assert not (tmp_path / "units").exists() and not (tmp_path / "local-bin").exists()
     err = capsys.readouterr().err
-    assert "uv tool install 'python-voiceio[desktop]'" in err and "voiceio setup" in err
+    assert "uv tool install 'python-voiceio[desktop,sherpa]'" in err and "voiceio setup" in err
 
 
 def test_noninteractive_setup_refuses_from_uvx(monkeypatch, uv_cache, capsys):
@@ -128,7 +128,7 @@ def test_wizard_refuses_from_uvx(monkeypatch, uv_cache, capsys):
     with pytest.raises(SystemExit) as e:
         steps.run_wizard()
     assert e.value.code == 3
-    assert "uv tool install 'python-voiceio[desktop]'" in capsys.readouterr().out
+    assert "uv tool install 'python-voiceio[desktop,sherpa]'" in capsys.readouterr().out
 
 
 @pytest.fixture
@@ -173,7 +173,7 @@ def test_doctor_flags_units_and_launcher_in_uv_cache(monkeypatch, tmp_path, uv_c
 
     monkeypatch.setattr(sys, "prefix", str(tmp_path / "tools"))
     report = install_env.stale_paths_report(stale)
-    assert "uv tool install 'python-voiceio[desktop]'" in report and "voiceio setup" in report
+    assert "uv tool install 'python-voiceio[desktop,sherpa]'" in report and "voiceio setup" in report
 
 
 def test_doctor_flags_a_unit_whose_binary_is_gone(tmp_path, written, monkeypatch):

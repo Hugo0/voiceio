@@ -261,7 +261,7 @@ jobs:
           ## Install
 
           \`\`\`bash
-          pipx install 'python-voiceio[desktop]'
+          pipx install 'python-voiceio[desktop,sherpa]'
           voiceio setup
           \`\`\`
 

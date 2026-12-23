@@ -126,7 +126,7 @@ def test_rpm_family_without_an_rpm_falls_back_to_python(env, distro):
     r = env(distro, stubs=["pipx"])
     assert r.returncode == 0, r.stderr
     assert "no .rpm" in r.stdout
-    assert "pipx install 'python-voiceio[desktop]'" in r.stdout
+    assert "pipx install 'python-voiceio[desktop,sherpa]'" in r.stdout
 
 
 @pytest.mark.parametrize("distro", ["arch", "cachyos"])
@@ -145,7 +145,7 @@ def test_arch_family_without_an_aur_package_uses_python(env, distro):
     r = env(distro, stubs=["paru", "uv"], extra={"VOICEIO_AUR_JSON": str(aur)})
     assert r.returncode == 0, r.stderr
     assert "no voiceio package on the AUR" in r.stdout
-    assert "uv tool install --python '>=3.11,<3.15' 'python-voiceio[desktop]'" in r.stdout
+    assert "uv tool install --python '>=3.11,<3.15' 'python-voiceio[desktop,sherpa]'" in r.stdout
 
 
 def test_macos_uses_uv(env):
@@ -157,7 +157,7 @@ def test_macos_uses_uv(env):
 def test_unknown_distro_uses_pipx(env):
     r = env("unknown", stubs=["pipx"])
     assert r.returncode == 0, r.stderr
-    assert "pipx install 'python-voiceio[desktop]'" in r.stdout
+    assert "pipx install 'python-voiceio[desktop,sherpa]'" in r.stdout
 
 
 @pytest.mark.parametrize("distro", ["ubuntu", "arch"])
@@ -240,7 +240,7 @@ def test_version_pin_pins_the_python_package(env):
     r = env(stubs=["uv"], args=("--dry-run", "--version", "v1.24.8"),
             extra={"VOICEIO_UNAME_S": "Darwin", "VOICEIO_UNAME_M": "arm64"})
     assert r.returncode == 0, r.stderr
-    assert "'python-voiceio[desktop]==1.24.8'" in r.stdout
+    assert "'python-voiceio[desktop,sherpa]==1.24.8'" in r.stdout
 
 
 def test_version_pin_on_arch_refuses_the_aur_and_pins_python(env):
@@ -250,7 +250,7 @@ def test_version_pin_on_arch_refuses_the_aur_and_pins_python(env):
             extra={"VOICEIO_AUR_JSON": str(aur)})
     assert r.returncode == 0, r.stderr
     assert "AUR can't install a pinned release (v1.24.8)" in r.stdout
-    assert "yay -S" not in r.stdout and "'python-voiceio[desktop]==1.24.8'" in r.stdout
+    assert "yay -S" not in r.stdout and "'python-voiceio[desktop,sherpa]==1.24.8'" in r.stdout
 
 
 def test_rpm_without_an_rpm_keeps_the_pin(env):
@@ -564,7 +564,7 @@ def test_an_existing_install_and_a_different_pin(env, have, ok):
         assert r.returncode == 0 and "v1.24.8 is already installed" in r.stdout
     else:
         assert r.returncode == 1 and "voiceio 1.25.1 is already installed" in r.stderr
-        assert "uv tool install --python '>=3.11,<3.15' 'python-voiceio[desktop]==1.24.8'" in r.stderr
+        assert "uv tool install --python '>=3.11,<3.15' 'python-voiceio[desktop,sherpa]==1.24.8'" in r.stderr
 
 
 @pytest.mark.parametrize("help_text", ["Usage: wget [-cqS] [-O FILE] URL", "  --https-only"])

@@ -508,7 +508,13 @@ def test_wizard_offers_parakeet_first_only_where_it_can_bias(monkeypatch):
     choices = speech.model_choices("en")
     assert choices[0][0] == catalog.PARAKEET and speech.default_choice(choices) == 0
     assert not any("recommended" in c[2] for c in choices[1:])
-    assert speech.model_choices("es") is speech.MODELS
+    # Every other language v3 speaks gets v3, as `default_model` says; the rest Whisper.
+    for language in catalog.PARAKEET_V3_LANGUAGES - {"en"}:
+        choices = speech.model_choices(language)
+        assert choices[0][0] == catalog.PARAKEET_V3 == catalog.default_model(language)
+        assert speech.default_choice(choices) == 0
+    for language in ("ja", "auto"):
+        assert speech.model_choices(language) is speech.MODELS
 
 
 def test_download_accepts_any_pinned_sha256(monkeypatch, tmp_path):

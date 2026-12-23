@@ -18,10 +18,12 @@ MODELS = [
     ("large-v3-turbo", "1.6 GB", "Top accuracy, needs a GPU or batch mode"),
 ]
 
-# Offered (and preselected) only where it can run with vocabulary biasing:
-# English, with a sherpa-onnx that has the NeMo TDT beam-search fix.
+# Offered (and preselected) only where it can run with vocabulary biasing: with
+# a sherpa-onnx that has the NeMo TDT beam-search fix. v2 is English only.
 PARAKEET_CHOICE = ("parakeet-tdt-0.6b-v2", "480 MB",
                    "Fastest, best on names; English only (recommended)")
+PARAKEET_V3_CHOICE = ("parakeet-tdt-0.6b-v3", "490 MB",
+                      "Fastest, best on names; 25 European languages (recommended)")
 # The same model where the wizard can install that sherpa-onnx first
 # (`voiceio models sherpa`'s installer). ~16 MB: sherpa-onnx + sherpa-onnx-core
 # wheels for Linux x86_64 (2.0.3 on PyPI).
@@ -49,8 +51,9 @@ def model_choices(language: str = "en", *, offer_install: bool = False,
     extra: list[tuple[str, str, str]] = []
     if cohere_features().usable and (not language or language == "auto" or language in COHERE_LANGUAGES):
         extra.append(COHERE_CHOICE)
-    if default_model(language) == PARAKEET_CHOICE[0]:
-        first = PARAKEET_CHOICE
+    stock = {c[0]: c for c in (PARAKEET_CHOICE, PARAKEET_V3_CHOICE)}
+    if default_model(language) in stock:
+        first = stock[default_model(language)]
     elif offer_install and language == "en" and _can_offer_sherpa_install():
         first = PARAKEET_INSTALL_CHOICE
     else:
@@ -70,7 +73,7 @@ def _can_offer_sherpa_install() -> bool:
 
 def default_choice(choices: list[tuple[str, str, str]]) -> int:
     from voiceio.setup.ui import _index_of
-    return 0 if choices[0][0] in (COHERE_CHOICE[0], PARAKEET_CHOICE[0]) else _index_of(choices, "small", 2)
+    return 0 if choices[0][0] in (COHERE_CHOICE[0], PARAKEET_CHOICE[0], PARAKEET_V3_CHOICE[0]) else _index_of(choices, "small", 2)
 
 
 def _install_sherpa() -> bool:

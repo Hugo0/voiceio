@@ -236,8 +236,8 @@ def cmd_upgrade(args: argparse.Namespace) -> None:
 
 
 # `uv tool upgrade` keeps the requirement the tool was installed with
-# (`python-voiceio[desktop]==1.24.8`); installing again replaces it.
-UV_UNPIN = "uv tool install --python '>=3.11,<3.15' 'python-voiceio[desktop]'"
+# (`python-voiceio[desktop,sherpa]==1.24.8`); installing again replaces it.
+UV_UNPIN = "uv tool install --python '>=3.11,<3.15' 'python-voiceio[desktop,sherpa]'"
 
 
 def installed_version() -> str | None:

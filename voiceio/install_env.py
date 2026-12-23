@@ -1,6 +1,6 @@
 """Where this voiceio install lives, and whether it will still be there tomorrow.
 
-`uvx 'python-voiceio[desktop]'` runs voiceio from a throwaway environment in
+`uvx 'python-voiceio[desktop,sherpa]'` runs voiceio from a throwaway environment in
 uv's cache (``~/.cache/uv/archive-v0/<hash>/``). uv deletes it on
 ``uv cache clean`` / ``uv cache prune`` or when a newer version is resolved, so
 a systemd unit, IBus launcher or ~/.local/bin link that points there breaks
@@ -13,8 +13,8 @@ import os
 import sys
 from pathlib import Path
 
-UV_TOOL_INSTALL = "uv tool install 'python-voiceio[desktop]'"
-PIPX_INSTALL = "pipx install 'python-voiceio[desktop]'"
+UV_TOOL_INSTALL = "uv tool install 'python-voiceio[desktop,sherpa]'"
+PIPX_INSTALL = "pipx install 'python-voiceio[desktop,sherpa]'"
 
 # The Cache Directory Tagging Specification (bford.info/cachedir): a directory
 # holding this file, with this first line, is a cache whose contents may be
