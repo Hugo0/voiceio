@@ -10,7 +10,8 @@ uses only names that old and new versions share. Three modes:
         delivers 100 ms chunks at real time, room noise or a clip) and, with
         BENCH_TYPER=1, the typer (one that notes when text would appear).
         BENCH_TYPER=real keeps the typer and notes each of its calls.
-        Reads commands on stdin: `play <wav>`.
+        Reads commands on stdin: `play <wav>`, `memory` (an event that says
+        where this process's memory is) and `trim` (malloc_trim, then the same).
     probe.py decode OUT MODEL ROWS
         Final-quality decode of each clip through Engine.transcribe. With
         BENCH_VOCABULARY=FILE, biased with that word list.
@@ -243,6 +244,37 @@ def after_import(name: str, fn) -> None:
     sys.meta_path.insert(0, Finder())
 
 
+def memory_parts() -> dict:
+    """This process's memory in MB. "private": what only it uses, in RAM or
+    swapped out. "malloc": what malloc took from the system, "malloc_free" the
+    part of it no one uses now. "python": live Python objects (a count)."""
+    import ctypes
+    import gc
+    import re
+    import tempfile
+    out = dict.fromkeys(("rss", "private", "swap"), 0.0)
+    with open("/proc/self/smaps_rollup") as f:
+        for line in f:
+            name, _, rest = line.partition(":")
+            for key, names in (("rss", ("Rss",)), ("swap", ("Swap",)),
+                               ("private", ("Private_Clean", "Private_Dirty", "Swap"))):
+                if name in names:
+                    out[key] += int(rest.split()[0]) / 1024
+    libc = ctypes.CDLL(None)
+    libc.fopen.restype = ctypes.c_void_p
+    with tempfile.NamedTemporaryFile("r") as f:
+        stream = ctypes.c_void_p(libc.fopen(f.name.encode(), b"w"))
+        libc.malloc_info(0, stream)
+        libc.fclose(stream)
+        total = f.read().rpartition("</heap>")[2]   # the sums over all pools
+    sizes = {k: int(v) / 2**20 for k, v in re.findall(
+        r'type="(fast|rest|mmap|current)" (?:count="\d+" )?size="(\d+)"', total)}
+    out.update(malloc=sizes["current"] + sizes["mmap"], malloc_mmap=sizes["mmap"],
+               malloc_free=sizes["fast"] + sizes["rest"])
+    return {**{k: round(v, 1) for k, v in out.items()}, "python": len(gc.get_objects()),
+            "threads": threading.active_count()}
+
+
 def daemon(events: str, argv: list[str]) -> None:
     emit = Events(events)
     emit("python")
@@ -283,6 +315,11 @@ def daemon(events: str, argv: list[str]) -> None:
             cmd, _, arg = line.strip().partition(" ")
             if cmd == "play":
                 mic.play(arg)
+            elif cmd in ("memory", "trim"):
+                if cmd == "trim":
+                    import ctypes
+                    ctypes.CDLL(None).malloc_trim(0)
+                emit("memory", after=cmd, **memory_parts())
     threading.Thread(target=commands, daemon=True).start()
 
     sys.argv = ["voiceio", "run", *argv]

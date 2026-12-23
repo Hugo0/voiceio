@@ -8,7 +8,7 @@
     python scripts/bench/suite.py show ab.json
 
 What it measures (`--suite` picks some; the default is all but names,
-screen, server and conversation):
+screen, soak, server and conversation):
 
     start     `voiceio run` until the hotkey works, split into its steps, as
               an X11 session and as a Wayland session that types with ydotool
@@ -24,7 +24,10 @@ screen, server and conversation):
               pressing it (tap), to the last letter that changed in the
               window, split into recording tail, decoding and typing. Needs a
               running display server: X11 (xdotool, python3-tk) or sway (foot,
-              wtype)
+              wtype). X11 without a window manager cannot say which window has
+              focus, and then typed words are not corrected while speaking
+    soak      many short dictations (--soak) through one daemon: does its
+              memory level off, and which part of it grows
     idle      CPU, wake-ups and helper processes started per minute while
               nobody dictates
     accuracy  one-shot decodes: word error rate, punctuation and casing
@@ -83,9 +86,9 @@ RATE = 16000
 SITES = ("https://www.openslr.org", "https://openslr.elda.org")   # the second is its EU mirror
 AUDIO = "/resources/31/dev-clean-2.tar.gz"
 TEXT = "/resources/145/manifests.tar.gz"
-SUITES = ("start", "toggle", "dictate", "idle", "accuracy", "cleanup", "names", "screen", "server",
-          "conversation")
-DEFAULT_SUITES = SUITES[:-4]
+SUITES = ("start", "toggle", "dictate", "idle", "accuracy", "cleanup", "names", "screen", "soak",
+          "server", "conversation")
+DEFAULT_SUITES = SUITES[:-5]
 READY_TIMEOUT = 300.0
 STOPS = {"at once": 0.15, "after a pause": 1.5}     # seconds from the last sample to the press
 
@@ -356,6 +359,12 @@ class Daemon:
     def play(self, wav: str) -> None:
         self.proc.stdin.write(f"play {wav}\n")
         self.proc.stdin.flush()
+
+    def memory(self, command: str = "memory") -> dict:
+        asked = time.monotonic()
+        self.proc.stdin.write(command + "\n")
+        self.proc.stdin.flush()
+        return self.wait("memory", after=asked)
 
     def pids(self) -> list[int]:
         return _family(self.proc.pid)
@@ -644,6 +653,7 @@ def suite_screen(arms: list[Arm], a) -> dict:
     """Two ways to stop, both 150 ms after the last sample of speech: "hold"
     lets go of a held hotkey (the recording then goes on for
     hotkey.release_tail_ms), "tap" presses it again."""
+    from voiceio import focus
     from voiceio.learn import metrics
     rows = _pick_dictations(_rows(a.data / "dictations"), a.dictations)
     part, parts = map(int, a.part.split("/"))
@@ -651,6 +661,8 @@ def suite_screen(arms: list[Arm], a) -> dict:
     display, command = _display()
     folder = Path(tempfile.mkdtemp(prefix="vio-win-"))
     window = Window(command, folder)
+    known = focus.focused_identity() is not None
+    print(f"  voiceio {'can' if known else 'cannot'} tell which window has focus", flush=True)
     boxes = {arm.label: Sandbox(arm, a.model, display=display) for arm in arms}
     daemons = {label: Daemon(box, typer="real") for label, box in boxes.items()}
     runs: dict = {arm.label: [] for arm in arms}
@@ -710,11 +722,60 @@ def suite_screen(arms: list[Arm], a) -> dict:
                               for what in ("speech_to_screen", "key_to_screen", "key_to_typing",
                                            "typing", "typed", "deleted")}
                       for style in ("hold", "tap")}
+        out[label]["focus_known"] = known
         out[label]["wer"] = round(sum(r["errors"] for r in rs)
                                   / max(1, sum(r["ref_words"] for r in rs)), 4)
         out[label]["runs"] = [{k: round(v, 3) if isinstance(v, float) else v
                                for k, v in r.items()} for r in rs]
     return out
+
+
+def suite_soak(arms: list[Arm], a) -> dict:
+    """Single sentences, every one of them in turn, then again. The arms run
+    side by side, each in its own process, and stop 150 ms after the speech."""
+    rows = _rows(a.data / "utterances")
+    boxes = {arm.label: Sandbox(arm, a.model) for arm in arms}
+    daemons = {label: Daemon(box, typer="1") for label, box in boxes.items()}
+    seen: dict = {arm.label: [] for arm in arms}
+    spoken = 0.0
+    t0 = time.monotonic()
+
+    def note(i: int, command: str = "memory") -> None:
+        for label, d in daemons.items():
+            parts = {k: v for k, v in d.memory(command).items() if k not in ("t", "event")}
+            seen[label].append({"dictations": i, "minutes": round((time.monotonic() - t0) / 60, 1),
+                                "speech_min": round(spoken / 60, 1), **parts,
+                                "all_processes": _memory_mb(d.pids())})
+            print(f"  {label} {seen[label][-1]}", flush=True)
+    try:
+        for d in daemons.values():
+            d.wait("hotkeys")
+        time.sleep(3)
+        note(0)
+        for i in range(a.soak):
+            row = rows[i % len(rows)]
+            spoken += row["secs"]
+            begun = {label: d.send("toggle") for label, d in daemons.items()}
+            for label, d in daemons.items():
+                d.wait_state("recording")
+                d.play(row["file_name"])
+            for label, d in daemons.items():
+                d.wait("speech_end", after=begun[label])
+            time.sleep(0.15)
+            stop = {label: d.send("toggle") for label, d in daemons.items()}
+            for d in daemons.values():
+                d.wait_state("idle")
+            time.sleep(max(0.0, max(stop.values()) + 1.2 - time.monotonic()))
+            if (i + 1) % 10 == 0:
+                note(i + 1)
+        note(a.soak, "trim")
+    finally:
+        for d in daemons.values():
+            d.stop()
+        for box in boxes.values():
+            box.close()
+    return {label: {"start_mb": rs[0]["private"], "end_mb": rs[-2]["private"],
+                    "after_trim_mb": rs[-1]["private"], "samples": rs} for label, rs in seen.items()}
 
 
 def suite_idle(arms: list[Arm], a) -> dict:
@@ -1200,6 +1261,7 @@ def main() -> None:
     r.add_argument("--utterances", type=int, default=100, help="clips scored for accuracy")
     r.add_argument("--names", default="names.json", help="sentences and word list of the names suite; "
                    "names_held_out.json has others, for a rule that was chosen on names.json")
+    r.add_argument("--soak", type=int, default=300, help="dictations of the soak suite")
     r.add_argument("--idle-secs", type=float, default=60.0)
     r.add_argument("--tts", default="espeak", help="[server] tts engine")
     s = sub.add_parser("show", help="print result files as text")
@@ -1210,7 +1272,7 @@ def main() -> None:
     elif a.cmd == "show":
         print("\n\n".join(show(json.loads(Path(f).read_text())) for f in a.files))
     else:
-        if {"dictate", "accuracy", "screen", "server"} & set(a.suite or DEFAULT_SUITES):
+        if {"dictate", "accuracy", "screen", "soak", "server"} & set(a.suite or DEFAULT_SUITES):
             fetch(a.data, max(200, a.utterances))
         run(a)
 
