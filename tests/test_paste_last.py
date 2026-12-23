@@ -64,6 +64,30 @@ def test_paste_last_with_ibus_pastes_from_the_clipboard():
     vio._typers.type_with_fallback.assert_not_called()
 
 
+@pytest.mark.parametrize("answers,typed,notes", [
+    (["password"], [], 1),
+    (["unfocused", "password"], [], 1),     # the field says so a moment after the focus
+    (["password", "focused"], ["hello again"], 0),      # what the engine still had from before
+    (["focused"], ["hello again"], 0),
+])
+def test_paste_last_asks_the_text_field(monkeypatch, answers, typed, notes):
+    from voiceio.typers.ibus import IBusTyper
+    vio, told, sent = _make_app("ibus"), [], []
+    typer, left = IBusTyper(), list(answers)
+    vio._typers.typer = typer
+    monkeypatch.setattr("voiceio.typers.ibus.ask_engine",
+                        lambda query, secs: left.pop(0) if len(left) > 1 else left[0])
+    monkeypatch.setattr(typer, "_copy_to_clipboard", lambda text: True)
+    monkeypatch.setattr(typer, "_send", lambda msg: msg.startswith("commit:") and sent.append(msg[7:]) or True)
+    monkeypatch.setattr("voiceio.feedback.notify", lambda title, body, **k: told.append(body))
+    vio._type_again("hello again")
+    assert (sent, len(told)) == (typed, notes)
+    assert vio._undelivered == ("" if typed else "hello again")
+    vio._typers.clipboard_fallback.assert_not_called()
+    vio._typers.begin.assert_called_once()      # the engine hears of the field only with the input source
+    vio._typers.end.assert_called_once()
+
+
 @pytest.mark.parametrize("state", [_State.RECORDING, _State.FINALIZING])
 def test_paste_last_waits_out_a_dictation(state):
     _dictate("hello again")

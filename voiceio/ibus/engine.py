@@ -33,7 +33,7 @@ from voiceio.ibus import (
 )
 from voiceio.ibus.joining import join
 from voiceio.ibus.pending import PendingBuffer
-from voiceio.ibus.textlimit import COMMIT_GAP_MS, split_utf8, tail_utf8
+from voiceio.ibus.textlimit import COMMIT_GAP_MS, TAIL_WAIT_SECS, split_utf8, tail_utf8
 
 log = logging.getLogger(__name__)
 
@@ -138,31 +138,46 @@ class VoiceIOEngine(IBus.Engine):
         own idle handler, and a second commit before that *replaces* the
         first — committing chunks back to back delivered only the last one
         (a long dictation pasted as its final ~2KB).
+
+        Focus may flicker meanwhile: the rest waits for it, up to
+        TAIL_WAIT_SECS, and never goes into a password field. "tail?" tells
+        the daemon how it went.
         """
+        global _tail
+        _tail = "done"
         self.clear()
         if self._purpose in _SECRET:
             log.warning("Not typing into a password field")
+            _tail = "password"
             return
         chunks = split_utf8(self._joined(text))
         if not chunks:
             return
         self._around = ("", "")   # until the app sends what it is now
         self.commit_text(IBus.Text.new_from_string(chunks[0]))
-        rest = iter(chunks[1:])
-        focus = self._focus_count
+        rest = chunks[1:]
+        focus, waits = self._focus_count, int(TAIL_WAIT_SECS * 1000 / COMMIT_GAP_MS)
 
         def next_chunk() -> bool:
-            chunk = next(rest, None)
-            if chunk is None:
+            global _tail
+            nonlocal focus, waits
+            if not rest:
+                _tail = "done"
                 return False
-            # The rest is for the field that got the start, and never for a password.
-            if self._focus_count != focus or self._purpose in _SECRET:
+            moved, focus = self._focus_count != focus, self._focus_count
+            if (moved or not self._focused) and waits > 0:
+                # Also right after it came back: what the field is for comes later.
+                waits -= 1
+                return True
+            if not self._focused or self._purpose in _SECRET:
                 log.warning("Focus moved: the rest of a long text is not typed")
+                _tail = "unfinished"
                 return False
-            self.commit_text(IBus.Text.new_from_string(chunk))
+            self.commit_text(IBus.Text.new_from_string(rest.pop(0)))
             return True
 
         if len(chunks) > 1:
+            _tail = "typing"
             GLib.timeout_add(COMMIT_GAP_MS, next_chunk)
 
     def clear(self) -> None:
@@ -216,6 +231,8 @@ _engine: VoiceIOEngine | None = None
 # The dictation language, when the text is to continue what is before the cursor
 # ([output] continue_sentence). Sent before every dictation, "" = off.
 _continue_in = ""
+# The last commit: "typing" (more chunks to come), "done", "unfinished" or "password".
+_tail = "done"
 # Commands that arrived before the engine instance existed. Stale entries are
 # dropped and the whole buffer is cleared on engine creation (see PendingBuffer).
 _pending = PendingBuffer()
@@ -244,7 +261,7 @@ _stopping = threading.Event()
 
 def _socket_listener(mainloop: GLib.MainLoop, stopping: threading.Event = _stopping) -> None:
     """Listen for commands on Unix DGRAM socket. Runs in a thread."""
-    global _bound_ino, _continue_in
+    global _bound_ino, _continue_in, _tail
     try:
         SOCKET_PATH.unlink(missing_ok=True)
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
@@ -294,6 +311,14 @@ def _socket_listener(mainloop: GLib.MainLoop, stopping: threading.Event = _stopp
                     pass
             continue
 
+        if msg == "tail?":
+            if addr:
+                try:
+                    sock.sendto(_tail.encode(), addr)
+                except OSError:
+                    pass
+            continue
+
         if msg == "app?":
             # D-Bus calls: not on this thread, which must keep answering pings.
             if addr:
@@ -305,6 +330,9 @@ def _socket_listener(mainloop: GLib.MainLoop, stopping: threading.Event = _stopp
             if body and _engine is not None:   # it may have had its focus-in already
                 GLib.idle_add(lambda engine: engine.get_surrounding_text() and False, _engine)
             continue
+
+        if kind == "commit":
+            _tail = "typing"    # until the engine has done it
 
         # Dispatch to engine on GLib main thread
         GLib.idle_add(_handle_command, msg)

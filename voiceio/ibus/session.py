@@ -561,7 +561,7 @@ class IBusSession:
 
         # Back to dormancy — unless a recording claimed the source while we
         # were spawning: yanking it now would kill that recording's preedit.
-        if self._is_idle():
+        if self._is_idle() and self._wanted is None:    # paste-last claims it while idle
             sources.return_to(dormant)
             log.info("VoiceIO IBus engine ready (dormant until recording)")
         else:

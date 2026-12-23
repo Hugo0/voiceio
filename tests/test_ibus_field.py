@@ -124,29 +124,81 @@ def test_focus_moving_to_a_password_field_during_the_copy(served, monkeypatch):
     assert (served.out, pasted, typer.refused) == ([], [], True)
 
 
-@pytest.mark.parametrize("move", [
-    lambda engine: engine.do_set_content_type(8, 0),
-    lambda engine: (engine.do_focus_out(), engine.do_focus_in()),
-], ids=["password", "another field"])
-def test_the_rest_of_a_long_text_stays_out_of_another_field(module, move):
-    engine, timers = module._engine, module.GLib.timers
+LONG = " ".join(f"word{i}" for i in range(900))
+
+
+def _ticks(module, most=40):
+    """Run the timer until it stops; how often it ran."""
+    timer = module.GLib.timers.pop()
+    return next((n for n in range(1, most) if not timer()), most)
+
+
+def test_a_flicker_of_the_focus_only_delays_the_rest_of_a_long_text(module):
+    engine = module._engine
     engine.do_focus_in()
-    engine.commit("word " * 1500)
-    assert timers[0]() and len(engine.out) == 2
+    engine.commit(LONG)
+    engine.do_focus_out()
+    timer = module.GLib.timers[0]
+    assert all(timer() for _ in range(5)) and len(engine.out) == 1 and module._tail == "typing"
+    engine.do_focus_in()
+    _ticks(module)
+    assert "".join(text for _, text in engine.out) == LONG and module._tail == "done"
+
+
+@pytest.mark.parametrize("move,most", [
+    (lambda engine: engine.do_set_content_type(8, 0), 1),
+    (lambda engine: (engine.do_focus_out(), engine.do_focus_in(), engine.do_set_content_type(8, 0)), 2),
+    (lambda engine: engine.do_focus_out(), 11),     # and it does not come back
+], ids=["password", "into a password field", "gone"])
+def test_the_rest_of_a_long_text_stops_and_says_so(module, move, most):
+    engine = module._engine
+    engine.do_focus_in()
+    engine.commit(LONG)
     move(engine)
-    assert not timers[0]() and len(engine.out) == 2
+    assert _ticks(module) == most
+    assert len(engine.out) == 1 and module._tail == "unfinished"
 
 
-def test_a_deaf_engine_costs_half_a_second_not_a_whole_one(monkeypatch):
-    asked = []
+@pytest.mark.parametrize("answers,unfinished,refused", [
+    (["typing", "done"], False, False), (["typing", "unfinished"], True, False),
+    (["password"], False, True), ([None], False, False)])
+def test_the_typer_waits_for_the_rest_of_a_long_text(monkeypatch, answers, unfinished, refused):
+    typer, tail = IBusTyper(), iter(answers)
+    monkeypatch.setattr("voiceio.typers.ibus.ask_engine",
+                        lambda query, secs: "focused" if query == "focus?" else next(tail))
+    monkeypatch.setattr("voiceio.typers.ibus.time.sleep", lambda secs: None)
+    monkeypatch.setattr(typer, "_copy_to_clipboard", lambda text: True)
+    monkeypatch.setattr(typer, "_send", lambda msg: True)
+    typer.commit_text(LONG)
+    assert (typer.unfinished, typer.refused) == (unfinished, refused)
+    assert next(tail, "over") == "over"
+    typer.commit_text("short")
+    assert not typer.unfinished and not typer.refused
+
+
+@pytest.mark.parametrize("before_the_model", [False, True])
+def test_a_deaf_engine_is_waited_for_once(monkeypatch, before_the_model):
+    asked, pasted = [], []
     monkeypatch.setattr("voiceio.typers.ibus.ask_engine", lambda query, secs: asked.append(secs))
-    clock = iter([0.0, 0.5])
-    monkeypatch.setattr("voiceio.typers.ibus.time.monotonic", lambda: next(clock))
     typer = IBusTyper()
     monkeypatch.setattr(typer, "_copy_to_clipboard", lambda text: True)
-    monkeypatch.setattr(typer, "_simulate_paste", lambda: None)
+    monkeypatch.setattr(typer, "_simulate_paste", lambda: pasted.append(1))
+    if before_the_model:
+        typer.into_password_field()
     typer.commit_text("hello")
-    assert asked == [0.5]
+    assert asked == ([0.5, 0.2] if before_the_model else [0.3, 0.2]) and pasted
+    assert typer.into_password_field() is False     # the next one asks again, in full
+    assert asked[-1] == 0.5
+
+
+def test_an_engine_that_wakes_up_during_the_copy_is_heard(monkeypatch):
+    answers = iter([None, "password"])
+    monkeypatch.setattr("voiceio.typers.ibus.ask_engine", lambda query, secs: next(answers))
+    typer = IBusTyper()
+    monkeypatch.setattr(typer, "_copy_to_clipboard", lambda text: True)
+    monkeypatch.setattr(typer, "_simulate_paste", lambda: pytest.fail("pasted"))
+    typer.commit_text("hello")
+    assert typer.refused
 
 
 def test_a_field_that_says_so_a_moment_after_the_focus_is_still_seen(served):

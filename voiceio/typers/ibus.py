@@ -10,13 +10,14 @@ import time
 
 from voiceio.backends import ProbeResult
 from voiceio.ibus import SOCKET_PATH, ask_engine, install
-from voiceio.ibus.textlimit import commit_secs
+from voiceio.ibus.textlimit import COMMIT_GAP_MS, TAIL_WAIT_SECS, commit_secs
 from voiceio.typers import paste
 from voiceio.typers.ydotool import ydotoold_running
 
 log = logging.getLogger(__name__)
 PING_TIMEOUT = 2.0
-FIELD_SECS = 0.5    # in all, for what one commit asks about the text field
+FIELD_SECS = 0.5    # in all, for what one commit asks about the text field,
+LAST_ASK_SECS = 0.2     # of which this much is left for after the clipboard copy
 
 
 class IBusTyper:
@@ -31,6 +32,9 @@ class IBusTyper:
     name = "ibus"
     # The last text was for a password field and went nowhere.
     refused = False
+    # Of the last, long text only the start was typed: focus went away.
+    unfinished = False
+    _unanswered = False     # the last question got no answer in time
 
     # A healthy IBus setup does not change under our feet, and the full probe
     # spawns ~3 subprocesses. The health watchdog calls probe() every 10s, so
@@ -136,7 +140,25 @@ class IBusTyper:
     def _field(self, secs: float) -> str:
         """The text field with the focus: "focused", "unfocused" (not one the
         engine reaches), "password", or "" without an answer in `secs`."""
-        return (ask_engine("focus?", secs) if secs > 0 else None) or ""
+        answer = ask_engine("focus?", secs) or ""
+        self._unanswered = not answer
+        return answer
+
+    def claimed_field(self) -> str:
+        """The field, just after our engine was given the input source: it may
+        have to start, then hears of the focus, and a moment later what the
+        field is for. So: the answer that stays the same for a moment."""
+        start = since = time.monotonic()
+        last, limit = "", 4.0
+        while True:
+            answer, now = self._field(FIELD_SECS), time.monotonic()
+            if answer != last:
+                if not last:
+                    limit = now - start + 1.5
+                last, since = answer, now
+            if now - start >= limit or answer in ("focused", "password") and now - since >= 0.3:
+                return answer
+            time.sleep(0.05)
 
     def into_password_field(self, wait: float = 0.0) -> bool:
         """The focused field asks for a password. A field that just got focus
@@ -152,6 +174,7 @@ class IBusTyper:
     def prepare(self) -> None:
         """At the start of a dictation: tell the engine, which may be a new one,
         or an old one that was told otherwise."""
+        self.refused = self.unfinished = False
         self._send(f"continue:{self._continue}")
 
     def update_preedit(self, text: str) -> None:
@@ -178,12 +201,12 @@ class IBusTyper:
         pastes whatever was on the clipboard before. A password field gets
         neither, whether focus was there already or moved there meanwhile.
         """
-        t0 = time.monotonic()
-        field = self._field(FIELD_SECS)
-        left = FIELD_SECS - (time.monotonic() - t0)
+        self.unfinished = False
+        # An engine that just gave no answer (before the model) is not waited for again.
+        field = "" if self._unanswered else self._field(FIELD_SECS - LAST_ASK_SECS)
         copied = field != "password" and self._copy_to_clipboard(text)
         if field != "password":     # the copy takes a moment, and may move the focus
-            field = self._field(left)
+            field = self._field(LAST_ASK_SECS)
         self.refused = field == "password"
         if self.refused:
             log.warning("Not typing into a password field")
@@ -194,7 +217,10 @@ class IBusTyper:
         if field == "focused" and self._send(f"commit:{text}"):
             # A long note goes out in timed chunks; returning early would let
             # the caller restore the input source while the tail is pending.
-            time.sleep(commit_secs(text))
+            secs = commit_secs(text)
+            time.sleep(secs)
+            tail = self._tail() if secs else "done"
+            self.unfinished, self.refused = tail == "unfinished", tail == "password"
             return
         if not copied:
             # No paste, so a commit cannot double up: try it anyway, in
@@ -205,6 +231,23 @@ class IBusTyper:
             return
         self._send("clear")   # no preview left behind
         self._simulate_paste()
+
+    def _tail(self) -> str:
+        """How a long text ended, once it has, for its rest waits for the
+        focus: "done", "unfinished", or "password": none of it was typed."""
+        until = time.monotonic() + TAIL_WAIT_SECS + FIELD_SECS
+        waited = False
+        while (answer := ask_engine("tail?", LAST_ASK_SECS)) == "typing" and time.monotonic() < until:
+            waited = True
+            time.sleep(0.05)
+        if waited:      # for the app to take the last chunk
+            time.sleep(COMMIT_GAP_MS / 1000)
+        if answer == "typing":
+            answer = "unfinished"
+        if answer in ("unfinished", "password"):
+            log.warning("A long text was not (all) typed: %s", answer)
+            return answer
+        return "done"       # or an older engine, which does not say
 
     def clear_preedit(self) -> None:
         self._send("clear")

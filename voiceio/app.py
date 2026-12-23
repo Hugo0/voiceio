@@ -694,8 +694,8 @@ class VoiceIO:
             from voiceio import retention
             retention.discard_audio(extra["audio"])
 
-    # Decoded text that reached neither the app nor (history off, disk full)
-    # maybe the history file. In memory only, until a later dictation is
+    # Decoded text that did not (all) reach the app nor (a password field,
+    # history off, disk full) maybe the history file. In memory only, until a later dictation is
     # delivered: the notification promises that paste-last types it.
     _undelivered: str = ""
     _app_lookups: dict = {}
@@ -714,18 +714,50 @@ class VoiceIO:
             self._output_thread(self._type_again, text)
 
     def _type_again(self, text: str) -> None:
-        # IBus commits only while a recording holds the input source; idle,
-        # paste it instead (clipboard copy + the paste chord).
-        typer = self._typers.clipboard_fallback() if self._typers.typer.name == "ibus" else None
+        # The IBus engine knows the text field only while it has the input
+        # source. A password field gets nothing; what the engine does not
+        # reach gets a paste (clipboard copy + the paste chord).
+        typer, rid = self._typers.typer, self._recording
+        ibus = typer.name == "ibus"
+        self._typers.begin(rid)
         try:
-            if typer is not None:
+            field = typer.claimed_field() if ibus else ""
+            if field == "password":
+                self._undelivered = text
+                self._notify_refused()
+                return
+            paste = self._typers.clipboard_fallback() if ibus and field != "focused" else None
+            if field == "focused":
+                typer.prepare()
                 typer.type_text(text)
+                if self._not_all_typed(typer, text):
+                    return
+            elif paste is not None:
+                paste.type_text(text)
             else:
                 self._typers.type_with_fallback(text)
             log.info("paste-last: typed %s", describe_transcript(text))
         except Exception:
             log.exception("paste-last failed")
             self._copy_untyped(text)
+        finally:
+            self._typers.end(rid)
+
+    def _not_all_typed(self, typer, text: str) -> bool:
+        """The typer reached a password field, or lost the focus halfway: keep
+        the text for paste-last, and say so."""
+        refused = getattr(typer, "refused", False) is True
+        if not refused and getattr(typer, "unfinished", False) is not True:
+            return False
+        self._undelivered = text
+        if refused:
+            self._notify_refused()
+        else:
+            from voiceio import feedback
+            feedback.notify("VoiceIO: the focus moved while typing",
+                            "Only part of your text was typed; `voiceio paste-last` types all of it.",
+                            urgent=True)
+        return True
 
     def _revive_mic(self, rid: int) -> None:
         """The mic stream died mid-recording (real audio, then exact zeros):
@@ -1370,15 +1402,17 @@ class VoiceIO:
                 return
             if text:
                 delivered = self._type_batch(text) if session is None else not session.delivery_failed
-                refused = getattr(self._typers.typer, "refused", False) is True
-                self._undelivered = text if refused or not delivered else ""
+                self._undelivered = "" if delivered else text
                 if not delivered:
                     extra["delivery_failed"] = True
                     self._notify_delivery_failed()
-                elif refused:
-                    private = True
-                    self._notify_refused()
-                if not refused and (delivered or session is not None):
+                elif (self._not_all_typed(self._typers.typer, text)
+                        and self._typers.typer.refused is True):
+                    # Maybe a password: in memory only.
+                    self._discard_cancelled_audio(extra)
+                    log.info("Dictation refused by a password field: not kept")
+                    return
+                if delivered or session is not None:
                     self._copy_result_async(text)
                     self._play_feedback(text)
                 extra["latency"] = latency = dict(result.latency)
@@ -1502,10 +1536,9 @@ class VoiceIO:
 
     def _notify_refused(self) -> None:
         from voiceio import feedback
-        kept = "in the history" if self.cfg.history.enabled else "kept until your next dictation"
         feedback.notify("VoiceIO: not typed into the password field",
-                        f"Your words are {kept}. `voiceio paste-last` types them where you want.",
-                        urgent=True)
+                        "Your words are kept until your next dictation; "
+                        "`voiceio paste-last` types them where you want.", urgent=True)
 
     def _end_recording(self, rid: int) -> None:
         """A dictation is over: delivered, saved to history, or cancelled.

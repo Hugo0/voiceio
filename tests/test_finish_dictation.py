@@ -187,13 +187,23 @@ def test_the_early_copy_is_only_for_the_live_clipboard(monkeypatch):
     assert "copy hel" not in _Run(monkeypatch, True, clipboard="final").did
 
 
-def test_a_refused_text_is_kept_for_paste_last_and_the_user_told(monkeypatch, streaming):
+def test_a_refused_text_is_kept_in_memory_only(monkeypatch, streaming):
     notes = []
     monkeypatch.setattr("voiceio.feedback.notify", lambda *a, **k: notes.append(a))
     r = _Run(monkeypatch, streaming, clipboard="final",
              before=lambda vio: setattr(vio._typers.typer, "refused", True))
-    assert r.vio._undelivered == "hello there" and r.kept[0]["private"] is True
-    assert "copy hello there" not in r.did and "notify" not in r.did
+    assert r.vio._undelivered == "hello there" and not r.kept
+    assert "discard a.wav" in r.did and not {"copy hello there", "notify", "trace"} & set(r.did)
     ((title, body),) = notes
-    assert "password" in title and "history" in body and "paste-last" in body
+    assert "password" in title and "until your next dictation" in body and "paste-last" in body
     assert "hello" not in title + body
+
+
+def test_a_text_typed_in_part_is_kept_and_told(monkeypatch, streaming):
+    notes = []
+    monkeypatch.setattr("voiceio.feedback.notify", lambda *a, **k: notes.append(a))
+    def lost_focus(vio):
+        vio._typers.typer.refused, vio._typers.typer.unfinished = False, True
+    r = _Run(monkeypatch, streaming, before=lost_focus)
+    assert r.vio._undelivered == "hello there" and len(r.kept) == 1
+    assert [body for _, body in notes] == ["Only part of your text was typed; `voiceio paste-last` types all of it."]

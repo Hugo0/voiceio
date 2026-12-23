@@ -35,6 +35,7 @@ class _Recorder:
 
     _purpose = 0
     _focus_count = 0
+    _focused = True
 
     def _joined(self, text: str) -> str:
         return text

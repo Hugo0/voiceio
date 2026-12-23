@@ -18,6 +18,8 @@ TRUNCATION_MARK = "… "
 # not extended, by the next one, and a busy Chromium/Electron window took
 # longer than the 40 ms this used to be: long notes landed as their last chunk.
 COMMIT_GAP_MS = 150
+# How long the rest of a long text waits for the focus to come back.
+TAIL_WAIT_SECS = 1.5
 
 
 def commit_secs(text: str) -> float:
