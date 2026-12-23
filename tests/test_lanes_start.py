@@ -279,7 +279,53 @@ def test_a_crash_after_the_warm_up_does_not_wait_for_another(monkeypatch):
     """A restart in the middle of a dictation is ready when the model is."""
     answer = '{"text": "Send it."}\n'
     _worker_starts(monkeypatch, _Proc(["READY\n", "WARM\n", answer], dies=True),
-                   _Proc(["READY\n", answer]))
+                   _Proc(["READY\n", "WARM\n", answer]))
     dec = fw.Transcriber(ModelConfig(name="small"))
-    for _ in range(2):
-        assert dec.decode(np.zeros(16000, dtype=np.float32)).text == "Send it."
+    assert dec.decode(np.zeros(16000, dtype=np.float32)).text == "Send it."
+    dec.recover()
+    assert dec._proc.lines == ["WARM\n", answer]
+    assert dec.decode(np.zeros(16000, dtype=np.float32)).text == "Send it."
+
+
+def test_a_warm_up_that_hangs_times_out(monkeypatch):
+    """Nothing reads the pipe before WARM: a request that filled it blocked
+    in the write for good, with the decoder's lock held."""
+    hung, wrote = threading.Event(), []
+    proc = _Proc(["READY\n"])
+    first = proc.stdout.readline
+    proc.stdout.readline = lambda: first() if proc.lines else hung.wait(10) and ""
+    proc.stdin.write = wrote.append
+    _worker_starts(monkeypatch, proc)
+    monkeypatch.setattr(fw, "transcribe_timeout", lambda secs: 0.2)
+    dec = fw.Transcriber(ModelConfig(name="small"))
+    monkeypatch.setattr(dec, "_dump_worker_stack", lambda: None)
+    with pytest.raises(DecodeError, match="timed out"):
+        dec.decode(np.zeros(16000, dtype=np.float32))
+    hung.set()
+    assert wrote == []
+
+
+def test_with_memory_for_one_copy_the_final_lane_still_starts(monkeypatch):
+    """Loading together, the draft one can get the memory first."""
+    monkeypatch.setattr("voiceio.platform.nvidia_gpu_present", lambda: False)
+    lock, room, drafted, made = threading.Lock(), [1], threading.Event(), []
+
+    class Fake:
+        name = "small"
+
+        def __init__(self, cfg, *, local_files_only=False):
+            if not local_files_only and not made:
+                drafted.wait(5)
+            with lock:
+                if not room[0]:
+                    raise DecodeError("worker failed to start")
+                room[0] -= 1
+                made.append(self)
+                self.local_only = local_files_only
+            drafted.set()
+
+        def close(self):
+            room[0] += 1
+    monkeypatch.setattr(fw, "Transcriber", Fake)
+    dec = build_decoder(ModelConfig(name="small"), lanes=2)
+    assert dec is made[1] and [m.local_only for m in made] == [True, False]

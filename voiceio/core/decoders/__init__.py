@@ -121,12 +121,19 @@ def _two_lanes(model_cfg) -> Decoder:
             early = pool.submit(Transcriber, model_cfg, local_files_only=True)
             try:
                 final = Transcriber(model_cfg, local_files_only=_LOCAL_ONLY)
-            except BaseException:
-                if early.exception() is None:
-                    early.result().close()
-                raise
-            with contextlib.suppress(Exception):    # not on disk yet, usually
-                draft = early.result()
+            except BaseException as e:
+                if early.exception() is not None:
+                    raise
+                early.result().close()
+                if not isinstance(e, Exception):
+                    raise
+                # Memory for one copy, and the draft one had it: once more, alone.
+                log.warning("The decoder did not start beside a second one; starting it alone",
+                            exc_info=True)
+                final = Transcriber(model_cfg, local_files_only=_LOCAL_ONLY)
+            else:
+                with contextlib.suppress(Exception):    # not on disk yet, usually
+                    draft = early.result()
     if draft is None:
         try:
             draft = Transcriber(model_cfg, local_files_only=_LOCAL_ONLY)

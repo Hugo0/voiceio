@@ -136,14 +136,15 @@ def _join_at_cut(left: str, right: str, across: str) -> str:
     return _join_text(left, right)
 
 
-# "Nothing was said since": every 100 ms window stays below this share of the
-# speaking level (the loud windows of the last seconds), the ratio
-# PauseDetector uses too. Two louder windows are allowed: the key press that
-# stops a recording is one; the shortest word is not.
+# "Nothing was said since": the audio stays below this share of the speaking
+# level (the loud 100 ms windows of the last seconds), the ratio PauseDetector
+# uses too. It may be louder for as long as the key press that stops a
+# recording is, its release included; a short word ("no") lasts longer.
 _QUIET_WINDOW_SECS = 0.1
 _QUIET_RATIO = 0.2
 _QUIET_LEVEL_SECS = 10.0
-_QUIET_CLICKS = 2
+_CLICK_WINDOW_SECS = 0.01
+_QUIET_CLICK_SECS = 0.08
 
 
 def _window_rms(samples: np.ndarray, win: int) -> np.ndarray:
@@ -538,8 +539,8 @@ class StreamingSession:
         quiet = _QUIET_RATIO * float(np.percentile(_window_rms(before, win), 90))
         if quiet < _FREEZE_SILENCE_FLOOR:
             return False    # no speech before `at` to compare with
-        loud = _window_rms(audio[at:end], win) > quiet
-        return int(np.count_nonzero(loud)) <= _QUIET_CLICKS
+        loud = _window_rms(audio[at:end], int(_CLICK_WINDOW_SECS * self._sample_rate)) > quiet
+        return int(np.count_nonzero(loud)) * _CLICK_WINDOW_SECS <= _QUIET_CLICK_SECS
 
     def _still_stands(self, s: _Settled, audio: np.ndarray, end: int, final: bool) -> bool:
         """The settled decode says all that a decode up to `end` would: nothing

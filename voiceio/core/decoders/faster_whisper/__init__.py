@@ -294,9 +294,7 @@ class Transcriber:
             # long dictation mid-decode).
             timeout = transcribe_timeout(duration)
             try:
-                proc.stdin.write(json.dumps(req) + "\n")
-                proc.stdin.flush()
-                result_line = self._read_result(timeout)
+                result_line = self._ask(proc, req, timeout)
                 if result_line == "" and not self._warm:
                     raise BrokenPipeError("worker died in its first decode")
             except (BrokenPipeError, OSError):
@@ -306,9 +304,7 @@ class Transcriber:
                 proc = self._proc
                 if proc is None or proc.stdin is None:
                     raise DecodeError("worker unavailable after restart")
-                proc.stdin.write(json.dumps(req) + "\n")
-                proc.stdin.flush()
-                result_line = self._read_result(timeout)
+                result_line = self._ask(proc, req, timeout)
             if result_line is None:
                 log.warning("Transcription timed out after %.0fs, killing worker "
                             "(stack dump in %s)", timeout, self._stderr_path)
@@ -342,15 +338,19 @@ class Transcriber:
             self._restarts = 0
             return DecodeResult(text, tuple(result.get("segments", ())), elapsed)
 
-    def _read_result(self, timeout: float) -> str | None:
-        """The answer to a request, after the WARM of a worker's first decode."""
-        line = self._read_with_timeout(timeout)
-        if line is not None and line.strip() == "WARM":
-            self._warm = True
+    def _ask(self, proc: subprocess.Popen, req: dict, timeout: float) -> str | None:
+        """The answer to a request: "" when the worker died, None when it took
+        too long. The request waits for the WARM of the worker's first decode:
+        until then nothing reads the pipe, and a write that fills it would
+        block without a timeout."""
+        if not self._warm:
             line = self._read_with_timeout(timeout)
-        if line:
-            self._warm = True
-        return line
+            if not line:
+                return line
+            self._warm = line.strip() == "WARM"
+        proc.stdin.write(json.dumps(req) + "\n")
+        proc.stdin.flush()
+        return self._read_with_timeout(timeout)
 
     def _read_with_timeout(self, timeout: float) -> str | None:
         """Read a line from stdout with a timeout."""

@@ -322,3 +322,19 @@ def test_without_speech_before_there_is_nothing_to_compare_with():
     s = StreamingSession(FakeDecoder(), MagicMock(spec=StreamingTyper), Source())
     quiet = np.zeros(SR * 3, dtype=np.float32)
     assert not s._quiet_after(quiet, SR, SR * 3, final=False)
+
+
+@pytest.mark.parametrize("frozen", [False, True])
+def test_a_short_word_the_vad_missed_is_decoded(frozen):
+    """A 0.2 s "no" is loud in two 100 ms windows, as a key press can be."""
+    src, dec = Source(), FakeDecoder()
+    dec.transcribe.return_value = "Send it."
+    s = StreamingSession(dec, MagicMock(spec=StreamingTyper), src)
+    src.add(speech(5 if frozen else 2), True)
+    src.add(room(0.7), False)
+    s._on_vad_pause()
+    s._transcribe_and_apply()
+    assert bool(s._frozen_samples) == frozen
+    src.add(np.concatenate([room(0.5), speech(0.2, 0.05), room(0.3)]), False)
+    dec.transcribe.return_value = "No." if frozen else "Send it. No."
+    assert _stop(s, src) == "Send it. No."
