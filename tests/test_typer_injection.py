@@ -10,8 +10,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from voiceio.config import Config
 from voiceio.platform import Platform
-from voiceio.typers import base, keymap, modifier_guard
+from voiceio.typers import base, create_typer_backend, keymap, modifier_guard, typer_options
+from voiceio.typers import chain as typer_chain
 from voiceio.typers import ydotool as ydotool_mod
 from voiceio.typers.base import HelperError, TyperBackend, describe_error
 from voiceio.typers.manager import TyperManager
@@ -234,8 +236,8 @@ def _ibus(monkeypatch, focused, copied=True, send_ok=True):
     events = []
     monkeypatch.setattr(typer, "_copy_to_clipboard",
                         lambda text: events.append("copy") or copied)
-    monkeypatch.setattr(typer, "_engine_has_focus",
-                        lambda: events.append("focus?") or focused)
+    monkeypatch.setattr(typer, "_field", lambda secs: events.append("focus?") or (
+        "focused" if focused else "unfocused"))
     monkeypatch.setattr(typer, "_send",
                         lambda msg: events.append(msg.split(":")[0]) or send_ok)
     monkeypatch.setattr(typer, "_simulate_paste", lambda: events.append("paste"))
@@ -246,7 +248,7 @@ def _ibus(monkeypatch, focused, copied=True, send_ok=True):
 def test_ibus_focused_commits_only(monkeypatch):
     typer, events = _ibus(monkeypatch, focused=True)
     typer.commit_text("hello")
-    assert events == ["copy", "focus?", "commit"]
+    assert events == ["focus?", "copy", "focus?", "commit"]
 
 
 def test_ibus_unfocused_pastes_without_committing(monkeypatch):
@@ -396,3 +398,29 @@ def test_chain_select_honours_exclude(linux_wayland_gnome):
     with patch("voiceio.typers.create_typer_backend", side_effect=create):
         assert chain.select(linux_wayland_gnome, exclude={"ibus"}).name != "ibus"
     assert "ibus" not in made
+
+
+# ── every typer, built as the real chain does ───────────────────────────
+
+@pytest.mark.parametrize("continue_sentence", [False, True])
+@pytest.mark.parametrize("name", sorted({n for names in typer_chain._CHAINS.values() for n in names}))
+def test_every_typer_takes_the_options_of_a_config(monkeypatch, name, continue_sentence):
+    """`method = "clipboard"` crashed on an option meant for IBus."""
+    cfg = Config()
+    cfg.output.continue_sentence = continue_sentence
+    platform = Platform(os="linux", display_server="wayland", desktop="gnome")
+    options = typer_options(cfg)
+    backend = create_typer_backend(name, platform, **options)
+    assert backend.name == name
+    if name == "ydotool":       # builds a clipboard typer when it needs one
+        assert backend._clipboard_typer().name == "clipboard"
+    if name == "ibus":
+        assert backend._continue == ("en" if continue_sentence else "")
+
+
+def test_paste_last_gets_its_clipboard_typer():
+    mgr = TyperManager(Platform(os="linux", display_server="wayland", desktop="gnome"),
+                       MagicMock(), ibus=MagicMock(), method="auto", auto_fallback=True, lock=threading.Lock(),
+                       is_idle=lambda: True, state=lambda: "IDLE", shutdown=threading.Event(),
+                       options=typer_options(Config()))
+    assert mgr.clipboard_fallback().name == "clipboard"

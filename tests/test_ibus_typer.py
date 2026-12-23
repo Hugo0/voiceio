@@ -67,7 +67,7 @@ def mock_socket(tmp_path):
     # else the typer pastes instead of committing (and on macOS pbcopy works,
     # so the commit these tests wait for never comes).
     with patch("voiceio.typers.ibus.SOCKET_PATH", sock_path), \
-            patch("voiceio.typers.ibus.IBusTyper._engine_has_focus", return_value=True):
+            patch("voiceio.typers.ibus.IBusTyper._field", return_value="focused"):
         yield messages, sock_path, wait_for
 
     sock.close()

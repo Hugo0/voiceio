@@ -62,6 +62,7 @@ class VoiceIOEngine(IBus.Engine):
     _purpose = 0            # what the text field is for (IBus.InputPurpose)
     _around = ("", "")      # the text before and after the cursor
     _previewing = False
+    _focus_count = 0        # goes up whenever focus comes or goes
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -73,6 +74,7 @@ class VoiceIOEngine(IBus.Engine):
         # mode), so log them — a flickering preedit is usually focus churn.
         log.debug("focus_in")
         self._focused = True
+        self._focus_count += 1
         self._around = ("", "")
         if _continue_in:
             self.get_surrounding_text()   # asks the app for it
@@ -80,6 +82,7 @@ class VoiceIOEngine(IBus.Engine):
     def do_focus_out(self):
         log.debug("focus_out (preedit discarded by client if visible)")
         self._focused = False
+        self._focus_count += 1
         self._around = ("", "")
 
     def do_set_surrounding_text(self, text, cursor, anchor):
@@ -146,10 +149,15 @@ class VoiceIOEngine(IBus.Engine):
         self._around = ("", "")   # until the app sends what it is now
         self.commit_text(IBus.Text.new_from_string(chunks[0]))
         rest = iter(chunks[1:])
+        focus = self._focus_count
 
         def next_chunk() -> bool:
             chunk = next(rest, None)
             if chunk is None:
+                return False
+            # The rest is for the field that got the start, and never for a password.
+            if self._focus_count != focus or self._purpose in _SECRET:
+                log.warning("Focus moved: the rest of a long text is not typed")
                 return False
             self.commit_text(IBus.Text.new_from_string(chunk))
             return True

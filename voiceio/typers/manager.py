@@ -232,8 +232,8 @@ class TyperManager:
     def clipboard_fallback(self) -> TyperBackend | None:
         """A clipboard typer for the current platform, or None if unavailable."""
         try:
-            from voiceio.typers.clipboard import ClipboardTyper
-            return ClipboardTyper(self.platform, **self._options)
+            from voiceio.typers import create_typer_backend
+            return create_typer_backend("clipboard", self.platform, **self._options)
         except Exception:
             log.debug("Could not build clipboard fallback typer", exc_info=True)
             return None

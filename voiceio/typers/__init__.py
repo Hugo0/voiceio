@@ -23,7 +23,9 @@ def typer_options(cfg: Config) -> dict:
 
 
 def create_typer_backend(name: str, platform: Platform, **kwargs) -> TyperBackend:
-    """Create a typer backend by name."""
+    """Create a typer backend by name. `kwargs`: typer_options()."""
+    if name != "ibus":      # the others cannot see what is before the cursor
+        kwargs.pop("continue_sentence", None)
     if name == "xdotool":
         from voiceio.typers.xdotool import XdotoolTyper
         return XdotoolTyper()

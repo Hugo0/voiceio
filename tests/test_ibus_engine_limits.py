@@ -34,6 +34,7 @@ class _Recorder:
     """Stands in for ``self``, recording what the engine sends to IBus."""
 
     _purpose = 0
+    _focus_count = 0
 
     def _joined(self, text: str) -> str:
         return text

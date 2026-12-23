@@ -114,7 +114,7 @@ def test_ibus_typer_holds_a_chunked_commit_until_delivered(long_note, monkeypatc
     sent, slept = [], []
     monkeypatch.setattr(t, "_send", lambda m: sent.append(m) or True, raising=False)
     monkeypatch.setattr(t, "_copy_to_clipboard", lambda _t: None, raising=False)
-    monkeypatch.setattr(t, "_engine_has_focus", lambda: True, raising=False)
+    monkeypatch.setattr(t, "_field", lambda secs: "focused", raising=False)
     monkeypatch.setattr(ibus_typer.time, "sleep", slept.append)
     t.commit_text(long_note)
     assert sent == [f"commit:{long_note}"]

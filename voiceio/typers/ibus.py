@@ -16,6 +16,7 @@ from voiceio.typers.ydotool import ydotoold_running
 
 log = logging.getLogger(__name__)
 PING_TIMEOUT = 2.0
+FIELD_SECS = 0.5    # in all, for what one commit asks about the text field
 
 
 class IBusTyper:
@@ -28,6 +29,8 @@ class IBusTyper:
     """
 
     name = "ibus"
+    # The last text was for a password field and went nowhere.
+    refused = False
 
     # A healthy IBus setup does not change under our feet, and the full probe
     # spawns ~3 subprocesses. The health watchdog calls probe() every 10s, so
@@ -130,13 +133,17 @@ class IBusTyper:
     def delete_chars(self, n: int) -> None:
         pass  # Not needed: preedit handles corrections atomically
 
+    def _field(self, secs: float) -> str:
+        """The text field with the focus: "focused", "unfocused" (not one the
+        engine reaches), "password", or "" without an answer in `secs`."""
+        return (ask_engine("focus?", secs) if secs > 0 else None) or ""
+
     def into_password_field(self, wait: float = 0.0) -> bool:
         """The focused field asks for a password. A field that just got focus
         has not said so yet: `wait` is how long to give it."""
         until = time.monotonic() + wait
         while True:
-            answer = ask_engine("focus?", 0.5)
-            if answer == "password":
+            if self._field(FIELD_SECS) == "password":
                 return True
             if time.monotonic() >= until:
                 return False
@@ -168,18 +175,23 @@ class IBusTyper:
         whether it landed: a commit that reached window A followed by a
         focus change to B used to paste the same text into B as well.
         And the paste happens only if the copy did: otherwise the chord
-        pastes whatever was on the clipboard before.
+        pastes whatever was on the clipboard before. A password field gets
+        neither, whether focus was there already or moved there meanwhile.
         """
-        if self.into_password_field():
-            # Focus moved there while speaking; at the start it is refused.
+        t0 = time.monotonic()
+        field = self._field(FIELD_SECS)
+        left = FIELD_SECS - (time.monotonic() - t0)
+        copied = field != "password" and self._copy_to_clipboard(text)
+        if field != "password":     # the copy takes a moment, and may move the focus
+            field = self._field(left)
+        self.refused = field == "password"
+        if self.refused:
             log.warning("Not typing into a password field")
-            from voiceio import feedback
-            feedback.notify("VoiceIO: not typed into the password field",
-                            "`voiceio paste-last` types it where you want it.", urgent=True)
             self._send("clear")
             return
-        copied = self._copy_to_clipboard(text)
-        if self._engine_has_focus() and self._send(f"commit:{text}"):
+        if not field:
+            log.warning("IBus engine does not say what has focus, assuming no text field")
+        if field == "focused" and self._send(f"commit:{text}"):
             # A long note goes out in timed chunks; returning early would let
             # the caller restore the input source while the tail is pending.
             time.sleep(commit_secs(text))
@@ -212,28 +224,6 @@ class IBusTyper:
                 self._sock.close()
                 self._sock = None
             return False
-
-    def _engine_has_focus(self) -> bool:
-        """Ask the IBus engine whether it has input focus in the active window."""
-        sock = None
-        try:
-            sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-            sock.settimeout(0.5)
-            sock.bind("")  # autobind for receiving reply
-            sock.sendto(b"focus?", str(SOCKET_PATH))
-            data, _ = sock.recvfrom(64)
-            focused = data == b"focused"
-            log.debug("IBus engine focus: %s", data.decode(errors="replace"))
-            return focused
-        except (OSError, socket.timeout):
-            # Engine not responding: assume NOT focused, so the text is
-            # pasted rather than lost. No commit is sent on that route
-            # (_commit), so a slow engine cannot also commit it.
-            log.warning("IBus engine not responding to focus query, assuming unfocused")
-            return False
-        finally:
-            if sock is not None:
-                sock.close()
 
     def _paste_tool(self) -> str | None:
         if self._ydotool and ydotoold_running():

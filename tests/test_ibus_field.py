@@ -54,7 +54,8 @@ def module(monkeypatch):
     repository.IBus = types.SimpleNamespace(
         Engine=_Engine, Factory=type("Factory", (), {}), Text=_Text,
         AttrType=types.SimpleNamespace(UNDERLINE=1), AttrUnderline=types.SimpleNamespace(SINGLE=1))
-    repository.GLib = types.SimpleNamespace(idle_add=lambda fn, *a: fn(*a), timeout_add=lambda ms, fn: None)
+    repository.GLib = types.SimpleNamespace(idle_add=lambda fn, *a: fn(*a), timers=[],
+                                            timeout_add=lambda ms, fn: repository.GLib.timers.append(fn))
     repository.GObject = types.SimpleNamespace()
     gi = types.ModuleType("gi")
     gi.require_version = lambda *a, **k: None
@@ -98,19 +99,54 @@ def test_nothing_is_shown_or_typed_in_a_password_field(module, purpose, hints):
 
 def test_the_typer_knows_a_password_field_and_does_not_paste_into_it(served, monkeypatch):
     typer = IBusTyper()
-    copied, notes = [], []
+    copied = []
     monkeypatch.setattr(typer, "_copy_to_clipboard", lambda text: copied.append(text) or True)
     monkeypatch.setattr(typer, "_simulate_paste", lambda: copied.append("pasted"))
-    monkeypatch.setattr("voiceio.feedback.notify", lambda *a, **k: notes.append(a))
     served.do_focus_in()
     served.do_set_content_type(8, 0)
     assert typer.into_password_field()
     typer.commit_text("hello")
-    assert (served.out, copied, len(notes)) == ([], [], 1)
-    assert "hello" not in repr(notes)
+    assert (served.out, copied, typer.refused) == ([], [], True)
 
     served.do_set_content_type(0, 0)
     assert not typer.into_password_field()
+    typer.commit_text("hello")
+    assert not typer.refused
+
+
+def test_focus_moving_to_a_password_field_during_the_copy(served, monkeypatch):
+    typer = IBusTyper()
+    pasted = []
+    monkeypatch.setattr(typer, "_copy_to_clipboard", lambda text: served.do_set_content_type(8, 0) or True)
+    monkeypatch.setattr(typer, "_simulate_paste", lambda: pasted.append(1))
+    served.do_focus_in()
+    typer.commit_text("hello")
+    assert (served.out, pasted, typer.refused) == ([], [], True)
+
+
+@pytest.mark.parametrize("move", [
+    lambda engine: engine.do_set_content_type(8, 0),
+    lambda engine: (engine.do_focus_out(), engine.do_focus_in()),
+], ids=["password", "another field"])
+def test_the_rest_of_a_long_text_stays_out_of_another_field(module, move):
+    engine, timers = module._engine, module.GLib.timers
+    engine.do_focus_in()
+    engine.commit("word " * 1500)
+    assert timers[0]() and len(engine.out) == 2
+    move(engine)
+    assert not timers[0]() and len(engine.out) == 2
+
+
+def test_a_deaf_engine_costs_half_a_second_not_a_whole_one(monkeypatch):
+    asked = []
+    monkeypatch.setattr("voiceio.typers.ibus.ask_engine", lambda query, secs: asked.append(secs))
+    clock = iter([0.0, 0.5])
+    monkeypatch.setattr("voiceio.typers.ibus.time.monotonic", lambda: next(clock))
+    typer = IBusTyper()
+    monkeypatch.setattr(typer, "_copy_to_clipboard", lambda text: True)
+    monkeypatch.setattr(typer, "_simulate_paste", lambda: None)
+    typer.commit_text("hello")
+    assert asked == [0.5]
 
 
 def test_a_field_that_says_so_a_moment_after_the_focus_is_still_seen(served):

@@ -185,7 +185,7 @@ def test_ibus_typer_keeps_text_out_of_argv(monkeypatch, spawns, platform, focuse
     typer = IBusTyper(platform)
     sent: list[str] = []
     monkeypatch.setattr(typer, "_send", lambda msg: sent.append(msg) or True)
-    monkeypatch.setattr(typer, "_engine_has_focus", lambda: focused)
+    monkeypatch.setattr(typer, "_field", lambda secs: "focused" if focused else "unfocused")
     typer.update_preedit(SENTINEL)
     typer.commit_text(SENTINEL)
     _assert_clean(spawns, SENTINEL)

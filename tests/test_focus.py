@@ -159,7 +159,7 @@ def _ibus_typer(monkeypatch, tools, wayland=True, **kwargs) -> IBusTyper:
     typer = IBusTyper(**kwargs)
     monkeypatch.setattr(typer, "_send", lambda msg: True)
     monkeypatch.setattr(typer, "_copy_to_clipboard", lambda text: True)
-    monkeypatch.setattr(typer, "_engine_has_focus", lambda: False)
+    monkeypatch.setattr(typer, "_field", lambda secs: "unfocused")
     return typer
 
 
@@ -186,7 +186,7 @@ def test_ibus_no_focus_paste_in_a_terminal(monkeypatch):
 
 def test_ibus_focused_does_not_paste(monkeypatch):
     typer = _ibus_typer(monkeypatch, {"wtype"})
-    monkeypatch.setattr(typer, "_engine_has_focus", lambda: True)
+    monkeypatch.setattr(typer, "_field", lambda secs: "focused")
     with patch.object(paste.subprocess, "run") as run:
         typer.commit_text("hello")
     run.assert_not_called()
