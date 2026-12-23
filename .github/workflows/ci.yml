@@ -35,7 +35,9 @@ jobs:
         run: pytest tests/ -x -q   # as publish.yml runs it: no repo root on sys.path
 
   test-macos:
-    runs-on: macos-latest
+    # Not macos-latest: on 2026-12-22/23 its machines were so short that GitHub
+    # cancelled the job unstarted after 15 minutes, four times; macos-15 had some at once.
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
