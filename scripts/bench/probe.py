@@ -9,6 +9,7 @@ uses only names that old and new versions share. Three modes:
         a CI runner has neither: the sound card (a fake `sounddevice` that
         delivers 100 ms chunks at real time, room noise or a clip) and, with
         BENCH_TYPER=1, the typer (one that notes when text would appear).
+        BENCH_TYPER=real keeps the typer and notes each of its calls.
         Reads commands on stdin: `play <wav>`.
     probe.py decode OUT MODEL ROWS
         Final-quality decode of each clip through Engine.transcribe.
@@ -170,6 +171,27 @@ class NotingTyper:
     def clear_preedit(self) -> None: ...
 
 
+def note_typing(typer, emit: Events):
+    """Emit a "typing" event for each call of a real typer: what, when it
+    started, how long it took and how many characters."""
+    def watch(name: str) -> None:
+        real = getattr(typer, name, None)
+        if real is None:
+            return
+
+        def call(arg):
+            t0 = time.monotonic()
+            try:
+                return real(arg)
+            finally:
+                emit("typing", what=name, start=t0, secs=round(time.monotonic() - t0, 3),
+                     chars=arg if isinstance(arg, int) else len(arg))
+        setattr(typer, name, call)
+    for name in ("type_text", "delete_chars", "update_preedit", "commit_text"):
+        watch(name)
+    return typer
+
+
 def note_decodes(decoder, emit: Events):
     """Emit a "decode" event for each decode of each lane: when it was asked
     for, how long that took (waiting for the lane included), of how much audio."""
@@ -245,10 +267,14 @@ def daemon(events: str, argv: list[str]) -> None:
         noted(app, "load_vad", "vad")
         noted(app.VoiceIO, "__init__", "init")
         noted(app.VoiceIO, "_start_hotkeys", "hotkeys")
-        if os.environ.get("BENCH_TYPER"):
-            typer = NotingTyper(emit, os.environ["BENCH_TYPER"] == "texts")
+        if kind := os.environ.get("BENCH_TYPER"):
             from voiceio.typers import chain
-            chain.select = lambda *a, **k: typer
+            if kind == "real":
+                select = chain.select
+                chain.select = lambda *a, **k: note_typing(select(*a, **k), emit)
+            else:
+                typer = NotingTyper(emit, kind == "texts")
+                chain.select = lambda *a, **k: typer
     after_import("voiceio.app", patch_app)
 
     def commands() -> None:
