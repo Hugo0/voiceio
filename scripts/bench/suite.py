@@ -634,6 +634,8 @@ def suite_screen(arms: list[Arm], a) -> dict:
     hotkey.release_tail_ms), "tap" presses it again."""
     from voiceio.learn import metrics
     rows = _pick_dictations(_rows(a.data / "dictations"), a.dictations)
+    part, parts = map(int, a.part.split("/"))
+    rows = rows[part - 1::parts]
     display, command = _display()
     folder = Path(tempfile.mkdtemp(prefix="vio-win-"))
     window = Window(command, folder)
