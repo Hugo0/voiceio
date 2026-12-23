@@ -64,6 +64,19 @@ class TestStripDisfluencies:
         ]:
             assert strip_disfluencies(text) == text, text
 
+    def test_um_is_a_word_in_german_and_portuguese(self):
+        for language, text in [
+            ("de", "Der Zug fährt um neun ab."), ("de", "Um neun."), ("pt", "Um café."),
+            # Parakeet v3 writes German with the language left at English
+            ("en", "Der Zug fährt um neun ab."), ("en", "Eu tenho um carro."), ("en", "Wir treffen uns um drei am Bahnhof."),
+            ("auto", "Es geht um Geld."), ("auto", "Um neun."),
+        ]:
+            assert strip_disfluencies(text, language) == text, (language, text)
+        assert strip_disfluencies("Wir gehen, uh, um neun, hmm, los.", "de") == "Wir gehen um neun los."
+        for language in ("en", "auto", "es"):
+            assert strip_disfluencies("We should, um, go to the bank.", language) == "We should go to the bank."
+        assert strip_disfluencies("Um, yeah.", "auto") == "yeah."
+
     def test_preserves_newlines_and_structure(self):
         # A filler on its own line must not swallow the paragraph break.
         assert strip_disfluencies("First para.\n\nSecond para.") == \

@@ -21,6 +21,8 @@ _NO_CASE_LANGUAGES = frozenset({"zh", "ja", "ko", "ar", "he", "th", "hi", "bn", 
 # need judgment and are left to the LLM layer. Order matters: multi-token
 # "uh-huh" and "mm-hmm" (Parakeet invents "Mm-hmm." on a clip's quiet tail)
 # before the bare forms. Never a piece of a hyphenated word: that left "Mm-.".
+# "um" is a filler in English only: "um neun" is "at nine" in German, "um carro"
+# a car in Portuguese (_um_is_a_word). "umm" is one everywhere.
 _FILLER = r"(?<!-)\b(?:[Uu]h[-\s]?huh|[Mm]m-?[Hh]m+|[Mm]hm|[Uu]h+m*|[Uu]m+|[Hh]m{2,})\b(?!-)"
 # A run of fillers and the comma/space around it; the lowercase letter after it, when
 # it opened a sentence, gets capitalized ("those. Um so I" -> "those. So I"),
@@ -35,6 +37,9 @@ _FILLER_RE = re.compile(
 _FILLER_SENTENCE_RE = re.compile(
     rf"(?:^|(?<=[.?!]))[^\S\n]*(?:{_FILLER}[^\S\n]*[.?!](?=\s|$)[^\S\n]*)+"
 )
+_FILLER_NOT_UM_RE, _FILLER_SENTENCE_NOT_UM_RE = (
+    re.compile(r.pattern.replace("[Uu]m+", "[Uu]mm+")) for r in (_FILLER_RE, _FILLER_SENTENCE_RE))
+_UM_LANGUAGES = frozenset({"de", "pt", "lb", "is", "fo"})
 # A word (2+ letters, not part of a dotted name or an ellipsis) ending in "."
 # and followed by a lowercase word: a segment boundary, not a sentence end.
 _SEGMENT_STOP_RE = re.compile(r"(?<![.\w])([A-Za-zÀ-ɏ]{2,})\.(\s+)(?=[a-zà-ÿ])")
@@ -55,7 +60,24 @@ def _not_an_ending(word: str) -> bool:
 _MIN_DEDUP_WORDS = 4
 
 
-def strip_disfluencies(text: str) -> str:
+def _um_is_a_word(text: str, language: str) -> bool:
+    """Judged by the text too: models that know many languages write German
+    whatever the setting says."""
+    if language in _UM_LANGUAGES:
+        return True
+    if language not in ("en", "auto", "") or not re.search(r"\b[Uu]m\b", text):
+        return False
+    from voiceio import guard
+    rest = re.sub(r"\b[Uu]m\b", " ", text)
+    likely, english = guard.language_of(rest, "auto"), guard.LANGUAGES["en"]
+    if likely is not english:
+        return True
+    # "Um neun" gives nothing away: with no language set, it stays.
+    return language != "en" and not any(
+        w in english.common or w in english.fillers for w in re.findall(r"[a-z']+", rest.lower()))
+
+
+def strip_disfluencies(text: str, language: str = "en") -> str:
     """Delete-only, meaning-safe disfluency cleanup (regex layer).
 
     Removes filler sounds (um, uh, er, …) and exact duplicate adjacent
@@ -66,8 +88,11 @@ def strip_disfluencies(text: str) -> str:
     """
     if not text:
         return text
-    text = _FILLER_SENTENCE_RE.sub(lambda m: " " if m.start() else "", text)
-    text = _FILLER_RE.sub(_drop_filler, text)
+    keep_um = _um_is_a_word(text, language)
+    sentence, filler = ((_FILLER_SENTENCE_NOT_UM_RE, _FILLER_NOT_UM_RE) if keep_um
+                        else (_FILLER_SENTENCE_RE, _FILLER_RE))
+    text = sentence.sub(lambda m: " " if m.start() else "", text)
+    text = filler.sub(_drop_filler, text)
     text = _dedup_adjacent_sentences(text)
     # Repair the debris the deletions leave, without crossing newlines (so
     # paragraph/list structure survives even when punctuation_cleanup is off).

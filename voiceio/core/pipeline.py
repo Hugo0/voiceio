@@ -184,7 +184,7 @@ class Disfluency:
 
     def __call__(self, text: str, ctx: StageContext) -> StageResult:
         from voiceio.postprocess import strip_disfluencies
-        return StageResult(strip_disfluencies(text))
+        return StageResult(strip_disfluencies(text, ctx.language))
 
 
 class CleanRules:
