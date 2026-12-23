@@ -317,9 +317,9 @@ class TTSConfig:
     # installed": no engine is a quiet no-op (doctor says "off"), never a
     # warning. Naming an engine that is missing does warn.
     enabled: bool = True
-    engine: str = "auto"         # "auto" | "pocket" | "piper" | "supertonic" | "espeak" | "edge-tts" | "openai"
+    engine: str = "auto"         # "auto" | "pocket" | "piper" | "supertonic" | "espeak" | "edge-tts" | "openai" | "qwen3-mlx"
     hotkey: str = "ctrl+alt+s"   # "s" for speak
-    voice: str = ""              # empty = engine default (pocket: voice name or local .wav/.safetensors)
+    voice: str = ""              # empty = engine default (pocket: voice name or local .wav/.safetensors; qwen3-mlx: recording or description)
     speed: float = 1.0           # 0.5–2.0
     model: str = ""              # piper .onnx, pocket .safetensors/.pt, or openai model id
     language: str = ""           # supertonic / pocket language (en, es, de…), empty = en
