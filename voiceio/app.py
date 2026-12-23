@@ -709,6 +709,7 @@ class VoiceIO:
             log.info("paste-last: typed %s", describe_transcript(text))
         except Exception:
             log.exception("paste-last failed")
+            self._copy_untyped(text)
 
     def _revive_mic(self, rid: int) -> None:
         """The mic stream died mid-recording (real audio, then exact zeros):
@@ -1323,7 +1324,15 @@ class VoiceIO:
             return True
         except Exception as e:
             log.error("Typing the dictation failed (%s); kept in history", type(e).__name__)
+            self._copy_untyped(text)
             return False
+
+    @staticmethod
+    def _copy_untyped(text: str) -> None:
+        """No typer worked: leave the text where Ctrl+V finds it."""
+        from voiceio import clipboard_read
+        if clipboard_read.copy_text(text):
+            log.info("Copied the text that could not be typed to the clipboard")
 
     def _save_trace(self, session: StreamingSession, extra: dict, secs: float) -> None:
         from voiceio import retention

@@ -30,7 +30,8 @@ class _Run:
         monkeypatch.setattr("voiceio.retention.save_audio", lambda *a: self.did.append("wav") or "a.wav")
         monkeypatch.setattr("voiceio.retention.discard_audio", lambda n: self.did.append(f"discard {n}"))
         monkeypatch.setattr("voiceio.retention.save_trace", lambda cfg, e: self.did.append("trace"))
-        monkeypatch.setattr("voiceio.clipboard_read.copy_text", lambda t: self.did.append(f"copy {t}"))
+        monkeypatch.setattr("voiceio.clipboard_read.copy_text",
+                            lambda t: self.did.append(f"copy {t}") or True)
         vio._typers.typer = SimpleNamespace(name="xdotool")
         vio._copy_result_async = lambda t: self.did.append(f"copy {t}")
         vio._play_feedback = lambda t: self.did.append("chime")
@@ -136,8 +137,8 @@ def test_text_that_could_not_be_typed_is_kept_and_told(monkeypatch, streaming):
     assert r.vio._undelivered == "hello there"
     assert r.kept[0]["extra"]["delivery_failed"] is True
     assert "notify" in r.did and "keep" in r.did
-    # Streaming still copies it and chimes; batch mode does neither.
-    assert ("copy hello there" in r.did, "chime" in r.did) == (streaming, streaming)
+    assert "copy hello there" in r.did
+    assert ("chime" in r.did) is streaming   # batch mode does not chime
 
 
 def test_a_cancelled_dictation_keeps_nothing(monkeypatch, streaming):

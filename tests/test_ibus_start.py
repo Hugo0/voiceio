@@ -7,8 +7,10 @@ import threading
 import time
 from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
 
+from voiceio.core.engine import Transcript
 from voiceio.platform import Platform
 from voiceio.typers.base import TyperBackend
 from voiceio.typers.manager import TyperManager
@@ -158,6 +160,17 @@ def test_an_engine_that_crashes_leaves_the_working_typer(daemon):
     assert d.mgr.typer.name == "ibus"
 
 
+def test_a_chosen_ibus_outside_the_desktops_chain_waits(daemon):
+    """KDE on X11: upkeep never comes back to an IBus that is not in the chain,
+    so a first start that failed left it on xdotool until a restart."""
+    d = daemon(method="ibus", others=("xdotool", "clipboard"))
+    d.mgr.platform = Platform(os="linux", display_server="x11", desktop="kde")
+    d.ibus.engine = "crashed"
+    d.ibus.launch.set()
+    d.mgr.prepare()
+    assert d.mgr.typer.name == "ibus" and d.ibus.ensured == 1
+
+
 def test_a_health_check_never_restarts_an_engine_that_is_starting(daemon):
     """A second launch kills the first: on a busy machine it never came up."""
     d = daemon()
@@ -180,6 +193,41 @@ def test_a_typer_that_fails_meanwhile_hands_over_to_one_that_types(daemon):
     d.mgr.typer = d.typers["ydotool"]
     assert d.mgr.reselect("streaming-failure") is True
     assert d.mgr.typer.name == "clipboard"
+
+
+def test_text_no_typer_could_type_is_not_delivered(daemon):
+    d = daemon(others=("ydotool",))
+    d.mgr.prepare()
+    d.typers["ydotool"].type_text.side_effect = OSError("no /dev/uinput")
+    d.start_dictation(1)
+    with pytest.raises(RuntimeError, match="no typer works"):
+        d.mgr.type_with_fallback("one")
+
+
+@pytest.mark.parametrize("again", [False, True], ids=["batch", "paste-last"])
+def test_the_app_says_so_and_leaves_the_text_on_the_clipboard(monkeypatch, daemon, again):
+    from test_robustness import _make_vio
+    d = daemon(others=("ydotool",))
+    d.typers["ydotool"].type_text.side_effect = OSError("no /dev/uinput")
+    d.mgr.typer = d.typers["ydotool"]
+    vio, _, _ = _make_vio()
+    vio._typers, vio._streaming = d.mgr, False
+    copied, kept, told = [], [], []
+    monkeypatch.setattr("voiceio.clipboard_read.copy_text", lambda t: copied.append(t) or True)
+    monkeypatch.setattr(vio, "_notify_delivery_failed", lambda: told.append(1))
+    monkeypatch.setattr(vio, "_play_feedback", lambda t: pytest.fail("chimed"))
+    monkeypatch.setattr(vio.engine, "transcribe", lambda a, bias=None: Transcript("one", "one"))
+    monkeypatch.setattr(vio.engine, "commit", lambda t, **k: kept.append(k["extra"]))
+    if again:
+        vio._type_again("one")
+    else:
+        sm = vio._get_sm()
+        sm.begin_recording()
+        gen, rid, _ = sm.stop_recording(streaming=False)
+        sm.begin_batch(gen)
+        vio._finish(np.zeros(16000, np.float32), gen, rid, 1.0)
+        assert kept[0]["delivery_failed"] is True and told and vio._undelivered == "one"
+    assert copied == ["one"]
 
 
 def test_output_counts_from_the_moment_it_is_handed_over(monkeypatch):

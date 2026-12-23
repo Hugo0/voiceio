@@ -7,6 +7,7 @@ import time
 from typing import TYPE_CHECKING, Callable
 
 from voiceio import platform as plat
+from voiceio.safelog import SystemProblem
 from voiceio.typers import chain as typer_chain
 from voiceio.typers.base import describe_error
 
@@ -102,11 +103,13 @@ class TyperManager:
             threading.Thread(target=self.await_ibus, daemon=True, name="ibus-wait").start()
 
     def _without_ibus(self) -> TyperBackend | None:
-        """The next working typer after IBus, if there is one to fall back to.
+        """The next working typer after IBus, if there is one to fall back to
+        and IBus is one try_upgrade() can come back to (a chosen IBus may not be
+        in this desktop's chain).
         Clipboard alone is none: where its paste works, so does ydotool, wtype
         or xdotool; on GNOME and KDE with only wtype it cannot paste, though
         its probe passes."""
-        if not self._auto_fallback:
+        if not self._auto_fallback or "ibus" not in typer_chain._get_chain(self.platform):
             return None
         try:
             return typer_chain.select(self.platform, exclude=self._excluded() | {"ibus", "clipboard"},
@@ -185,6 +188,8 @@ class TyperManager:
         return self.typer.name == "clipboard"
 
     def type_with_fallback(self, text: str) -> None:
+        """Type ``text``, with the next working typer if this one fails. Raises
+        when none could: the caller keeps the text and tells the user."""
         try:
             self.typer.type_text(text)
         except Exception as e:
@@ -204,7 +209,7 @@ class TyperManager:
                                          **self._options)
             except RuntimeError:
                 log.error("No working typer backend available")
-                return
+                raise SystemProblem("no typer works") from None
             swapped = False
             with self._lock:
                 cur_state = self._state()
