@@ -18,3 +18,16 @@ def test_every_python_we_start_ignores_the_current_folder():
                 found += 1
                 assert "-P" in words[:words.index("-m")], f"{path}:{node.lineno}: add -P"
     assert found >= 5
+
+
+def test_the_search_for_the_system_python_ignores_the_current_folder(tmp_path, monkeypatch):
+    import sys
+
+    from voiceio import platform
+    (tmp_path / "planted.py").write_text("")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("VOICEIO_SYSTEM_PYTHON", sys.executable)
+    monkeypatch.setattr(platform, "_system_python_hits", {})
+    monkeypatch.setattr(platform, "_SYSTEM_PYTHON_PATHS", ())
+    assert platform.find_system_python("import json")
+    assert not platform.find_system_python("import planted")

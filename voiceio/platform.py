@@ -206,6 +206,7 @@ def find_system_python(probe: str) -> str | None:
         try:
             result = subprocess.run(
                 [py, "-c", probe], capture_output=True, text=True, timeout=5,
+                cwd="/",   # -c imports from the working directory first; -P needs 3.11
             )
         except (OSError, subprocess.TimeoutExpired) as e:
             log.debug("System python probe error (%s): %s", py, e)
