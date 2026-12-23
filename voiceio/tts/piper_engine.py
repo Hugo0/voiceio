@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 
 import numpy as np
 
 from voiceio.backends import ProbeResult
+from voiceio.tts.base import check
 
 log = logging.getLogger(__name__)
 
@@ -99,18 +101,20 @@ class PiperEngine:
         self._sample_rate = self._voice.config.sample_rate
         log.info("TTS: piper model ready (sr=%d)", self._sample_rate)
 
-    def synthesize(self, text: str, voice: str, speed: float) -> tuple[np.ndarray, int]:
+    def synthesize(self, text: str, voice: str, speed: float,
+                   stop: threading.Event | None = None) -> tuple[np.ndarray, int]:
         from piper import SynthesisConfig
 
+        check(stop)
         self._ensure_voice()
         # length_scale stretches each phoneme, so it is the inverse of speed:
         # 1.0 is the voice's natural rate, 0.75 ≈ 1.33x faster.
         syn_config = SynthesisConfig(length_scale=1.0 / speed if speed > 0 else 1.0)
 
-        chunks = [
-            chunk.audio_int16_array
-            for chunk in self._voice.synthesize(text, syn_config=syn_config)
-        ]
+        chunks = []
+        for chunk in self._voice.synthesize(text, syn_config=syn_config):   # per sentence
+            check(stop)
+            chunks.append(chunk.audio_int16_array)
         if not chunks:
             return np.array([], dtype=np.int16), self._sample_rate
 

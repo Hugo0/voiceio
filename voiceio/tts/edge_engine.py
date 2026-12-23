@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import io
 import logging
+import threading
 
 import numpy as np
 
 from voiceio.backends import ProbeResult
+from voiceio.tts.base import check
 
 log = logging.getLogger(__name__)
 
@@ -39,10 +41,12 @@ class EdgeEngine:
                 fix_hint="pip install soundfile",
             )
 
-    def synthesize(self, text: str, voice: str, speed: float) -> tuple[np.ndarray, int]:
+    def synthesize(self, text: str, voice: str, speed: float,
+                   stop: threading.Event | None = None) -> tuple[np.ndarray, int]:
         import asyncio
         import edge_tts
 
+        check(stop)
         voice = voice or _DEFAULT_VOICE
         # edge-tts rate format: "+20%" or "-10%"
         rate_pct = int((speed - 1.0) * 100)
@@ -52,6 +56,7 @@ class EdgeEngine:
             communicate = edge_tts.Communicate(text, voice, rate=rate_str)
             audio_data = b""
             async for chunk in communicate.stream():
+                check(stop)
                 if chunk["type"] == "audio":
                     audio_data += chunk["data"]
             return audio_data

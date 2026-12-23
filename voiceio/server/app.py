@@ -21,6 +21,7 @@ import asyncio
 import json
 import logging
 import subprocess
+import threading
 import time
 import hmac
 from concurrent.futures import ThreadPoolExecutor
@@ -41,8 +42,11 @@ log = logging.getLogger("voiceio.server")
 CONFIG = web.AppKey("config", ServerConfig)
 RUNTIME = web.AppKey("runtime", ServerRuntime)
 EXECUTOR = web.AppKey("executor", ThreadPoolExecutor)
+TTS_EXECUTOR = web.AppKey("tts_executor", ThreadPoolExecutor)
 LOCK = web.AppKey("lock", asyncio.Lock)
 STREAM_SEM = web.AppKey("stream_sem", asyncio.Semaphore)
+
+GONE_CHECK_SECS = 0.05   # how soon a synthesis notices that its client has left
 
 __all__ = ["build_app", "run"]
 
@@ -290,8 +294,33 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
 
 
 # ── text to speech ───────────────────────────────────────────────────────
+class _ClientGone(Exception):
+    """The client closed the connection before its answer was ready."""
+
+
+async def _while_connected(request: web.Request, executor, fn, *args):
+    """`fn(*args, stop)` on `executor`, for as long as the client waits for it.
+
+    When the client leaves, a call still in the queue is dropped and a running
+    one gets its `stop` set. aiohttp could cancel handlers on a disconnect, but
+    only for every route at once, and a stream whose client is gone must still
+    be finalized.
+    """
+    stop = threading.Event()
+    work = asyncio.get_running_loop().run_in_executor(executor, fn, *args, stop)
+    try:
+        while not (await asyncio.wait({work}, timeout=GONE_CHECK_SECS))[0]:
+            if request.transport is None or request.transport.is_closing():
+                raise _ClientGone
+        return work.result()
+    finally:   # also when the server shuts down and cancels this handler
+        if not work.done():
+            stop.set()
+            work.cancel()
+
+
 async def handle_tts(request: web.Request) -> web.Response:
-    """JSON {text, voice?, speed?} → audio/wav."""
+    """JSON {text, voice?, speed?} → audio/wav. Closing the request stops it."""
     runtime: ServerRuntime = request.app[RUNTIME]
 
     try:
@@ -325,11 +354,12 @@ async def handle_tts(request: web.Request) -> web.Response:
         if not (0.5 <= speed <= 2.0):
             return _error(400, "field 'speed' must be between 0.5 and 2.0")
 
-    loop = asyncio.get_running_loop()
     try:
-        wav, rate, name = await loop.run_in_executor(
-            request.app[EXECUTOR], runtime.synthesize, text, voice, speed,
-        )
+        wav, rate, name = await _while_connected(
+            request, request.app[TTS_EXECUTOR], runtime.synthesize, text, voice, speed)
+    except _ClientGone:
+        log.info("tts %d chars: the client left, stopped", len(text))
+        return _error(499, "client closed the request")   # nobody reads it
     except TTSUnavailable as exc:
         return _error(503, str(exc))
     except subprocess.TimeoutExpired:
@@ -401,6 +431,8 @@ def build_app(cfg: ServerConfig | None = None,
     app[CONFIG] = cfg
     # A single worker thread, because there is a single whisper subprocess.
     app[EXECUTOR] = ThreadPoolExecutor(max_workers=1, thread_name_prefix="whisper")
+    # And one for speech, so a long reply being spoken delays no transcription.
+    app[TTS_EXECUTOR] = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tts")
     app[LOCK] = asyncio.Lock()
     app[STREAM_SEM] = asyncio.Semaphore(1)
 
@@ -421,6 +453,7 @@ def build_app(cfg: ServerConfig | None = None,
         if eng is not None:
             eng.shutdown()
         app[EXECUTOR].shutdown(wait=False)
+        app[TTS_EXECUTOR].shutdown(wait=False, cancel_futures=True)
 
     app.on_startup.append(_startup)
     app.on_cleanup.append(_cleanup)

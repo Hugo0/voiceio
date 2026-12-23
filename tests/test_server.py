@@ -94,7 +94,7 @@ class FakeEngine:
         self.sessions.append(session)
         return session, PushAudioSource(16000), CollectingTyper()
 
-    def synthesize(self, text, voice="", speed=0.0):
+    def synthesize(self, text, voice="", speed=0.0, stop=None):
         if self.tts_error:
             raise self.tts_error
         audio = np.zeros(2205, dtype=np.int16)  # 0.1s @ 22050

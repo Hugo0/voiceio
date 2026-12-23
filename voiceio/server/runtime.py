@@ -6,7 +6,9 @@ reusable without standing up a socket. `voiceio.server.app` is a thin routing
 layer over this class.
 
 Everything here is blocking and serialized: one whisper worker, one utterance
-at a time. Callers run it on an executor so an event loop stays free.
+at a time, and one synthesis at a time beside it. Callers run each on an
+executor of its own, so an event loop stays free and speaking never delays
+listening.
 """
 from __future__ import annotations
 
@@ -244,8 +246,11 @@ class ServerRuntime:
                     self._tts_probed = True
         return self._tts
 
-    def synthesize(self, text: str, voice: str = "", speed: float = 0.0) -> tuple[bytes, int, str]:
-        """text → (WAV bytes, sample_rate, engine name)."""
+    def synthesize(self, text: str, voice: str = "", speed: float = 0.0,
+                   stop: threading.Event | None = None) -> tuple[bytes, int, str]:
+        """text → (WAV bytes, sample_rate, engine name). Raises
+        `tts.base.SynthesisStopped` once `stop` is set, as soon as the engine
+        allows. One call at a time, but beside a transcription is fine."""
         engine = self.tts
         if engine is None:
             raise TTSUnavailable(
@@ -254,6 +259,7 @@ class ServerRuntime:
             text,
             voice or self.cfg.tts_voice,
             speed or self.cfg.tts_speed,
+            stop=stop,
         )
         return wav_bytes(audio, rate), rate, engine.name
 

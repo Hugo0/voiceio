@@ -11,6 +11,7 @@ import io
 import json
 import logging
 import os
+import threading
 import urllib.error
 import urllib.request
 import wave
@@ -19,6 +20,7 @@ import numpy as np
 
 from voiceio.backends import ProbeResult
 from voiceio.llm_api import _is_local
+from voiceio.tts.base import check
 
 log = logging.getLogger(__name__)
 
@@ -84,7 +86,9 @@ class OpenAITTSEngine:
             )
         return ProbeResult(ok=True)
 
-    def synthesize(self, text: str, voice: str, speed: float) -> tuple[np.ndarray, int]:
+    def synthesize(self, text: str, voice: str, speed: float,
+                   stop: threading.Event | None = None) -> tuple[np.ndarray, int]:
+        check(stop)   # one request, one reply: once sent, it runs to its end
         if not text or not text.strip():
             return np.array([], dtype=np.int16), 24000
         url = (

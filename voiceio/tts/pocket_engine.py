@@ -9,6 +9,7 @@ headless server installs stay lightweight.
 """
 from __future__ import annotations
 
+import inspect
 import logging
 import threading
 from pathlib import Path
@@ -16,6 +17,7 @@ from pathlib import Path
 import numpy as np
 
 from voiceio.backends import ProbeResult
+from voiceio.tts.base import check
 
 log = logging.getLogger(__name__)
 
@@ -81,6 +83,21 @@ def _discover_sidecar_voice(model_path: Path) -> Path | None:
         if cand.is_file():
             return cand
     return None
+
+
+def _can_stop(model) -> bool:
+    """pocket-tts takes a stop event from 3.2 on."""
+    try:
+        return "stop" in inspect.signature(model.generate_audio_stream).parameters
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
+def _samples(audio) -> np.ndarray:
+    """A torch tensor (or an array) → flat float32 samples."""
+    if hasattr(audio, "detach"):
+        audio = audio.detach().cpu().float().numpy()
+    return np.asarray(audio, dtype=np.float32).reshape(-1)
 
 
 class PocketTTSEngine:
@@ -255,25 +272,29 @@ class PocketTTSEngine:
         self._voice_cache[key] = state
         return state
 
-    def synthesize(self, text: str, voice: str, speed: float) -> tuple[np.ndarray, int]:
+    def synthesize(self, text: str, voice: str, speed: float,
+                   stop: threading.Event | None = None) -> tuple[np.ndarray, int]:
         if not text or not text.strip():
             return np.array([], dtype=np.int16), self._sample_rate
 
         with self._lock:
+            check(stop)
             self._ensure_model()
             voice_state = self._get_voice_state(voice)
-            audio = self._tts.generate_audio(
-                voice_state,
-                text.strip(),
-                copy_state=True,
-            )
+            if stop is not None and _can_stop(self._tts):
+                # To its own end, never a `break`: the model works on threads
+                # of its own, and must be idle before the lock is released.
+                pieces = [_samples(piece) for piece in self._tts.generate_audio_stream(
+                    voice_state, text.strip(), copy_state=True, stop=stop)]
+                check(stop)
+                samples = np.concatenate(pieces) if pieces else np.zeros(0, np.float32)
+            else:
+                samples = _samples(self._tts.generate_audio(
+                    voice_state,
+                    text.strip(),
+                    copy_state=True,
+                ))
 
-        if hasattr(audio, "detach"):
-            samples = audio.detach().cpu().float().numpy()
-        else:
-            samples = np.asarray(audio, dtype=np.float32)
-        if samples.ndim > 1:
-            samples = samples.reshape(-1)
         if samples.size == 0:
             return np.array([], dtype=np.int16), self._sample_rate
         pcm16 = (np.clip(samples, -1.0, 1.0) * 32767.0).astype(np.int16)

@@ -9,11 +9,13 @@ is why Piper stays first in the auto chain. Weights are OpenRAIL-M.
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 
 import numpy as np
 
 from voiceio.backends import ProbeResult
+from voiceio.tts.base import check
 
 log = logging.getLogger(__name__)
 
@@ -75,15 +77,21 @@ class SupertonicEngine:
         log.info("TTS: loading Supertonic 3 (%s)…", self._language)
         self._tts = so.OfflineTts(so.OfflineTtsConfig(model=model, max_num_sentences=1))
 
-    def synthesize(self, text: str, voice: str, speed: float) -> tuple[np.ndarray, int]:
+    def synthesize(self, text: str, voice: str, speed: float,
+                   stop: threading.Event | None = None) -> tuple[np.ndarray, int]:
         import sherpa_onnx as so
 
+        check(stop)
         self._ensure()
         gen = so.GenerationConfig()
         gen.sid = int(voice) if voice.isdigit() else 0
         gen.speed = speed if speed > 0 else 1.0
         gen.extra = {"lang": self._language}
-        out = self._tts.generate(text, gen)
+        if stop is None:
+            out = self._tts.generate(text, gen)
+        else:   # asked after every piece (up to 300 characters): 1 goes on, 0 ends
+            out = self._tts.generate(text, gen, lambda *_: 0 if stop.is_set() else 1)
+            check(stop)
         samples = np.asarray(out.samples, dtype=np.float32)
         return (np.clip(samples, -1.0, 1.0) * 32767).astype(np.int16), out.sample_rate
 
