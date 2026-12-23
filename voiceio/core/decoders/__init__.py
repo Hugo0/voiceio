@@ -59,7 +59,7 @@ def build_decoder(model_cfg, lanes: int | None = None) -> Decoder:
 
     - ``whispercpp:<url>``  a whisper.cpp server (e.g. Vulkan on an AMD iGPU)
     - ``parakeet-tdt-0.6b-v2`` and other sherpa-onnx catalog names: downloaded
-                            on first use from the sherpa-onnx GitHub release
+                            on first use (see fetch.py)
     - ``sherpa:<dir>``      a sherpa-onnx transducer (dir, or a name under
                             the models dir); `[model] decoding` overrides
                             the method (modified_beam_search where the

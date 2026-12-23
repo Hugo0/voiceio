@@ -74,7 +74,7 @@ voiceio doctor 2>&1 | tail -n 40 || true
 voiceio doctor --report 2>&1 | tail -n 12 || true   # no tty: prints, never posts
 
 # The first dictation without a mic or desktop: the default model of a fresh
-# install (Parakeet, ~480 MB; Whisper small before 1.27.0) loads
+# install (Parakeet, ~660 MB; Whisper small before 1.27.0) loads
 # and transcribes the bundled LibriSpeech clip. Exit 0 = model + transcribe
 # passed; the type stage can only say "not verified" here. Releases before
 # 1.25.0 have no --selftest and skip it (package-test.yml can test an older

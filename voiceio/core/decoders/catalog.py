@@ -30,6 +30,23 @@ COHERE_LANGUAGES = frozenset(
 
 
 @dataclass(frozen=True)
+class HubFiles:
+    """A model's files in a Hugging Face repository, at one revision. Nobody
+    can change what a revision holds, unlike a release archive, which gets
+    replaced under the same name; still, each file has its pinned sha256."""
+    repo: str
+    revision: str
+    files: tuple[tuple[str, str, int], ...]     # name, sha256, bytes
+
+    def url(self, name: str) -> str:
+        return f"https://huggingface.co/{self.repo}/resolve/{self.revision}/{name}"
+
+    @property
+    def size(self) -> int:
+        return sum(size for _, _, size in self.files)
+
+
+@dataclass(frozen=True)
 class ModelInfo:
     name: str               # what goes in `[model] name`
     runtime: str            # "faster-whisper" | "sherpa-onnx" | "whisper.cpp"
@@ -40,14 +57,20 @@ class ModelInfo:
     languages: str = "multilingual"
     notes: str = ""
     experimental: bool = False
-    # Models voiceio downloads itself (sherpa-onnx): a release tarball, its
-    # sha256, and its size. faster-whisper models come from the HF cache.
+    # Models voiceio downloads itself (sherpa-onnx): its files, and where those
+    # can't be had a release tarball (its sha256 and size), which holds the
+    # same ones. faster-whisper models come from the HF cache.
     # `sha256` may be a tuple of known-good digests: upstream sometimes
     # re-uploads an archive, and old caches and mirrors still hold the old one.
     # Every digest is pinned by hand; never trust a live one from GitHub.
     url: str = ""
     sha256: str | tuple[str, ...] = ""
     size_mb: int = 0
+    hub: HubFiles | None = None
+
+    @property
+    def download_mb(self) -> int:
+        return round(self.hub.size / 1e6) if self.hub else self.size_mb
 
     @property
     def sha256s(self) -> tuple[str, ...]:
@@ -76,7 +99,18 @@ CATALOG: tuple[ModelInfo, ...] = (
               # Re-uploaded upstream 2026-11-07 (Hugo0/voiceio#9); the old one stays valid.
               sha256=("6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714",
                       "157c157bc51155e03e37d2466522a3a737dd9c72bb25f36eb18912964161e1ad"),
-              size_mb=482),
+              size_mb=482,
+              hub=HubFiles(
+                  "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
+                  "84b478d541cdbf0c296a7ab5f1e20a6f8f998114",
+                  (("encoder.int8.onnx",
+                    "92a10bd9c23936ea0566c29f963bc57c2a5df4261b6a8921c39abea66557ca8b", 652282309),
+                   ("decoder.int8.onnx",
+                    "4d097bae3bac5c96018d5293ba39f1b657296102b142affda40378f38b020f41", 7257753),
+                   ("joiner.int8.onnx",
+                    "77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428", 1739080),
+                   ("tokens.txt",
+                    "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d", 9384)))),
     ModelInfo(PARAKEET_V3, "sherpa-onnx", "600M", "CC-BY-4.0", BiasMode.UNBOUNDED,
               languages=",".join(sorted(PARAKEET_V3_LANGUAGES)),
               notes="the default for the other 24 European languages it covers; v2 stays the "
@@ -88,7 +122,20 @@ CATALOG: tuple[ModelInfo, ...] = (
               sha256=("a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1",
                       "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9",
                       "5793d0fd397c5778d2cf2126994d58e9d56b1be7c04d13c7a15bb1b4eafb16bf"),
-              size_mb=488),
+              size_mb=488,
+              hub=HubFiles(
+                  "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+                  "47ae16ffe8296c615b38407145d645adf5f9e8c0",
+                  (("encoder.int8.onnx",
+                    "269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8", 653312901),
+                   ("decoder.int8.onnx",
+                    "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5", 11845274),
+                   ("joiner.int8.onnx",
+                    "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98", 6355277),
+                   ("tokens.txt",
+                    "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d", 93939),
+                   ("bpe.vocab",
+                    "41d5e71b3591642eff088151efd7acd4e750124cc0054c8ba9fa3245187a4804", 117408)))),
     ModelInfo("small", "faster-whisper", "244M", "MIT", BiasMode.HOTWORDS | BiasMode.PROMPT,
               notes="~5x realtime on a laptop CPU; hotwords cap ~35 terms; "
                     "the model `voiceio learn` fine-tunes"),
@@ -116,14 +163,32 @@ CATALOG: tuple[ModelInfo, ...] = (
                     "newer than 2.0.4",
               url=f"{_SHERPA_RELEASES}/sherpa-onnx-cohere-transcribe-2.0-nano.tar.bz2",
               sha256="ec4960bec0400d68f454dfc506b01e6e4f6dc9722822c6789b5c769c8cf6c8bf",
-              size_mb=643),
+              size_mb=643,
+              hub=HubFiles(
+                  "csukuangfj/sherpa-onnx-cohere-transcribe-2.0-nano",
+                  "037c1b5a058950784bf9c68d4e399caf0c22d83f",
+                  (("cohere-encoder.onnx",
+                    "502ab942478e833bffc3fdc688dc9adb5c214fd949f9e0b1b1ce1f4e2aa49f00", 1468803211),
+                   ("cohere-decoder.onnx",
+                    "0424fe863d9051ed4c9d6e64f1aead350c2950bc870fe09d518da2eb9f18c8d1", 369390840),
+                   ("tokens.txt",
+                    "21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899", 207432)))),
     ModelInfo(COHERE_NANO_ONNX_INT8, "sherpa-onnx", "456M", "Apache-2.0", BiasMode.NONE,
               languages=",".join(sorted(COHERE_LANGUAGES)),
               notes="the int8 export of the above (0.95 GB on disk): faster, but int8 "
                     "costs ~1.5 WER points on the PyTorch path (not yet measured for this)",
               url=f"{_SHERPA_RELEASES}/sherpa-onnx-cohere-transcribe-2.0-nano-int8.tar.bz2",
               sha256="9ebcb7a6e2717f685111d515e39e872bc54e9c2bd45c2b16a52e8b619b9cafb3",
-              size_mb=516),
+              size_mb=516,
+              hub=HubFiles(
+                  "csukuangfj/sherpa-onnx-cohere-transcribe-2.0-nano-int8",
+                  "e8087fbfca7657daa7b26e19b91f4c4ce4f366ac",
+                  (("cohere-encoder.int8.onnx",
+                    "7625f9d004119645e2060e4838ac89eeece62b7908d69b210a4d33af56723104", 754558826),
+                   ("cohere-decoder.int8.onnx",
+                    "2cf352c3c11f894d5bee528a5adbaa66751dd541655996085e3fb0d7a52ed706", 199935724),
+                   ("tokens.txt",
+                    "21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899", 207432)))),
 )
 
 

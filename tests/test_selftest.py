@@ -212,7 +212,7 @@ def test_repair_hint_is_runtime_specific():
 
 def test_model_size_labels():
     assert selftest.model_size("tiny.en") == "75 MB"
-    assert selftest.model_size("parakeet-tdt-0.6b-v2") == "482 MB"
+    assert selftest.model_size("parakeet-tdt-0.6b-v2") == "661 MB"
     assert selftest.model_size("/some/fine-tune") == ""
 
 

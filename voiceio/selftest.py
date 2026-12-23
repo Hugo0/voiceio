@@ -227,8 +227,8 @@ def model_size(name: str) -> str:
     """Download size of a model, as the wizard shows it ("" when unknown)."""
     from voiceio.core.decoders.catalog import info
     m = info(name)
-    if m is not None and m.size_mb:
-        return f"{m.size_mb} MB"
+    if m is not None and m.download_mb:
+        return f"{m.download_mb} MB"
     from voiceio.setup.speech import COHERE_CHOICE, MODELS, PARAKEET_CHOICE
     sizes = {n: s for n, s, _ in (*MODELS, PARAKEET_CHOICE, COHERE_CHOICE)}
     base = name.removesuffix(".en")

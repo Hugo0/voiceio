@@ -26,9 +26,9 @@ MODELS = [
 
 # Offered (and preselected) only where it can run with vocabulary biasing: with
 # a sherpa-onnx that has the NeMo TDT beam-search fix. v2 is English only.
-PARAKEET_CHOICE = ("parakeet-tdt-0.6b-v2", "480 MB",
+PARAKEET_CHOICE = ("parakeet-tdt-0.6b-v2", "660 MB",
                    "Fastest, best on names; English only (recommended)")
-PARAKEET_V3_CHOICE = ("parakeet-tdt-0.6b-v3", "490 MB",
+PARAKEET_V3_CHOICE = ("parakeet-tdt-0.6b-v3", "670 MB",
                       "Fastest, best on names; 25 European languages (recommended)")
 # The same model where the wizard can install that sherpa-onnx first
 # (`voiceio models sherpa`'s installer). ~16 MB: sherpa-onnx + sherpa-onnx-core

@@ -1,22 +1,28 @@
-"""Download the models voiceio fetches itself (sherpa-onnx release tarballs).
+"""Download the models voiceio fetches itself (sherpa-onnx's exports).
 
-From the sherpa-onnx GitHub release, never Hugging Face: on some networks
-IPv6 to huggingface.co blackholes and a connect hangs forever. Every byte is
-checked against the catalog's sha256 before anything is unpacked, and a model
-only appears under its final name once it is complete.
+File by file from Hugging Face, at a pinned revision, which never changes; from
+the sherpa-onnx GitHub release when that fails. The release alone was not
+enough: its archives get replaced under the same name, and every new install
+then stopped at the checksum until the next voiceio release. The files are also
+ready sooner, as unpacking an archive takes half a minute or more. Every byte
+is checked against a pinned sha256 before it is used, and a model only appears
+under its final name once it is complete.
 """
 from __future__ import annotations
 
+import errno
 import hashlib
+import http.client
 import logging
 import os
 import shutil
+import socket
 import tarfile
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
-from voiceio.core.decoders.catalog import ModelInfo, info, pins
+from voiceio.core.decoders.catalog import HubFiles, ModelInfo, info, pins
 
 log = logging.getLogger(__name__)
 
@@ -75,6 +81,90 @@ def _unpack(archive: Path, dest: Path) -> None:
         tar.extractall(dest, members=members, **kwargs)
 
 
+def _connect(address, timeout=_TIMEOUT, source_address=None):
+    """socket.create_connection, IPv4 first. On some networks IPv6 to
+    huggingface.co goes nowhere, and it has eight such addresses: the full
+    timeout for each, twice per file, looked like a download that hangs."""
+    host, port = address
+    error: OSError = OSError(f"no address for {host}")
+    found = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+    for family, kind, proto, _, where in sorted(found, key=lambda f: f[0] != socket.AF_INET):
+        sock = socket.socket(family, kind, proto)
+        try:
+            sock.settimeout(timeout)
+            if source_address:
+                sock.bind(source_address)
+            sock.connect(where)
+            return sock
+        except OSError as e:
+            sock.close()
+            error = e
+    raise error
+
+
+class _Connection(http.client.HTTPSConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _connect
+
+
+class _IPv4First(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_Connection, req)
+
+
+def _save(resp, path: Path, step: Callable[[int], None]) -> str:
+    """Write a response to `path`; its sha256."""
+    digest = hashlib.sha256()
+    with open(path, "wb") as out:
+        while block := resp.read(_BLOCK):
+            out.write(block)
+            digest.update(block)
+            step(len(block))
+    return digest.hexdigest()
+
+
+def _fetch_files(hub: HubFiles, dest: Path, progress: Callable[[int, int], None] | None) -> None:
+    """Every file of the model into the new directory `dest`, each verified."""
+    opener = urllib.request.build_opener(_IPv4First)
+    done = 0
+
+    def step(n: int) -> None:
+        nonlocal done
+        done += n
+        if progress is not None:
+            progress(done, hub.size)
+    dest.mkdir()
+    for name, sha256, _size in hub.files:
+        req = urllib.request.Request(hub.url(name), headers={"User-Agent": "voiceio"})
+        with opener.open(req, timeout=_TIMEOUT) as resp:
+            got = _save(resp, dest / name, step)
+        if got != sha256:
+            raise OSError(f"{name}: checksum mismatch (got {got[:12]}…, want {sha256[:12]}…)")
+
+
+def _fetch_archive(url: str, known: tuple[str, ...], size_mb: int, part: Path, dest: Path,
+                   progress: Callable[[int, int], None] | None) -> None:
+    """The release tarball, verified, unpacked as `dest`. `part`: where the
+    tarball goes meanwhile."""
+    req = urllib.request.Request(url, headers={"User-Agent": "voiceio"})
+    with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp:
+        total = int(resp.headers.get("Content-Length") or size_mb * 1_000_000)
+        done = 0
+
+        def step(n: int) -> None:
+            nonlocal done
+            done += n
+            if progress is not None:
+                progress(done, total)
+        got = _save(resp, part, step)
+    if got not in known:
+        want = " or ".join(f"{h[:12]}…" for h in known)
+        raise OSError(f"checksum mismatch (got {got[:12]}…, want {want}) — download again; if it "
+                      f"keeps failing, upstream may have re-uploaded the archive: report it at {ISSUES}")
+    _unpack(part, dest)
+
+
 def download(name: str, *, progress: Callable[[int, int], None] | None = None) -> Path:
     """Fetch, verify and unpack catalog model `name`; returns its directory.
     Already downloaded: returns at once. Raises OSError on any failure,
@@ -84,7 +174,7 @@ def download(name: str, *, progress: Callable[[int, int], None] | None = None) -
         raise OSError(f"{name} is not a model voiceio downloads itself")
     complete, what = _completeness(name)
     return download_archive(name, m.url, m.sha256, m.size_mb, complete,
-                            what=what, progress=progress)
+                            what=what, hub=m.hub, progress=progress)
 
 
 ISSUES = "https://github.com/Hugo0/voiceio/issues"
@@ -92,11 +182,13 @@ ISSUES = "https://github.com/Hugo0/voiceio/issues"
 
 def download_archive(name: str, url: str, sha256: str | tuple[str, ...], size_mb: int,
                      complete: Callable[[Path], bool], *, what: str,
+                     hub: HubFiles | None = None,
                      progress: Callable[[int, int], None] | None = None) -> Path:
-    """Fetch, verify and unpack a sherpa-onnx release tarball as
-    `models_dir()/name`. `sha256` is one known-good digest or a tuple of
-    them; the archive must match one. `complete` says whether a directory
-    holds the whole model (`what` names its files for the error)."""
+    """Fetch and verify a model as `models_dir()/name`: its files in `hub`, or
+    else the sherpa-onnx release tarball at `url`. `sha256` is one known-good
+    digest or a tuple of them; the tarball must match one. `complete` says
+    whether a directory holds the whole model (`what` names its files for the
+    error)."""
     dest = model_path(name)
     if complete(dest):
         return dest
@@ -107,27 +199,26 @@ def download_archive(name: str, url: str, sha256: str | tuple[str, ...], size_mb
     root.mkdir(parents=True, exist_ok=True)
     part = root / f".{name}.{os.getpid()}.part"
     staging = root / f".{name}.{os.getpid()}.unpack"
-    log.info("Downloading %s (%d MB) from %s", name, size_mb, url)
+    sources = [("github.com", url, lambda: _fetch_archive(url, known, size_mb, part, staging, progress))]
+    if hub is not None:
+        sources.insert(0, ("huggingface.co", hub.repo, lambda: _fetch_files(hub, staging, progress)))
+    failed: list[str] = []
     try:
-        digest = hashlib.sha256()
-        req = urllib.request.Request(url, headers={"User-Agent": "voiceio"})
-        with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp, open(part, "wb") as out:
-            total = int(resp.headers.get("Content-Length") or size_mb * 1_000_000)
-            done = 0
-            while block := resp.read(_BLOCK):
-                out.write(block)
-                digest.update(block)
-                done += len(block)
-                if progress is not None:
-                    progress(done, total)
-        if digest.hexdigest() not in known:
-            want = " or ".join(f"{h[:12]}…" for h in known)
-            raise OSError(f"{name}: checksum mismatch (got {digest.hexdigest()[:12]}…, "
-                          f"want {want}) — download again; if it keeps failing, upstream "
-                          f"may have re-uploaded the archive: report it at {ISSUES}")
-        _unpack(part, staging)
-        if not complete(staging):
-            raise OSError(f"{name}: the archive has no {what}")
+        for site, where, fetch in sources:
+            log.info("Downloading %s from %s (%s)", name, site, where)
+            shutil.rmtree(staging, ignore_errors=True)
+            try:
+                fetch()
+                if not complete(staging):
+                    raise OSError(f"it has no {what}")
+                break
+            except Exception as e:  # noqa: BLE001 — tarfile/http errors: one failure type
+                if getattr(e, "errno", None) == errno.ENOSPC:
+                    raise   # the disk is full: the other source won't fit either
+                log.warning("Downloading %s from %s failed: %s", name, site, e)
+                failed.append(f"{site}: {e or type(e).__name__}")
+        else:
+            raise OSError(f"{name}: download failed. " + ". ".join(failed))
         # Another voiceio (setup beside the daemon) may have finished first and
         # be loading its copy already: that one stays.
         if not complete(dest):
@@ -137,10 +228,6 @@ def download_archive(name: str, url: str, sha256: str | tuple[str, ...], size_mb
             except OSError:
                 if not complete(dest):
                     raise
-    except OSError:
-        raise
-    except Exception as e:  # noqa: BLE001 — tarfile/http errors: one failure type
-        raise OSError(f"{name}: download failed: {e}") from e
     finally:
         part.unlink(missing_ok=True)
         shutil.rmtree(staging, ignore_errors=True)
