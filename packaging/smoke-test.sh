@@ -43,11 +43,11 @@ PY
 if [[ $(printf '%s\n' 1.27.0 "$ver" | sort -V | head -n1) == 1.27.0 ]]; then
     echo "== default model"
     "$bundle/bin/python" - <<'PY'
-from voiceio.core.decoders.catalog import PARAKEET, PARAKEET_V3, default_model
+from voiceio.core.decoders.catalog import PARAKEET, PARAKEET_ULTRA, default_model
 from voiceio.core.decoders.sherpa import features
 got = default_model("en"), default_model("de")
 print("sherpa-onnx", features(), "| default models", got)
-assert got == (PARAKEET, PARAKEET_V3), got
+assert got == (PARAKEET, PARAKEET_ULTRA), got
 PY
 fi
 

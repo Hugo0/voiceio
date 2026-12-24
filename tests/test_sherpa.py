@@ -302,8 +302,40 @@ def test_default_is_parakeet_only_when_sherpa_has_the_fix(monkeypatch):
     assert catalog.default_model("en") == "small"
     monkeypatch.setattr(sherpa, "features", lambda: SherpaFeatures(True, True, False))
     assert catalog.default_model("en") == catalog.PARAKEET
-    assert catalog.default_model("es") == catalog.PARAKEET_V3
-    assert catalog.default_model("ja") == "small"      # outside Parakeet v3's languages
+    assert catalog.default_model("es") == catalog.PARAKEET_ULTRA
+    assert catalog.default_model("ja") == "small"      # outside Parakeet's languages
+
+
+def _on_disk(root, name):
+    d = root / name
+    d.mkdir()
+    for f in ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"):
+        (d / f).write_bytes(b"")
+
+
+def test_an_update_never_swaps_a_downloaded_v3_for_a_download(monkeypatch, tmp_path):
+    from voiceio.setup import speech
+    monkeypatch.setattr(sherpa, "features", lambda: FIXED)
+    monkeypatch.setattr(config, "MODELS_DIR", tmp_path)
+    _on_disk(tmp_path, catalog.PARAKEET_V3)
+    assert catalog.default_model("de") == catalog.PARAKEET_V3
+    assert catalog.default_model("en") == catalog.PARAKEET
+    choices = speech.model_choices("de")
+    assert choices[0][0] == catalog.PARAKEET_V3 and speech.default_choice(choices) == 0
+    _on_disk(tmp_path, catalog.PARAKEET_ULTRA)
+    assert catalog.default_model("de") == catalog.PARAKEET_ULTRA
+
+
+def test_doctor_names_ultra_to_v3_users_but_not_for_english(monkeypatch):
+    from voiceio.health import _decoder_status
+    monkeypatch.setattr(sherpa, "features", lambda: FIXED)
+    cfg = config.Config()
+    cfg.model.name, cfg.model.language = catalog.PARAKEET_V3, "de"
+    assert f"voiceio models use {catalog.PARAKEET_ULTRA}" in _decoder_status(cfg)["Decoder"]
+    cfg.model.language = "en"
+    assert catalog.PARAKEET_ULTRA not in _decoder_status(cfg)["Decoder"]
+    cfg.model.name, cfg.model.language = catalog.PARAKEET_ULTRA, "de"
+    assert "models use" not in _decoder_status(cfg)["Decoder"]
 
 
 def test_config_resolves_unset_or_auto_name_but_an_explicit_choice_wins(monkeypatch, tmp_path):
@@ -484,7 +516,7 @@ def test_doctor_reports_the_decoder(monkeypatch):
     cfg.model.name = "small"
     assert catalog.PARAKEET in _decoder_status(cfg)["Decoder"]
     cfg.model.language = "es"
-    assert catalog.PARAKEET_V3 in _decoder_status(cfg)["Decoder"]
+    assert catalog.PARAKEET_ULTRA in _decoder_status(cfg)["Decoder"]
     cfg.model.language = "ja"
     assert _decoder_status(cfg) == {}
 
@@ -510,10 +542,10 @@ def test_wizard_offers_parakeet_first_only_where_it_can_bias(monkeypatch):
     choices = speech.model_choices("en")
     assert choices[0][0] == catalog.PARAKEET and speech.default_choice(choices) == 0
     assert not any("recommended" in c[2] for c in choices[1:])
-    # Every other language v3 speaks gets v3, as `default_model` says; the rest Whisper.
+    # Every other language Ultra speaks gets Ultra, as `default_model` says; the rest Whisper.
     for language in catalog.PARAKEET_V3_LANGUAGES - {"en"}:
         choices = speech.model_choices(language)
-        assert choices[0][0] == catalog.PARAKEET_V3 == catalog.default_model(language)
+        assert choices[0][0] == catalog.PARAKEET_ULTRA == catalog.default_model(language)
         assert speech.default_choice(choices) == 0
     for language in ("ja", "auto"):
         assert speech.model_choices(language) is speech.MODELS

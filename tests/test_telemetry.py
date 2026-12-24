@@ -61,6 +61,7 @@ def test_payload_has_exactly_the_allowed_keys():
 
 @pytest.mark.parametrize("name,family", [
     ("parakeet-tdt-0.6b-v2", "parakeet"), ("parakeet-tdt-0.6b-v3", "parakeet"),
+    ("parakeet-tdt-0.6b-ultra", "parakeet"),
     ("small", "whisper"), ("whispercpp:http://10.0.0.5:8080", "whisper.cpp"),
     ("sherpa:/home/alice/models/parakeet-custom", "sherpa-onnx"),
 ])

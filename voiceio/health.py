@@ -355,7 +355,13 @@ def _tts_status(tts_cfg) -> str:
 def _decoder_status(cfg) -> dict[str, str]:
     """For a sherpa-onnx model: whether it can be biased, and why not. For
     Whisper: whether Parakeet would do better here."""
-    from voiceio.core.decoders.catalog import WHISPER_DEFAULT, default_model, runtime_of
+    from voiceio.core.decoders.catalog import (
+        PARAKEET_ULTRA,
+        PARAKEET_V3,
+        WHISPER_DEFAULT,
+        default_model,
+        runtime_of,
+    )
     from voiceio.core.decoders.fetch import SHERPA_REQUIREMENT
     from voiceio.core.decoders.sherpa import features
     f = features()
@@ -377,7 +383,11 @@ def _decoder_status(cfg) -> dict[str, str]:
                                f"NeMo TDT beam-search fix — fix: {fix}"}
         how = "pre-tokenized" if f.pretokenized_hotwords else \
             f"sherpa-tokenized, misses many names — fix: {fix}"
-        return {"Decoder": f"beam search, every proper noun as a hotword ({how})"}
+        better = ""
+        if cfg.model.name == PARAKEET_V3 and cfg.model.language != "en":
+            better = (f"; {PARAKEET_ULTRA} makes fewer mistakes in most languages: "
+                      f"voiceio models use {PARAKEET_ULTRA}")
+        return {"Decoder": f"beam search, every proper noun as a hotword ({how}){better}"}
     if rt == "cohere":
         from voiceio.core.decoders.cohere import features as cohere_features
         cf = cohere_features()

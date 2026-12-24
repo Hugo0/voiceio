@@ -227,6 +227,6 @@ def cmd_sherpa(args: argparse.Namespace) -> None:
     except OSError as e:
         raise SystemExit(str(e)) from e
     from voiceio import config
-    from voiceio.core.decoders.catalog import PARAKEET, PARAKEET_V3
-    name = PARAKEET if config.load().model.language == "en" else PARAKEET_V3
+    from voiceio.core.decoders.catalog import parakeet_for
+    name = parakeet_for(config.load().model.language)
     print(f"installed {what}\nnext: voiceio models use {name} (or `use auto`)")

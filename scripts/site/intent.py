@@ -35,7 +35,7 @@ def linux():
         ("Which Linux distributions are supported?",
          "voiceio is a Python package (3.11+) installed with pipx. The README has package commands for Debian/Ubuntu, Fedora and Arch, and there is an untested flake for NixOS. The release page has a .deb and an .rpm for x86-64."),
         ("Can I dictate in languages other than English?",
-         "Yes. Parakeet v3 covers 25 European languages, Cohere Transcribe 2.0 Nano covers 14 languages and Whisper covers many more; set <code>model.language</code> to a language code or <code>auto</code>. Fine-tuning and the vocabulary tools have been tested mostly on English."),
+         "Yes. Parakeet covers English and 24 more European languages, Cohere Transcribe 2.0 Nano covers 14 languages and Whisper covers many more; set <code>model.language</code> to a language code or <code>auto</code>. Fine-tuning and the vocabulary tools have been tested mostly on English."),
     ]
     body = f"""<header class="head">
   <span class="label">// guide · linux</span>
@@ -134,7 +134,7 @@ def offline():
   <div class="table-scroll"><table class="cmp">
     <thead><tr><th scope="col">Model</th><th scope="col">Runtime</th><th scope="col">Notes</th></tr></thead>
     <tbody>
-      <tr><th scope="row">Parakeet-TDT 0.6b v2, v3</th><td>sherpa-onnx</td><td>v2 English, v3 25 European languages. About 13x realtime (v2). v2 is the default for English in the .deb and .rpm, or with the <code>[sherpa]</code> extra</td></tr>
+      <tr><th scope="row">Parakeet-TDT 0.6b v2, Ultra, v3</th><td>sherpa-onnx</td><td>v2 English, Ultra and v3 25 European languages. About 13x realtime (v2). v2 is the default for English and Ultra for the other 24 in the .deb and .rpm, or with the <code>[sherpa]</code> extra</td></tr>
       <tr><th scope="row">Cohere Transcribe 2.0 Nano</th><td>PyTorch, the <code>[cohere]</code> extra</td><td>14 languages, leaves out filler words. About 22x realtime. The default once installed</td></tr>
       <tr><th scope="row">Whisper small</th><td>faster-whisper</td><td>The fallback for every other language. About 6x realtime, fine-tuned</td></tr>
       <tr><th scope="row">Whisper medium, large-v3-turbo</th><td>faster-whisper</td><td>Better on names than small, and slower; large-v3-turbo wants a GPU</td></tr>

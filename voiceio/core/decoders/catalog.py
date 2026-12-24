@@ -16,12 +16,13 @@ from voiceio.core.decoders.base import BiasMode
 WHISPER_DEFAULT = "small"
 PARAKEET = "parakeet-tdt-0.6b-v2"
 PARAKEET_V3 = "parakeet-tdt-0.6b-v3"
+PARAKEET_ULTRA = "parakeet-tdt-0.6b-ultra"      # v3, trained further by Moondream
 COHERE_NANO = "cohere-transcribe-2.0-nano"
 # The same model exported to ONNX by sherpa-onnx: no torch, no transformers.
 COHERE_NANO_ONNX = "cohere-transcribe-2.0-nano-onnx"
 COHERE_NANO_ONNX_INT8 = "cohere-transcribe-2.0-nano-onnx-int8"
-# The 25 European languages Parakeet v3 was trained on. It detects which one
-# is spoken by itself, so `[model] language` only picks the model.
+# The 25 European languages of Parakeet v3 and Ultra. They detect which one
+# is spoken by themselves, so `[model] language` only picks the model.
 PARAKEET_V3_LANGUAGES = frozenset(
     "bg hr cs da nl en et fi fr de el hu it lv lt mt pl pt ro sk sl es sv ru uk".split())
 # The 14 languages Cohere Transcribe 2.0 was trained on.
@@ -113,8 +114,8 @@ CATALOG: tuple[ModelInfo, ...] = (
                     "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d", 9384)))),
     ModelInfo(PARAKEET_V3, "sherpa-onnx", "600M", "CC-BY-4.0", BiasMode.UNBOUNDED,
               languages=",".join(sorted(PARAKEET_V3_LANGUAGES)),
-              notes="the default for the other 24 European languages it covers; v2 stays the "
-                    "English default (trained on English only, lower English WER)",
+              notes="25 European languages; parakeet-tdt-0.6b-ultra makes fewer mistakes in most of "
+                    "them; the base `voiceio learn` fine-tunes for them",
               url=f"{_SHERPA_RELEASES}/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
               # Re-uploaded upstream 2026-12-14 with a better encoder (29 fp32
               # convolutions, fewer dropped words: k2-fsa/sherpa-onnx#4510) and
@@ -132,6 +133,30 @@ CATALOG: tuple[ModelInfo, ...] = (
                     "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5", 11845274),
                    ("joiner.int8.onnx",
                     "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98", 6355277),
+                   ("tokens.txt",
+                    "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d", 93939),
+                   ("bpe.vocab",
+                    "41d5e71b3591642eff088151efd7acd4e750124cc0054c8ba9fa3245187a4804", 117408)))),
+    # Same graph, tokens and speed as v3. On 2,400 FLEURS clips in the 24
+    # languages other than English: 11.4 % word errors against v3's 13.4 %.
+    ModelInfo(PARAKEET_ULTRA, "sherpa-onnx", "600M", "CC-BY-4.0", BiasMode.UNBOUNDED,
+              languages=",".join(sorted(PARAKEET_V3_LANGUAGES)),
+              notes="the default for the 24 European languages besides English: Parakeet v3 trained "
+                    "further by Moondream, fewer mistakes at the same speed; v2 stays the English default",
+              url=f"{_SHERPA_RELEASES}/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8.tar.bz2",
+              # Only the archive of 2026-12-24: the one before it has the
+              # encoder that drops words (k2-fsa/sherpa-onnx#4595).
+              sha256="146a05bee1b4469581783aa27b6d24e0c6fe3da95c7771bb869d84f3328a743d",
+              size_mb=488,
+              hub=HubFiles(
+                  "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8",
+                  "4b0343cafa24552cee726dedd0c36d7aaf97d87d",
+                  (("encoder.int8.onnx",
+                    "11c856ea0e80397aeff33bdb14ff80e7adf67d331da1797626a9c57b16aa1250", 653312951),
+                   ("decoder.int8.onnx",
+                    "1fab98fe6c12aded87d2da66272cc9e148d0a0044ce3850a12fe56302ec4a922", 11845274),
+                   ("joiner.int8.onnx",
+                    "8a71aaccfdba3d451775507a889afd2257d2e754463fd81095a8c8f290f924c2", 6355277),
                    ("tokens.txt",
                     "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d", 93939),
                    ("bpe.vocab",
@@ -305,6 +330,17 @@ def is_cohere(name: str) -> bool:
     return runtime_of(name) == "cohere"
 
 
+def parakeet_for(language: str) -> str:
+    """The Parakeet for one of its languages. Someone who already has v3 keeps
+    it: an update must not start a 670 MB download, or fail without network."""
+    if language == "en":
+        return PARAKEET
+    from voiceio.core.decoders.fetch import is_downloaded
+    if is_downloaded(PARAKEET_V3) and not is_downloaded(PARAKEET_ULTRA):
+        return PARAKEET_V3
+    return PARAKEET_ULTRA
+
+
 def default_model(language: str = "en") -> str:
     """`[model] name` when the config doesn't set one.
 
@@ -312,7 +348,8 @@ def default_model(language: str = "en") -> str:
        is installed and the language is one of its 14 languages (or `"auto"`):
        beats stock Parakeet on WER, vocab recall, speed, and multilingual support.
     2. Parakeet when `sherpa-onnx` has the NeMo TDT modified_beam_search fix
-       (English gets v2; the other 24 European languages get v3).
+       (English gets v2; the other 24 European languages get Ultra, or v3
+       where that one is already downloaded).
     3. Whisper `small` otherwise.
     """
     if not language or language == "auto" or language in COHERE_LANGUAGES:
@@ -322,5 +359,5 @@ def default_model(language: str = "en") -> str:
     if language in PARAKEET_V3_LANGUAGES:
         from voiceio.core.decoders.sherpa import features
         if features().length_reward:
-            return PARAKEET if language == "en" else PARAKEET_V3
+            return parakeet_for(language)
     return WHISPER_DEFAULT

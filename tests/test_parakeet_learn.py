@@ -378,3 +378,19 @@ def test_learn_train_runs_parakeet_in_the_training_python(monkeypatch, tmp_path)
 def test_an_apple_gpu_trains_in_smaller_steps_of_the_same_batch(kind, batch, accum, want):
     cfg = parakeet._fit_batch(parakeet.ParakeetTrainConfig(batch_size=batch, grad_accum=accum), kind)
     assert (cfg.batch_size, cfg.grad_accum) == want
+
+
+# ── Parakeet Ultra: no NeMo checkpoint ───────────────────────────────────
+
+def test_ultra_users_train_from_v3(monkeypatch):
+    from types import SimpleNamespace
+
+    from voiceio.cli import learn as cli
+    from voiceio.config import Config
+    cfg = Config()
+    cfg.model.name = "parakeet-tdt-0.6b-ultra"
+    monkeypatch.setattr(cli, "_cfg", lambda: cfg)
+    assert cli._retrain_base(cfg.learn) == "parakeet-tdt-0.6b-v3"
+    monkeypatch.setattr(cli, "_yield_cpu", lambda: None)
+    with pytest.raises(SystemExit, match="--base parakeet-tdt-0.6b-v3"):
+        cli.cmd_train(SimpleNamespace(base="parakeet-tdt-0.6b-ultra"))
