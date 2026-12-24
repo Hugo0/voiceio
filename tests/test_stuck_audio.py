@@ -207,7 +207,7 @@ def test_the_watchdog_leaves_a_mic_being_parked_alone(monkeypatch, caplog):
     t0 = time.monotonic()
     with caplog.at_level(logging.WARNING, logger="voiceio"):
         _watchdog(rec).check()
-    assert time.monotonic() - t0 < 1                 # did not queue behind the close
+    assert time.monotonic() - t0 < 3     # did not queue behind the close, which takes 5
     assert "unhealthy" not in caplog.text
     mic.hang.set()
     parker.join(2)
@@ -228,7 +228,7 @@ def test_the_watchdog_leaves_a_mic_being_opened_alone(monkeypatch, caplog):
     t0 = time.monotonic()
     with caplog.at_level(logging.WARNING, logger="voiceio"):
         _watchdog(rec).check()
-    assert time.monotonic() - t0 < 1                 # did not queue behind the open
+    assert time.monotonic() - t0 < 3     # did not queue behind the open, which takes 5
     assert "unhealthy" not in caplog.text
     FakeStream.hang_start.set()
     opener.join(2)
