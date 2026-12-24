@@ -1,5 +1,6 @@
 """When the user last pressed a key that may have changed the text or moved
-the cursor. Only times are kept, never which key, and nothing is logged.
+the cursor. Only times are kept (of a click also its distance to the edge of
+the screen), never which key, and nothing is logged.
 
 A keystroke typer corrects by pressing BackSpace, counting on its own words
 being right before the cursor. A key of the user's in between makes that wrong,
