@@ -67,7 +67,8 @@ def _kde_layout() -> str | None:
     return _first(layout) + (f"+{_first(variant)}" if _first(variant) else "")
 
 
-def _localectl_layout() -> str | None:
+def system_layout() -> str | None:
+    """The layout set for the whole system (localectl), e.g. "de" or "us+dvorak"."""
     if not shutil.which("localectl"):
         return None
     try:
@@ -99,7 +100,7 @@ def layout() -> str | None:
         found = _gnome_layout()
     elif "kde" in desktop:
         found = _kde_layout()
-    found = found or _localectl_layout()
+    found = found or system_layout()
     if found:
         log.debug("Keyboard layout: %s", found)
     return found

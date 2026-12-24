@@ -6,6 +6,7 @@ and daemon start — never from the health loop. The typer only probes.
 """
 from __future__ import annotations
 
+import ast
 import logging
 import os
 import shutil
@@ -31,19 +32,29 @@ def system_python() -> str | None:
     return find_system_python(_IBUS_GI_PROBE)
 
 
+_GNOME_SOURCES = ("org.gnome.desktop.input-sources", "sources")
+
+
+def gnome_sources() -> list[tuple[str, str]] | None:
+    """GNOME's input sources, e.g. [("xkb", "de"), ("ibus", "voiceio")], or
+    None when they can't be read. GNOME writes an empty list as "@a(ss) []"."""
+    try:
+        result = subprocess.run(["gsettings", "get", *_GNOME_SOURCES],
+                                capture_output=True, text=True, timeout=3)
+        if result.returncode != 0:
+            return None
+        sources = ast.literal_eval(result.stdout.strip().removeprefix("@a(ss) "))
+        return [(kind, name) for kind, name in sources]
+    except (OSError, subprocess.TimeoutExpired, ValueError, SyntaxError, TypeError):
+        return None
+
+
 def gnome_source_configured() -> bool:
     """Check if voiceio is in GNOME input sources."""
     from voiceio.platform import detect
-    if not detect().is_gnome:
-        return True  # non-GNOME: no input source needed
-    try:
-        result = subprocess.run(
-            ["gsettings", "get", "org.gnome.desktop.input-sources", "sources"],
-            capture_output=True, text=True, timeout=3,
-        )
-        return result.returncode == 0 and "('ibus', 'voiceio')" in result.stdout
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        return True  # can't check, assume OK
+    if not detect().is_gnome or not shutil.which("gsettings"):
+        return True  # no input source needed, or can't check: assume OK
+    return ("ibus", "voiceio") in (gnome_sources() or [])
 
 
 def has_ibus_gi() -> bool:
@@ -267,37 +278,26 @@ def ensure_gnome_input_source() -> None:
     from voiceio.platform import detect
     if not detect().is_gnome:
         return
-
+    sources = gnome_sources()
+    if sources is None or ("ibus", "voiceio") in sources:
+        return
+    if not sources:
+        # GNOME types with the system's layout then. voiceio must not become
+        # the only source: the layout goes first, and stays the default.
+        from voiceio.typers.keymap import system_layout
+        sources = [("xkb", system_layout() or "us")]
+    sources.append(("ibus", "voiceio"))
+    value = "[" + ", ".join(f"({kind!r}, {name!r})" for kind, name in sources) + "]"
     try:
-        result = subprocess.run(
-            ["gsettings", "get", "org.gnome.desktop.input-sources", "sources"],
-            capture_output=True, text=True, timeout=3,
-        )
-        if result.returncode != 0:
-            return
-        current = result.stdout.strip()
-        if "('ibus', 'voiceio')" in current:
-            log.debug("VoiceIO already in GNOME input sources")
-            return
-
-        # Parse current sources and append voiceio
-        # Format: [('xkb', 'us'), ('xkb', 'fr')]
-        if current.startswith("@as"):
-            # Empty array
-            new_sources = "[('ibus', 'voiceio')]"
-        elif current == "[]":
-            new_sources = "[('ibus', 'voiceio')]"
-        else:
-            # Insert voiceio at the end (keep current keyboard as default)
-            new_sources = current.rstrip("]") + ", ('ibus', 'voiceio')]"
-
-        subprocess.run(
-            ["gsettings", "set", "org.gnome.desktop.input-sources", "sources", new_sources],
-            capture_output=True, text=True, timeout=3,
-        )
-        log.info("Added VoiceIO to GNOME input sources: %s", new_sources)
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        pass
+        result = subprocess.run(["gsettings", "set", *_GNOME_SOURCES, value],
+                                capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log.warning("Could not add VoiceIO to the GNOME input sources: %s", e)
+        return
+    if result.returncode != 0:
+        log.warning("Could not add VoiceIO to the GNOME input sources: %s", (result.stderr or "").strip())
+        return
+    log.info("Added VoiceIO to GNOME input sources: %s", value)
 
 
 def ensure() -> bool:

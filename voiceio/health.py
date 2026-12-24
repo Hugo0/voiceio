@@ -30,7 +30,7 @@ class IBusStatus:
     socket_reachable: bool = False
     # The engine runs while voiceio does, so a silent one only matters then.
     voiceio_running: bool = True
-    gnome_source_configured: bool = False
+    gnome_source_configured: bool | None = None     # None: not GNOME
     env_persisted: bool = False
 
 @dataclass
@@ -443,7 +443,8 @@ def _learning_status(cfg) -> dict[str, str]:
 def _check_ibus() -> IBusStatus:
     """Run detailed IBus health checks."""
     from pathlib import Path
-    from voiceio.ibus.install import component_installed, daemon_running
+    from voiceio.ibus.install import component_installed, daemon_running, gnome_source_configured
+    from voiceio.platform import detect
 
     status = IBusStatus()
     status.component_installed = component_installed()
@@ -456,20 +457,8 @@ def _check_ibus() -> IBusStatus:
         from voiceio.pidlock import daemon_alive
         status.voiceio_running = daemon_alive(PID_PATH)
 
-    # Check GNOME input source
-    try:
-        from voiceio.platform import detect
-        if detect().is_gnome:
-            import subprocess
-            result = subprocess.run(
-                ["gsettings", "get", "org.gnome.desktop.input-sources", "sources"],
-                capture_output=True, text=True, timeout=3,
-            )
-            status.gnome_source_configured = (
-                result.returncode == 0 and "('ibus', 'voiceio')" in result.stdout
-            )
-    except Exception:
-        pass
+    if detect().is_gnome:
+        status.gnome_source_configured = gnome_source_configured()
 
     # Check env persistence
     env_file = Path.home() / ".config" / "environment.d" / "voiceio.conf"
@@ -635,6 +624,8 @@ def format_report(report: HealthReport) -> str:
             ("GNOME input source", ibus.gnome_source_configured, "voiceio setup"),
             ("Env persisted (reboot-safe)", ibus.env_persisted, "voiceio setup"),
         ]:
+            if ok is None:
+                continue        # no GNOME, no GNOME input source
             if label == "Engine answers" and not ok and not ibus.voiceio_running:
                 lines.append(f"  {DIM}–{RESET} {label}  "
                              f"{DIM}starts with voiceio, which isn't running{RESET}")

@@ -205,7 +205,7 @@ _STARTERS = {
     "learn/piper_tts.py": _PATHS, "learn/quiet.py": _PATHS,
     **dict.fromkeys((
         "cli/configcmd.py", "cli/doctor.py", "cli/learn.py", "cli/servicecmd.py",
-        "cli/uninstall.py", "cli/upgrade.py", "context_terms.py", "focus.py", "health.py",
+        "cli/uninstall.py", "cli/upgrade.py", "context_terms.py", "focus.py",
         "ibus/install.py", "ibus/session.py", "llm.py", "macos_launcher.py", "platform.py",
         "power.py", "presence.py", "quiet_audio.py", "service.py", "setup/extras.py",
         "setup/hotkey.py", "setup/noninteractive.py", "setup/system.py",
