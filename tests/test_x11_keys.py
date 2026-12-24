@@ -9,6 +9,7 @@ import ctypes.util
 import os
 import shutil
 import subprocess
+import threading
 import time
 
 import pytest
@@ -20,7 +21,7 @@ _LIBS = [ctypes.util.find_library(n) for n in ("X11", "Xi", "Xtst")]
 if not shutil.which("Xvfb") or not all(_LIBS):
     pytest.skip("needs Xvfb, libXi and libXtst", allow_module_level=True)
 
-A, V, D, LEFT, F9, ESC, CTRL, ALT, SUPER, SHIFT, CAPS = 30, 47, 32, 105, 67, 1, 29, 56, 125, 42, 58
+A, V, D, LEFT, F9, ESC, CTRL, ALT, SUPER, SHIFT, MUTE = 30, 47, 32, 105, 67, 1, 29, 56, 125, 42, 113
 
 
 class _DeviceInfo(ctypes.Structure):
@@ -95,21 +96,22 @@ def watched(server, monkeypatch):
     monkeypatch.setattr(activity, "_typed", float("-inf"))
     monkeypatch.setattr(activity, "_chord", float("-inf"))
     monkeypatch.setattr(activity, "_seen", collections.deque(maxlen=32))
-    keys = X11Keys(lambda: ["ctrl+alt+v", "escape", "super+f9"])
+    keys = X11Keys(lambda: ["ctrl +alt+v", "escape", "super+f9", "hyper+x"])
     keys.start()
+    assert keys.ready.wait(5)
     yield keys
     keys.stop()
 
 
 def _settled(server, t0, want):
-    """What activity makes of what was pressed. For "nothing", Caps Lock marks
+    """What activity makes of what was pressed. For "nothing", the mute key marks
     the end: once it was seen, so was everything before it."""
     deadline = time.monotonic() + 3
     while activity.typed_since(t0) is not want and time.monotonic() < deadline:
         time.sleep(0.01)
     if want is False:
         seen = len(activity._seen)
-        server.press(CAPS)
+        server.press(MUTE)
         while len(activity._seen) == seen and time.monotonic() < deadline:
             time.sleep(0.01)
         assert len(activity._seen) > seen, "the watcher is deaf"
@@ -150,11 +152,47 @@ def test_the_wheel_does_not(server, watched):
     assert activity.typed_since(t0) is None
 
 
-def test_a_watcher_stops_and_a_missing_server_raises(server, watched, monkeypatch):
-    from voiceio.hotkeys.x11_keys import X11Keys
+def test_modifiers_and_key_on_two_keyboards_are_one_hotkey(server, watched):
+    keyboard = server.devices["Xvfb keyboard"]
+    t0 = time.monotonic()
+    for code in (CTRL, ALT):
+        watched._key_down(code + 8, keyboard)
+    watched._key_down(V + 8, server.devices["Xvfb mouse"])      # stands in for a second one
+    assert activity.typed_since(t0) is False
+
+
+def test_a_watcher_stops(server, watched):
     thread = watched._thread
     watched.stop()
     assert not thread.is_alive()
+    watched.stop()
+
+
+def test_no_server_is_no_trouble(monkeypatch):
+    from voiceio.hotkeys.x11_keys import X11Keys
     monkeypatch.setenv("DISPLAY", ":987")
-    with pytest.raises(Exception):
-        X11Keys(list).start()
+    keys = X11Keys(list)
+    keys.start()
+    keys._thread.join(5)
+    assert not keys._thread.is_alive() and not keys.ready.is_set()
+    keys.stop()
+
+
+def test_a_server_that_does_not_answer_holds_nothing_up(monkeypatch):
+    from Xlib import display
+
+    from voiceio.hotkeys.x11_keys import X11Keys
+    asked, let_go = threading.Event(), threading.Event()
+
+    def never(*a):
+        asked.set()
+        let_go.wait(20)
+        raise OSError("gone")
+    monkeypatch.setattr(display, "Display", never)
+    keys = X11Keys(list)
+    t0 = time.monotonic()
+    keys.start()
+    assert time.monotonic() - t0 < 1
+    assert asked.wait(5)
+    let_go.set()
+    keys.stop()

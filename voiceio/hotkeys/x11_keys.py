@@ -41,69 +41,80 @@ class X11Keys:
         self._held: dict[int, set[int]] = {}
         self._names: dict[int, str] = {}
         self._thread: threading.Thread | None = None
+        self.ready = threading.Event()
 
     def start(self) -> None:
-        """Raises when the server can't be asked."""
-        from Xlib import display
-        from Xlib.ext import ge, xinput
-        from Xlib.protocol import rq
-
-        self._x = display.Display()
-        try:
-            info = self._x.query_extension(xinput.extname)
-            if info is None or not self._x.has_extension(ge.extname):
-                raise RuntimeError("no XInput2")
-            # 2.1 names the source device and reports keys during grabs.
-            version = xinput.XIQueryVersion(
-                display=self._x.display, opcode=info.major_opcode, major_version=2, minor_version=2)
-            if (version.major_version, version.minor_version) < (2, 1):
-                raise RuntimeError("XInput older than 2.1")
-            raw = rq.Struct(
-                rq.Card16("deviceid"), rq.Card32("time"), rq.Card32("detail"),
-                rq.Card16("sourceid"), rq.Card16("valuators_len"), rq.Card32("flags"), rq.Pad(4))
-            self._kinds = {xinput.RawKeyPress: self._key_down, xinput.RawKeyRelease: self._key_up,
-                           xinput.RawButtonPress: self._button}
-            for event in self._kinds:
-                self._x.ge_add_event_data(info.major_opcode, event, raw)
-            self._opcode = info.major_opcode
-            self._x.screen().root.xinput_select_events([(
-                xinput.AllMasterDevices,
-                xinput.RawKeyPressMask | xinput.RawKeyReleaseMask | xinput.RawButtonPressMask)])
-            self._x.sync()
-        except Exception:
-            self._x.close()
-            raise
+        """Returns at once: a server that doesn't answer holds up only the
+        watcher's own thread."""
         self._wake_r, self._wake_w = os.pipe()
-        self._thread = threading.Thread(target=self._loop, daemon=True, name="x11-keys")
+        self._thread = threading.Thread(target=self._run, daemon=True, name="x11-keys")
         self._thread.start()
 
     def stop(self) -> None:
-        if self._thread is None:
+        thread, self._thread = self._thread, None
+        if thread is None:
             return
         os.write(self._wake_w, b"\0")
-        if self._thread is not threading.current_thread():
-            self._thread.join(timeout=1.0)
-        self._thread = None
+        thread.join(timeout=1.0)
+        if not thread.is_alive():       # else it still waits on them
+            os.close(self._wake_r)
+            os.close(self._wake_w)
+
+    def _run(self) -> None:
+        # Only corrections are less careful without the watcher.
+        try:
+            from Xlib import display
+            self._x = display.Display()
+        except Exception:   # noqa: BLE001
+            log.debug("Not watching the user's own keys: no X server", exc_info=True)
+            return
+        try:
+            self._select_events()
+            self.ready.set()
+            self._loop()
+        except Exception:   # noqa: BLE001 — no XInput2, or the server went away
+            log.debug("Not watching the user's own keys any more", exc_info=True)
+        finally:
+            try:
+                self._x.close()
+            except Exception:   # noqa: BLE001
+                pass
+
+    def _select_events(self) -> None:
+        from Xlib.ext import ge, xinput
+        from Xlib.protocol import rq
+
+        info = self._x.query_extension(xinput.extname)
+        if info is None or not self._x.has_extension(ge.extname):
+            raise RuntimeError("no XInput2")
+        # 2.1 names the source device and reports keys during grabs.
+        version = xinput.XIQueryVersion(
+            display=self._x.display, opcode=info.major_opcode, major_version=2, minor_version=2)
+        if (version.major_version, version.minor_version) < (2, 1):
+            raise RuntimeError("XInput older than 2.1")
+        raw = rq.Struct(
+            rq.Card16("deviceid"), rq.Card32("time"), rq.Card32("detail"),
+            rq.Card16("sourceid"), rq.Card16("valuators_len"), rq.Card32("flags"), rq.Pad(4))
+        self._opcode = info.major_opcode
+        self._kinds = {xinput.RawKeyPress: self._key_down, xinput.RawKeyRelease: self._key_up,
+                       xinput.RawButtonPress: self._button}
+        for event in self._kinds:
+            self._x.ge_add_event_data(self._opcode, event, raw)
+        self._x.screen().root.xinput_select_events([(
+            xinput.AllMasterDevices,
+            xinput.RawKeyPressMask | xinput.RawKeyReleaseMask | xinput.RawButtonPressMask)])
+        self._x.sync()
 
     def _loop(self) -> None:
         from Xlib.ext.ge import GenericEventCode
-        try:
-            while True:
-                while self._x.pending_events():
-                    event = self._x.next_event()
-                    if (event.type == GenericEventCode and event.extension == self._opcode
-                            and event.evtype in self._kinds):
-                        self._kinds[event.evtype](event.data.detail, event.data.sourceid)
-                if self._wake_r in select.select([self._x, self._wake_r], [], [])[0]:
-                    return
-        except Exception:   # noqa: BLE001 — the server went away
-            log.debug("X11 key watcher ended", exc_info=True)
-        finally:
-            for close in (self._x.close, lambda: os.close(self._wake_r), lambda: os.close(self._wake_w)):
-                try:
-                    close()
-                except Exception:   # noqa: BLE001
-                    pass
+        while True:
+            while self._x.pending_events():
+                event = self._x.next_event()
+                if (event.type == GenericEventCode and event.extension == self._opcode
+                        and event.evtype in self._kinds):
+                    self._kinds[event.evtype](event.data.detail, event.data.sourceid)
+            if self._wake_r in select.select([self._x, self._wake_r], [], [])[0]:
+                return
 
     def _name(self, device: int) -> str:
         if device not in self._names:
@@ -121,18 +132,19 @@ class X11Keys:
     def _is_hotkey(self, code: int, held: set[int]) -> bool:
         from Xlib import XK
         for combo in self._combos():
-            *mods, key = combo.lower().split("+")
+            *mods, key = (part.strip() for part in combo.lower().split("+"))
             keysym = XK.string_to_keysym(_KEYSYMS.get(key, key.upper() if key[1:].isdigit() else key))
             if (keysym and code == self._x.keysym_to_keycode(keysym) - _KEYCODE_OFFSET
-                    and all(_MODIFIERS[m] & held for m in mods)):
+                    and all(_MODIFIERS.get(m, set()) & held for m in mods)):
                 return True
         return False
 
     def _key_down(self, keycode: int, device: int) -> None:
-        code, held = keycode - _KEYCODE_OFFSET, self._held.setdefault(device, set())
-        if code in held or self._by_a_program(device):
+        code, pressed = keycode - _KEYCODE_OFFSET, self._held.setdefault(device, set())
+        if code in pressed or self._by_a_program(device):
             return      # autorepeat, or not the user
-        held.add(code)
+        pressed.add(code)
+        held = set().union(*self._held.values())    # X adds up all keyboards
         kind = key_kind(code, held, self._is_hotkey(code, held))
         if kind == "other":
             activity.note_other(object())

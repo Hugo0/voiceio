@@ -16,7 +16,7 @@ from voiceio.hotkeys.socket_backend import SocketHotkey
 
 A, V, D, TAB, ENTER, LEFT, ESC = 30, 47, 32, 15, 28, 105, 1
 CTRL, ALT, SUPER, SHIFT = 29, 56, 125, 42
-F9, CAPS, VOLUME, PASTE, KEYPAD_COMMA, CLICK = 67, 58, 114, 135, 121, 272
+F9, NUM, VOLUME, PASTE, KEYPAD_COMMA, CLICK = 67, 69, 114, 135, 121, 272
 
 
 @pytest.fixture(autouse=True)
@@ -44,7 +44,7 @@ def _kind(combo, *codes):
     ((A,), "typed"), ((SHIFT, A), "typed"), ((ENTER,), "typed"), ((LEFT,), "typed"),
     ((TAB,), "typed"), ((PASTE,), "typed"), ((KEYPAD_COMMA,), "typed"), ((CLICK,), "typed"),
     ((CTRL, A), "typed"), ((CTRL, SHIFT, A), "chord"), ((CTRL, LEFT), "chord"), ((ALT, LEFT), "chord"), ((SUPER, V), "chord"), ((CTRL, ALT, A), "chord"),
-    ((F9,), "chord"), ((CAPS,), "other"), ((VOLUME,), "other"),
+    ((F9,), "chord"), ((NUM,), "other"), ((58,), "chord"), ((VOLUME,), "other"),
     ((SHIFT,), None), ((CTRL,), None), ((SUPER,), None),
 ])
 def test_what_a_key_counts_as(codes, kind):
@@ -164,6 +164,16 @@ def test_a_chord_no_command_follows_was_editing(monkeypatch):
     assert activity.typed_since(t0) is None
     monkeypatch.setattr(activity, "COMMAND_SECS", 0)
     assert activity.typed_since(t0) is True
+
+
+def test_the_tray_click_that_stops_costs_no_correction():
+    from types import SimpleNamespace
+
+    from voiceio.app import VoiceIO
+    t0, toggled = time.monotonic() - 1, []
+    activity.note_key(time.monotonic(), "click", chord=True)
+    VoiceIO.on_tray_click(SimpleNamespace(on_hotkey=lambda: toggled.append(1)))
+    assert activity.typed_since(t0) is False and toggled
 
 
 @pytest.mark.parametrize("command", ["no such command", "release"])

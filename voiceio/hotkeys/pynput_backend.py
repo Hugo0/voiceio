@@ -246,13 +246,9 @@ class PynputHotkey:
     def _watch_x11(self) -> None:
         if PynputHotkey._x11 is not None:
             return
-        try:
-            from voiceio.hotkeys.x11_keys import X11Keys
-            watcher = X11Keys(lambda: [hk._combo_name for hk in list(self._started)])
-            watcher.start()
-            PynputHotkey._x11 = watcher
-        except Exception:   # noqa: BLE001 — only corrections are less careful then
-            log.debug("Not watching the user's own keys on X11", exc_info=True)
+        from voiceio.hotkeys.x11_keys import X11Keys
+        PynputHotkey._x11 = X11Keys(lambda: [hk._combo_name for hk in list(self._started)])
+        PynputHotkey._x11.start()
 
     def stop(self) -> None:
         if self in self._started:

@@ -126,11 +126,12 @@ _SHIFTS = {42, 54}
 _CTRLS = {29, 97}
 _CHORD_MODS = _CTRLS | {56, 100, 125, 126}      # Ctrl, Alt, Super
 _LETTERS = {*range(16, 26), *range(30, 39), *range(44, 51)}
+_CAPS = 58      # for many people a BackSpace, Escape or Ctrl
 _F_KEYS = {*range(59, 69), 87, 88, *range(183, 195)}        # F1 to F24
 # Keys that change no text and move no cursor. Any other key counts as
 # editing, unknown ones too: that only costs corrections.
 _HARMLESS = {
-    58, 69, 70,                                 # Caps, Num, Scroll Lock
+    69, 70,                                     # Num, Scroll Lock
     99, 119, 127, 133, 464,                     # Print Screen, Pause, Menu, Copy, Fn
     113, 114, 115, 248,                         # mute, volume, microphone mute
     163, 164, 165, 166, 167, 168, 200, 201, 207, 208,   # media
@@ -148,7 +149,7 @@ def key_kind(code: int, held: set[int], is_hotkey: bool) -> str | None:
         return "other"
     if code in _LETTERS and held & _CTRLS and not held & (_CHORD_MODS - _CTRLS | _SHIFTS):
         return "typed"      # Ctrl+V: an app's, hardly a desktop's shortcut
-    return "chord" if held & _CHORD_MODS or code in _F_KEYS else "typed"
+    return "chord" if held & _CHORD_MODS or code in _F_KEYS or code == _CAPS else "typed"
 
 
 class _Combo:

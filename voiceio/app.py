@@ -18,7 +18,7 @@ from voiceio.audio_source import SpeechSpans, speech_of
 from voiceio.commands import CommandProcessor
 from voiceio.core.decoders.base import Bias
 from voiceio.core.pipeline import Pipeline
-from voiceio.hotkeys import chain as hotkey_chain
+from voiceio.hotkeys import activity, chain as hotkey_chain
 from voiceio.hotkeys.base import DEBOUNCE_SECS as _DEBOUNCE_SECS
 from voiceio.hotkeys.socket_backend import SocketHotkey
 from voiceio.recorder import AudioRecorder
@@ -457,7 +457,7 @@ class VoiceIO:
             is_idle=self._is_idle,
             is_recording=lambda: self._state == _State.RECORDING,
             on_decoder_failed=self._on_decoder_failed,
-            on_hotkey=self.on_hotkey,
+            on_hotkey=self.on_tray_click,
             shutdown=self._shutdown,
             idle_audio=self._idle_audio,
         )
@@ -513,6 +513,10 @@ class VoiceIO:
                 return
             self._last_hotkey = now
             self._toggle()
+
+    def on_tray_click(self) -> None:
+        activity.was_command()      # the click was no click into the text
+        self.on_hotkey()
 
     def on_hotkey_press(self, at: float | None = None) -> None:
         """Key down, from a backend that also reports the release (evdev,
@@ -1711,7 +1715,7 @@ class VoiceIO:
         self._idle_audio.start()
 
         if self.cfg.tray.enabled:
-            tray.start(self.request_shutdown, self.on_hotkey, self.cfg.polish.level,
+            tray.start(self.request_shutdown, self.on_tray_click, self.cfg.polish.level,
                        lambda level: config.set_value("polish", "level", level, self.cfg.path))
         if self.cfg.bubble.enabled:
             bubble.start(show_text=self.cfg.bubble.show_text)

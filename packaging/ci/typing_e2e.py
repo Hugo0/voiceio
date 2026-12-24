@@ -272,6 +272,7 @@ def run_x11_watcher_case(work: Path) -> list[bool]:
     watcher = X11Keys(lambda: ["ctrl+alt+v"])
     try:
         watcher.start()
+        assert watcher.ready.wait(5), "no XInput2"
         display = TypedText(chain.select(plat.redetect(), "xdotool", **typer_options(Config())))
         t0 = time.monotonic()
         display.apply(wrong)
