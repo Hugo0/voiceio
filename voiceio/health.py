@@ -416,6 +416,7 @@ def _learning_status(cfg) -> dict[str, str]:
         is_parakeet,
         is_sherpa_cohere,
         is_whisper,
+        training_base,
     )
     raw_path = Path(name.removeprefix("sherpa:").removeprefix("cohere:")).expanduser()
     if models in raw_path.parents:
@@ -432,7 +433,7 @@ def _learning_status(cfg) -> dict[str, str]:
     elif is_parakeet(name):
         if cfg.data.retain_audio:
             out["Voice model"] = (f"stock ({name}) — fine-tune on a GPU with "
-                                  "`voiceio learn train --base parakeet-tdt-0.6b-v2 --remote`")
+                                  f"`voiceio learn train --base {training_base(name)} --remote`")
         else:
             out["Voice model"] = f"stock ({name})"
     elif not is_whisper(name):

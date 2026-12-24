@@ -8,7 +8,7 @@ import time
 from typing import Callable, ClassVar
 
 from voiceio.backends import ProbeResult
-from voiceio.hotkeys import activity
+from voiceio.hotkeys import activity, x11_keys
 from voiceio.hotkeys.base import DEBOUNCE_SECS
 
 log = logging.getLogger(__name__)
@@ -89,7 +89,6 @@ class PynputHotkey:
     _started: ClassVar[list[PynputHotkey]] = []
     _combo: tuple = (None, ())
     _combo_name = ""
-    _x11: ClassVar[object] = None     # x11_keys.X11Keys while any listener runs
 
     def _report_key(self, key, pressed_mods: set, groups: dict) -> None:
         """Tell activity.py about a key the user pressed. macOS only: there
@@ -236,27 +235,16 @@ class PynputHotkey:
 
         self._cancel_pending = cancel_pending
         self._listener = keyboard.Listener(on_press=on_press, on_release=on_release_key)
-        self._combo_name = combo
         self._started.append(self)
         if sys.platform == "linux":
-            self._watch_x11()
+            x11_keys.follow(self, combo)
         _start_one_at_a_time(self._listener)
         log.info("Pynput hotkey listener started")
-
-    def _watch_x11(self) -> None:
-        if PynputHotkey._x11 is not None:
-            return
-        from voiceio.hotkeys.x11_keys import X11Keys
-        PynputHotkey._x11 = X11Keys(lambda: [hk._combo_name for hk in list(self._started)])
-        PynputHotkey._x11.start()
 
     def stop(self) -> None:
         if self in self._started:
             self._started.remove(self)
-        watcher = PynputHotkey._x11
-        if watcher is not None and not self._started:
-            PynputHotkey._x11 = None
-            watcher.stop()
+        x11_keys.unfollow(self)
         if hasattr(self, "_listener"):
             self._listener.stop()
         cancel = getattr(self, "_cancel_pending", None)

@@ -127,8 +127,8 @@ def _no_real_desktop_tools(monkeypatch):
     # not decide whether ydotool types or pastes in a test.
     monkeypatch.setattr(keymap, "layout", lambda: None)
     # Nor may the developer's own typing during a run (test_x11_keys.py).
-    from voiceio.hotkeys.pynput_backend import PynputHotkey
-    monkeypatch.setattr(PynputHotkey, "_watch_x11", lambda self: None)
+    from voiceio.hotkeys import x11_keys
+    monkeypatch.setattr(x11_keys, "follow", lambda *a, **k: None)
 
 
 @pytest.fixture(autouse=True)

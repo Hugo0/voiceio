@@ -515,7 +515,7 @@ class VoiceIO:
             self._toggle()
 
     def on_tray_click(self) -> None:
-        activity.was_command()      # the click was no click into the text
+        activity.was_tray()
         self.on_hotkey()
 
     def on_hotkey_press(self, at: float | None = None) -> None:

@@ -30,7 +30,6 @@ PARAKEET_CHOICE = ("parakeet-tdt-0.6b-v2", "660 MB",
                    "Fastest, best on names; English only (recommended)")
 PARAKEET_ULTRA_CHOICE = ("parakeet-tdt-0.6b-ultra", "670 MB",
                          "Fastest, best on names; 25 European languages (recommended)")
-# Only where it is already downloaded (`catalog.parakeet_for`).
 PARAKEET_V3_CHOICE = ("parakeet-tdt-0.6b-v3", "670 MB",
                       "Fastest, best on names; 25 European languages (recommended)")
 # The same model where the wizard can install that sherpa-onnx first
@@ -67,6 +66,10 @@ def model_choices(language: str = "en", *, offer_install: bool = False,
         first = PARAKEET_INSTALL_CHOICE
     else:
         return MODELS if not extra else extra + MODELS
+    if first in (PARAKEET_ULTRA_CHOICE, PARAKEET_V3_CHOICE):    # whichever is on disk comes first
+        other = PARAKEET_V3_CHOICE if first is PARAKEET_ULTRA_CHOICE else PARAKEET_ULTRA_CHOICE
+        extra.insert(0, (*other[:2], "Fewer mistakes than v3 in most languages"
+                         if other is PARAKEET_ULTRA_CHOICE else "What Ultra was made from"))
     return [first] + extra + [
         (n, size, desc.replace(" (recommended)", "")) for n, size, desc in MODELS]
 

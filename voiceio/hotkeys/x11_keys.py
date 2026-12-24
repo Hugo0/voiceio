@@ -23,8 +23,39 @@ log = logging.getLogger(__name__)
 _KEYCODE_OFFSET = 8
 _WHEEL = range(4, 8)
 _MODIFIERS = {"super": {125, 126}, "ctrl": {29, 97}, "alt": {56, 100}, "shift": {42, 54}}
+_ALTGR, _LEVEL3_SHIFT = 100, 0xfe03
+_EDGE = 64      # pixels: a panel, with the tray in it, is no higher
 _KEYSYMS = {"escape": "Escape", "esc": "Escape", "pause": "Pause", "insert": "Insert",
             "scroll_lock": "Scroll_Lock", "print_screen": "Print", "space": "space"}
+
+
+def _keysym(key: str) -> int:
+    if len(key) == 1:       # "|" has a name of its own ("bar"), but every character a number
+        return ord(key) if ord(key) < 0x100 else 0x1000000 | ord(key)
+    from Xlib import XK
+    return XK.string_to_keysym(_KEYSYMS.get(key, key.upper() if key[1:].isdigit() else key))
+
+
+# One watcher for all hotkey listeners of the process, while any runs.
+_shared: X11Keys | None = None
+_users: dict[object, str] = {}
+
+
+def follow(listener: object, combo: str, *, keys: bool = True) -> None:
+    """Watch while `listener` runs, whose hotkey is `combo`. `keys` False:
+    clicks only, the listener reports keys itself (evdev)."""
+    global _shared
+    _users[listener] = combo
+    if _shared is None:
+        _shared = X11Keys(lambda: list(_users.values()), keys=keys)
+        _shared.start()
+
+
+def unfollow(listener: object) -> None:
+    global _shared
+    if _users.pop(listener, None) is not None and not _users and _shared is not None:
+        watcher, _shared = _shared, None
+        watcher.stop()
 
 
 def _has(name: str, names: tuple[str, ...]) -> bool:
@@ -36,8 +67,9 @@ class X11Keys:
 
     `combos` gives voiceio's current hotkeys ("ctrl+alt+v"): not typing."""
 
-    def __init__(self, combos: Callable[[], list[str]]):
+    def __init__(self, combos: Callable[[], list[str]], *, keys: bool = True):
         self._combos = combos
+        self._keys = keys
         self._held: dict[int, set[int]] = {}
         self._names: dict[int, str] = {}
         self._thread: threading.Thread | None = None
@@ -102,10 +134,12 @@ class X11Keys:
             self._x.ge_add_event_data(self._opcode, event, raw)
         self._x.screen().root.xinput_select_events([(
             xinput.AllMasterDevices,
-            xinput.RawKeyPressMask | xinput.RawKeyReleaseMask | xinput.RawButtonPressMask)])
+            xinput.RawButtonPressMask
+            | (xinput.RawKeyPressMask | xinput.RawKeyReleaseMask if self._keys else 0))])
         self._x.sync()
 
     def _loop(self) -> None:
+        from Xlib import X
         from Xlib.ext.ge import GenericEventCode
         while True:
             while self._x.pending_events():
@@ -113,6 +147,8 @@ class X11Keys:
                 if (event.type == GenericEventCode and event.extension == self._opcode
                         and event.evtype in self._kinds):
                     self._kinds[event.evtype](event.data.detail, event.data.sourceid)
+                elif event.type == X.MappingNotify:     # another keyboard layout
+                    self._x.refresh_keyboard_mapping(event)
             if self._wake_r in select.select([self._x, self._wake_r], [], [])[0]:
                 return
 
@@ -130,10 +166,12 @@ class X11Keys:
                 and any(_has(n, INJECTOR_NAMES) for n in self._names.values()))
 
     def _is_hotkey(self, code: int, held: set[int]) -> bool:
-        from Xlib import XK
+        if (_ALTGR in held and self._x.keycode_to_keysym(_ALTGR + _KEYCODE_OFFSET, 0)
+                == _LEVEL3_SHIFT):
+            held = held - {_ALTGR}      # AltGr+Q is a German "@", not Alt+Q
         for combo in self._combos():
             *mods, key = (part.strip() for part in combo.lower().split("+"))
-            keysym = XK.string_to_keysym(_KEYSYMS.get(key, key.upper() if key[1:].isdigit() else key))
+            keysym = _keysym(key)
             if (keysym and code == self._x.keysym_to_keycode(keysym) - _KEYCODE_OFFSET
                     and all(_MODIFIERS.get(m, set()) & held for m in mods)):
                 return True
@@ -157,4 +195,10 @@ class X11Keys:
     def _button(self, button: int, device: int) -> None:
         # Undecided first, as a chord: it may be the button that runs a command.
         if button not in _WHEEL and not self._by_a_program(device):
-            activity.note_key(time.monotonic(), object(), chord=True)
+            activity.note_click(time.monotonic(), edge=self._at_edge())
+
+    def _at_edge(self) -> bool:
+        screen = self._x.screen()
+        p = screen.root.query_pointer()
+        return (min(p.root_x, p.root_y) < _EDGE or p.root_x >= screen.width_in_pixels - _EDGE
+                or p.root_y >= screen.height_in_pixels - _EDGE)

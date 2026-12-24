@@ -321,7 +321,8 @@ def test_an_update_never_swaps_a_downloaded_v3_for_a_download(monkeypatch, tmp_p
     assert catalog.default_model("de") == catalog.PARAKEET_V3
     assert catalog.default_model("en") == catalog.PARAKEET
     choices = speech.model_choices("de")
-    assert choices[0][0] == catalog.PARAKEET_V3 and speech.default_choice(choices) == 0
+    assert [c[0] for c in choices[:2]] == [catalog.PARAKEET_V3, catalog.PARAKEET_ULTRA]
+    assert speech.default_choice(choices) == 0
     _on_disk(tmp_path, catalog.PARAKEET_ULTRA)
     assert catalog.default_model("de") == catalog.PARAKEET_ULTRA
 
@@ -513,6 +514,8 @@ def test_doctor_reports_the_decoder(monkeypatch):
     assert _learning_status(cfg)["Voice model"] == f"stock ({catalog.PARAKEET})"
     cfg.data.retain_audio = True
     assert "parakeet-tdt-0.6b-v2 --remote" in _learning_status(cfg)["Voice model"]
+    cfg.model.name = catalog.PARAKEET_ULTRA
+    assert "--base parakeet-tdt-0.6b-v3 --remote" in _learning_status(cfg)["Voice model"]
     cfg.model.name = "small"
     assert catalog.PARAKEET in _decoder_status(cfg)["Decoder"]
     cfg.model.language = "es"
@@ -546,6 +549,8 @@ def test_wizard_offers_parakeet_first_only_where_it_can_bias(monkeypatch):
     for language in catalog.PARAKEET_V3_LANGUAGES - {"en"}:
         choices = speech.model_choices(language)
         assert choices[0][0] == catalog.PARAKEET_ULTRA == catalog.default_model(language)
+        assert choices[1][0] == catalog.PARAKEET_V3     # a pinned one survives a rerun of setup
+        assert sum("recommended" in c[2] for c in choices) == 1
         assert speech.default_choice(choices) == 0
     for language in ("ja", "auto"):
         assert speech.model_choices(language) is speech.MODELS

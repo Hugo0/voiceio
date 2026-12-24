@@ -99,6 +99,8 @@ CATALOG: tuple[ModelInfo, ...] = (
               url=f"{_SHERPA_RELEASES}/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
               # Re-uploaded upstream 2026-11-07 (Hugo0/voiceio#9); the old one stays valid.
               sha256=("6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714",
+                      # 2026-12-24: the same weights but for float rounding (1e-7).
+                      "a9f4d77966a4e739464084347424dbaf284f905534cf9864b76bdeb684de4bcc",
                       "157c157bc51155e03e37d2466522a3a737dd9c72bb25f36eb18912964161e1ad"),
               size_mb=482,
               hub=HubFiles(
@@ -121,6 +123,8 @@ CATALOG: tuple[ModelInfo, ...] = (
               # convolutions, fewer dropped words: k2-fsa/sherpa-onnx#4510) and
               # 2026-11-07 (Hugo0/voiceio#9); the older ones stay valid.
               sha256=("a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1",
+                      # 2026-12-24: the same weights but for float rounding (1e-7).
+                      "daf34ca320386195087cf4a8fe1080b50cc3da2a5648a6a06291f69be5ca18e8",
                       "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9",
                       "5793d0fd397c5778d2cf2126994d58e9d56b1be7c04d13c7a15bb1b4eafb16bf"),
               size_mb=488,
@@ -328,6 +332,11 @@ def is_cohere(name: str) -> bool:
     fine-tuned) on PyTorch — what `voiceio learn` fine-tunes. The sherpa-onnx
     export is `is_sherpa_cohere`."""
     return runtime_of(name) == "cohere"
+
+
+def training_base(name: str) -> str:
+    """The stock model `voiceio learn` starts from for one that dictates."""
+    return PARAKEET_V3 if name == PARAKEET_ULTRA else name     # Ultra has no NeMo files
 
 
 def parakeet_for(language: str) -> str:

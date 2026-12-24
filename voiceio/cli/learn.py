@@ -249,13 +249,7 @@ def _retrain_base(learn_cfg) -> str | None:
     uses (a fine-tune's train.json names it: every retrain starts from the stock
     model, as Whisper's does), else `[learn] base` while Whisper dictates.
     None when dictation uses none of them."""
-    from voiceio.core.decoders.catalog import (
-        PARAKEET_ULTRA,
-        PARAKEET_V3,
-        info,
-        is_cohere,
-        is_parakeet,
-    )
+    from voiceio.core.decoders.catalog import info, is_cohere, is_parakeet, training_base
     active = _cfg().model.name
     if is_cohere(active):
         if info(active) is not None:
@@ -267,10 +261,8 @@ def _retrain_base(learn_cfg) -> str | None:
         return "cohere-transcribe-2.0-nano"
     if not is_parakeet(active):
         return None if _whisper_unused() else learn_cfg.base
-    if active == PARAKEET_ULTRA:
-        return PARAKEET_V3      # Ultra has no NeMo checkpoint to train from
     if info(active) is not None:
-        return active
+        return training_base(active)
     meta = json.loads((Path(active.removeprefix("sherpa:")).expanduser().parent
                        / "train.json").read_text(encoding="utf-8"))
     return meta.get("base") or meta["base_id"]
@@ -606,13 +598,13 @@ def _eval_pipeline() -> None:
 
 def cmd_train(args: argparse.Namespace) -> None:
     _yield_cpu()
-    from voiceio.core.decoders.catalog import PARAKEET_ULTRA, PARAKEET_V3
+    from voiceio.core.decoders.catalog import training_base
     from voiceio.learn.cohere import CohereTrainConfig, is_cohere_base
     from voiceio.learn.parakeet import ParakeetTrainConfig, is_parakeet_base
     base = args.base or "small"
-    if base == PARAKEET_ULTRA:
+    if (trainable := training_base(base)) != base:
         raise SystemExit(f"{base} is published without the NeMo files training needs: "
-                         f"use --base {PARAKEET_V3}, the model it was made from")
+                         f"use --base {trainable}, the model it was made from")
     parakeet = is_parakeet_base(base)
     cohere = is_cohere_base(base)
     if not parakeet and not cohere and (unused := _whisper_unused()):

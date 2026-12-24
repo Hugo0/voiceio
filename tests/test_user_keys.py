@@ -24,6 +24,7 @@ def _fresh(monkeypatch):
     monkeypatch.setattr(activity, "_typed", float("-inf"))
     monkeypatch.setattr(activity, "_chord", float("-inf"))
     monkeypatch.setattr(activity, "_seen", collections.deque(maxlen=32))
+    monkeypatch.setattr(activity, "_clicks", collections.deque(maxlen=8))
     monkeypatch.setattr(_Combo, "_all", set())
     monkeypatch.setattr("voiceio.display.DELETE_SETTLE_SECS", 0)
 
@@ -166,14 +167,66 @@ def test_a_chord_no_command_follows_was_editing(monkeypatch):
     assert activity.typed_since(t0) is True
 
 
-def test_the_tray_click_that_stops_costs_no_correction():
+def _tray():
     from types import SimpleNamespace
 
     from voiceio.app import VoiceIO
-    t0, toggled = time.monotonic() - 1, []
-    activity.note_key(time.monotonic(), "click", chord=True)
+    toggled = []
     VoiceIO.on_tray_click(SimpleNamespace(on_hotkey=lambda: toggled.append(1)))
-    assert activity.typed_since(t0) is False and toggled
+    assert toggled
+
+
+def test_the_tray_click_that_stops_costs_no_correction():
+    now = time.monotonic()
+    activity.note_click(now)
+    _tray()
+    assert activity.typed_since(now - 1) is False
+
+
+def test_nor_does_the_click_that_opened_the_trays_menu():
+    now = time.monotonic()
+    activity.note_click(now - 5, edge=True)
+    assert activity.typed_since(now - 9) is True    # as long as no command says otherwise
+    activity.note_click(now, edge=True)
+    _tray()
+    assert activity.typed_since(now - 9) is False
+
+
+@pytest.mark.parametrize("before", [
+    lambda at: activity.note_click(at),                             # into the text
+    lambda at: activity.note_click(at - 9.5, edge=True),            # long before the menu
+    lambda at: activity.note_key(at, "ctrl+left", chord=True),
+    lambda at: activity.note_key(at, "a"),
+])
+def test_the_tray_forgives_nothing_else(before):
+    now = time.monotonic()
+    before(now - 3)
+    activity.note_click(now)
+    _tray()
+    assert activity.typed_since(now - 60) is True
+
+
+def test_a_tray_click_nobody_saw_leaves_a_chord_alone():
+    """Wayland: voiceio sees no clicks there."""
+    now = time.monotonic()
+    activity.note_key(now, "ctrl+left", chord=True)
+    _tray()
+    assert activity.typed_since(now - 1) is None
+
+
+def test_a_click_into_the_text_before_the_shortcut_counts():
+    now = time.monotonic()
+    activity.note_click(now)
+    activity.note_key(now, "super+v", chord=True)
+    activity.was_command()
+    assert activity.typed_since(now - 1) is True
+
+
+def test_no_click_is_lost_among_many():
+    now = time.monotonic()
+    for i in range(9):
+        activity.note_click(now + i / 1000)
+    assert activity.typed_since(now - 1) is True
 
 
 @pytest.mark.parametrize("command", ["no such command", "release"])
@@ -218,7 +271,7 @@ def test_the_listener_notes_the_time_and_nothing_else(monkeypatch, tmp_path, cap
         _listen(monkeypatch, tmp_path, ["Keyboard"], lambda: activity.typed_since(t0))
     assert activity.typed_since(t0)
     assert list(activity._seen)[0][0].endswith("event0") and len(activity._seen[0]) == 4
-    assert [r.getMessage() for r in caplog.records] == [
+    assert [r.getMessage() for r in caplog.records if ".hotkeys." in r.name] == [
         "Evdev hotkey listener started on 1 keyboards"]
 
 

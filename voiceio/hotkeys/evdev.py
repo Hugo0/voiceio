@@ -295,6 +295,8 @@ class EvdevHotkey:
         import evdev
         from evdev import ecodes
 
+        from voiceio.hotkeys import x11_keys
+
         MODIFIER_MAP = {
             "super": {ecodes.KEY_LEFTMETA, ecodes.KEY_RIGHTMETA},
             "ctrl": {ecodes.KEY_LEFTCTRL, ecodes.KEY_RIGHTCTRL},
@@ -493,9 +495,15 @@ class EvdevHotkey:
             rt.start()
             self._rescan_thread = rt
 
+        from voiceio.platform import detect
+        if detect().is_x11:     # keys are seen here, clicks only there
+            x11_keys.follow(self, combo, keys=False)
+
         log.info("Evdev hotkey listener started on %d keyboards", initial_count)
 
     def stop(self) -> None:
+        from voiceio.hotkeys import x11_keys
+        x11_keys.unfollow(self)
         stop_event = getattr(self, "_stop_event", None)
         if stop_event is not None:
             stop_event.set()

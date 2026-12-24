@@ -22,7 +22,8 @@ _LIBS = [ctypes.util.find_library(n) for n in ("X11", "Xi", "Xtst")]
 if not shutil.which("Xvfb") or not all(_LIBS):
     pytest.skip("needs Xvfb, libXi and libXtst", allow_module_level=True)
 
-A, V, D, LEFT, F9, ESC, CTRL, ALT, SUPER, SHIFT, MUTE = 30, 47, 32, 105, 67, 1, 29, 56, 125, 42, 113
+A, V, D, LEFT, F9, ESC, CTRL, ALT, SUPER, SHIFT, MUTE, PIPE, ALTGR = (
+    30, 47, 32, 105, 67, 1, 29, 56, 125, 42, 113, 43, 100)
 
 
 class _DeviceInfo(ctypes.Structure):
@@ -95,8 +96,9 @@ def watched(server, monkeypatch):
     monkeypatch.setenv("DISPLAY", server.name)
     monkeypatch.setattr(activity, "_typed", float("-inf"))
     monkeypatch.setattr(activity, "_chord", float("-inf"))
+    monkeypatch.setattr(activity, "_clicks", collections.deque(maxlen=8))
     monkeypatch.setattr(activity, "_seen", collections.deque(maxlen=32))
-    keys = X11Keys(lambda: ["ctrl +alt+v", "escape", "super+f9", "hyper+x"])
+    keys = X11Keys(lambda: ["ctrl +alt+v", "escape", "super+f9", "hyper+x", "ctrl+|"])
     keys.start()
     assert keys.ready.wait(5)
     yield keys
@@ -122,6 +124,7 @@ def _settled(server, t0, want):
     ((A,), True), ((SHIFT, A), True), ((LEFT,), True), ((CTRL, A), True),
     ((ALT, D), None), ((SUPER, D), None), ((F9,), None),
     ((SHIFT,), False), ((CTRL, ALT, V), False), ((ESC,), False), ((SUPER, F9), False),
+    ((CTRL, PIPE), False),
 ])
 def test_the_users_keys(server, watched, codes, typed):
     t0 = time.monotonic()
@@ -150,9 +153,17 @@ def unconnected(monkeypatch):
     from voiceio.hotkeys.x11_keys import X11Keys
     monkeypatch.setattr(activity, "_typed", float("-inf"))
     monkeypatch.setattr(activity, "_chord", float("-inf"))
+    monkeypatch.setattr(activity, "_clicks", collections.deque(maxlen=8))
     keys = X11Keys(lambda: ["ctrl+alt+v"])
     keys._names = {10: "Laptop keyboard", 11: "USB keyboard", 12: "Mouse"}
-    keys._x = types.SimpleNamespace(keysym_to_keycode=lambda keysym: V + 8 if keysym == ord("v") else 0)
+    pointer = types.SimpleNamespace(root_x=300, root_y=300)
+    keys._x = types.SimpleNamespace(
+        keysym_to_keycode=lambda keysym: V + 8 if keysym == ord("v") else 0,
+        keycode_to_keysym=lambda keycode, index: 0xfe03,        # Right Alt is AltGr
+        screen=lambda: types.SimpleNamespace(
+            width_in_pixels=640, height_in_pixels=480,
+            root=types.SimpleNamespace(query_pointer=lambda: pointer)))
+    keys.pointer = pointer
     return keys
 
 
@@ -175,6 +186,69 @@ def test_modifiers_and_key_on_two_keyboards_are_one_hotkey(unconnected):
     unconnected._key_up(V + 8, 11)
     unconnected._key_down(V + 8, 11)
     assert activity.typed_since(t0) is True
+
+
+def test_altgr_is_not_alt(unconnected):
+    unconnected._combos = lambda: ["alt+v"]
+    t0 = time.monotonic()
+    unconnected._key_down(ALT + 8, 10)
+    unconnected._key_down(V + 8, 10)
+    assert activity.typed_since(t0) is False        # the hotkey
+    unconnected._key_up(V + 8, 10)
+    unconnected._key_up(ALT + 8, 10)
+    unconnected._key_down(ALTGR + 8, 10)
+    unconnected._key_down(V + 8, 10)
+    assert activity.typed_since(t0) is None         # a character of the layout
+
+
+@pytest.mark.parametrize("x, y, edge", [(300, 300, False), (300, 10, True), (300, 470, True),
+                                        (5, 300, True), (630, 300, True)])
+def test_where_a_panel_may_be(unconnected, x, y, edge):
+    unconnected.pointer.root_x, unconnected.pointer.root_y = x, y
+    unconnected._button(1, 12)
+    assert [e for _, e in activity._clicks] == [edge]
+
+
+def test_with_evdev_only_clicks_are_watched(server, watched, monkeypatch):
+    from voiceio.hotkeys.x11_keys import X11Keys
+    watched.stop()
+    keys = X11Keys(list, keys=False)
+    keys.start()
+    assert keys.ready.wait(5)
+    t0 = time.monotonic()
+    server.press(A)
+    server.click()
+    try:
+        assert _settled(server, t0, None) is None
+    finally:
+        keys.stop()
+
+
+def test_one_watcher_for_all_hotkeys(monkeypatch):
+    from voiceio.hotkeys import x11_keys
+    calls = []
+
+    class Fake:
+        def __init__(self, combos, keys):
+            self.combos = combos
+            calls.append(keys)
+
+        def start(self):
+            calls.append("start")
+
+        def stop(self):
+            calls.append("stop")
+    monkeypatch.undo()      # conftest: no watcher in tests
+    monkeypatch.setattr(x11_keys, "X11Keys", Fake)
+    monkeypatch.setattr(x11_keys, "_shared", None)
+    x11_keys.follow("a", "ctrl+alt+v")
+    x11_keys.follow("b", "escape")
+    assert x11_keys._shared.combos() == ["ctrl+alt+v", "escape"]
+    x11_keys.unfollow("a")
+    x11_keys.unfollow("a")
+    assert calls == [True, "start"]
+    x11_keys.unfollow("b")
+    assert calls == [True, "start", "stop"] and not x11_keys._users
 
 
 def test_a_watcher_stops(server, watched):
