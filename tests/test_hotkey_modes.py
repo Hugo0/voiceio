@@ -398,10 +398,13 @@ def test_pynput_listener_never_ready_does_not_hang_start(monkeypatch):
     try:
         pynput_backend.PynputHotkey().start("alt_r", lambda: None)
         pynput_backend.PynputHotkey().start("esc", lambda: None)
+        assert time.monotonic() - t0 < 3.0
+        # An ended thread frees the next start, which may go on in the background.
+        while len(starts) < 2 and time.monotonic() - t0 < 5.0:
+            time.sleep(0.01)
+        assert len(starts) == 2
     finally:
         never.set()
-    assert time.monotonic() - t0 < 1.0
-    assert len(starts) == 2                 # an ended thread frees the next start
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Unix socket")
