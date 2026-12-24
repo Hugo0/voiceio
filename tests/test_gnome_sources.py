@@ -56,7 +56,25 @@ def test_unreadable_sources_are_left_alone(gnome):
     gnome["sources"] = "No such schema"
     install.ensure_gnome_input_source()
     assert gnome["sources"] == "No such schema"
-    assert not install.gnome_source_configured()
+    assert install.gnome_source_configured() is None
+
+
+def test_a_layout_added_meanwhile_is_kept(gnome, monkeypatch):
+    gnome["sources"] = "@a(ss) []"
+
+    def slow_layout():
+        gnome["sources"] = "[('xkb', 'fr')]"
+        return "de"
+    monkeypatch.setattr("voiceio.typers.keymap.system_layout", slow_layout)
+    install.ensure_gnome_input_source()
+    assert gnome["sources"] == "[('xkb', 'fr'), ('ibus', 'voiceio')]"
+
+
+def test_without_gsettings_nothing_is_claimed(gnome, monkeypatch):
+    def missing(cmd, **kw):
+        raise FileNotFoundError(cmd[0])
+    monkeypatch.setattr(install.subprocess, "run", missing)
+    assert install.gnome_source_configured() is None
 
 
 def test_a_refused_write_is_logged_not_called_added(gnome, monkeypatch, caplog):

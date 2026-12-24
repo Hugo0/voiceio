@@ -102,7 +102,6 @@ class SocketHotkey:
                               command.partition(":")[0][:32])
 
     def _dispatch(self, command: str) -> None:
-        activity.was_command()
         name, sep, payload = command.partition(":")
         if sep and name in self._payload_handlers:
             self._payload_handlers[name](payload)
@@ -116,6 +115,7 @@ class SocketHotkey:
             if now - self._last_trigger.get(group, -DEBOUNCE_SECS) < DEBOUNCE_SECS:
                 return
             self._last_trigger[group] = now
+        activity.was_command()
         fn()
 
     def stop(self) -> None:

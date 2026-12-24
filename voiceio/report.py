@@ -197,7 +197,7 @@ def build_report(
                           ("env persisted", ib.env_persisted)):
             if not ok:
                 warned.append(f"ibus {label}")
-        if p.is_gnome and not ib.gnome_source_configured:
+        if p.is_gnome and ib.gnome_source_configured is False:
             warned.append("ibus gnome input source")
     if not health.cli_in_path:
         warned.append("cli not in PATH")

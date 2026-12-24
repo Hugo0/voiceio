@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import errno
+import itertools
 import os
 import sys
 import threading
@@ -41,10 +42,13 @@ _ECODES = _FakeEcodes()
 
 
 class _FakeEvent:
+    _clock = itertools.count()
+
     def __init__(self, code: int, value: int, etype: int = _ECODES.EV_KEY):
         self.type = etype
         self.code = code
         self.value = value
+        self.sec, self.usec = next(self._clock), 0
 
 
 class _FakeDevice:

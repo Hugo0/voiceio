@@ -111,7 +111,7 @@ class IBusTyper:
                 fix_hint="Run 'voiceio setup' to install",
             )
 
-        if not install.gnome_source_configured():
+        if install.gnome_source_configured() is False:
             return ProbeResult(
                 ok=False,
                 reason="VoiceIO not in GNOME input sources",

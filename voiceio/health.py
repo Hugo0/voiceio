@@ -30,7 +30,7 @@ class IBusStatus:
     socket_reachable: bool = False
     # The engine runs while voiceio does, so a silent one only matters then.
     voiceio_running: bool = True
-    gnome_source_configured: bool | None = None     # None: not GNOME
+    gnome_source_configured: bool | None = None     # None: not GNOME, or unreadable
     env_persisted: bool = False
 
 @dataclass

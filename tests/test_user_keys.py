@@ -2,57 +2,61 @@
 count on voiceio's own words being right before the cursor."""
 from __future__ import annotations
 
+import collections
+import sys
 import time
 
 import pytest
 
+from test_evdev_hotplug import _FakeDevice, _FakeEvent, _make_fake_evdev
 from voiceio.display import TypedText
 from voiceio.hotkeys import activity, evdev
 from voiceio.hotkeys.evdev import _Combo
 from voiceio.hotkeys.socket_backend import SocketHotkey
 
-A, V, TAB, ENTER, LEFT, ESC = 30, 47, 15, 28, 105, 1
+A, V, D, TAB, ENTER, LEFT, ESC = 30, 47, 32, 15, 28, 105, 1
 CTRL, ALT, SUPER, SHIFT = 29, 56, 125, 42
-F9, CAPS, VOLUME = 67, 58, 114
+F9, CAPS, VOLUME, PASTE, KEYPAD_COMMA, CLICK = 67, 58, 114, 135, 121, 272
 
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
-    monkeypatch.setattr(activity, "_last", float("-inf"))
-    monkeypatch.setattr(activity, "_before", float("-inf"))
+    monkeypatch.setattr(activity, "_typed", float("-inf"))
+    monkeypatch.setattr(activity, "_chord", float("-inf"))
+    monkeypatch.setattr(activity, "_seen", collections.deque(maxlen=32))
     monkeypatch.setattr(_Combo, "_all", set())
     monkeypatch.setattr("voiceio.display.DELETE_SETTLE_SECS", 0)
 
 
-def _press(combo, *codes):
-    """Press the keys down in turn on one keyboard, then let go; whether the
-    last one counted as typing."""
+def _kind(combo, *codes):
+    """Press the keys down in turn on one keyboard, then let go; what the
+    last one counted as."""
     for code in codes:
         combo.feed(code, 1, time.monotonic(), "kbd")
-        typing = combo.is_typing(code, 1, "kbd")
+        kind = combo.kind(code, 1, "kbd")
     for code in codes:
         combo.feed(code, 0, time.monotonic(), "kbd")
-        assert not combo.is_typing(code, 0, "kbd")
-    return typing
+        assert combo.kind(code, 0, "kbd") is None
+    return kind
 
 
-@pytest.mark.parametrize("codes, typing", [
-    ((A,), True), ((SHIFT, A), True), ((ENTER,), True), ((LEFT,), True), ((TAB,), True),
-    ((CTRL, A), True), ((ALT, LEFT), True),
-    ((SHIFT,), False), ((CTRL,), False), ((SUPER,), False), ((CAPS,), False),
-    ((F9,), False), ((VOLUME,), False),
-    ((SUPER, V), False), ((CTRL, ALT, A), False),
+@pytest.mark.parametrize("codes, kind", [
+    ((A,), "typed"), ((SHIFT, A), "typed"), ((ENTER,), "typed"), ((LEFT,), "typed"),
+    ((TAB,), "typed"), ((PASTE,), "typed"), ((KEYPAD_COMMA,), "typed"), ((CLICK,), "typed"),
+    ((CTRL, A), "chord"), ((ALT, LEFT), "chord"), ((SUPER, V), "chord"), ((CTRL, ALT, A), "chord"),
+    ((F9,), "other"), ((CAPS,), "other"), ((VOLUME,), "other"),
+    ((SHIFT,), None), ((CTRL,), None), ((SUPER,), None),
 ])
-def test_only_keys_that_edit_count(codes, typing):
-    assert _press(_Combo(V, [{CTRL}, {SHIFT}]), *codes) is typing
+def test_what_a_key_counts_as(codes, kind):
+    assert _kind(_Combo(V, [{CTRL}, {SHIFT}]), *codes) == kind
 
 
 def test_no_hotkey_of_voiceios_counts_whichever_listener_sees_it():
     dictate, cancel = _Combo(V, [{CTRL, 97}]), _Combo(ESC, [])
     for listener in (dictate, cancel):
-        assert not _press(listener, CTRL, V)
-        assert not _press(listener, ESC)
-        assert _press(listener, V)          # without its Ctrl it is a letter
+        assert _kind(listener, CTRL, V) == "other"
+        assert _kind(listener, ESC) == "other"
+        assert _kind(listener, V) == "typed"        # without its Ctrl it is a letter
 
 
 class _Field:
@@ -69,63 +73,145 @@ class _Field:
         self.text = self.text[:-n]
 
 
+def _dictated(field, probe=lambda: "A"):
+    display = TypedText(field, focus_probe=probe)
+    display.apply("the red fax jumps")
+    display.apply("the red fax jumps")
+    assert field.text == "the red fax jumps"
+    return display
+
+
+def _command():
+    """What a `voiceio toggle` run by a desktop shortcut does."""
+    s = SocketHotkey()
+    s._last_trigger = {}
+    s.handle("toggle", lambda: None)
+    s._dispatch("toggle")
+
+
 @pytest.mark.parametrize("window", ["A", None])
 def test_after_a_key_of_the_users_nothing_is_deleted(window):
     field = _Field()
-    display = TypedText(field, focus_probe=lambda: window)
-    display.apply("the red fax jumps")
-    display.apply("the red fax jumps")
+    display = _dictated(field, lambda: window)
     field.type_text("!")
-    activity.note_key(time.monotonic())
+    activity.note_key(time.monotonic(), "!")
     display.apply("the red fox jumps over", final=True)
     assert field.text == "the red fax jumps! over"
 
 
 def test_a_key_before_the_dictation_does_not_matter():
     field = _Field()
-    activity.note_key(time.monotonic())
-    display = TypedText(field, focus_probe=lambda: "A")
-    display.apply("the red fax jumps")
+    activity.note_key(time.monotonic(), "a")
+    display = _dictated(field)
     display.apply("the red fox jumps", final=True)
     assert field.text == "the red fox jumps"
 
 
-def test_the_shortcut_that_sends_a_command_is_not_typing():
-    # e.g. Alt+D bound in the compositor to `voiceio toggle`: we see the key.
-    t0 = time.monotonic()
-    activity.note_key(time.monotonic())
+def test_a_key_pressed_during_the_look_at_focus_counts():
+    field, press = _Field(), []
+
+    def probe():
+        if press:
+            activity.note_key(time.monotonic(), "left")
+        return "A"
+    display = _dictated(field, probe)
+    press.append(1)
+    display.apply("the red fox jumps", final=True)
+    assert field.text == "the red fax jumps"
+
+
+@pytest.mark.parametrize("shortcut", ["alt+d", "hotkey"])
+def test_a_key_right_before_the_shortcut_that_stops_counts(shortcut):
+    field = _Field()
+    display = _dictated(field)
+    field.type_text("!")
+    activity.note_key(time.monotonic(), "!")
+    if shortcut == "alt+d":
+        activity.note_key(time.monotonic(), "alt+d", chord=True)
+    else:
+        activity.note_other("hotkey")
+    _command()
+    display.apply("the red fox jumps", final=True)
+    assert field.text == "the red fax jumps!"
+
+
+def test_a_paste_right_before_the_hotkey_counts():
+    t0 = time.monotonic() - 1
+    activity.note_key(time.monotonic(), "ctrl+v", chord=True)
+    activity.note_other("f9")
+    _command()
+    assert activity.typed_since(t0) is True
+
+
+def test_the_shortcut_that_stops_costs_no_correction():
+    # A draft arrives between the key and its command, and two listeners see
+    # the key, one of them late.
+    field = _Field()
+    display = _dictated(field)
+    activity.note_key(time.monotonic(), "alt+d", chord=True)
+    display.apply("the red fox jumps over")
+    display.apply("the red fox jumps over")
+    assert field.text.startswith("the red fax jumps")   # undecided: nothing deleted
+    _command()
+    activity.note_key(time.monotonic(), "alt+d", chord=True)
+    display.apply("the red fox jumps over", final=True)
+    assert field.text == "the red fox jumps over"
+
+
+def test_a_chord_no_command_follows_was_editing(monkeypatch):
+    t0 = time.monotonic() - 1
+    activity.note_key(time.monotonic(), "ctrl+v", chord=True)
+    assert activity.typed_since(t0) is None
+    monkeypatch.setattr(activity, "COMMAND_SECS", 0)
+    assert activity.typed_since(t0) is True
+
+
+def test_a_command_nobody_handles_changes_nothing():
+    t0 = time.monotonic() - 1
+    activity.note_key(time.monotonic(), "ctrl+v", chord=True)
     SocketHotkey()._dispatch("no such command")
-    assert not activity.key_since(t0)
+    assert activity.typed_since(t0) is None
 
 
-def test_fast_typing_right_before_the_shortcut_still_counts():
-    t0 = time.monotonic()
-    for i in range(1, 6):
-        activity.note_key(t0 + i * 0.1)
-    activity.was_command()
-    assert activity.key_since(t0)
+def _listen(monkeypatch, tmp_path, keyboards, until):
+    """Type an A on the last of `keyboards`, listened to for real."""
+    registry = {}
+    for i, name in enumerate(keyboards):
+        node = tmp_path / f"event{i}"
+        node.write_text("kbd")
+        registry[str(node)] = _FakeDevice(str(node), is_keyboard=True, name=name)
+    monkeypatch.setitem(sys.modules, "evdev", _make_fake_evdev(registry, {}))
+    listener = evdev.EvdevHotkey(rescan_secs=0, input_dir=tmp_path)
+    listener.start("ctrl+alt+v", lambda: None)
+    try:
+        registry[str(node)].push(_FakeEvent(A, 1), _FakeEvent(A, 0))
+        t0 = time.monotonic()
+        while not until() and time.monotonic() - t0 < 5:
+            time.sleep(0.01)
+    finally:
+        listener.stop()
 
 
 def test_the_listener_notes_the_time_and_nothing_else(monkeypatch, tmp_path, caplog):
-    import sys
-
-    from test_evdev_hotplug import _FakeDevice, _FakeEvent, _make_fake_evdev
-    node = tmp_path / "event0"
-    node.write_text("kbd")
-    keyboard = _FakeDevice(str(node), is_keyboard=True)
-    monkeypatch.setitem(sys.modules, "evdev", _make_fake_evdev({str(node): keyboard}, {}))
-    listener = evdev.EvdevHotkey(rescan_secs=0, input_dir=tmp_path)
     t0 = time.monotonic()
     with caplog.at_level("DEBUG"):
-        listener.start("ctrl+alt+v", lambda: None)
-        try:
-            keyboard.push(_FakeEvent(A, 1), _FakeEvent(A, 0))
-            while not activity.key_since(t0) and time.monotonic() - t0 < 5:
-                time.sleep(0.01)
-        finally:
-            listener.stop()
-    assert activity.key_since(t0)
-    assert {k for k, v in vars(activity).items() if isinstance(v, float)} == {
-        "_NEVER", "_COMMAND_SECS", "_SAME_KEY_SECS", "_last", "_before"}
+        _listen(monkeypatch, tmp_path, ["Keyboard"], lambda: activity.typed_since(t0))
+    assert activity.typed_since(t0)
+    assert list(activity._seen)[0][0].endswith("event0") and len(activity._seen[0]) == 3
     assert [r.getMessage() for r in caplog.records] == [
         "Evdev hotkey listener started on 1 keyboards"]
+
+
+@pytest.mark.parametrize("keyboards, counts", [
+    (["keyd virtual keyboard"], True),
+    # ydotool's own keys may come back through the remapper.
+    (["ydotoold virtual device", "Keyboard", "keyd virtual keyboard"], False),
+    (["ydotoold virtual device", "keyd virtual keyboard", "Keyboard"], True),
+])
+def test_voiceios_own_keys_through_a_remapper_do_not_count(monkeypatch, tmp_path, keyboards, counts):
+    read = []
+    feed = _Combo.feed
+    monkeypatch.setattr(_Combo, "feed", lambda self, code, value, *a: (read.append(value), feed(self, code, value, *a))[1])
+    t0 = time.monotonic()
+    _listen(monkeypatch, tmp_path, keyboards, lambda: 0 in read)
+    assert bool(activity.typed_since(t0)) is counts

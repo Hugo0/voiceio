@@ -112,19 +112,29 @@ def _accepts_at(fn) -> bool:
         return False
 
 
-_CTRL, _ALT, _SUPER = {29, 97}, {56, 100}, {125, 126}
-_SHIFT = {42, 54}
-# Caps, Num and Scroll Lock, F1 to F12, Print Screen: they edit nothing.
-_NO_EDIT = {58, 69, 70, 87, 88, 99, *range(59, 69)}
-_LAST_EDITING_KEY = 111     # Delete; past it come volume, brightness, media keys
+# Programs that remap keys send them on from a keyboard of their own. When an
+# injector is there too, its keys may come back through that one.
+_REMAPPER_NAMES = ("virtual", "keyd", "kanata", "kmonad", "xremap", "evremap", "input-remapper")
 
 
-def _edits(code: int, held: set[int]) -> bool:
-    """Whether a key going down with `held` may change the text or move the
-    cursor. Super and Ctrl+Alt chords belong to the desktop, and one of them
-    may be what starts and stops the dictation."""
-    return (code <= _LAST_EDITING_KEY and code not in _NO_EDIT | _CTRL | _ALT | _SHIFT
-            and not held & _SUPER and not (held & _CTRL and held & _ALT))
+def _is_remapper(dev) -> bool:
+    name = str(getattr(dev, "name", "") or "").lower()
+    return any(n in name for n in _REMAPPER_NAMES)
+
+
+_SHIFTS = {42, 54}
+_CHORD_MODS = {29, 97, 56, 100, 125, 126}       # Ctrl, Alt, Super
+# Keys that change no text and move no cursor. Any other key counts as
+# editing, unknown ones too: that only costs corrections.
+_HARMLESS = {
+    58, 69, 70,                                 # Caps, Num, Scroll Lock
+    *range(59, 69), 87, 88, *range(183, 195),   # F1 to F24
+    99, 119, 127, 133, 464,                     # Print Screen, Pause, Menu, Copy, Fn
+    113, 114, 115, 248,                         # mute, volume, microphone mute
+    163, 164, 165, 166, 167, 168, 200, 201, 207, 208,   # media
+    116, 142, 143, 152,                         # power, sleep, wake, lock
+    224, 225, 227, 228, 229, 230, 236, 237, 238, 246, 247,  # brightness, display, radio
+}
 
 
 class _Combo:
@@ -155,11 +165,15 @@ class _Combo:
     def matches(self, code: int, held: set[int]) -> bool:
         return code == self._key and all(group & held for group in self._required)
 
-    def is_typing(self, code: int, value: int, device: object = None) -> bool:
-        """Whether the event just fed is a key the user edits text with."""
+    def kind(self, code: int, value: int, device: object = None) -> str | None:
+        """What the event just fed says about the user's text (see
+        activity.py): "typed", "chord", "other", or None for nothing."""
+        if value != self._DOWN or code in _SHIFTS | _CHORD_MODS:
+            return None
         held = self._pressed.get(device, set())
-        return (value == self._DOWN and _edits(code, held)
-                and not any(c.matches(code, held) for c in list(self._all)))
+        if code in _HARMLESS or any(c.matches(code, held) for c in list(self._all)):
+            return "other"
+        return "chord" if held & _CHORD_MODS else "typed"
 
     def feed(self, code: int, value: int, now: float, device: object = None) -> str | None:
         pressed = self._pressed.setdefault(device, set())
@@ -214,6 +228,7 @@ class EvdevHotkey:
         self._input_dir = Path("/dev/input") if input_dir is None else input_dir
         self._dev_lock = threading.Lock()
         self._watched: dict[str, threading.Thread] = {}
+        self._injector_seen = False
 
     @property
     def _threads(self) -> list[threading.Thread]:
@@ -301,6 +316,7 @@ class EvdevHotkey:
             except (PermissionError, OSError):
                 return None
             if _is_injector(dev):
+                self._injector_seen = True
                 log.info("Evdev: ignoring %s (%s): a keystroke injector, not a keyboard",
                          path, getattr(dev, "name", "?"))
                 try:
@@ -367,6 +383,7 @@ class EvdevHotkey:
                 edges.put((edge, at))
 
         def read_device(path_str: str, dev: evdev.InputDevice) -> None:
+            remapper = _is_remapper(dev)
             try:
                 while not self._stop_event.is_set():
                     ready, _, _ = select.select([dev.fd, wake_r], [], [])
@@ -378,9 +395,13 @@ class EvdevHotkey:
                         now = time.monotonic()
                         with lock:
                             edge = combo_state.feed(event.code, event.value, now, path_str)
-                            typing = combo_state.is_typing(event.code, event.value, path_str)
-                        if typing:
-                            activity.note_key(now)
+                            kind = combo_state.kind(event.code, event.value, path_str)
+                        if kind and not (remapper and self._injector_seen):
+                            press = (path_str, event.sec, event.usec)
+                            if kind == "other":
+                                activity.note_other(press)
+                            else:
+                                activity.note_key(now, press, chord=kind == "chord")
                         emit(edge, now)
             except (OSError, ValueError):
                 if not self._stop_event.is_set():

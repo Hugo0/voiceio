@@ -175,16 +175,8 @@ class TypedText:
         self._unsafe = False
 
     def _check_target(self) -> None:
-        """Latch unsafe once focus is not where our text was typed, or the
-        cursor may not be right after it."""
-        if self._unsafe or self._target is _UNSET:
-            return
-        if activity.key_since(self._since):
-            self._unsafe = True
-            log.info("The user typed during the dictation: "
-                     "text already typed is left as is, no corrections")
-            return
-        if self._target is None:
+        """Latch unsafe once focus is not where our text was typed."""
+        if self._unsafe or self._target is _UNSET or self._target is None:
             return
         try:
             now = self._probe()
@@ -198,7 +190,13 @@ class TypedText:
     def may_delete(self) -> bool:
         """Whether a BackSpace now lands on the text this display typed."""
         self._check_target()
-        return not self._unsafe
+        # After the look at focus, which can take a while.
+        typed = activity.typed_since(self._since)
+        if typed and not self._unsafe:
+            self._unsafe = True
+            log.info("The user typed during the dictation: "
+                     "text already typed is left as is, no corrections")
+        return not self._unsafe and typed is False
 
     def _type(self, text: str) -> None:
         if not self.text:

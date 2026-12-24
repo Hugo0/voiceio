@@ -49,12 +49,14 @@ def gnome_sources() -> list[tuple[str, str]] | None:
         return None
 
 
-def gnome_source_configured() -> bool:
-    """Check if voiceio is in GNOME input sources."""
+def gnome_source_configured() -> bool | None:
+    """Whether voiceio is in GNOME's input sources; None when they can't be
+    read. True on other desktops, which need no source."""
     from voiceio.platform import detect
-    if not detect().is_gnome or not shutil.which("gsettings"):
-        return True  # no input source needed, or can't check: assume OK
-    return ("ibus", "voiceio") in (gnome_sources() or [])
+    if not detect().is_gnome:
+        return True
+    sources = gnome_sources()
+    return None if sources is None else ("ibus", "voiceio") in sources
 
 
 def has_ibus_gi() -> bool:
@@ -285,7 +287,12 @@ def ensure_gnome_input_source() -> None:
         # GNOME types with the system's layout then. voiceio must not become
         # the only source: the layout goes first, and stays the default.
         from voiceio.typers.keymap import system_layout
-        sources = [("xkb", system_layout() or "us")]
+        layout = system_layout() or "us"
+        # That can take seconds: never replace what was added meanwhile.
+        sources = gnome_sources()
+        if sources is None or ("ibus", "voiceio") in sources:
+            return
+        sources = sources or [("xkb", layout)]
     sources.append(("ibus", "voiceio"))
     value = "[" + ", ".join(f"({kind!r}, {name!r})" for kind, name in sources) + "]"
     try:
