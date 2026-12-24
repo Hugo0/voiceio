@@ -101,13 +101,15 @@ def test_a_shortcut_nobody_set_up_is_not_tested(monkeypatch, desktop, capsys):
 
 
 @pytest.mark.parametrize("key, default, answer", [
-    ("n", True, False), ("N", True, False), ("y", False, True), ("x", False, False)])
+    ("n", True, False), ("N", True, False), ("y", False, True), ("x", False, False),
+    ("yes", False, True), ("no thank you", True, False), ("not now", True, False), ("n\x7fy", True, True)])
 def test_yes_no_takes_the_letters(monkeypatch, key, default, answer):
     """A typed "n" was ignored, and Enter then said yes."""
     from voiceio.setup import ui
 
     def loop(menu):
-        menu.handle_key(key)
+        for k in key:
+            menu.handle_key(k)
         return menu.selected
     monkeypatch.setattr(ui, "_menu_loop_unix", loop)
     monkeypatch.setattr(ui, "_menu_loop_win", loop)

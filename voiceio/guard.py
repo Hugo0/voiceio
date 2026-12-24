@@ -594,7 +594,14 @@ def _is_negation(word: str, lang: Language) -> bool:
 
 
 def _not_prefix_changed(said: list[str], wrote: list[str], prefix: str) -> bool:
-    """"nechci" became "chci" or the other way round, in the same place."""
+    """"nechci" became "chci" or the other way round: in the same place,
+    moved, or with another ending ("nepodepíšu", "podepíši")."""
+    was, now = Counter(said), Counter(wrote)
+    gone, new = was - now, now - was
+    for a, b in ((gone, new), (new, gone)):
+        for stem in (w[len(prefix):] for w in a if w.startswith(prefix)):
+            if stem in b or len(stem) >= 4 and any(w.startswith(stem[:4]) for w in b):
+                return True
     words = {*said, *wrote}
     pairs = {w: w[len(prefix):] for w in words if w.startswith(prefix) and w[len(prefix):] in words}
     same = difflib.SequenceMatcher(a=[pairs.get(w, w) for w in said], b=[pairs.get(w, w) for w in wrote],

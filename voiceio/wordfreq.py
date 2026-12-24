@@ -80,6 +80,9 @@ _ALSO_A_WORD_IN = {
 }
 
 
+_ITS_OWN = 2    # "il", "jest", "går"; "Sam", "Luca" and "men" are 1 to 2 more common elsewhere
+
+
 def is_the_english_word(word: str, text: str, language: str) -> bool:
     """Is `word` in `text` the English one? For "auto" the words around it
     decide: English, unless they are as common in a language that has it too
@@ -93,14 +96,16 @@ def is_the_english_word(word: str, text: str, language: str) -> bool:
     here = _everyday(rest, "en")
     for lang in _ALSO_A_WORD_IN[word]:
         there = _everyday(rest, lang)
-        if sum(there) >= sum(here) - 0.5 * len(rest) and any(t >= h + 1 for t, h in zip(there, here)):
+        if sum(there) >= sum(here) - 0.5 * len(rest) and any(
+                t >= h + _ITS_OWN for t, h in zip(there, here)):
             return False
     return True
 
 
 def reads_as_french(text: str) -> bool:
     words = _words(text)
-    return bool(words) and all(sum(_everyday(words, "fr")) > sum(_everyday(words, other))
+    french = sum(_everyday(words, "fr"))
+    return bool(words) and all(french > sum(_everyday(words, other)) + 0.3 * len(words)
                                for other in ("en", "es", "de", "it", "pt", "nl", "sv"))
 
 
