@@ -166,10 +166,13 @@ def test_a_chord_no_command_follows_was_editing(monkeypatch):
     assert activity.typed_since(t0) is True
 
 
-def test_a_command_nobody_handles_changes_nothing():
+@pytest.mark.parametrize("command", ["no such command", "release"])
+def test_a_command_no_key_press_sends_changes_nothing(command):
     t0 = time.monotonic() - 1
-    activity.note_key(time.monotonic(), "ctrl+v", chord=True)
-    SocketHotkey()._dispatch("no such command")
+    activity.note_key(time.monotonic(), "alt+left", chord=True)
+    s = SocketHotkey()
+    s.handle("release", lambda: None)
+    s._dispatch(command)
     assert activity.typed_since(t0) is None
 
 

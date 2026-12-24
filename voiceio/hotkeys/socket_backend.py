@@ -115,7 +115,8 @@ class SocketHotkey:
             if now - self._last_trigger.get(group, -DEBOUNCE_SECS) < DEBOUNCE_SECS:
                 return
             self._last_trigger[group] = now
-        activity.was_command()
+        if command != "release":      # no key goes down for that one
+            activity.was_command()
         fn()
 
     def stop(self) -> None:

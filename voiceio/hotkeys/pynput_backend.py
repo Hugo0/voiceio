@@ -84,7 +84,7 @@ class PynputHotkey:
     """Hotkey detection via pynput (X11 + macOS)."""
 
     name = "pynput"
-    # Every listener sees every key: the oldest one reports the user's, and
+    # Every listener sees every key: the oldest one alive reports the user's, and
     # knows all of voiceio's hotkeys, (target, groups of modifiers) each.
     _started: ClassVar[list[PynputHotkey]] = []
     _combo: tuple = (None, ())
@@ -92,7 +92,8 @@ class PynputHotkey:
     def _report_key(self, key, pressed_mods: set, groups: dict) -> None:
         """Tell activity.py about a key the user pressed. macOS only: there
         pynput says which keys a program typed; on X11 it can't tell xdotool's."""
-        if not self._started or self._started[0] is not self:
+        reporter = next((hk for hk in list(self._started) if hk._listener.is_alive()), None)
+        if reporter is not self:
             return
         if any(key == target and all(group & pressed_mods for group in mods)
                for target, mods in (hk._combo for hk in list(self._started))):

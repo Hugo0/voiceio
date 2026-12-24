@@ -26,6 +26,7 @@ class KeyCode(collections.namedtuple("KeyCode", "char")):
 class _Listener:
     """pynput's: calls on_press(key, injected) for every key, on every listener."""
     all: list = []
+    failed: list = []
 
     def __init__(self, on_press, on_release):
         self.on_press, self.on_release = on_press, on_release
@@ -38,7 +39,7 @@ class _Listener:
         pass
 
     def is_alive(self):
-        return False
+        return self not in self.failed
 
     def stop(self):
         self.all.remove(self)
@@ -108,6 +109,13 @@ def test_another_listener_takes_over(mac):
     assert _press(Key.left) is True
     second.stop()
     assert pynput_backend.PynputHotkey._started == []
+
+
+def test_a_listener_that_failed_does_not_report(mac, monkeypatch):
+    first, _ = _hotkeys("alt_r", "esc")
+    monkeypatch.setattr(_Listener, "failed", [first._listener])
+    _Listener.all.remove(first._listener)
+    assert _press(Key.left) is True
 
 
 def test_on_x11_no_key_counts(mac, monkeypatch):
