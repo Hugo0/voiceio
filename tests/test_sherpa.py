@@ -773,3 +773,30 @@ def test_models_use_refuses_the_cohere_export_on_an_old_sherpa(monkeypatch):
     monkeypatch.setattr(config, "set_value", lambda *a: pytest.fail("set"))
     with pytest.raises(SystemExit, match="2.0.5"):
         models.cmd_use(types.SimpleNamespace(name=catalog.COHERE_NANO_ONNX))
+
+
+def test_a_pinned_parakeet_stays_on_the_menu_beside_cohere(monkeypatch):
+    from types import SimpleNamespace
+
+    from voiceio.core.decoders import cohere
+    from voiceio.setup import speech
+    monkeypatch.setattr(sherpa, "features", lambda: FIXED)
+    monkeypatch.setattr(cohere, "features", lambda: SimpleNamespace(usable=True))
+    for language, parakeets in (("de", [catalog.PARAKEET_ULTRA, catalog.PARAKEET_V3]),
+                                ("en", [catalog.PARAKEET])):
+        choices = speech.model_choices(language)
+        names = [c[0] for c in choices]
+        assert names[:len(parakeets) + 1] == [catalog.COHERE_NANO, *parakeets]
+        assert speech.default_choice(choices) == 0
+        assert sum("recommended" in c[2] for c in choices) == 1
+    assert [c[0] for c in speech.model_choices("sv")[:2]] == [catalog.PARAKEET_ULTRA, catalog.PARAKEET_V3]
+
+
+def test_doctors_training_hint_names_a_stock_model_for_a_fine_tune_elsewhere(monkeypatch, tmp_path):
+    from voiceio.health import _learning_status
+    run = tmp_path / "run"
+    (run / "sherpa").mkdir(parents=True)
+    (run / "train.json").write_text('{"base": "parakeet-tdt-0.6b-v3"}')
+    cfg = config.Config()
+    cfg.model.name, cfg.data.retain_audio = f"sherpa:{run / 'sherpa'}", True
+    assert "--base parakeet-tdt-0.6b-v3 --remote" in _learning_status(cfg)["Voice model"]

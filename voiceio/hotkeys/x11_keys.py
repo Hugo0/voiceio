@@ -24,7 +24,6 @@ _KEYCODE_OFFSET = 8
 _WHEEL = range(4, 8)
 _MODIFIERS = {"super": {125, 126}, "ctrl": {29, 97}, "alt": {56, 100}, "shift": {42, 54}}
 _ALTGR, _LEVEL3_SHIFT = 100, 0xfe03
-_EDGE = 64      # pixels: a panel, with the tray in it, is no higher
 _KEYSYMS = {"escape": "Escape", "esc": "Escape", "pause": "Pause", "insert": "Insert",
             "scroll_lock": "Scroll_Lock", "print_screen": "Print", "space": "space"}
 
@@ -166,6 +165,7 @@ class X11Keys:
                 and any(_has(n, INJECTOR_NAMES) for n in self._names.values()))
 
     def _is_hotkey(self, code: int, held: set[int]) -> bool:
+        pressed = held
         if (_ALTGR in held and self._x.keycode_to_keysym(_ALTGR + _KEYCODE_OFFSET, 0)
                 == _LEVEL3_SHIFT):
             held = held - {_ALTGR}      # AltGr+Q is a German "@", not Alt+Q
@@ -173,8 +173,18 @@ class X11Keys:
             *mods, key = (part.strip() for part in combo.lower().split("+"))
             keysym = _keysym(key)
             if (keysym and code == self._x.keysym_to_keycode(keysym) - _KEYCODE_OFFSET
+                    and self._gives(code, keysym, pressed)
                     and all(_MODIFIERS.get(m, set()) & held for m in mods)):
                 return True
+        return False
+
+    def _gives(self, code: int, keysym: int, held: set[int]) -> bool:
+        """Whether the key gives this symbol now: "|" is Shift+\\ on a US
+        keyboard, AltGr+< on a German one. Shift+V still counts as "v"."""
+        for column in (0, 2, 1, 3, 4, 5):       # two layouts, plain and with Shift; then AltGr
+            if self._x.keycode_to_keysym(code + _KEYCODE_OFFSET, column) == keysym:
+                return ((not column % 2 or bool(held & _MODIFIERS["shift"]))
+                        and (column < 4 or _ALTGR in held))
         return False
 
     def _key_down(self, keycode: int, device: int) -> None:
@@ -195,10 +205,11 @@ class X11Keys:
     def _button(self, button: int, device: int) -> None:
         # Undecided first, as a chord: it may be the button that runs a command.
         if button not in _WHEEL and not self._by_a_program(device):
-            activity.note_click(time.monotonic(), edge=self._at_edge())
+            activity.note_click(time.monotonic(), self._depth())
 
-    def _at_edge(self) -> bool:
+    def _depth(self) -> int:
+        """How far the mouse is from the nearest edge of the screen."""
         screen = self._x.screen()
         p = screen.root.query_pointer()
-        return (min(p.root_x, p.root_y) < _EDGE or p.root_x >= screen.width_in_pixels - _EDGE
-                or p.root_y >= screen.height_in_pixels - _EDGE)
+        return min(p.root_x, p.root_y, screen.width_in_pixels - p.root_x,
+                   screen.height_in_pixels - p.root_y)

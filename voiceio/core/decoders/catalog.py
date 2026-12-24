@@ -335,7 +335,14 @@ def is_cohere(name: str) -> bool:
 
 
 def training_base(name: str) -> str:
-    """The stock model `voiceio learn` starts from for one that dictates."""
+    """The stock model `voiceio learn` starts from for the Parakeet that
+    dictates: a fine-tune's train.json names it."""
+    if name.startswith("sherpa:"):
+        import json
+        from pathlib import Path
+        run = Path(name.removeprefix("sherpa:")).expanduser().parent
+        meta = json.loads((run / "train.json").read_text(encoding="utf-8"))
+        return meta.get("base") or meta["base_id"]
     return PARAKEET_V3 if name == PARAKEET_ULTRA else name     # Ultra has no NeMo files
 
 

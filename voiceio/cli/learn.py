@@ -261,11 +261,7 @@ def _retrain_base(learn_cfg) -> str | None:
         return "cohere-transcribe-2.0-nano"
     if not is_parakeet(active):
         return None if _whisper_unused() else learn_cfg.base
-    if info(active) is not None:
-        return training_base(active)
-    meta = json.loads((Path(active.removeprefix("sherpa:")).expanduser().parent
-                       / "train.json").read_text(encoding="utf-8"))
-    return meta.get("base") or meta["base_id"]
+    return training_base(active)
 
 
 def _train_accelerator() -> bool:

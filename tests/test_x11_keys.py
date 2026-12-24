@@ -124,7 +124,8 @@ def _settled(server, t0, want):
     ((A,), True), ((SHIFT, A), True), ((LEFT,), True), ((CTRL, A), True),
     ((ALT, D), None), ((SUPER, D), None), ((F9,), None),
     ((SHIFT,), False), ((CTRL, ALT, V), False), ((ESC,), False), ((SUPER, F9), False),
-    ((CTRL, PIPE), False),
+    ((CTRL, SHIFT, PIPE), False),       # Ctrl+|
+    ((CTRL, PIPE), None),               # Ctrl+\\
 ])
 def test_the_users_keys(server, watched, codes, typed):
     t0 = time.monotonic()
@@ -159,7 +160,8 @@ def unconnected(monkeypatch):
     pointer = types.SimpleNamespace(root_x=300, root_y=300)
     keys._x = types.SimpleNamespace(
         keysym_to_keycode=lambda keysym: V + 8 if keysym == ord("v") else 0,
-        keycode_to_keysym=lambda keycode, index: 0xfe03,        # Right Alt is AltGr
+        # Right Alt is AltGr
+        keycode_to_keysym=lambda keycode, column: ord("v") if keycode == V + 8 else 0xfe03,
         screen=lambda: types.SimpleNamespace(
             width_in_pixels=640, height_in_pixels=480,
             root=types.SimpleNamespace(query_pointer=lambda: pointer)))
@@ -201,12 +203,12 @@ def test_altgr_is_not_alt(unconnected):
     assert activity.typed_since(t0) is None         # a character of the layout
 
 
-@pytest.mark.parametrize("x, y, edge", [(300, 300, False), (300, 10, True), (300, 470, True),
-                                        (5, 300, True), (630, 300, True)])
-def test_where_a_panel_may_be(unconnected, x, y, edge):
+@pytest.mark.parametrize("x, y, depth", [(300, 300, 180), (300, 10, 10), (300, 470, 10),
+                                         (5, 300, 5), (630, 300, 10)])
+def test_how_far_from_the_edge_a_click_was(unconnected, x, y, depth):
     unconnected.pointer.root_x, unconnected.pointer.root_y = x, y
     unconnected._button(1, 12)
-    assert [e for _, e in activity._clicks] == [edge]
+    assert [d for _, d in activity._clicks] == [depth]
 
 
 def test_with_evdev_only_clicks_are_watched(server, watched, monkeypatch):

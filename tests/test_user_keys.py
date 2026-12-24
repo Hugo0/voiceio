@@ -178,32 +178,42 @@ def _tray():
 
 def test_the_tray_click_that_stops_costs_no_correction():
     now = time.monotonic()
-    activity.note_click(now)
+    activity.note_click(now, 15)
     _tray()
     assert activity.typed_since(now - 1) is False
 
 
 def test_nor_does_the_click_that_opened_the_trays_menu():
     now = time.monotonic()
-    activity.note_click(now - 5, edge=True)
-    assert activity.typed_since(now - 9) is True    # as long as no command says otherwise
-    activity.note_click(now, edge=True)
+    activity.note_click(now - 5, 15)
+    assert activity.typed_since(now - 9) is None    # the menu may still be open
+    activity.note_click(now, 45)
     _tray()
     assert activity.typed_since(now - 9) is False
 
 
 @pytest.mark.parametrize("before", [
-    lambda at: activity.note_click(at),                             # into the text
-    lambda at: activity.note_click(at - 9.5, edge=True),            # long before the menu
+    lambda at: activity.note_click(at, 300),            # into the text
+    lambda at: activity.note_click(at - 9.5, 15),       # long before the menu
     lambda at: activity.note_key(at, "ctrl+left", chord=True),
     lambda at: activity.note_key(at, "a"),
 ])
 def test_the_tray_forgives_nothing_else(before):
     now = time.monotonic()
     before(now - 3)
-    activity.note_click(now)
+    activity.note_click(now, 45)
     _tray()
     assert activity.typed_since(now - 60) is True
+
+
+def test_a_click_into_text_at_the_edge_then_one_on_the_icon():
+    now = time.monotonic()
+    activity.note_click(now - 3, 40)
+    activity.note_click(now, 15)
+    _tray()
+    assert activity.typed_since(now - 9) is None    # nothing is deleted
+    activity.note_key(now, "a")
+    assert activity.typed_since(now - 9) is True
 
 
 def test_a_tray_click_nobody_saw_leaves_a_chord_alone():
@@ -216,7 +226,7 @@ def test_a_tray_click_nobody_saw_leaves_a_chord_alone():
 
 def test_a_click_into_the_text_before_the_shortcut_counts():
     now = time.monotonic()
-    activity.note_click(now)
+    activity.note_click(now, 300)
     activity.note_key(now, "super+v", chord=True)
     activity.was_command()
     assert activity.typed_since(now - 1) is True
@@ -225,7 +235,7 @@ def test_a_click_into_the_text_before_the_shortcut_counts():
 def test_no_click_is_lost_among_many():
     now = time.monotonic()
     for i in range(9):
-        activity.note_click(now + i / 1000)
+        activity.note_click(now + i / 1000, 300)
     assert activity.typed_since(now - 1) is True
 
 

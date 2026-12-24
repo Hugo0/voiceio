@@ -22,12 +22,14 @@ _NEVER = float("-inf")
 # How long a command may take from its shortcut to us (`voiceio toggle` starts
 # in 0.1 s, on a busy machine in a second).
 COMMAND_SECS = 2.0
-_MENU_SECS = 10.0       # and a menu between its click and the one in it
+# A tray icon's menu may stay open this long. The icon is in a panel at the edge.
+_MENU_SECS = 10.0
+_PANEL = 64
 
 _lock = threading.Lock()
 _typed = _NEVER     # the last key that edits
 _chord = _NEVER     # a chord still undecided
-# Mouse buttons, undecided as long: (when, whether near the edge of the screen).
+# Mouse buttons still undecided: (when, pixels from the edge of the screen).
 _clicks: collections.deque = collections.deque(maxlen=8)
 # Presses already seen (keyboard, time, place in its report): each hotkey has its own listener.
 _seen: collections.deque = collections.deque(maxlen=32)
@@ -64,21 +66,25 @@ def note_other(press: object) -> None:
             _settle()
 
 
-def note_click(at: float, *, edge: bool = False) -> None:
-    """The user pressed a mouse button; `edge`: where a panel may be."""
+def note_click(at: float, depth: int) -> None:
+    """The user pressed a mouse button, `depth` pixels from the nearest edge
+    of the screen."""
     global _typed, _chord
     with _lock:
         _typed, _chord = max(_typed, _chord), _NEVER
         if len(_clicks) == _clicks.maxlen:
             _typed = max(_typed, _clicks[0][0])
-        _clicks.append((at, edge))
+        _clicks.append((at, depth))
 
 
 def _forget_click() -> None:
-    """The last click ran a command; the one before may have opened its menu."""
+    """The last click ran a command. The one before opened its menu if it was
+    on a panel and nearer to the edge: a click into the text, then one on the
+    icon itself, go the other way."""
     if _clicks and time.monotonic() - _clicks[-1][0] < COMMAND_SECS:
-        at, _ = _clicks.pop()
-        if _clicks and _clicks[-1][1] and at - _clicks[-1][0] < _MENU_SECS:
+        at, depth = _clicks.pop()
+        if (_clicks and _clicks[-1][1] < min(_PANEL, depth)
+                and at - _clicks[-1][0] < _MENU_SECS):
             _clicks.pop()
 
 
@@ -104,7 +110,9 @@ def typed_since(t: float) -> bool | None:
     with _lock:
         if _chord > t and time.monotonic() - _chord >= COMMAND_SECS:
             _settle()
-        clicks = [at for at, _ in _clicks if at > t]
-        if _typed > t or clicks and time.monotonic() - clicks[0] >= COMMAND_SECS:
+        clicks = [(at, _MENU_SECS if depth < _PANEL else COMMAND_SECS)
+                  for at, depth in _clicks if at > t]
+        now = time.monotonic()
+        if _typed > t or any(now - at >= wait for at, wait in clicks):
             return True
         return None if _chord > t or clicks else False

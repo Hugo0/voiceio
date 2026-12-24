@@ -53,25 +53,38 @@ def model_choices(language: str = "en", *, offer_install: bool = False,
     """
     from voiceio.core.decoders.catalog import COHERE_LANGUAGES, COHERE_NANO, default_model
     from voiceio.core.decoders.cohere import features as cohere_features
-    if default_model(language) == COHERE_NANO:
-        return [COHERE_CHOICE] + [
-            (n, size, desc.replace(" (recommended)", "")) for n, size, desc in MODELS]
-    extra: list[tuple[str, str, str]] = []
-    if cohere_features().usable and (not language or language == "auto" or language in COHERE_LANGUAGES):
-        extra.append(COHERE_CHOICE)
-    stock = {c[0]: c for c in (PARAKEET_CHOICE, PARAKEET_ULTRA_CHOICE, PARAKEET_V3_CHOICE)}
-    if default_model(language) in stock:
-        first = stock[default_model(language)]
+    default = default_model(language)
+    parakeets = _parakeet_choices(language)
+    cohere = [COHERE_CHOICE] if cohere_features().usable and (
+        not language or language == "auto" or language in COHERE_LANGUAGES) else []
+    if default == COHERE_NANO:
+        first = [COHERE_CHOICE, *parakeets]
+    elif parakeets:
+        first = [parakeets[0], *cohere, *parakeets[1:]]
     elif offer_install and language == "en" and _can_offer_sherpa_install():
-        first = PARAKEET_INSTALL_CHOICE
+        first = [PARAKEET_INSTALL_CHOICE, *cohere]
+    elif cohere:
+        return cohere + MODELS
     else:
-        return MODELS if not extra else extra + MODELS
-    if first in (PARAKEET_ULTRA_CHOICE, PARAKEET_V3_CHOICE):    # whichever is on disk comes first
-        other = PARAKEET_V3_CHOICE if first is PARAKEET_ULTRA_CHOICE else PARAKEET_ULTRA_CHOICE
-        extra.insert(0, (*other[:2], "Fewer mistakes than v3 in most languages"
-                         if other is PARAKEET_ULTRA_CHOICE else "What Ultra was made from"))
-    return [first] + extra + [
-        (n, size, desc.replace(" (recommended)", "")) for n, size, desc in MODELS]
+        return MODELS
+    return first[:1] + [
+        (n, size, desc.replace(" (recommended)", "")) for n, size, desc in first[1:] + MODELS]
+
+
+def _parakeet_choices(language: str) -> list[tuple[str, str, str]]:
+    """The Parakeets for `language` where they can run, the default one first.
+    A model the user picked stays on the menu, so a rerun keeps it."""
+    from voiceio.core.decoders.catalog import PARAKEET, PARAKEET_V3_LANGUAGES, parakeet_for
+    from voiceio.core.decoders.sherpa import features
+    if language not in PARAKEET_V3_LANGUAGES or not features().length_reward:
+        return []
+    first = parakeet_for(language)
+    if first == PARAKEET:
+        return [PARAKEET_CHOICE]
+    if first == PARAKEET_ULTRA_CHOICE[0]:
+        return [PARAKEET_ULTRA_CHOICE, (*PARAKEET_V3_CHOICE[:2], "What Ultra was made from")]
+    return [PARAKEET_V3_CHOICE,
+            (*PARAKEET_ULTRA_CHOICE[:2], "Fewer mistakes than v3 in most languages")]
 
 
 def _can_offer_sherpa_install() -> bool:
