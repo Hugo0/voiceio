@@ -180,6 +180,8 @@ class _MenuRenderer:
         """Process a key name. Returns 'done' on enter, None otherwise."""
         if key.lower() in self.keys:
             self.selected = self.keys[key.lower()]
+        elif self.keys and len(key) == 1 and key.isalpha():
+            return None     # the "o" and "w" of "not now"
         elif key in ("up", "w", "k"):
             self.selected = (self.selected - 1) % self.n
         elif key in ("down", "s", "j"):

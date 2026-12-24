@@ -56,16 +56,12 @@ def _run_privileged(description: str, argv: list[str], timeout: float,
     Returns True when it ran, False when it failed or could not run, None
     when the user declined. Raises nothing.
     """
-    if not _confirm_privileged(description, cmd_str or shlex.join(argv)):
-        return None
-    return run_as_root(argv, timeout)
-
-
-def run_as_root(argv: list[str], timeout: float) -> bool:
-    """Run a root command the user has seen and agreed to. True when it ran."""
     import subprocess
 
     from voiceio import platform as plat
+    cmd_str = cmd_str or shlex.join(argv)
+    if not _confirm_privileged(description, cmd_str):
+        return None
     run_argv = plat.privileged_argv(argv)
     if run_argv is None:
         print(plat.privilege_unavailable_message(argv))

@@ -55,7 +55,6 @@ CORRECT = [
     # "ten" is "this"
     ("auto", "Ten dom jest bardzo ładny."),
     ("auto", "Ten slotte nog een vraag."),
-    ("auto", "Ten film to hit."),
     ("auto", "En period i april."),
     ("auto", "Eleven var sjuk i går."),
     ("auto", "Il colon è infiammato."),
@@ -96,6 +95,15 @@ def test_correct_text_is_left_alone(language, text, final):
     ("auto", "how are you question mark", "How are you?"),
     ("auto", "you mean that, um?", "You mean that?"),
     ("auto", "ça va question mark", "Ça va ?"),
+    ("auto", "Wie geht es dir question mark", "Wie geht es dir?"),
+    ("auto", "Hur mår du question mark", "Hur mår du?"),
+    ("auto", "¿Qué hora es ?", "¿Qué hora es?"),
+    ("auto", "No problem period", "No problem."),
+    ("auto", "Yes I do period", "Yes I do."),
+    ("auto", "Hello Anna comma", "Hello Anna,"),
+    ("auto", "I am ten.", "I am 10."),
+    ("auto", "I am eleven.", "I am 11."),
+    ("auto", "so period", "So."),
     ("auto", "Ten thousand GPUs period", "10,000 GPUs."),
     ("auto", "send ten to Bob period", "Send 10 to Bob."),
     ("auto", "I think we need twenty five of them period", "I think we need 25 of them."),
@@ -124,6 +132,8 @@ def test_a_spoken_mark_in_french_gets_its_space():
     ("lt", "Kazlauskas", "Kalbėjau su Kazlausku."),
     ("ru", "Графана", "Открой Графану."),
     ("fi", "Korpelainen", "Näin Korpelaisen eilen."),
+    ("fi", "Kairinen", "Näin Kairisen eilen."),
+    ("fi", "Mäkinen", "Näin Mäkisen eilen."),
 ])
 def test_a_listed_name_keeps_its_case_ending(language, term, text):
     assert NearMisses([term], [], language).apply(text) == text
@@ -144,6 +154,9 @@ def test_a_misheard_name_is_still_mended(language, term, text, written):
     ("cs", "Nechci poslat smlouvu klientovi.", "Chci poslat smlouvu klientovi."),
     ("cs", "Chci poslat smlouvu klientovi.", "Nechci poslat smlouvu klientovi."),
     ("sk", "Nechcem poslať zmluvu klientovi.", "Chcem poslať zmluvu klientovi."),
+    ("sk", "Nechcem sa vrátiť.", "Chcem sa vrátiť."),
+    ("sk", "Nechcem kávu, chcem čaj.", "Chcem kávu, chcem čaj."),
+    ("cs", "Nechci odejít, chci zůstat.", "Chci odejít, nechci zůstat."),
     ("lt", "Nenoriu siųsti sutarties klientui.", "Noriu siųsti sutarties klientui."),
     ("lv", "Negribu sūtīt līgumu klientam.", "Gribu sūtīt līgumu klientam."),
     ("fi", "En halua lähettää sopimusta asiakkaalle.", "Halua lähettää sopimusta asiakkaalle."),
@@ -160,14 +173,10 @@ def test_no_model_may_drop_a_not(language, said, wrote, mode, auto):
     assert guard.check(said, wrote, mode, language="auto" if auto else language) == "negation"
 
 
-@pytest.mark.parametrize("language", ["cs", "auto"])
-def test_a_not_may_not_change_places(language):
-    assert guard.check("Nechci odejít, chci zůstat.", "Chci odejít, nechci zůstat.", "polish",
-                       language=language) == "negation"
-
-
 @pytest.mark.parametrize("language, said, wrote", [
     ("cs", "Nechci, nechci to poslat klientovi.", "Nechci to poslat klientovi."),
+    ("cs", "Sejdeme se v nedeli.", "Sejdeme se v neděli."),
+    ("auto", "Sejdeme se v nedeli.", "Sejdeme se v neděli."),
     ("cs", "Nevím, chci to poslat klientovi dnes.", "Nevím, chci to poslat klientovi dnes"),
     ("auto", "Um I think we should not send it to the client today.",
      "I think we should not send it to the client today."),

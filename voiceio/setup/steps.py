@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-import shlex
 import shutil
 import sys
 from dataclasses import dataclass, field
@@ -56,6 +55,7 @@ class SetupState:
     # macOS: what voiceio.app still needs before the service can start
     app_missing: str = ""
     app_permissions: list[str] = field(default_factory=list)    # by name, when that is what
+    microphone_not_asked: bool = False
     # What still keeps the first dictation from working, for the last screen
     problems: list[str] = field(default_factory=list)
     # Optional settings (the current ones, else defaults, unless a step changes them)
@@ -106,9 +106,11 @@ class SetupState:
             method=self.method, streaming=self.streaming,
             # "socket" is what is left without keyboard access, not a choice:
             # written down, it would outlive the day access is granted.
-            backend="auto" if self.backend == "socket" else self.backend,
+            # What the config says already may well be one: that stays.
+            backend="auto" if self.backend == "socket" and not (
+                self.cur and self.cur.hotkey.backend == "socket") else self.backend,
             sound_enabled=self.sound_enabled, notify_clipboard=self.notify_clipboard,
-            tray_enabled=self.tray_ok,
+            tray_enabled=self.cur.tray.enabled if self.cur else self.tray_ok,
             commands_enabled=self.commands_enabled,
             punctuation_cleanup=self.punctuation_cleanup,
             number_conversion=self.number_conversion,
@@ -188,7 +190,6 @@ def _step_system_check(state: SetupState) -> None:
     _print_capability_checks(checks)
     state.tray_ok = _print_tray_check()
     if state.tray_ok and state.cur is not None and not state.cur.tray.enabled:
-        state.tray_ok = False
         print(f"      {DIM}off in your config; to have it: voiceio config set tray.enabled true{RESET}")
     _ensure_cli_commands()
     _require_mic_and_typer(state)
@@ -329,7 +330,7 @@ def _require_mic_and_typer(state: SetupState) -> None:
             sys.exit(1)
     else:
         has_typer = checks["ibus"] and checks["ibus_gi"] and checks.get("ibus_in_use", True)
-        has_typer = has_typer or checks["xdotool"] or checks["ydotool"] or checks["wtype"]
+        has_typer = has_typer or checks["xdotool"] or checks["ydotool"] or checks["wtype"] or _types_without_ibus()
         if not has_typer:
             from voiceio.platform import pkg_install
             print(f"\n  {RED}No text injection backend available.{RESET}")
@@ -466,6 +467,8 @@ def _select_output_backend(state: SetupState) -> None:
             state.problems.append(f"KDE needs one setting: {kde}")
             print(f"\n  {YELLOW}⚠{RESET}  {BOLD}One KDE setting is needed before voiceio can type.{RESET}")
             print(f"     {kde}")
+        elif installed and (other := _kde_types_with()):
+            print(f"\n  {GREEN}✓{RESET} {DIM}Text injection: {other}{RESET}")
         elif installed:
             print(f"\n  {GREEN}✓{RESET} {DIM}Text injection: IBus (best quality, auto-selected){RESET}")
         else:
@@ -485,12 +488,22 @@ def _kde_needs_ibus() -> str:
     """What to click so KDE hands voiceio the text field, or ""."""
     from voiceio import platform as plat
     from voiceio.health import KDE_IBUS_STEPS, kde_lacks_ibus
+    return KDE_IBUS_STEPS if kde_lacks_ibus(plat.detect()) and not _types_without_ibus() else ""
+
+
+def _kde_types_with() -> str:
+    """What types on a KDE that hands IBus nothing."""
+    from voiceio import platform as plat
+    from voiceio.health import kde_lacks_ibus
+    return _types_without_ibus() if kde_lacks_ibus(plat.detect()) else ""
+
+
+def _types_without_ibus() -> str:
+    """The first of fcitx5, ydotool … that works here, or ""."""
+    from voiceio import platform as plat
     from voiceio.typers import chain
-    p = plat.detect()
-    if not kde_lacks_ibus(p) or any(probe.ok for name, _, probe in chain.resolve(p)
-                                    if name not in ("ibus", "clipboard")):    # fcitx5, ydotool
-        return ""
-    return KDE_IBUS_STEPS
+    return next((name for name, _, probe in chain.resolve(plat.detect())
+                 if probe.ok and name not in ("ibus", "clipboard")), "")
 
 
 def _offer_keyboard_access(state: SetupState) -> None:
@@ -502,11 +515,14 @@ def _offer_keyboard_access(state: SetupState) -> None:
     print(f"\n  {BOLD}Your shortcut needs one permission.{RESET}")
     print(f"  Your desktop doesn't let voiceio hear {BOLD}{state.hotkey}{RESET} yet. voiceio can add a system")
     print("  rule that lets programs you run read the keyboard. It asks for your password once.")
-    from voiceio.cli.doctor import run_as_root
-    print(f"  {DIM}It runs: {shlex.join(probe.fix_cmd)}{RESET}")
-    if not _ask_yn("Add it now?", default=False):   # root, and every program you run: said out loud
+    from voiceio.cli.doctor import _run_privileged
+    from voiceio.hotkeys.evdev import UACCESS_RULE_PATH
+    print(f"  {DIM}To take it away again: sudo rm {UACCESS_RULE_PATH}, then restart the computer.{RESET}")
+    # Shows the command and wants a typed yes: this runs as root.
+    ran = _run_privileged("The keyboard rule", probe.fix_cmd, 120)
+    if ran is None:
         return
-    if run_as_root(probe.fix_cmd, timeout=120) and EvdevHotkey().probe().ok:
+    if ran and EvdevHotkey().probe().ok:
         state.backend = "evdev"
         print(f"  {GREEN}✓{RESET} {DIM}Done: voiceio can hear your shortcut{RESET}")
     else:
@@ -726,10 +742,11 @@ def _step_finalize(state: SetupState) -> None:
         _offer_nightly_learning(state)
     _setup_desktop_shortcut(state)
     _install_autostart(state)
-    if not _verify_hotkey(state):
-        state.problems.append(f"The shortcut {state.hotkey} didn't answer."
-                              if state.backend != "socket" or _on_desktop("GNOME")
-                              else f"The shortcut {state.hotkey} wasn't tested: set it up as shown above.")
+    answered = _verify_hotkey(state)
+    if answered is None:
+        state.problems.append(f"The shortcut {state.hotkey} wasn't tested: set it up as shown above.")
+    elif not answered:
+        state.problems.append(f"The shortcut {state.hotkey} didn't answer.")
     # The service starts in run_wizard, after the selftest.
 
 
@@ -800,7 +817,10 @@ def _install_autostart(state: SetupState) -> None:
             from voiceio import macos_launcher
             status = macos_launcher.status()
             state.app_missing = macos_launcher.missing_text(status)
-            state.app_permissions = [p.name for p in status.missing] if status else []
+            if status:
+                state.app_permissions = [p.name for p in status.missing]
+                state.microphone_not_asked = any(
+                    p.name == "Microphone" and p.granted is None for p in status.permissions)
             if state.app_missing:
                 print(f"\n  {YELLOW}⚠{RESET}  " + state.app_missing.replace("\n", "\n     "))
     else:
@@ -814,15 +834,17 @@ def _install_autostart(state: SetupState) -> None:
                     sp.warn("Could not install service")
 
 
-def _verify_hotkey(state: SetupState) -> bool:
-    """Quick hotkey test; on failure, offer one retry with a different combo."""
+def _verify_hotkey(state: SetupState) -> bool | None:
+    """Quick hotkey test; on failure, offer one retry with a different combo.
+    None: not tested, the user has yet to make it."""
     if state.checks["is_mac"]:
         return True     # macOS lets voiceio.app listen, not this terminal: nothing to learn here
     gnome_socket = "GNOME" in state.desktop and state.backend == "socket"
     if state.backend == "socket" and not gnome_socket:
         # The user's own to make, in the desktop's settings.
-        return (_ask_yn("Is the shortcut set up already? Then test it now", default=False)
-                and _test_hotkey(state.hotkey, state.backend))
+        if not _ask_yn("Is the shortcut set up already? Then test it now", default=False):
+            return None
+        return _test_hotkey(state.hotkey, state.backend)
     print(f"\n  {DIM}Testing hotkey...{RESET}")
     if _test_hotkey(state.hotkey, state.backend):
         return True
@@ -892,8 +914,8 @@ def _print_mac_permissions_panel(state: SetupState) -> None:
            "     Not in the list? Click + and choose voiceio in the Applications folder",
            "     of your home folder.",
            f"  3. Come back here and run:  {CYAN}voiceio service restart{RESET}", "",
-           *([] if "Microphone" in state.app_permissions else
-             ["  The first time you dictate, macOS asks for the microphone: choose Allow."]),
+           *(["  The first time you dictate, macOS asks for the microphone: choose Allow."]
+             if state.microphone_not_asked else []),
            f"  Then open a text editor, press {BOLD}{state.hotkey}{RESET} and speak.")
 
 

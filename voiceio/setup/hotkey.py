@@ -89,6 +89,19 @@ def _setup_gnome_shortcut(hotkey: str) -> bool:
 def _test_hotkey(hotkey: str, backend: str) -> bool:
     """Start voiceio daemon briefly and test that the hotkey triggers."""
     from voiceio.hotkeys.socket_backend import SOCKET_PATH
+    # A running daemon keeps its socket: it goes aside and comes back.
+    aside = SOCKET_PATH.with_name(SOCKET_PATH.name + ".aside")
+    if SOCKET_PATH.exists():
+        SOCKET_PATH.replace(aside)
+    try:
+        return _listen_for(hotkey, backend)
+    finally:
+        if aside.exists():
+            aside.replace(SOCKET_PATH)
+
+
+def _listen_for(hotkey: str, backend: str) -> bool:
+    from voiceio.hotkeys.socket_backend import SOCKET_PATH
 
     print(f"\n  {CYAN}Testing hotkey: {BOLD}{hotkey}{RESET}")
     print(f"  {DIM}Backend: {backend}{RESET}")

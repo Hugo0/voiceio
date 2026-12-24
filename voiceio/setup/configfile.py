@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import tomllib
 
 from voiceio.config import CONFIG_DIR, CONFIG_PATH, private_dir
@@ -11,6 +12,10 @@ from voiceio.ui import DIM, GREEN, RESET
 def _toml_escape(s: str) -> str:
     # TOML's basic strings share JSON's escapes, and forbid DEL.
     return json.dumps(s, ensure_ascii=False)[1:-1].replace("\x7f", "\\u007f")
+
+
+def _toml_key(k: str) -> str:
+    return k if re.fullmatch(r"[A-Za-z0-9_-]+", k) else f'"{_toml_escape(k)}"'
 
 
 def _toml_value(v) -> str:
@@ -23,7 +28,9 @@ def _toml_value(v) -> str:
     if isinstance(v, list):
         return "[" + ", ".join(_toml_value(x) for x in v) + "]"
     if isinstance(v, dict):
-        return "{ " + ", ".join(f'"{_toml_escape(k)}" = {_toml_value(x)}' for k, x in v.items()) + " }"
+        return "{ " + ", ".join(f"{_toml_key(k)} = {_toml_value(x)}" for k, x in v.items()) + " }"
+    if hasattr(v, "isoformat"):     # a date or a time
+        return v.isoformat()
     # Unknown scalar types round-trip as their string form.
     return f'"{_toml_escape(str(v))}"'
 
@@ -40,12 +47,12 @@ def _dump_toml(data: dict) -> str:
     if scalars:
         lines.append("")
         for k, v in scalars.items():
-            lines.append(f"{k} = {_toml_value(v)}")
+            lines.append(f"{_toml_key(k)} = {_toml_value(v)}")
     for name, tbl in tables.items():
         lines.append("")
-        lines.append(f"[{name}]")
+        lines.append(f"[{_toml_key(name)}]")
         for k, v in tbl.items():
-            lines.append(f"{k} = {_toml_value(v)}")
+            lines.append(f"{_toml_key(k)} = {_toml_value(v)}")
     return "\n".join(lines) + "\n"
 
 

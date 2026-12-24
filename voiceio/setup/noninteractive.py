@@ -11,6 +11,7 @@ from voiceio.setup.languages import normalize_language
 from voiceio.setup.speech import (
     _download_model, default_choice, model_choices, release_cached_model, selftest_engine,
 )
+from voiceio.setup.steps import _types_without_ibus
 from voiceio.setup.system import _check_system
 
 
@@ -128,7 +129,7 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
     else:
         has_typer = (
             (checks["ibus"] and checks["ibus_gi"] and checks.get("ibus_in_use", True))
-            or checks["xdotool"] or checks["ydotool"] or checks["wtype"]
+            or checks["xdotool"] or checks["ydotool"] or checks["wtype"] or _types_without_ibus()
         )
         if not has_typer:
             reason = f"no text injection backend; install: {plat.system_deps_install_cmd(['ibus'])}"

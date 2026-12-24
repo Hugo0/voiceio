@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import difflib
 import functools
-import itertools
 import logging
 import re
 from collections import Counter
@@ -595,29 +594,29 @@ def _is_negation(word: str, lang: Language) -> bool:
 
 
 def _not_prefix_changed(said: list[str], wrote: list[str], prefix: str) -> bool:
-    """"nechci" became "chci", the other way round, or they changed places.
-    What is only gone is for the other rules to judge."""
-    for stem in {w[len(prefix):] for w in (*said, *wrote) if w.startswith(prefix)} - {""}:
-        pair = (stem, prefix + stem)
-        was, now = ([w for w, _ in itertools.groupby(w for w in words if w in pair)] for words in (said, wrote))
-        rest = iter(was)
-        if not all(w in rest for w in now):
-            return True
-    return False
+    """"nechci" became "chci" or the other way round, in the same place."""
+    words = {*said, *wrote}
+    pairs = {w: w[len(prefix):] for w in words if w.startswith(prefix) and w[len(prefix):] in words}
+    same = difflib.SequenceMatcher(a=[pairs.get(w, w) for w in said], b=[pairs.get(w, w) for w in wrote],
+                                   autojunk=False) if pairs else None
+    return same is not None and any(
+        said[m.a + k] != wrote[m.b + k] for m in same.get_matching_blocks() for k in range(m.size))
 
 
 def _unknown_not_changed(said: str, was: list[str], now: list[str]) -> bool:
     """With the language left to "auto" and no table that fits the text: did
     any language's "not" come or go?"""
-    from voiceio.wordfreq import reads_as_english
+    from voiceio.wordfreq import mostly_words_of, reads_as_english
     if reads_as_english(said):
         return False
+    if _not_prefix_changed(was, now, "ne"):
+        return True
     best = language_of(said, "auto")
-    known = sum(w in best.common or w in best.negations for w in was)
-    if best is not LANGUAGES["en"] and best.common and known >= 0.3 * len(was):
-        return False
+    code = next(c for c, lang in LANGUAGES.items() if lang is best)
+    if code != "en" and best.common and mostly_words_of(code, said):
+        return False        # its own rules have judged it
     every = frozenset().union(*(lang.negations for lang in LANGUAGES.values()))
-    return [w for w in was if w in every] != [w for w in now if w in every] or _not_prefix_changed(was, now, "ne")
+    return [w for w in was if w in every] != [w for w in now if w in every]
 
 
 def _negations(toks: list[Token], lang: Language) -> list[int]:

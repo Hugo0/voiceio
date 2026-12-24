@@ -29,11 +29,11 @@ def evdev(monkeypatch):
             ok=False, reason="no", fix_cmd=["sudo", "sh", "-c", "install the rule"])
     monkeypatch.setattr("voiceio.hotkeys.evdev.EvdevHotkey.probe", probe)
 
-    def run(argv, timeout):
+    def run(argv, **kw):
         seen.ran.append(argv)
         seen.granted = seen.works
-        return True
-    monkeypatch.setattr("voiceio.cli.doctor.run_as_root", run)
+    monkeypatch.setattr("voiceio.platform.privileged_argv", lambda argv: argv)
+    monkeypatch.setattr(subprocess, "run", run)
     return seen
 
 
@@ -46,23 +46,26 @@ def _state(**kw):
 # ── the shortcut ─────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("name, answer, works, backend, ran", [
-    ("KDE", True, True, "evdev", 1),
-    ("Hyprland", True, True, "evdev", 1),
-    ("KDE", True, False, "socket", 1),
-    ("KDE", False, True, "socket", 0),
+    ("KDE", "yes", True, "evdev", 1),
+    ("Hyprland", "y", True, "evdev", 1),
+    ("KDE", "y", False, "socket", 1),
+    ("KDE", "n", True, "socket", 0),
+    ("KDE", "", True, "socket", 0),
+    ("KDE", "not now", True, "socket", 0),
+    ("KDE", "no thank you", True, "socket", 0),
     ("ubuntu:GNOME", None, True, "socket", 0),     # not asked: setup makes the shortcut
 ])
 def test_setup_offers_keyboard_access_where_the_shortcut_needs_it(
         monkeypatch, capsys, desktop, evdev, name, answer, works, backend, ran):
     desktop(name)
     evdev.works = works
-    monkeypatch.setattr(steps, "_ask_yn", lambda q, default=True: (
-        pytest.fail("asked") if answer is None else answer))
+    monkeypatch.setattr("builtins.input", lambda *a: pytest.fail("asked") if answer is None else answer)
     state = _state()
     steps._select_output_backend(state)
     assert state.backend == backend and len(evdev.ran) == ran
     if answer is not None:
-        assert "install the rule" in capsys.readouterr().out     # shown before it is run
+        out = capsys.readouterr().out     # shown before it is run, with the way back
+        assert "install the rule" in out and "sudo rm /etc/udev/rules.d/60-voiceio-uaccess.rules" in out
 
 
 def test_no_keyboard_access_is_not_written_down_as_a_choice():
@@ -92,7 +95,7 @@ def test_a_shortcut_nobody_set_up_is_not_tested(monkeypatch, desktop, capsys):
     steps._setup_desktop_shortcut(state)
     out = capsys.readouterr().out
     assert "Add New → Command or Script" in out and "hyprland" not in out
-    assert steps._verify_hotkey(state) is False
+    assert steps._verify_hotkey(state) is None
     ready.append(1)     # made in an earlier run
     assert steps._verify_hotkey(state) is True
 
@@ -111,11 +114,32 @@ def test_yes_no_takes_the_letters(monkeypatch, key, default, answer):
     assert ui._ask_yn("Sure?", default) is answer
 
 
-def test_the_keyboard_rule_needs_a_clear_yes(monkeypatch, desktop, evdev):
-    desktop("KDE")
-    monkeypatch.setattr(steps, "_ask_yn", lambda q, default=True: default)    # just Enter
-    steps._select_output_backend(_state())
-    assert not evdev.ran
+def test_a_config_that_says_socket_keeps_it(cfg_paths):  # noqa: F811
+    config.secure_write(cfg_paths, '[hotkey]\nbackend = "socket"\n')
+    state = steps.SetupState(cur=config.load(cfg_paths), checks=dict(_LINUX_CHECKS), backend="socket")
+    assert state.config_kwargs()["backend"] == "socket"
+
+
+def test_testing_a_shortcut_gives_the_daemon_its_socket_back(monkeypatch, tmp_path):
+    import socket
+
+    from voiceio.setup import hotkey
+    path = tmp_path / "v.sock"
+    monkeypatch.setattr("voiceio.hotkeys.socket_backend.SOCKET_PATH", path)
+    daemon = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    daemon.bind(str(path))
+    daemon.settimeout(2)
+    client = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+
+    def press(*a, **kw):        # printed "Press … now": the test's own socket listens
+        if "Press" in str(a):
+            client.sendto(b"toggle", str(path))
+    monkeypatch.setattr("builtins.print", press)
+    assert hotkey._test_hotkey("ctrl+alt+v", "socket") is True
+    client.sendto(b"after", str(path))
+    assert daemon.recv(64) == b"after"
+    daemon.close()
+    client.close()
 
 
 def test_on_a_mac_the_terminal_cannot_test_the_shortcut(monkeypatch):
@@ -130,7 +154,8 @@ def test_kde_without_ibus_is_said_in_setup_and_at_the_end(monkeypatch, desktop, 
     desktop("KDE")
     monkeypatch.setattr("voiceio.platform.detect", lambda: KDE)
     monkeypatch.setattr("voiceio.ibus.install.ensure", lambda: True)
-    monkeypatch.setattr(steps, "_ask_yn", lambda q, default=True: True)
+    monkeypatch.setattr("voiceio.typers.chain.resolve", lambda p: [])
+    monkeypatch.setattr("builtins.input", lambda *a: "y")
     state = _state()
     state.checks.update(ibus=True, ibus_gi=True)
     steps._select_output_backend(state)
@@ -146,7 +171,14 @@ def test_kde_that_can_type_another_way_is_left_alone(monkeypatch, other, asked):
     monkeypatch.setattr("voiceio.platform.detect", lambda: KDE)
     monkeypatch.setattr("voiceio.typers.chain.resolve", lambda p: [
         ("ibus", None, ProbeResult(ok=True)), (other, None, ProbeResult(ok=True))])
+    monkeypatch.setattr("voiceio.health.kde_lacks_ibus", lambda p: True)
     assert bool(steps._kde_needs_ibus()) is asked
+    assert steps._kde_types_with() == ("" if asked else other)
+
+
+def test_fcitx5_alone_is_enough_to_type(monkeypatch):
+    monkeypatch.setattr(steps, "_types_without_ibus", lambda: "fcitx-bridge")
+    steps._require_mic_and_typer(_state())      # doesn't exit
 
 
 # ── the last screen ──────────────────────────────────────────────────────
@@ -154,10 +186,10 @@ def test_kde_that_can_type_another_way_is_left_alone(monkeypatch, other, asked):
 @pytest.fixture
 def wizard(monkeypatch):
     """run_wizard with every step stubbed; returns what it printed at the end."""
-    def run(*, service=True, hotkey=True, app_missing="", permissions=(), selftest=None, autostart=True):
+    def run(*, service=True, hotkey=True, app_missing="", permissions=(), microphone=False, selftest=None, autostart=True):
         state = _state(is_linux=True)
         state.autostart, state.app_missing = autostart, app_missing
-        state.app_permissions = list(permissions)
+        state.app_permissions, state.microphone_not_asked = list(permissions), microphone
         if not hotkey:
             state.problems.append("The shortcut ctrl+alt+v didn't answer.")
         for name in ("_refuse_ephemeral_env", "_preflight_deps", "_step_system_check", "_step_language",
@@ -189,7 +221,7 @@ def test_never_ready_when_something_failed(wizard, capsys, kw, said):
 
 
 def test_a_mac_without_permissions_is_told_what_to_click(wizard, capsys):
-    wizard(app_missing="x", permissions=["Accessibility", "Input Monitoring"])
+    wizard(app_missing="x", permissions=["Accessibility", "Input Monitoring"], microphone=True)
     out = capsys.readouterr().out
     assert "Accessibility and under Input Monitoring" in out and "voiceio service restart" in out
     assert "macOS asks for the microphone" in out and "You're ready" not in out
@@ -240,23 +272,25 @@ def test_running_setup_again_keeps_the_extras(cfg_paths, monkeypatch):  # noqa: 
 
 
 def test_any_text_and_nested_table_survives_the_writer():
+    import datetime
     import tomllib
 
     from voiceio.setup.configfile import _dump_toml
-    cfg = {"output": {"a": "l1\nl2\t\"q\" \\ \x7f \x01 é"}, "mine": {"deep": {"a b": 1, "c": ["x\n"]}}}
+    cfg = {"my tools": {"on": True, "abc.def": 1, "when": datetime.date(2026, 12, 25)}, "output": {"a": "l1\nl2\t\"q\" \\ \x7f \x01 é"}, "mine": {"deep": {"a b": 1, "c": ["x\n"]}}}
     assert tomllib.loads(_dump_toml(cfg)) == cfg
 
 
-@pytest.mark.parametrize("on, kept", [(False, False), (True, True)])
-def test_a_tray_switched_off_stays_off(cfg_paths, monkeypatch, on, kept):  # noqa: F811
+@pytest.mark.parametrize("on", [False, True])
+@pytest.mark.parametrize("available", [False, True])
+def test_the_tray_setting_is_the_users(cfg_paths, monkeypatch, on, available):  # noqa: F811
     config.secure_write(cfg_paths, f"[tray]\nenabled = {str(on).lower()}\n")
     monkeypatch.setattr(steps, "_check_system", lambda: dict(_LINUX_CHECKS))
     for name in ("_print_capability_checks", "_ensure_cli_commands", "_require_mic_and_typer"):
         monkeypatch.setattr(steps, name, lambda *a: None)
-    monkeypatch.setattr(steps, "_print_tray_check", lambda: True)
+    monkeypatch.setattr(steps, "_print_tray_check", lambda: available)
     state = steps.SetupState(cur=config.load(cfg_paths))
     steps._step_system_check(state)
-    assert state.tray_ok is kept
+    assert state.config_kwargs()["tray_enabled"] is on
 
 
 # ── the download ─────────────────────────────────────────────────────────
@@ -317,12 +351,3 @@ def test_doctor_names_a_pinned_socket_on_kde(cfg_paths, name, backend, ok, warne
     report = SimpleNamespace(platform=SimpleNamespace(desktop=name),
                              hotkey_backends=[SimpleNamespace(name="evdev", ok=ok)])
     assert bool(health._unused_keyboard_access(report)) is warned
-
-
-def test_run_as_root_does_not_ask(monkeypatch):
-    from voiceio.cli import doctor
-    ran = []
-    monkeypatch.setattr("voiceio.platform.privileged_argv", lambda argv: argv)
-    monkeypatch.setattr("builtins.input", lambda *a: pytest.fail("asked"))
-    monkeypatch.setattr(subprocess, "run", lambda argv, **kw: ran.append(argv))
-    assert doctor.run_as_root(["sudo", "true"], 5) and ran == [["sudo", "true"]]

@@ -82,30 +82,40 @@ _ALSO_A_WORD_IN = {
 
 def is_the_english_word(word: str, text: str, language: str) -> bool:
     """Is `word` in `text` the English one? For "auto" the words around it
-    decide: English, unless they are as common in a language that has it too."""
+    decide: English, unless they are as common in a language that has it too
+    and one of them is clearly its own. ("Ten model to hit" stays English:
+    every word of it is.)"""
     if language not in ("", "auto"):
         return language == "en"
     rest = [w for w in _words(text) if w != word]
     if not rest or word not in _ALSO_A_WORD_IN:
         return True
-    elsewhere = max(_everyday(rest, lang) for lang in _ALSO_A_WORD_IN[word])
-    needed = _everyday(rest, "en") + (1 if len(rest) == 1 else -0.5)
-    return elsewhere < 3 or elsewhere <= needed
+    here = _everyday(rest, "en")
+    for lang in _ALSO_A_WORD_IN[word]:
+        there = _everyday(rest, lang)
+        if sum(there) >= sum(here) - 0.5 * len(rest) and any(t >= h + 1 for t, h in zip(there, here)):
+            return False
+    return True
 
 
 def reads_as_french(text: str) -> bool:
     words = _words(text)
-    return bool(words) and _everyday(words, "fr") > _everyday(words, "en")
+    return bool(words) and all(sum(_everyday(words, "fr")) > sum(_everyday(words, other))
+                               for other in ("en", "es", "de", "it", "pt", "nl", "sv"))
+
+
+def mostly_words_of(language: str, text: str) -> bool:
+    words = _words(text)
+    return sum(z >= 3 for z in _everyday(words, language)) >= 0.7 * len(words)
 
 
 def _words(text: str) -> list[str]:
     return _LETTERS.findall(text.replace("\u2019", "'").lower())
 
 
-def _everyday(words: list[str], language: str) -> float:
-    """How common the words are on average, by the small lists: 5 MB each
-    in memory, not 40."""
-    return sum(zipf_frequency(w, language, wordlist="small") for w in words) / len(words)
+def _everyday(words: list[str], language: str) -> list[float]:
+    """How common each word is, by the small lists: 5 MB each in memory, not 40."""
+    return [zipf_frequency(w, language, wordlist="small") for w in words]
 
 
 def is_common(word: str, language: str = "en", threshold: float = _ZIPF_COMMON_THRESHOLD) -> bool:
