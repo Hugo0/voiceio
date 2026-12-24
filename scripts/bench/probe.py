@@ -182,10 +182,10 @@ def note_typing(typer, emit: Events):
         if real is None:
             return
 
-        def call(arg):
+        def call(arg, **kw):
             t0 = time.monotonic()
             try:
-                return real(arg)
+                return real(arg, **kw)
             finally:
                 emit("typing", what=name, start=t0, secs=round(time.monotonic() - t0, 3),
                      chars=arg if isinstance(arg, int) else len(arg))
