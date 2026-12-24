@@ -133,8 +133,8 @@ def _test_hotkey(hotkey: str, backend: str) -> bool:
                 data = s2.recv(64)
                 if data == b"toggle":
                     print(f" {GREEN}OK{RESET}")
-                    print(f"\n  {YELLOW}ℹ{RESET}  voiceio toggle works, but the DE shortcut didn't fire.")
-                    print("    The GNOME shortcut may need a moment to register, or")
+                    print(f"\n  {YELLOW}ℹ{RESET}  voiceio toggle works, but the shortcut didn't fire.")
+                    print("    The shortcut may need a moment to register, or")
                     print(f"    {BOLD}{hotkey}{RESET} may conflict with an existing shortcut.")
             except Exception:
                 print(f" {RED}FAIL{RESET}")

@@ -41,7 +41,7 @@ The `typing-e2e` CI job types a mixed string (ASCII punctuation, a leading `-`, 
 | Problem | Fix |
 |---|---|
 | Nothing types | `voiceio doctor --fix` (IBus component / GNOME source / KDE Virtual Keyboard) |
-| Hotkey does nothing on Wayland | `voiceio doctor --fix` (udev rule) or bind `voiceio toggle` |
+| Hotkey does nothing on Wayland | `voiceio doctor --fix` (udev rule), then `voiceio service restart`; or bind `voiceio toggle` yourself (KDE: System Settings, search for Shortcuts, Add New → Command or Script…) |
 | `sounddevice` missing | Reinstall with `[desktop]` extra |
 | "Install paths that will break" | Installed via `uvx`; reinstall with `uv tool` or `pipx`, then `voiceio setup` |
 | `^V` or no paste in terminal | Set `output.paste_keys ctrl+shift+v` (auto-detected on Hyprland/sway/niri/X11) |

@@ -455,28 +455,30 @@ def test_setup_offers_nightly_learning_once(monkeypatch):
     monkeypatch.setattr(service, "install_learn_timer", lambda: installed.append(1) or True)
     asked = []
     monkeypatch.setattr(steps, "_ask_yn", lambda q, default=True: asked.append(q) or True)
+    monkeypatch.setattr("voiceio.cli.learn.retrain_blocker", lambda: "")
     state = steps.SetupState(checks={"is_linux": True})
     steps._offer_nightly_learning(state)
     steps._offer_nightly_learning(state)      # already on: not asked again
     assert installed == [1] and len(asked) == 1
 
 
-def test_setup_says_when_nightly_learning_cannot_retrain(monkeypatch, capsys):
-    """Parakeet, the default, needs a GPU to fine-tune: say it before the question."""
+def test_setup_does_not_offer_learning_that_cannot_retrain(monkeypatch, capsys):
+    """Parakeet, the default, needs a GPU to fine-tune."""
     from voiceio import service
     from voiceio.cli import learn
     from voiceio.setup import steps
     monkeypatch.setattr(service, "has_systemd", lambda: True)
     monkeypatch.setattr(service, "learn_timer_enabled", lambda: False)
-    monkeypatch.setattr(steps, "_ask_yn", lambda q, default=True: False)
+    asked = []
+    monkeypatch.setattr(steps, "_ask_yn", lambda q, default=True: asked.append(q))
     monkeypatch.setattr(learn, "_retrain_base", lambda c: "parakeet-tdt-0.6b-v2")
     state = steps.SetupState(checks={"is_linux": True})
-    for gpu, missing, said in ((False, [], "no CUDA GPU"), (True, ["nemo"], "needs nemo"), (True, [], "")):
+    for gpu, missing, offered in ((False, [], 0), (True, ["nemo"], 0), (True, [], 1)):
+        asked.clear()
         monkeypatch.setattr(learn, "_train_accelerator", lambda gpu=gpu: gpu)
         monkeypatch.setattr(learn, "_missing_train_deps", lambda b, m=missing: (m, "how"))
         steps._offer_nightly_learning(state)
-        out = capsys.readouterr().out
-        assert ("only transcribe" in out) == bool(said) and said in out
+        assert len(asked) == offered
 
 
 @pytest.mark.parametrize("kind,said", [

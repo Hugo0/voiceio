@@ -258,12 +258,17 @@ def _fetch_model(name: str) -> bool:
     if runtime_of(name) == "cohere" or selftest.model_downloaded(name):
         return True
     print(f"  {DIM}This only happens once. The model is cached locally.{RESET}")
-    with Spinner(f"Downloading model '{name}'...") as sp:
+    with Spinner(f"Downloading the speech model ({name})...") as sp:
+        def progress(done: int, total: int) -> None:
+            if total > 0:
+                sp.set_message(f"Downloading the speech model: {done // 10**6} of {total // 10**6} MB "
+                               f"({min(100, 100 * done // total)}%)")
         try:
             check_runtime(name)   # no download it couldn't use
-            selftest._download(name)
+            selftest._download(name, progress)
         except Exception as e:  # noqa: BLE001
-            sp.fail(f"Download failed: {e}")
+            sp.fail("The speech model didn't download. Check your internet connection, then run "
+                    f"`voiceio setup` again. (Details: {e})")
             return False
         sp.ok(f"Model '{name}' downloaded")
     return True

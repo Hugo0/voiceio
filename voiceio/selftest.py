@@ -247,13 +247,14 @@ def quiet_hub():
         hf.setLevel(prev)
 
 
-def _download(name: str) -> None:
-    """Fetch a model that is not on disk (raises on failure)."""
+def _download(name: str, progress: Callable[[int, int], None] | None = None) -> None:
+    """Fetch a model that is not on disk (raises on failure). `progress(done,
+    total)` in bytes, for the models voiceio downloads itself."""
     from voiceio.core.decoders.catalog import info, runtime_of
     rt = runtime_of(name)
     if rt == "sherpa-onnx" and (m := info(name)) is not None and m.url:
         from voiceio.core.decoders import fetch
-        fetch.download(name)
+        fetch.download(name, progress=progress)
     elif rt == "faster-whisper":
         from faster_whisper.utils import download_model
         with quiet_hub():

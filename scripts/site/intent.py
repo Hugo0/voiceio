@@ -3,7 +3,7 @@ from common import page, write, cta, faq_html
 INSTALL_STEPS = """<ol class="steps">
   <li><b>Install voiceio.</b> The installer picks the .deb, the .rpm, or <code>uv</code>/<code>pipx</code> for your system and checks the package's SHA-256. <a href="/install.sh">Read it first</a> if you like, or add <code>-s -- --dry-run</code> to see the steps:
 <pre><code><span class="p">$</span> curl -fsSL https://voiceio.dev/install.sh | sh</code></pre>
-  By hand, on Debian or Ubuntu (other distributions are in the <a href="https://github.com/Hugo0/voiceio#install">README</a>):
+  If Ubuntu says <code>curl</code> isn't found, run <code>sudo apt install curl</code> first. By hand, on Debian or Ubuntu (other distributions are in the <a href="https://github.com/Hugo0/voiceio#install">README</a>):
 <pre><code><span class="p">$</span> sudo apt install pipx build-essential python3-dev \\
     portaudio19-dev ibus gir1.2-ibus-1.0 python3-gi
 <span class="p">$</span> pipx ensurepath   <span class="c"># then open a new terminal</span>

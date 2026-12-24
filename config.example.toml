@@ -108,7 +108,7 @@ terminal = "technical"
 # "gnome-text-editor" = "neutral clean"
 
 [commands]
-enabled = true                # "new line", "period", "comma"…
+enabled = true                # "new line", "question mark"…; in English also "period", "comma", "colon", "dash"
 editing = false               # also "scratch that" and "correct that"
 
 [feedback]

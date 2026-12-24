@@ -93,7 +93,9 @@ fetch_client() {
 fetch() {
   case $(fetch_client) in
     curl)
-      if [ $# -gt 1 ]; then curl -fsSL --proto "$PROTO" --tlsv1.2 ${FETCH_MAX:+--max-time "$FETCH_MAX"} -o "$2" "$1"
+      if [ $# -gt 1 ] && [ -n "${PROGRESS:-}" ] && [ -t 2 ]; then
+        curl -fL --progress-bar --proto "$PROTO" --tlsv1.2 -o "$2" "$1"
+      elif [ $# -gt 1 ]; then curl -fsSL --proto "$PROTO" --tlsv1.2 ${FETCH_MAX:+--max-time "$FETCH_MAX"} -o "$2" "$1"
       else curl -fsSL --proto "$PROTO" --tlsv1.2 ${FETCH_MAX:+--max-time "$FETCH_MAX"} "$1"; fi ;;
     *)
       if command -v wget >/dev/null 2>&1; then
@@ -235,13 +237,13 @@ install_asset() {
   if [ "$digest" = - ] && [ "${VOICEIO_NO_VERIFY:-0}" != 1 ]; then
     die "GitHub gives no checksum for $file, so it can't be verified. Set VOICEIO_NO_VERIFY=1 to install it anyway."
   fi
-  say "downloading $url"
+  say "downloading voiceio (about 230 MB): $url"
   if [ "$DRY" = 1 ]; then
     printf '  (dry run: would check sha256 against %s)\n' "$digest"
   else
     TMP=$(mktemp -d)
     chmod 755 "$TMP"  # apt's _apt user must be able to read the file
-    fetch "$url" "$TMP/$file" || die "download failed: $url"
+    PROGRESS=1 fetch "$url" "$TMP/$file" || die "download failed: $url"
     if [ "$digest" = - ]; then
       say "not verified (VOICEIO_NO_VERIFY=1)"
     else
@@ -296,6 +298,19 @@ python_route() {
     else
       run pipx install "$PYPKG"
     fi
+  elif [ "$OS" = Darwin ]; then
+    cat <<'EOF'
+
+voiceio needs one helper first: uv, a free tool that installs Python programs.
+
+  1. Copy this line into this window and press Return:
+       curl -LsSf https://astral.sh/uv/install.sh | sh
+  2. Open a new Terminal window and run the voiceio line again:
+       curl -fsSL https://voiceio.dev/install.sh | sh
+
+If macOS offers to install "Command Line Developer Tools", say yes.
+EOF
+    exit 1
   else
     cat <<'EOF'
 voiceio install: neither uv nor pipx is installed. Install one, then run this again:

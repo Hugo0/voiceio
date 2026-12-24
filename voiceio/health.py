@@ -140,6 +140,8 @@ def check_health(p: plat.Platform | None = None) -> HealthReport:
         report.warnings.append(gpu)
     if kde := _kde_input_method_warning(report.platform):
         report.warnings.append(kde)
+    if dead := _unused_keyboard_access(report):
+        report.warnings.append(dead)
 
     return report
 
@@ -164,23 +166,46 @@ def _mark_evdev_optional(report: HealthReport) -> None:
             b.fix_cmd = []
 
 
-def _kde_input_method_warning(p: plat.Platform, kwinrc: Path | None = None) -> str:
-    """KWin on Wayland only hands text to the input method picked under
-    Virtual Keyboard; without IBus there, voiceio has no live preview."""
-    if not (p.desktop == "kde" and p.display_server == "wayland"):
+def _unused_keyboard_access(report: HealthReport) -> str:
+    """Setup up to 1.33 pinned "socket" on KDE and made no shortcut there."""
+    if report.platform.desktop != "kde" or not any(b.name == "evdev" and b.ok for b in report.hotkey_backends):
         return ""
+    try:
+        from voiceio.config import load
+        if load().hotkey.backend != "socket":
+            return ""
+    except Exception:  # noqa: BLE001 — the config has its own check
+        return ""
+    return ('voiceio can read the keyboard, but its config says not to (hotkey.backend = "socket"). '
+            "If your shortcut does nothing: voiceio config set hotkey.backend auto, then "
+            "voiceio service restart.")
+
+
+KDE_IBUS_STEPS = ("System Settings → Keyboard → Virtual Keyboard → choose IBus Wayland → Apply, "
+                  "then log out and in.")
+
+
+def kde_lacks_ibus(p: plat.Platform, kwinrc: Path | None = None) -> bool:
+    """KWin on Wayland only hands text to the input method picked under
+    Virtual Keyboard; without IBus there, voiceio can only paste."""
+    if not (p.desktop == "kde" and p.display_server == "wayland"):
+        return False
     import configparser
     rc = configparser.ConfigParser(interpolation=None, strict=False)
     try:
         rc.read(kwinrc or Path.home() / ".config" / "kwinrc")
     except configparser.Error:
-        return ""
+        return False
     # KWin writes it as "InputMethod[$e]" (a KConfig flag), so match the prefix.
     section = rc["Wayland"] if rc.has_section("Wayland") else {}
-    if any(k.startswith("inputmethod") and "ibus" in v.lower() for k, v in section.items()):
+    return not any(k.startswith("inputmethod") and "ibus" in v.lower() for k, v in section.items())
+
+
+def _kde_input_method_warning(p: plat.Platform, kwinrc: Path | None = None) -> str:
+    if not kde_lacks_ibus(p, kwinrc):
         return ""
-    return ("KDE isn't using IBus as its Wayland input method, so there's no live preview. "
-            "System Settings → Keyboard → Virtual Keyboard → IBus Wayland, then log out and in.")
+    return ("KDE isn't using IBus as its Wayland input method, so there's no live preview, and without "
+            f"ydotool voiceio can't type at all. {KDE_IBUS_STEPS}")
 
 
 def _gpu_libs_warning() -> str:

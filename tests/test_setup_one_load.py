@@ -77,12 +77,12 @@ def test_a_model_that_does_not_load_ends_noninteractive_setup(log, monkeypatch, 
 
 
 def test_a_failed_download_ends_noninteractive_setup(log, monkeypatch, capsys):
-    def offline(name):
+    def offline(name, progress=None):
         raise OSError("network unreachable")
     monkeypatch.setattr(selftest, "model_downloaded", lambda name: False)
     monkeypatch.setattr(selftest, "_download", offline)
     assert noninteractive.run_setup_noninteractive({"model": "small"}) == 7
-    assert "Download failed: network unreachable" in capsys.readouterr().out
+    assert "didn't download" in capsys.readouterr().out
     assert log == []
 
 

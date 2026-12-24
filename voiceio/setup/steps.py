@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import sys
 from dataclasses import dataclass, field
@@ -27,7 +28,7 @@ from voiceio.ui import BOLD, CYAN, DIM, GREEN, RED, RESET, YELLOW
 if TYPE_CHECKING:
     from voiceio.config import Config
 
-_TOTAL_STEPS = 8
+_TOTAL_STEPS = 6
 
 _HOTKEY_OPTIONS = [
     ("ctrl+alt+v", "Ctrl + Alt + V (recommended)"),
@@ -54,7 +55,9 @@ class SetupState:
     autostart: bool = False
     # macOS: what voiceio.app still needs before the service can start
     app_missing: str = ""
-    # Optional settings (defaults unless a step changes them)
+    # What still keeps the first dictation from working, for the last screen
+    problems: list[str] = field(default_factory=list)
+    # Optional settings (the current ones, else defaults, unless a step changes them)
     sound_enabled: bool = True
     notify_clipboard: bool = False
     commands_enabled: bool = True
@@ -80,10 +83,27 @@ class SetupState:
         """Windows or macOS (pynput path) rather than Linux."""
         return self.checks["is_windows"] or self.checks["is_mac"]
 
+    def __post_init__(self) -> None:
+        """Re-running setup keeps what it doesn't ask about."""
+        if (cur := self.cur) is None:
+            return
+        self.sound_enabled = cur.feedback.sound_enabled
+        self.notify_clipboard = cur.feedback.notify_clipboard
+        self.commands_enabled = cur.commands.enabled
+        self.punctuation_cleanup = cur.output.punctuation_cleanup
+        self.number_conversion = cur.output.number_conversion
+        self.voice_input_prefix = cur.output.voice_input_prefix
+        self.llm_enabled, self.llm_model = cur.llm.enabled, cur.llm.model
+        self.tts_enabled, self.tts_engine = cur.tts.enabled, cur.tts.engine
+        self.tts_speed = cur.tts.speed
+
     def config_kwargs(self) -> dict:
         return dict(
             model=self.model_name, language=self.language, hotkey=self.hotkey,
-            method=self.method, streaming=True, backend=self.backend,
+            method=self.method, streaming=True,
+            # "socket" is what is left without keyboard access, not a choice:
+            # written down, it would outlive the day access is granted.
+            backend="auto" if self.backend == "socket" else self.backend,
             sound_enabled=self.sound_enabled, notify_clipboard=self.notify_clipboard,
             tray_enabled=self.tray_ok,
             commands_enabled=self.commands_enabled,
@@ -108,10 +128,8 @@ def run_wizard() -> None:
     _step_language(state)        # 2
     _step_model(state)           # 3
     _step_hotkey(state)          # 4
-    _step_tts(state)             # 5
-    _step_llm(state)             # 6
-    _step_advanced(state)        # 7
-    _step_finalize(state)        # 8
+    _step_extras(state)          # 5
+    _step_finalize(state)        # 6
     from voiceio.selftest import after_setup
     result = after_setup(interactive=True, build=speech.selftest_engine)
     speech.release_cached_model()   # the daemon loads its own copy
@@ -119,8 +137,16 @@ def run_wizard() -> None:
         if not getattr(result, "model_loaded", True):
             print(f"  {YELLOW}ℹ{RESET}  The model isn't fully downloaded yet: the service downloads it "
                   "when it starts, which can take a few minutes.")
-        _start_service()
-    _print_ready_panel(state.hotkey, autostart=state.autostart and not state.app_missing)
+        if not _start_service():
+            state.problems.append("The service didn't start.")
+    if getattr(result, "failed", None) is not None:
+        state.problems.append("The test of the speech model failed.")
+    if state.app_missing:
+        _print_mac_permissions_panel(state.hotkey)
+    elif state.problems:
+        _print_not_ready_panel(state)
+    else:
+        _print_ready_panel(state.hotkey, autostart=state.autostart)
 
 
 def _refuse_ephemeral_env() -> None:
@@ -148,11 +174,13 @@ def _step_system_check(state: SetupState) -> None:
     _print_step(1, _TOTAL_STEPS, "System check")
     state.checks = checks = _check_system()
 
-    if state.is_win_or_mac:
-        _plat = "Windows" if checks["is_windows"] else "macOS"
-        print(f"\n  {YELLOW}⚠  {_plat} is experimental and untested.{RESET}")
+    if checks["is_windows"]:
+        print(f"\n  {YELLOW}⚠  Windows is experimental and untested.{RESET}")
         print(f"  {DIM}voiceio is developed on Linux; this platform may be broken. "
               f"Proceed at your own risk.{RESET}\n")
+    elif checks["is_mac"]:
+        print(f"\n  {DIM}voiceio on the Mac is newer than on Linux, so you may meet a rough edge.")
+        print(f"  If something doesn't work, `voiceio doctor` says what to do.{RESET}\n")
 
     _print_capability_checks(checks)
     state.tray_ok = _print_tray_check()
@@ -182,7 +210,10 @@ def _print_capability_checks(checks: dict) -> None:
         else:
             _print_check("IBus", False, f"install: {pkg_install('ibus', 'gir1.2-ibus-1.0')}")
 
-        if checks["display"] == "wayland":
+        ibus_ok = checks["ibus"] and checks["ibus_gi"]
+        if checks["display"] == "wayland" and ibus_ok and _on_desktop("GNOME", "KDE"):
+            pass    # fallbacks nobody there needs
+        elif checks["display"] == "wayland":
             _print_check("ydotool", checks["ydotool"],
                          "fallback" if checks["ydotool"] else f"optional: {pkg_install('ydotool')}",
                          optional=True)
@@ -206,8 +237,17 @@ def _print_capability_checks(checks: dict) -> None:
             _print_check("Keyboard access (evdev)", True, "evdev hotkeys available")
         elif checks.get("evdev_optional"):
             _print_check("Keyboard access (evdev)", False, NOT_NEEDED_ON_X11, optional=True)
+        elif _on_desktop("GNOME"):
+            _print_check("Keyboard shortcut", True, "GNOME will handle it (set up in the last step)")
+        elif checks["display"] == "wayland":
+            _print_check("Keyboard shortcut", False, "needs one permission: step 4 asks you", optional=True)
         else:
             _print_check("Keyboard access (evdev)", False, evdev_access_hint())
+
+
+def _on_desktop(*names: str) -> bool:
+    """XDG_CURRENT_DESKTOP is a list: "ubuntu:GNOME"."""
+    return any(n in os.environ.get("XDG_CURRENT_DESKTOP", "").upper() for n in names)
 
 
 def _print_cuda_check(checks: dict) -> None:
@@ -414,10 +454,14 @@ def _select_output_backend(state: SetupState) -> None:
         print(f"\n  {GREEN}✓{RESET} {DIM}Text injection: {label} "
               f"(IBus isn't this X11 session's input method){RESET}")
     elif checks["ibus"] and checks["ibus_gi"]:
-        print(f"\n  {GREEN}✓{RESET} {DIM}Text injection: IBus (best quality, auto-selected){RESET}")
         from voiceio.ibus import install
-        if install.ensure():
-            print(f"  {GREEN}✓{RESET} {DIM}IBus engine installed and added to input sources{RESET}")
+        installed = install.ensure()
+        if installed and (kde := _kde_needs_ibus()):
+            state.problems.append(f"KDE needs one setting: {kde}")
+            print(f"\n  {YELLOW}⚠{RESET}  {BOLD}One KDE setting is needed before voiceio can type.{RESET}")
+            print(f"     {kde}")
+        elif installed:
+            print(f"\n  {GREEN}✓{RESET} {DIM}Text injection: IBus (best quality, auto-selected){RESET}")
         else:
             print(f"  {YELLOW}⚠{RESET}  {DIM}Could not install IBus component, will use fallback{RESET}")
 
@@ -427,12 +471,57 @@ def _select_output_backend(state: SetupState) -> None:
         state.backend = "auto"  # pynput works on X11
     else:
         state.backend = "socket"
+        if not _on_desktop("GNOME"):    # there setup makes the shortcut itself
+            _offer_keyboard_access(state)
 
 
-# ── Step 5: Text-to-speech ───────────────────────────────────────────────
+def _kde_needs_ibus() -> str:
+    """What to click so KDE hands voiceio the text field, or ""."""
+    from voiceio import platform as plat
+    from voiceio.health import KDE_IBUS_STEPS, kde_lacks_ibus
+    return KDE_IBUS_STEPS if kde_lacks_ibus(plat.detect()) else ""
+
+
+def _offer_keyboard_access(state: SetupState) -> None:
+    """The udev rule of `doctor --fix`, offered where the shortcut needs it."""
+    from voiceio.hotkeys.evdev import EvdevHotkey
+    probe = EvdevHotkey().probe()
+    if probe.ok or not probe.fix_cmd:
+        return
+    print(f"\n  {BOLD}Your shortcut needs one permission.{RESET}")
+    print(f"  Your desktop doesn't let voiceio hear {BOLD}{state.hotkey}{RESET} yet. voiceio can add a system")
+    print("  rule that lets programs you run read the keyboard. It asks for your password once.")
+    from voiceio.cli.doctor import run_as_root
+    print(f"  {DIM}It runs: {shlex.join(probe.fix_cmd)}{RESET}")
+    if not _ask_yn("Add it now?"):
+        return
+    if run_as_root(probe.fix_cmd, timeout=120) and EvdevHotkey().probe().ok:
+        state.backend = "evdev"
+        print(f"  {GREEN}✓{RESET} {DIM}Done: voiceio can hear your shortcut{RESET}")
+    else:
+        print(f"  {YELLOW}⚠{RESET}  That didn't work. You can try again later: voiceio doctor --fix")
+
+
+# ── Step 5: Extras ───────────────────────────────────────────────────────
+
+def _step_extras(state: SetupState) -> None:
+    """Everything nobody needs in order to dictate, behind one question."""
+    _print_step(5, _TOTAL_STEPS, "Extras")
+    print(f"  {DIM}voiceio can also read text aloud and tidy your text with AI.{RESET}\n")
+    keep = "keep them as they are" if state.is_rerun else "you can run 'voiceio setup' again any time"
+    if _ask_choice([("Finish setup", keep), ("Show me the options",)], default=0) != 1:
+        return
+    _step_tts(state)
+    _step_llm(state)
+    _step_advanced(state)
+
+
+def _print_extra(title: str) -> None:
+    print(f"\n  {BOLD}{title}{RESET}")
+
 
 def _step_tts(state: SetupState) -> None:
-    _print_step(5, _TOTAL_STEPS, "Text-to-speech")
+    _print_extra("Text-to-speech")
     if state.backend == "socket":
         print(f"  {DIM}Select text and run 'voiceio speak' (bind it to a shortcut)"
               f" to hear it spoken.{RESET}")
@@ -449,8 +538,9 @@ def _step_tts(state: SetupState) -> None:
         ("Disabled",),
     ]
     tts_choice = _ask_choice(tts_top_options, default=0)
-    if tts_choice == 2:
-        state.tts_enabled = False
+    state.tts_enabled = tts_choice != 2
+    if tts_choice == 0:
+        state.tts_engine = "auto"
     elif tts_choice == 1:
         _choose_tts_engine(state)
 
@@ -493,10 +583,8 @@ def _choose_tts_engine(state: SetupState) -> None:
     state.tts_speed = [1.0, 0.8, 1.3][sp_idx]
 
 
-# ── Step 6: LLM & cloud ────────────────────────────────────────────
-
 def _step_llm(state: SetupState) -> None:
-    _print_step(6, _TOTAL_STEPS, "LLM & cloud")
+    _print_extra("LLM & cloud")
     print(f"  {DIM}Use a local LLM to fix grammar and spelling in your dictation.{RESET}")
     print(f"  {DIM}Runs only on the final pass — streaming preview is unaffected.{RESET}")
     _choose_local_llm(state)
@@ -600,10 +688,8 @@ def _choose_cloud(state: SetupState) -> None:
         print(f"  {YELLOW}⚠{RESET}  Validation failed. You can set it later in config.toml.")
 
 
-# ── Step 7: Advanced options (optional) ──────────────────────────────────
-
 def _step_advanced(state: SetupState) -> None:
-    _print_step(7, _TOTAL_STEPS, "Advanced options")
+    _print_extra("Advanced options")
     print(f"  {DIM}Sensible defaults are already set. Customize if you want.{RESET}\n")
     advanced_options = [
         ("Skip", "use defaults (recommended)"),
@@ -614,10 +700,10 @@ def _step_advanced(state: SetupState) -> None:
             setattr(state, key, value)
 
 
-# ── Step 8: Finalize ─────────────────────────────────────────────────────
+# ── Step 6: Finalize ─────────────────────────────────────────────────────
 
 def _step_finalize(state: SetupState) -> None:
-    _print_step(8, _TOTAL_STEPS, "Finalize")
+    _print_step(6, _TOTAL_STEPS, "Finalize")
     print(f"  {DIM}voiceio can learn your voice: keep a recording of each dictation on this")
     print(f"  machine (never uploaded) and fine-tune on them with `voiceio learn`.{RESET}")
     state.retain_audio = _ask_yn("Keep recordings so voiceio can learn your voice?",
@@ -629,7 +715,10 @@ def _step_finalize(state: SetupState) -> None:
         _offer_nightly_learning(state)
     _setup_desktop_shortcut(state)
     _install_autostart(state)
-    _verify_hotkey(state)
+    if not _verify_hotkey(state):
+        state.problems.append(f"The shortcut {state.hotkey} didn't answer."
+                              if state.backend != "socket" or _on_desktop("GNOME")
+                              else f"The shortcut {state.hotkey} isn't set up yet.")
     # The service starts in run_wizard, after the selftest.
 
 
@@ -638,15 +727,15 @@ def _offer_nightly_learning(state: SetupState) -> None:
     from voiceio import service
     if not state.checks["is_linux"] or not service.has_systemd() or service.learn_timer_enabled():
         return
-    print(f"  {DIM}Every night, only while you're away: transcribe new recordings with a bigger model,")
-    print(f"  retrain once enough are new, and tell you if the result is better.{RESET}")
     from voiceio.cli.learn import retrain_blocker
-    if blocker := retrain_blocker():
-        print(f"  {YELLOW}ℹ{RESET}  For now it would only transcribe them: {blocker}")
-    if not _ask_yn("Learn from them every night?", default=True):
+    if retrain_blocker():   # it could only transcribe them: not worth a question here
+        return
+    print(f"  {DIM}Every week, only while you're away: transcribe new recordings with a bigger model,")
+    print(f"  retrain once enough are new, and tell you if the result is better.{RESET}")
+    if not _ask_yn("Learn from them every week?", default=True):
         return
     if service.install_learn_timer():
-        print(f"  {GREEN}✓{RESET} {DIM}Nightly learning on (voiceio learn schedule off to stop){RESET}")
+        print(f"  {GREEN}✓{RESET} {DIM}Weekly learning on (voiceio learn schedule off to stop){RESET}")
     else:
         print(f"  {YELLOW}⚠{RESET}  {DIM}Could not enable it; try: voiceio learn schedule on{RESET}")
 
@@ -664,6 +753,10 @@ def _setup_desktop_shortcut(state: SetupState) -> None:
         else:
             print(f"  {YELLOW}⚠{RESET}  Auto-setup failed. Add manually in Settings → Keyboard → Shortcuts:")
             print("    Command: voiceio toggle")
+    elif backend == "socket" and _on_desktop("KDE"):
+        print(f"\n  {YELLOW}ℹ{RESET}  Make the shortcut yourself: open System Settings, search for Shortcuts, then")
+        print(f"     Add New → Command or Script…  Command: {BOLD}voiceio toggle{RESET}  Shortcut: {BOLD}{hotkey}{RESET}")
+        print(f"     {DIM}Or let voiceio hear it by itself: voiceio doctor --fix{RESET}")
     elif backend == "socket":
         print(f"\n  {YELLOW}ℹ{RESET}  Add a keyboard shortcut in your window manager config:")
         for wm, line in _wm_bind_lines(hotkey):
@@ -707,15 +800,19 @@ def _install_autostart(state: SetupState) -> None:
                     sp.warn("Could not install service")
 
 
-def _verify_hotkey(state: SetupState) -> None:
+def _verify_hotkey(state: SetupState) -> bool:
     """Quick hotkey test; on failure, offer one retry with a different combo."""
+    if state.checks["is_mac"]:
+        return True     # macOS lets voiceio.app listen, not this terminal: nothing to learn here
+    gnome_socket = "GNOME" in state.desktop and state.backend == "socket"
+    if state.backend == "socket" and not gnome_socket:
+        return False    # nothing presses it yet: the lines above say how to set it up
     print(f"\n  {DIM}Testing hotkey...{RESET}")
     if _test_hotkey(state.hotkey, state.backend):
-        return
+        return True
 
-    gnome_socket = "GNOME" in state.desktop and state.backend == "socket"
-    print(f"\n  {YELLOW}Troubleshooting:{RESET}")
     if gnome_socket:
+        print(f"\n  {YELLOW}Troubleshooting:{RESET}")
         print(f"  {DIM}• The GNOME shortcut may need a moment to register.{RESET}")
         print(f"  {DIM}• Try: Settings → Keyboard → Custom Shortcuts to verify.{RESET}")
         print(f"  {DIM}• Shortcut command should be: {BOLD}voiceio toggle{RESET}")
@@ -725,10 +822,11 @@ def _verify_hotkey(state: SetupState) -> None:
         _write_config(**state.config_kwargs())
         if gnome_socket:
             _setup_gnome_shortcut(state.hotkey)
-        _test_hotkey(state.hotkey, state.backend)
+        return _test_hotkey(state.hotkey, state.backend)
+    return False
 
 
-def _start_service() -> None:
+def _start_service() -> bool:
     """Start (or restart) the service so it's immediately usable."""
     from voiceio.hotkeys.socket_backend import SOCKET_PATH
     from voiceio.service import restart_service
@@ -738,13 +836,42 @@ def _start_service() -> None:
     with Spinner("Waiting for service to start...") as sp:
         if _wait_for_service_ready(timeout=30):
             sp.ok("Service is running!")
-        else:
-            sp.warn("Timed out — service may still be loading. Check: voiceio service logs")
+            return True
+        sp.warn("Timed out — service may still be loading. Check: voiceio service logs")
+    return False
 
 
 # ── Done ─────────────────────────────────────────────────────────────────
 
 _FIRST_SENTENCE = "Hello world, this is my first dictation with voiceio."
+
+
+def _panel(color: str, *lines: str) -> None:
+    rule = f"{color}{'━' * 54}{RESET}"
+    print("\n".join(["", rule, *lines, rule, ""]))
+
+
+def _print_not_ready_panel(state: SetupState) -> None:
+    """In place of "You're ready" when something is known not to work."""
+    kde = [p for p in state.problems if p.startswith("KDE")]
+    _panel(YELLOW,
+           f"{BOLD}  Almost there.{RESET}  voiceio is installed, but:", "",
+           *(f"  {YELLOW}•{RESET} {p}" for p in state.problems), "",
+           *([] if len(kde) == len(state.problems) else
+             [f"  Run this: it finds the cause and offers to fix it.  {CYAN}voiceio doctor --fix{RESET}"]),
+           f"  Then open a text editor, press {BOLD}{state.hotkey}{RESET} and speak.")
+
+
+def _print_mac_permissions_panel(hotkey: str) -> None:
+    _panel(YELLOW,
+           f"{BOLD}  Almost ready: macOS needs your OK.{RESET}", "",
+           "  1. Open System Settings → Privacy & Security.",
+           f"  2. Turn on {BOLD}voiceio{RESET} under Accessibility and under Input Monitoring.",
+           "     Not in the list? Click + and choose voiceio in the Applications folder",
+           "     of your home folder.",
+           f"  3. Come back here and run:  {CYAN}voiceio service restart{RESET}", "",
+           "  The first time you dictate, macOS asks for the microphone: choose Allow.",
+           f"  Then open a text editor, press {BOLD}{hotkey}{RESET} and speak.")
 
 
 def _print_ready_panel(hotkey: str, autostart: bool) -> None:
@@ -770,9 +897,10 @@ def _print_ready_panel(hotkey: str, autostart: bool) -> None:
 
 {path_note}{start_hint}
 
-  {BOLD}Try it now:{RESET} press {BOLD}{hotkey}{RESET}, then say
+  {BOLD}Try it now:{RESET} open a text editor or a chat box, click into it,
+  press {BOLD}{hotkey}{RESET}, then say
     {CYAN}"{_FIRST_SENTENCE}"{RESET}
-  {DIM}Press {hotkey} again to commit. Text streams at your cursor.{RESET}
+  {DIM}Press {hotkey} again when you're done. The text appears at your cursor.{RESET}
 
   {DIM}Want the full tour?{RESET}  {CYAN}voiceio demo{RESET}
   {DIM}Other commands:{RESET}     {CYAN}voiceio doctor{RESET} · {CYAN}test{RESET} · {CYAN}correct{RESET} · {CYAN}history{RESET}

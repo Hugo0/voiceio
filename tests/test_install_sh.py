@@ -615,6 +615,14 @@ def test_a_truncated_download_runs_nothing(tmp_path):
 
 def test_downloads_are_https_only():
     text = SCRIPT.read_text()
-    assert text.count('--proto "$PROTO" --tlsv1.2') == 2
+    assert text.count('--proto "$PROTO" --tlsv1.2') == 3    # every curl of fetch()
     assert "wget -" not in text and "timeout " not in text   # curl is the only client
     assert "  PROTO='=https'\n" in text
+
+
+def test_a_mac_without_uv_gets_two_steps_and_no_linux_words(env):
+    r = env("unknown", extra={"VOICEIO_UNAME_S": "Darwin", "VOICEIO_UNAME_M": "arm64"})
+    assert r.returncode == 1
+    out = r.stdout + r.stderr
+    assert "astral.sh/uv/install.sh" in out and "voiceio.dev/install.sh" in out
+    assert "apt" not in out and "pipx" not in out

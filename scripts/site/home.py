@@ -32,7 +32,7 @@ FAQ = [
     ("Does it work on Wayland?",
      "Yes, and on X11. On GNOME, KDE Plasma, Hyprland, sway and i3 it uses its own IBus input method to show an underlined preview in the app, with wtype, ydotool and xdotool as fallbacks. <a href=\"/whisper-dictation-wayland/\">How that works</a>."),
     ("And on macOS?",
-     "On Apple Silicon, as a best effort: Linux comes first. It runs as a login item, shows a recording bubble and types as you speak. Install it with pipx."),
+     "On Apple Silicon, as a best effort: Linux comes first. It runs as a login item, shows a recording bubble and types as you speak. The one-line install works there too."),
     ("Can it learn my voice and vocabulary?",
      "Yes, both. Give it a list of the names you use. Then keep your recordings and turn on learning: with the training packages installed (<code>python-voiceio[desktop,cohere,train]</code>), it trains the model on your own voice every week while you are away, and tells you when the new one does at least as well on clips it never trained on. You switch with one command, or let it switch by itself. <a href=\"/fine-tune-cohere/\">See the measurements</a>."),
 ]

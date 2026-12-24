@@ -14,6 +14,8 @@
 curl -fsSL https://voiceio.dev/install.sh | sh
 ```
 
+<sub>Ubuntu says `curl` isn't found? Run `sudo apt install curl` first, then the line above. Rather click? Get the [.deb or .rpm](https://github.com/Hugo0/voiceio/releases/latest), open it, then run `voiceio setup` in a terminal.</sub>
+
 **[Try it in your browser](https://voiceio.dev)** · **[★ Star it on GitHub](https://github.com/Hugo0/voiceio)** · [Read the install script](https://voiceio.dev/install.sh)
 
 - 🎙️ **Any app.** Editor, browser, chat, terminal. You watch the words appear as you speak, on Wayland, X11 and macOS.
@@ -78,9 +80,11 @@ If something does not work, run `voiceio doctor`, or `voiceio doctor --fix`. Mor
 
 ### <a id="macos"></a>macOS (Apple Silicon, best effort)
 
+The one line above works here too. If it asks for `uv` first, it says how to get it. If macOS offers to install "Command Line Developer Tools", say yes. By hand, with [Homebrew](https://brew.sh):
+
 ```bash
 brew install pipx && pipx ensurepath
-pipx install 'python-voiceio[desktop,cohere]'   # or [desktop,sherpa]
+pipx install 'python-voiceio[desktop,sherpa]'   # or [desktop,cohere]: 14 languages, needs PyTorch
 voiceio setup
 ```
 

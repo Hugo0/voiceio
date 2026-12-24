@@ -172,7 +172,10 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
     # ── Write config (merge-preserving) ─────────────────────────────────
     _write_config(
         model=model, language=language, hotkey=hotkey, method="auto",
-        streaming=bool(answers.get("streaming", True)), backend=backend,
+        streaming=bool(answers.get("streaming", True)),
+        # Without keyboard access only the socket is left; not pinned, so that
+        # access granted later (`doctor --fix`) is used.
+        backend=backend if answers.get("backend") or backend != "socket" else "auto",
         sound_enabled=bool(answers.get("sound_enabled", True)),
         notify_clipboard=bool(answers.get("notify_clipboard", False)),
         tray_enabled=tray_ok,

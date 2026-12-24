@@ -56,12 +56,16 @@ def _run_privileged(description: str, argv: list[str], timeout: float,
     Returns True when it ran, False when it failed or could not run, None
     when the user declined. Raises nothing.
     """
+    if not _confirm_privileged(description, cmd_str or shlex.join(argv)):
+        return None
+    return run_as_root(argv, timeout)
+
+
+def run_as_root(argv: list[str], timeout: float) -> bool:
+    """Run a root command the user has seen and agreed to. True when it ran."""
     import subprocess
 
     from voiceio import platform as plat
-    cmd_str = cmd_str or shlex.join(argv)
-    if not _confirm_privileged(description, cmd_str):
-        return None
     run_argv = plat.privileged_argv(argv)
     if run_argv is None:
         print(plat.privilege_unavailable_message(argv))
@@ -287,9 +291,12 @@ def _cmd_doctor(args: argparse.Namespace) -> None:
                 print(f"  Failed. Try: ollama pull {model}")
 
     if fixed_any:
+        had_keys = _hears_keys(report)
         print("\nRe-checking...")
         report = check_health()
         print(format_report(report))
+        if _hears_keys(report) and not had_keys:
+            _use_keyboard_access()
 
     missing_deps = plat.check_system_deps()
     perm_issues = _config.check_permissions()
@@ -301,6 +308,19 @@ def _cmd_doctor(args: argparse.Namespace) -> None:
     telemetry.offer()
     print_repo_line()
     sys.exit(0 if report.all_ok and not stale_paths else 1)
+
+
+def _hears_keys(report) -> bool:
+    return any(b.name == "evdev" and b.ok for b in report.hotkey_backends)
+
+
+def _use_keyboard_access() -> None:
+    """Up to 1.33 setup wrote down "socket" where voiceio couldn't read the
+    keyboard. Now that it can, that would keep the shortcut dead."""
+    from voiceio import config
+    if config.load().hotkey.backend == "socket":
+        config.set_value("hotkey", "backend", "auto")
+    print("\nvoiceio can hear your shortcut now. Last step: voiceio service restart")
 
 
 def _cmd_selftest(args: argparse.Namespace) -> None:
