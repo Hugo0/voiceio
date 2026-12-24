@@ -1060,10 +1060,9 @@ class StreamingSession:
                 self._final_shown = True
                 try:
                     self._display.commit_preview()
-                except Exception:
-                    self.delivery_failed = True
-                    raise
-                if self._display.text != self._display.best:
+                except Exception as e:  # noqa: BLE001 — the text is kept: _result
+                    log.error("Could not type the last draft (%s)", type(e).__name__)
+                if self._display.text != self._display.best or self._display.incomplete:
                     self.delivery_failed = True     # not all of it is on screen
 
     def _apply_correction(self, new_text: str, final: bool = False) -> None:
@@ -1085,5 +1084,7 @@ class StreamingSession:
                 # paste-last); nothing replays it on its own.
                 self.delivery_failed = True
                 raise
+            if self._display.incomplete:
+                self.delivery_failed = True
             return
         self._display.apply(new_text, final=final)

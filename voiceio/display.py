@@ -29,8 +29,8 @@ log = logging.getLogger(__name__)
 DELETE_SETTLE_SECS = 0.05  # delay between delete and type for ydotool reliability
 # The most a correction deletes while the user speaks.
 MAX_DRAFT_DELETE = 160
-# Focus is looked at again before each piece of a longer deletion.
-DELETE_PIECE = 40
+# BackSpaces between two looks at which window has focus.
+DELETE_PIECE = 20
 
 
 def _common_prefix_len(a: str, b: str) -> int:
@@ -152,6 +152,7 @@ class TypedText:
         self._target = _UNSET      # focus identity when text was first typed
         self._unsafe = False       # deleting could hit text that is not ours
         self.uncertain = False     # a typer call failed: how much arrived is unknown
+        self.incomplete = False    # words were deleted that could not be typed again
 
     # ── where the keystrokes go ─────────────────────────────────────────
 
@@ -208,19 +209,20 @@ class TypedText:
         if isinstance(self.typer, KeystrokeTyper):
             self.typer.wait_ready()     # once, and before the first look at focus
             delete = functools.partial(delete, waited=True)
-        while len(self.text) > end:
+        starts = _boundaries(self.text[end:])[:-1]
+        while starts:
             if not self.may_delete():
+                self.incomplete = self.incomplete or len(self.text) < end + n
                 return False
-            at = max(end, len(self.text) - DELETE_PIECE)
-            if at > end:
-                at = max(end, _grapheme_prefix_len(self.text, self.text[:at]))
+            piece = starts[-DELETE_PIECE:]
             try:
-                delete(grapheme_len(self.text[at:]))
+                delete(len(piece))
             except Exception:
                 self._unsafe = self.uncertain = True
                 raise
             # Confirmed: those characters are gone, whatever fails next.
-            self.text = self.text[:at]
+            self.text = self.text[:end + piece[0]]
+            del starts[-DELETE_PIECE:]
         return True
 
     def _append_tail(self, new_text: str) -> None:

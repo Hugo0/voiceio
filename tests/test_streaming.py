@@ -1425,7 +1425,7 @@ def test_stop_then_types_only_what_is_missing():
 def test_a_word_that_changes_later_is_corrected_while_speaking():
     before, after = "They were a good many sheep here", "There were a good many sheep here and"
     field = _typed([before, before, after, after])
-    assert field.text == after and field.deleted == [len(before) - len("The")]
+    assert field.text == after and sum(field.deleted) == len(before) - len("The")
 
 
 def test_a_change_far_back_is_left_to_the_final_pass():
@@ -1530,6 +1530,30 @@ def test_a_window_changed_during_a_long_deletion_stops_it(monkeypatch):
     assert len(screen.windows["A"]) == 199 - d.DELETE_PIECE
 
 
+def test_words_lost_to_a_changed_window_are_reported(monkeypatch):
+    monkeypatch.setattr("voiceio.display.DELETE_SETTLE_SECS", 0)
+    screen = _Windows()
+    s = _failing_session(screen, [" ".join(["word"] * 40)] * 2)
+    keys = screen.delete_chars
+
+    def delete_then_switch(n):
+        keys(n)
+        screen.focus = "B"
+    screen.delete_chars = delete_then_switch
+    text = " ".join(["other"] * 40)
+    s._apply_correction(text, final=True)
+    assert s._result == text and s.delivery_failed
+
+
+def test_a_very_long_correction_is_quick():
+    from voiceio.display import TypedText
+    display = TypedText(_Windows(), focus_probe=lambda: "A")
+    display.apply("a" * 16000, final=True)
+    t0 = time.monotonic()
+    display.clear()
+    assert time.monotonic() - t0 < 1
+
+
 def test_a_long_deletion_is_whole_and_cuts_no_character():
     from voiceio.display import TypedText
     family = "\U0001F468\u200D\U0001F469\u200D\U0001F467"     # one BackSpace, five code points
@@ -1589,6 +1613,19 @@ def test_held_back_words_reach_the_history_when_the_final_decode_fails():
         assert s.stop(np.zeros(32000, np.float32)) == "Hello there friend"
         assert screen.windows["A"] == ("Hello there friend" if current else "Hello there")
         assert not s.delivery_failed
+
+
+def test_a_stuck_freeze_and_a_dead_typer_still_return_the_words(monkeypatch):
+    monkeypatch.setattr("voiceio.streaming.transcribe_timeout", lambda secs: -1.9)
+    screen = _Windows()
+    s = _failing_session(screen, ["Hello there friend"])
+
+    def dies(text):
+        raise OSError("gone")
+    screen.type_text = dies
+    with s._freeze_lock:
+        assert s.stop(np.zeros(32000, np.float32)) == "Hello there friend"
+    assert s.delivery_failed
 
 
 def test_no_thread_for_the_window_does_not_lose_the_tail(monkeypatch):
