@@ -27,8 +27,11 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 DELETE_SETTLE_SECS = 0.05  # delay between delete and type for ydotool reliability
-# The most a correction deletes while the user speaks.
-MAX_DRAFT_DELETE = 160
+# The most a correction deletes while the user speaks. Focus is known by
+# window, not by pane or text field, so as little as pays off: over 120
+# recorded dictations, 40 left up to five times the keys for after stop at
+# the 90th percentile, 160 saved little more.
+MAX_DRAFT_DELETE = 80
 # BackSpaces between two looks at which window has focus.
 DELETE_PIECE = 20
 
