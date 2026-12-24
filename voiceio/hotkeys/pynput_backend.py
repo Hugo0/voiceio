@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import logging
+import sys
 import threading
 import time
-from typing import Callable
+from typing import Callable, ClassVar
 
 from voiceio.backends import ProbeResult
+from voiceio.hotkeys import activity
 from voiceio.hotkeys.base import DEBOUNCE_SECS
 
 log = logging.getLogger(__name__)
@@ -73,10 +75,41 @@ def _check_macos_accessibility() -> bool:
     return bool(AXIsProcessTrusted())
 
 
+# Keys that change no text and move no cursor (see activity.py).
+_HARMLESS = ("caps_lock", "media_play_pause", "media_volume_mute", "media_volume_down",
+             "media_volume_up", "media_previous", "media_next", "media_eject")
+
+
 class PynputHotkey:
     """Hotkey detection via pynput (X11 + macOS)."""
 
     name = "pynput"
+    # Every listener sees every key: the oldest one reports the user's, and
+    # knows all of voiceio's hotkeys, (target, groups of modifiers) each.
+    _started: ClassVar[list[PynputHotkey]] = []
+    _combo: tuple = (None, ())
+
+    def _report_key(self, key, pressed_mods: set, groups: dict) -> None:
+        """Tell activity.py about a key the user pressed. macOS only: there
+        pynput says which keys a program typed; on X11 it can't tell xdotool's."""
+        if not self._started or self._started[0] is not self:
+            return
+        if any(key == target and all(group & pressed_mods for group in mods)
+               for target, mods in (hk._combo for hk in list(self._started))):
+            activity.note_other(object())
+            return
+        if any(key in group for group in groups.values()):
+            return
+        held = {name for name, group in groups.items() if group & pressed_mods}
+        name = getattr(key, "name", None) or ""
+        if name in _HARMLESS:
+            activity.note_other(object())
+            return
+        char = getattr(key, "char", None) or ""
+        app_shortcut = len(char) == 1 and char.isalpha() and held in ({"super"}, {"ctrl"})
+        f_key = name[:1] == "f" and name[1:].isdigit()
+        activity.note_key(time.monotonic(), object(),
+                          chord=(bool(held - {"shift"}) or f_key) and not app_shortcut)
 
     def probe(self) -> ProbeResult:
         try:
@@ -121,6 +154,8 @@ class PynputHotkey:
         else:
             target_key = getattr(keyboard.Key, {"escape": "esc"}.get(key_name, key_name))
 
+        self._combo = (target_key, [MOD_MAP[m] for m in required_mods])
+        report = sys.platform == "darwin"
         pressed_mods: set = set()
         last_trigger = [0.0]
         # X11 autorepeat may report a held key as release+press pairs: a
@@ -142,11 +177,13 @@ class PynputHotkey:
                     if on_release is not None:
                         on_release()
 
-        def on_press(key):
+        def on_press(key, injected=None):   # pynput before 1.8 does not say
             with lock:
                 if stopped[0]:
                     return
                 _on_press(key)
+                if report and injected is False:
+                    self._report_key(key, pressed_mods, MOD_MAP)
 
         def _on_press(key):
             for mod_keys in MOD_MAP.values():
@@ -196,10 +233,13 @@ class PynputHotkey:
 
         self._cancel_pending = cancel_pending
         self._listener = keyboard.Listener(on_press=on_press, on_release=on_release_key)
+        self._started.append(self)
         _start_one_at_a_time(self._listener)
         log.info("Pynput hotkey listener started")
 
     def stop(self) -> None:
+        if self in self._started:
+            self._started.remove(self)
         if hasattr(self, "_listener"):
             self._listener.stop()
         cancel = getattr(self, "_cancel_pending", None)
