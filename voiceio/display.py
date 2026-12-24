@@ -19,6 +19,7 @@ import time
 import unicodedata
 from typing import TYPE_CHECKING
 
+from voiceio.hotkeys import activity
 from voiceio.privacy import describe_transcript
 from voiceio.typers.base import KeystrokeTyper, StreamingTyper
 
@@ -141,7 +142,8 @@ class TypedText:
     and an edit that deletes is only sent while that window still has
     focus. Once focus moved, or can no longer be told, or a typer call
     failed halfway (how much reached the screen is unknown), what is
-    already typed is left as is: only words past it are typed.
+    already typed is left as is: only words past it are typed. The same once
+    the user pressed a key of their own, where voiceio can see that.
     """
 
     def __init__(self, typer: TyperBackend, focus_probe=None, *, hold: bool = False):
@@ -153,6 +155,7 @@ class TypedText:
         self._hold = hold and not isinstance(typer, StreamingTyper)
         self._probe = focus_probe or _default_focus_probe
         self._target = _UNSET      # focus identity when text was first typed
+        self._since = 0.0          # when text was first typed (time.monotonic)
         self._unsafe = False       # deleting could hit text that is not ours
         self.uncertain = False     # a typer call failed: how much arrived is unknown
         self.incomplete = False    # words were deleted that could not be typed again
@@ -168,11 +171,20 @@ class TypedText:
         except Exception:  # noqa: BLE001 — unknown focus: no protection
             log.debug("Focus probe failed", exc_info=True)
             self._target = None
+        self._since = time.monotonic()
         self._unsafe = False
 
     def _check_target(self) -> None:
-        """Latch unsafe once focus is not where our text was typed."""
-        if self._unsafe or self._target is _UNSET or self._target is None:
+        """Latch unsafe once focus is not where our text was typed, or the
+        cursor may not be right after it."""
+        if self._unsafe or self._target is _UNSET:
+            return
+        if activity.key_since(self._since):
+            self._unsafe = True
+            log.info("The user typed during the dictation: "
+                     "text already typed is left as is, no corrections")
+            return
+        if self._target is None:
             return
         try:
             now = self._probe()

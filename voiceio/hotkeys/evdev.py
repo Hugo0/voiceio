@@ -9,10 +9,12 @@ import select
 import shlex
 import threading
 import time
+import weakref
 from pathlib import Path
-from typing import Callable
+from typing import Callable, ClassVar
 
 from voiceio.backends import ProbeResult
+from voiceio.hotkeys import activity
 from voiceio.hotkeys.base import DEBOUNCE_SECS
 from voiceio.safelog import SystemProblem
 
@@ -110,6 +112,21 @@ def _accepts_at(fn) -> bool:
         return False
 
 
+_CTRL, _ALT, _SUPER = {29, 97}, {56, 100}, {125, 126}
+_SHIFT = {42, 54}
+# Caps, Num and Scroll Lock, F1 to F12, Print Screen: they edit nothing.
+_NO_EDIT = {58, 69, 70, 87, 88, 99, *range(59, 69)}
+_LAST_EDITING_KEY = 111     # Delete; past it come volume, brightness, media keys
+
+
+def _edits(code: int, held: set[int]) -> bool:
+    """Whether a key going down with `held` may change the text or move the
+    cursor. Super and Ctrl+Alt chords belong to the desktop, and one of them
+    may be what starts and stops the dictation."""
+    return (code <= _LAST_EDITING_KEY and code not in _NO_EDIT | _CTRL | _ALT | _SHIFT
+            and not held & _SUPER and not (held & _CTRL and held & _ALT))
+
+
 class _Combo:
     """Key events → hotkey edges, shared by every keyboard's reader thread.
 
@@ -130,12 +147,25 @@ class _Combo:
         self._last_press = float("-inf")
         self._fired = False
         self._fired_by: object = None
+        self._all.add(self)
+
+    # Every listener sees every hotkey's keys: none of them is typing.
+    _all: ClassVar[weakref.WeakSet[_Combo]] = weakref.WeakSet()
+
+    def matches(self, code: int, held: set[int]) -> bool:
+        return code == self._key and all(group & held for group in self._required)
+
+    def is_typing(self, code: int, value: int, device: object = None) -> bool:
+        """Whether the event just fed is a key the user edits text with."""
+        held = self._pressed.get(device, set())
+        return (value == self._DOWN and _edits(code, held)
+                and not any(c.matches(code, held) for c in list(self._all)))
 
     def feed(self, code: int, value: int, now: float, device: object = None) -> str | None:
         pressed = self._pressed.setdefault(device, set())
         if value == self._DOWN:
             pressed.add(code)
-            if (code == self._key and all(group & pressed for group in self._required)
+            if (self.matches(code, pressed)
                     and now - self._last_press >= DEBOUNCE_SECS):
                 self._last_press = now
                 self._fired = True
@@ -348,6 +378,9 @@ class EvdevHotkey:
                         now = time.monotonic()
                         with lock:
                             edge = combo_state.feed(event.code, event.value, now, path_str)
+                            typing = combo_state.is_typing(event.code, event.value, path_str)
+                        if typing:
+                            activity.note_key(now)
                         emit(edge, now)
             except (OSError, ValueError):
                 if not self._stop_event.is_set():

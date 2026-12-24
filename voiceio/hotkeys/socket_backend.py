@@ -16,6 +16,7 @@ from typing import Callable
 from voiceio import control, runtime_dir
 from voiceio.backends import ProbeResult
 from voiceio.control import UDP_PORT as _UDP_PORT
+from voiceio.hotkeys import activity
 from voiceio.hotkeys.base import DEBOUNCE_SECS
 
 log = logging.getLogger(__name__)
@@ -101,6 +102,7 @@ class SocketHotkey:
                               command.partition(":")[0][:32])
 
     def _dispatch(self, command: str) -> None:
+        activity.was_command()
         name, sep, payload = command.partition(":")
         if sep and name in self._payload_handlers:
             self._payload_handlers[name](payload)
