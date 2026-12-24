@@ -48,9 +48,6 @@ def _install_fake_stack(monkeypatch, *, text: str = "hello world", cuda: bool = 
                 self.dtype = dtype
             return self
 
-    class FakeLinear:
-        pass
-
     class FakeModel:
         def __init__(self, src):
             self.src = src
@@ -96,21 +93,15 @@ def _install_fake_stack(monkeypatch, *, text: str = "hello world", cuda: bool = 
         def __exit__(self, *args):
             return False
 
-    def quantize_dynamic(model, layers, dtype=None, inplace=False):
-        assert FakeLinear in layers
+    def quantize(model, torch):
         state["quantized"] += 1
         return model
 
     fake_torch = types.ModuleType("torch")
     fake_torch.float32 = "float32"
     fake_torch.bfloat16 = "bfloat16"
-    fake_torch.qint8 = "qint8"
-    fake_torch.nn = types.SimpleNamespace(Linear=FakeLinear)
     fake_torch.cpu = types.SimpleNamespace(_is_avx512_bf16_supported=lambda: bf16_cpu)
     fake_torch.cuda = types.SimpleNamespace(is_available=lambda: cuda)
-    fake_torch.ao = types.SimpleNamespace(
-        quantization=types.SimpleNamespace(quantize_dynamic=quantize_dynamic)
-    )
     fake_torch.inference_mode = _NoGrad
     fake_torch.is_tensor = lambda x: isinstance(x, FakeTensor)
     fake_torch.set_num_threads = lambda n: state.__setitem__("threads", n)
@@ -154,6 +145,7 @@ def _install_fake_stack(monkeypatch, *, text: str = "hello world", cuda: bool = 
     monkeypatch.setitem(sys.modules, "peft", fake_peft)
 
     from voiceio.core.decoders import cohere
+    monkeypatch.setattr(cohere, "_quantize_linear_low_ram", quantize)
     monkeypatch.setattr(
         cohere, "features",
         lambda: CohereFeatures(torch_installed=True, transformers_installed=True, cohere_asr_v2=True),
@@ -223,6 +215,105 @@ def test_decode_cpu_bfloat16_and_opt_in_int8(monkeypatch):
     assert dec_q.healthy() is True
     dec_q.decode(np.zeros(16000, dtype=np.float32))
     assert state_no_bf16["requests"][-1]["language"] is None
+
+
+class _Param:
+    def __init__(self, dtype="bfloat16"):
+        self.dtype = dtype
+
+    @property
+    def data(self):
+        return self
+
+    @data.setter
+    def data(self, new):
+        self.dtype = new.dtype
+
+    def float(self):
+        return _Param("float32")
+
+
+class _Module:
+    """As much of torch.nn.Module as the int8 conversion walks."""
+
+    def __init__(self, **children):
+        self.__dict__.update(children)
+        self.weight, self.bias = _Param(), None
+
+    def named_children(self):
+        return [(k, v) for k, v in vars(self).items() if isinstance(v, _Module)]
+
+    def named_modules(self, prefix=""):
+        yield prefix, self
+        for k, v in self.named_children():
+            yield from v.named_modules(f"{prefix}.{k}" if prefix else k)
+
+    def parameters(self, recurse=True):
+        assert not recurse
+        return [self.weight]
+
+    def named_buffers(self, recurse=True):
+        return []
+
+    def float(self):
+        for _, m in self.named_modules():
+            m.weight = _Param("float32")
+        return self
+
+
+class _Linear(_Module):
+    pass
+
+
+class _Int8(_Module):
+    @classmethod
+    def from_float(cls, linear):
+        assert linear.weight.dtype == "float32" and linear.qconfig == "dynamic"
+        return cls()
+
+
+def _int8_torch():
+    dynamic = types.SimpleNamespace(Linear=_Int8)
+    return types.SimpleNamespace(
+        float32="float32", nn=types.SimpleNamespace(Linear=_Linear),
+        ao=types.SimpleNamespace(
+            nn=types.SimpleNamespace(quantized=types.SimpleNamespace(dynamic=dynamic)),
+            quantization=types.SimpleNamespace(default_dynamic_qconfig="dynamic")))
+
+
+def _speech_model(down="down_proj"):
+    def ff():
+        return _Module(gate_proj=_Linear(), up_proj=_Linear(), **{down: _Linear()})
+    enc = _Module(feed_forward1=ff(), self_attn=_Module(q_proj=_Linear()), feed_forward2=ff())
+    dec = _Module(mlp=_Module(down_proj=_Linear()), encoder_attn=_Module(q_proj=_Linear()))
+    return _Module(model=_Module(encoder=_Module(layers=_Module(**{"0": enc})),
+                                 decoder=_Module(layers=_Module(**{"0": dec}))), proj_out=_Linear())
+
+
+def test_int8_leaves_the_encoders_feed_forward_outputs_alone():
+    # In int8 they cost little in English but broke every other language
+    # (German 4.9 -> 12.3 % word errors, Japanese 3.7 -> 20.9 %).
+    from voiceio.core.decoders import cohere
+    model = cohere._quantize_linear_low_ram(_speech_model(), _int8_torch())
+    kinds = {n: m for n, m in model.named_modules() if isinstance(m, (_Linear, _Int8))}
+    floats = {n for n, m in kinds.items() if isinstance(m, _Linear)}
+    assert floats == {"model.encoder.layers.0.feed_forward1.down_proj",
+                      "model.encoder.layers.0.feed_forward2.down_proj"}
+    assert all(kinds[n].weight.dtype == "float32" for n in floats)
+    assert len(kinds) == 10
+
+
+@pytest.mark.parametrize("missing", ["layer names", "int8 layers"])
+def test_unknown_layers_run_in_float32_not_in_broken_int8(missing, caplog):
+    from voiceio.core.decoders import cohere
+    torch = _int8_torch()
+    if missing == "int8 layers":
+        torch.ao = None
+    model = cohere._quantize_linear_low_ram(
+        _speech_model(down="w2" if missing == "layer names" else "down_proj"), torch)
+    assert not any(isinstance(m, _Int8) for _, m in model.named_modules())
+    assert {m.weight.dtype for _, m in model.named_modules()} == {"float32"}
+    assert "float32" in caplog.text
 
 
 def test_peft_lora_adapter_merges_cleanly(monkeypatch, tmp_path: Path):

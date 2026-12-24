@@ -5,10 +5,9 @@ FastConformer encoder + GQA Transformer decoder with built-in `clean`
 (disfluency-free) and `verbatim` transcription modes.
 
 On CPU, native `bfloat16` (AVX-512 BF16 on modern x86_64) runs ~22x realtime
-with zero WER loss, half the RAM, and sub-second load time. Dynamic `int8`
-quantization (`compute_type = "int8"`) is faster (~27x RT) but costs ~1.5 WER
-points because quantizing the FastConformer encoder loses acoustic precision,
-so it is opt-in only. Local PEFT LoRA fine-tunes (`cohere:<dir>` containing
+with zero WER loss, half the RAM, and sub-second load time. CPUs without it run
+dynamic `int8`, except for the encoder's feed-forward outputs (see
+`_stays_float`), with the accuracy of float32. Local PEFT LoRA fine-tunes (`cohere:<dir>` containing
 `adapter_config.json`) are merged into the base weights on load so fine-tuned
 models run at the same CPU speed.
 
@@ -245,8 +244,23 @@ def resolve_source(name: str) -> tuple[str, str]:
     return name, name
 
 
+def _stays_float(name: str) -> bool:
+    """Whether the `nn.Linear` called ``name`` must not become int8.
+
+    `down_proj` of the encoder's feed-forward blocks gets the product of two
+    projections; probably its few large values leave the rest too little of the 8 bits.
+    With it in int8 English loses little, but other languages fall apart: 40
+    FLEURS clips each, float32 / all int8 / int8 but this: German 4.9 / 12.3 /
+    4.9 % word errors, French 3.8 / 9.8 / 3.7 %, Japanese 3.7 / 20.9 / 4.1 %
+    character errors. No other layer matters.
+    """
+    parts = name.split(".")
+    return ("encoder" in parts and "decoder" not in parts and parts[-1] == "down_proj"
+            and any(p.startswith("feed_forward") for p in parts))
+
+
 def _quantize_linear_low_ram(model, torch):
-    """Quantize every `nn.Linear` to dynamic `qint8` layer-by-layer from `bfloat16`.
+    """Quantize the `nn.Linear` layers to dynamic `qint8` one by one from `bfloat16`.
 
     Avoids materializing a full `float32` copy of the 456M model in RAM during
     startup (cuts peak RSS from ~3.5-4.3 GB down to ~2.1 GB so the decoder fits
@@ -260,13 +274,14 @@ def _quantize_linear_low_ram(model, torch):
     q_mod = getattr(getattr(q_ao, "nn", None), "quantized", None)
     q_lin_cls = getattr(getattr(q_mod, "dynamic", None), "Linear", None)
     q_cfg = getattr(getattr(q_ao, "quantization", None), "default_dynamic_qconfig", None)
-    if q_lin_cls is None or q_cfg is None or not hasattr(model, "modules"):
-        return torch.ao.quantization.quantize_dynamic(
-            model, {torch.nn.Linear}, dtype=torch.qint8, inplace=True
-        )
+    if q_lin_cls is None or q_cfg is None or not any(_stays_float(n) for n, _ in model.named_modules()):
+        # Slow and right, rather than fast and wrong outside English.
+        log.warning("Cohere Transcribe runs in float32, which is slower: this PyTorch or "
+                    "transformers version has no int8 layers or names the model's layers differently")
+        return model.float()
 
-    for mod in model.modules():
-        if not isinstance(mod, torch.nn.Linear):
+    for path, mod in model.named_modules():
+        if not isinstance(mod, torch.nn.Linear) or _stays_float(path):
             for p in mod.parameters(recurse=False):
                 if p.dtype != torch.float32:
                     p.data = p.data.float()
@@ -274,8 +289,11 @@ def _quantize_linear_low_ram(model, torch):
                 if b is not None and b.is_floating_point() and b.dtype != torch.float32:
                     mod.register_buffer(name, b.float())
 
-    def _replace(parent) -> None:
+    def _replace(parent, prefix: str = "") -> None:
         for name, child in list(parent.named_children()):
+            path = f"{prefix}{name}"
+            if _stays_float(path):
+                continue
             if isinstance(child, torch.nn.Linear):
                 child.weight.data = child.weight.data.float()
                 if child.bias is not None:
@@ -284,7 +302,7 @@ def _quantize_linear_low_ram(model, torch):
                 setattr(parent, name, q_lin_cls.from_float(child))
                 del child
             else:
-                _replace(child)
+                _replace(child, f"{path}.")
 
     _replace(model)
     gc.collect()
