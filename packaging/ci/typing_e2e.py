@@ -14,6 +14,11 @@ streaming does), and requires the window to hold exactly the expected text.
 The backend that actually typed is printed too: a runtime fallback to another
 backend is reported, and fails the case unless it is listed as expected.
 
+On Wayland it also presses keys on a real (uinput) keyboard while the evdev
+hotkey listens, and requires that corrections stop after the user's own key
+and only then. Needs write access to /dev/uinput and read access to the new
+/dev/input node, so only with TYPING_E2E_KEYS=1.
+
 Exit status 0 only if every case matched.
 """
 from __future__ import annotations
@@ -186,6 +191,71 @@ def run_case(leg: str, backend: str | None, expect: str, work: Path) -> bool:
     return ok
 
 
+def run_key_cases(work: Path) -> list[bool]:
+    """The keyboard is the kernel's own, the listener, typer, focus probe and
+    control socket are voiceio's; only the drafts are made up. Headless sway
+    does not read the keyboard, so what a key would type, wtype types."""
+    from evdev import UInput
+    from evdev import ecodes as e
+
+    from voiceio import platform as plat
+    from voiceio.config import Config
+    from voiceio.display import TypedText
+    from voiceio.hotkeys.evdev import EvdevHotkey
+    from voiceio.hotkeys.socket_backend import SocketHotkey, send_command
+    from voiceio.typers import chain, typer_options
+
+    def press(keyboard, *codes):
+        for value, order in ((1, codes), (0, codes[::-1])):
+            for code in order:
+                keyboard.write(e.EV_KEY, code, value)
+                keyboard.syn()
+        time.sleep(0.3)     # the listener's thread
+
+    wrong, right = "the red fax jumps", "the red fox jumps over"
+    toggled = threading.Event()
+    keys = {e.EV_KEY: [*range(1, 128)]}
+    results = []
+    with (UInput(keys, name="Test Keyboard") as user,
+          UInput(keys, name="ydotoold virtual device") as injector):
+        time.sleep(1)       # udev sets the nodes' permissions
+        evdev, sock = EvdevHotkey(), SocketHotkey()
+        evdev.start("ctrl+alt+v", lambda: None)
+        sock.start("ctrl+alt+v", toggled.set)
+        try:
+            for label, act, want in (
+                ("no key", lambda typer: None, right),
+                ("an injector's key", lambda typer: press(injector, e.KEY_X), right),
+                ("a letter", lambda typer: (press(user, e.KEY_X), typer.type_text("x")),
+                 "the red fax jumpsx over"),
+                ("an arrow", lambda typer: press(user, e.KEY_LEFT), "the red fax jumps over"),
+                ("Alt+D runs `voiceio toggle`",
+                 lambda typer: (press(user, e.KEY_LEFTALT, e.KEY_D), send_command("toggle"),
+                                toggled.wait(5)), right),
+            ):
+                out = work / "keys.txt"
+                proc = _start_target("wayland", out)
+                try:
+                    typer = chain.select(plat.redetect(), "wtype", **typer_options(Config()))
+                    display = TypedText(typer)
+                    display.apply(wrong)
+                    display.apply(wrong)
+                    _read_until(out, wrong)
+                    act(typer)
+                    display.apply(right, final=True)
+                    got = _read_until(out, want)
+                finally:
+                    _stop_target(proc)
+                ok = got == want
+                results.append(ok)
+                print(f"{'PASS' if ok else 'FAIL'} wayland/keys, {label}: {got!r}"
+                      + ("" if ok else f", want {want!r}"))
+        finally:
+            sock.stop()
+            evdev.stop()
+    return results
+
+
 def main() -> int:
     if len(sys.argv) != 2 or sys.argv[1] not in ("x11", "wayland"):
         print(__doc__, file=sys.stderr)
@@ -223,6 +293,12 @@ def main() -> int:
             results.append(run_case(leg, backend, expect, work))
         except Exception as e:  # noqa: BLE001 - report and run the next case
             print(f"FAIL {leg}/{backend or 'auto'}: {type(e).__name__}: {e}")
+            results.append(False)
+    if leg == "wayland" and os.environ.get("TYPING_E2E_KEYS"):
+        try:
+            results += run_key_cases(work)
+        except Exception as e:  # noqa: BLE001
+            print(f"FAIL {leg}/keys: {type(e).__name__}: {e}")
             results.append(False)
     print(f"{leg}: {sum(results)}/{len(results)} cases passed")
     return 0 if all(results) else 1

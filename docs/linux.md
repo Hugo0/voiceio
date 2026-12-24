@@ -20,7 +20,7 @@
 
 ## Typers tested in CI
 
-The `typing-e2e` CI job types a mixed string (ASCII punctuation, a leading `-`, shell characters, `é ñ ü`, an em dash, `中文`) into a real window and requires the exact text, then a streaming-style correction (BackSpace, retype). Run it locally with `packaging/ci/typing-e2e.sh x11|wayland`.
+The `typing-e2e` CI job types a mixed string (ASCII punctuation, a leading `-`, shell characters, `é ñ ü`, an em dash, `中文`) into a real window and requires the exact text, then a streaming-style correction (BackSpace, retype). On Wayland it also presses keys on a virtual keyboard and checks that corrections stop after them. Run it locally with `packaging/ci/typing-e2e.sh x11|wayland`.
 
 | Backend | Tested in CI | How |
 |---|---|---|
