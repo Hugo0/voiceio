@@ -12,6 +12,7 @@ changes later is corrected at once, while it is still near the end.
 """
 from __future__ import annotations
 
+import functools
 import logging
 import re
 import time
@@ -19,7 +20,7 @@ import unicodedata
 from typing import TYPE_CHECKING
 
 from voiceio.privacy import describe_transcript
-from voiceio.typers.base import StreamingTyper
+from voiceio.typers.base import KeystrokeTyper, StreamingTyper
 
 if TYPE_CHECKING:
     from voiceio.typers.base import TyperBackend
@@ -28,6 +29,8 @@ log = logging.getLogger(__name__)
 DELETE_SETTLE_SECS = 0.05  # delay between delete and type for ydotool reliability
 # The most a correction deletes while the user speaks.
 MAX_DRAFT_DELETE = 160
+# Focus is looked at again before each piece of a longer deletion.
+DELETE_PIECE = 40
 
 
 def _common_prefix_len(a: str, b: str) -> int:
@@ -148,6 +151,7 @@ class TypedText:
         self._probe = focus_probe or _default_focus_probe
         self._target = _UNSET      # focus identity when text was first typed
         self._unsafe = False       # deleting could hit text that is not ours
+        self.uncertain = False     # a typer call failed: how much arrived is unknown
 
     # ── where the keystrokes go ─────────────────────────────────────────
 
@@ -189,19 +193,35 @@ class TypedText:
             self.typer.type_text(text)
         except Exception:
             # Some of it may be on screen: nothing to delete safely anymore.
-            self._unsafe = True
+            self._unsafe = self.uncertain = True
             raise
 
-    def _delete(self, n: int) -> None:
+    def _delete(self, n: int) -> bool:
         """Delete the last `n` code points of the text (a grapheme boundary):
-        one BackSpace per grapheme cluster, not per code point."""
-        try:
-            self.typer.delete_chars(grapheme_len(self.text[len(self.text) - n:]))
-        except Exception:
-            self._unsafe = True
-            raise
-        # Confirmed: those characters are gone, whatever fails next.
-        self.text = self.text[:-n] if n < len(self.text) else ""
+        one BackSpace per grapheme cluster, not per code point.
+
+        In pieces, each only while our window has focus: waiting for a held
+        key, and the deleting itself, give the user time to change windows.
+        False when that stopped it; `text` is what is left then."""
+        end = len(self.text) - n
+        delete = self.typer.delete_chars
+        if isinstance(self.typer, KeystrokeTyper):
+            self.typer.wait_ready()     # once, and before the first look at focus
+            delete = functools.partial(delete, waited=True)
+        while len(self.text) > end:
+            if not self.may_delete():
+                return False
+            at = max(end, len(self.text) - DELETE_PIECE)
+            if at > end:
+                at = max(end, _grapheme_prefix_len(self.text, self.text[:at]))
+            try:
+                delete(grapheme_len(self.text[at:]))
+            except Exception:
+                self._unsafe = self.uncertain = True
+                raise
+            # Confirmed: those characters are gone, whatever fails next.
+            self.text = self.text[:at]
+        return True
 
     def _append_tail(self, new_text: str) -> None:
         """Non-destructive: type only the words of `new_text` past the
@@ -223,14 +243,22 @@ class TypedText:
 
     def commit_preview(self) -> None:
         """Commit the last draft — when the final pass yields nothing, so a
-        decode timeout doesn't drop it: the preedit, or what a keystroke
-        typer still held back."""
+        decode timeout doesn't drop it: the preedit, or the words a keystroke
+        typer still held back. Nothing typed is deleted for a draft, and
+        nothing that may have arrived is typed again."""
         if self.text and isinstance(self.typer, StreamingTyper):
             log.warning("Final transcription empty; committing interim preedit text (%d chars)",
                         len(self.text))
             self.typer.commit_text(self.text)
-        elif self.latest and self.latest != self.text:
-            self._final_correction(self.latest)
+        elif (len(self.latest) > len(self.text) and self.latest.startswith(self.text)
+                and not self.uncertain):
+            self._type(self.latest[len(self.text):])
+            self.text = self.latest
+
+    @property
+    def best(self) -> str:
+        """The fullest text known without a final pass, on screen or not."""
+        return self.latest if len(self.latest) >= len(self.text) else self.text
 
     def clear(self) -> None:
         """Take back everything shown (a voice command discarded it)."""
@@ -238,12 +266,9 @@ class TypedText:
         if isinstance(self.typer, StreamingTyper):
             self.typer.clear_preedit()
         elif self.text:
-            if not self.may_delete():
+            if not self._delete(len(self.text)):
                 log.info("Not deleting the typed text (%d chars): focus moved",
                          len(self.text))
-                self.text = ""
-                return
-            self._delete(len(self.text))
         self.text = ""
 
     def apply(self, new_text: str, final: bool = False) -> None:
@@ -297,7 +322,8 @@ class TypedText:
             self.text = sure
             log.debug("Appended: %s", describe_transcript(sure[keep:]))
         elif len(sure) >= len(old) and len(old) - keep <= MAX_DRAFT_DELETE and self._may_correct():
-            self._delete(len(old) - keep)
+            if not self._delete(len(old) - keep):
+                return
             time.sleep(DELETE_SETTLE_SECS)
             self._type(sure[keep:])
             self.text = sure
@@ -314,9 +340,9 @@ class TypedText:
     def _may_correct(self) -> bool:
         """Whether to delete while the user speaks, when they may click into
         another window at any moment: only where the session can tell which
-        one has focus, or the first two words."""
+        one has focus."""
         known = self._target is not _UNSET and self._target is not None
-        return (known or len(self.text.split()) <= 2) and self.may_delete()
+        return known and self.may_delete()
 
     def _final_correction(self, new_text: str) -> None:
         """Final pass: char-level diff to fix accumulated drift."""
@@ -330,7 +356,9 @@ class TypedText:
                 self._append_tail(new_text)
                 return
             log.debug("Final correction: delete %d, type %s", to_delete, describe_transcript(to_type))
-            self._delete(to_delete)
+            if not self._delete(to_delete):
+                self._append_tail(new_text)
+                return
             time.sleep(DELETE_SETTLE_SECS)
         if to_type:
             self._type(to_type)

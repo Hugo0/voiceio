@@ -255,7 +255,8 @@ def test_typed_text_converges_to_exact_final_text(monkeypatch):
             assert pe.preedit == "" and pe.committed == "" and t_pe.text == ""
         elif end_mode == "commit_preview":
             expected_pe = pe.preedit
-            expected_ks = t_ks.latest      # the last draft, words held back included
+            # Words held back are typed; nothing typed is deleted for a draft.
+            expected_ks = t_ks.latest if t_ks.latest.startswith(t_ks.text) else t_ks.text
             t_ks.commit_preview()
             t_pe.commit_preview()
             assert ks.buf == expected_ks

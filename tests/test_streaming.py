@@ -1,6 +1,7 @@
 """Tests for streaming transcription with word-level append."""
 from __future__ import annotations
 
+import contextlib
 import json
 import threading
 import time
@@ -1455,3 +1456,178 @@ def test_words_held_back_are_typed_when_the_final_decode_fails():
     assert field.text == "hello there"
     display.commit_preview()
     assert field.text == "hello there friend"
+
+
+# ── corrections, focus and failures (review of 1.32.0) ───────────────────
+
+class _Windows(_Field):
+    """Two windows; the user is in `focus`."""
+
+    def __init__(self):
+        super().__init__()
+        self.windows, self.focus = {"A": "", "B": "x" * 300}, "A"
+
+    def type_text(self, text):
+        self.windows[self.focus] += text
+
+    def delete_chars(self, n):
+        self.deleted.append(n)
+        self.windows[self.focus] = self.windows[self.focus][:-n]
+
+
+def _twice(display, *drafts):
+    for draft in drafts:
+        display.apply(draft)
+        display.apply(draft)
+
+
+def test_the_first_two_words_are_not_deleted_where_focus_is_unknown():
+    from voiceio.display import TypedText
+    screen = _Windows()
+    display = TypedText(screen, focus_probe=lambda: None)
+    display.apply("red fox jumps")
+    screen.focus = "B"
+    _twice(display, "big dog jumps")
+    assert screen.windows == {"A": "red fox", "B": "x" * 300}
+
+
+def test_a_window_changed_while_waiting_for_a_held_key_loses_nothing(monkeypatch):
+    from voiceio.display import TypedText
+    from voiceio.typers import modifier_guard
+    from voiceio.typers.base import KeystrokeTyper
+
+    class Keys(KeystrokeTyper, _Windows):
+        _type, _delete = _Windows.type_text, _Windows.delete_chars
+    screen, waits = Keys(), []
+    display = TypedText(screen, focus_probe=lambda: screen.focus)
+    monkeypatch.setattr(modifier_guard, "wait_for_release", lambda: None)
+    _twice(display, "They were a good many")
+
+    def switch():
+        waits.append(1)
+        screen.focus = "B"
+    monkeypatch.setattr(modifier_guard, "wait_for_release", switch)
+    _twice(display, "There were a good many")
+    assert screen.windows == {"A": "They were a good many", "B": "x" * 300}
+    assert len(waits) == 1
+
+
+def test_a_window_changed_during_a_long_deletion_stops_it(monkeypatch):
+    import voiceio.display as d
+    monkeypatch.setattr(d, "DELETE_SETTLE_SECS", 0)
+    screen = _Windows()
+    display = d.TypedText(screen, focus_probe=lambda: screen.focus)
+    _twice(display, " ".join(["word"] * 40))
+    keys = screen.delete_chars
+
+    def delete_then_switch(n):
+        keys(n)
+        screen.focus = "B"
+    screen.delete_chars = delete_then_switch
+    display.apply("other " * 40, final=True)
+    assert screen.deleted == [d.DELETE_PIECE]
+    assert screen.windows["B"].startswith("x" * 300)
+    assert len(screen.windows["A"]) == 199 - d.DELETE_PIECE
+
+
+def test_a_long_deletion_is_whole_and_cuts_no_character():
+    from voiceio.display import TypedText
+    family = "\U0001F468\u200D\U0001F469\u200D\U0001F467"     # one BackSpace, five code points
+    screen, text = _Windows(), "ab " + family * 60
+    deleted = []
+    screen.delete_chars = deleted.append
+    display = TypedText(screen, focus_probe=lambda: "A")
+    display.apply(text, final=True)
+    display.clear()
+    assert sum(deleted) == 3 + 60 and len(deleted) > 1
+
+
+def test_a_failed_final_deletes_nothing_for_a_shorter_draft():
+    from voiceio.display import TypedText
+    screen = _Windows()
+    display = TypedText(screen, focus_probe=lambda: screen.focus)
+    _twice(display, "one two three four")
+    display.apply("one")
+    display.commit_preview()
+    assert screen.windows["A"] == "one two three four" and not screen.deleted
+    assert display.best == "one two three four"
+
+
+def _failing_session(typer, drafts):
+    """A session whose drafts were shown and whose final decode then failed."""
+    dec = FakeDecoder()
+    s = StreamingSession(decoder=dec, typer=typer, recorder=MagicMock(sample_rate=16000))
+    s._display._probe = lambda: typer.focus
+    for draft in drafts:
+        s._apply_correction(draft)
+    dec.transcribe.side_effect = RuntimeError("no")
+    return s
+
+
+def test_words_that_may_have_arrived_are_not_typed_again():
+    screen = _Windows()
+    s = _failing_session(screen, ["one two", "one two", "one two three four"])
+    keys = screen.type_text
+
+    def dies(text):
+        keys(" three")
+        raise OSError("died halfway")
+    screen.type_text = dies
+    with contextlib.suppress(OSError):
+        s._apply_correction("one two three four")
+    screen.type_text = keys
+    assert s.stop(np.zeros(32000, np.float32)) == "one two three four"
+    assert screen.windows["A"] == "one two three" and s.delivery_failed
+
+
+def test_held_back_words_reach_the_history_when_the_final_decode_fails():
+    for current in (True, False):
+        screen = _Windows()
+        s = _failing_session(screen, ["Hello there friend"])
+        s.set_is_current(lambda current=current: current)
+        assert screen.windows["A"] == "Hello there"
+        assert s.stop(np.zeros(32000, np.float32)) == "Hello there friend"
+        assert screen.windows["A"] == ("Hello there friend" if current else "Hello there")
+        assert not s.delivery_failed
+
+
+def test_no_thread_for_the_window_does_not_lose_the_tail(monkeypatch):
+    from test_silent_tail import _stop
+    rec, s, dec = _parakeet_rig()
+    _frozen_then(rec, s, 40, 41)
+    start = threading.Thread.start
+
+    def refuse(self):
+        if self.name == "decode-across":
+            raise RuntimeError("can't start new thread")
+        start(self)
+    monkeypatch.setattr(threading.Thread, "start", refuse)
+    _stop(rec, s)
+    assert s.raw_final_text.startswith("W20 ") and s.raw_final_text.endswith(" w41.")
+
+
+def test_a_cancel_does_not_wait_for_the_window():
+    from voiceio.streaming import _Across
+    rec, s, dec = _parakeet_rig()
+    s._across[5] = _Across()        # a decode that hangs
+    threading.Timer(0.2, lambda: setattr(s, "_cancelled", True)).start()
+    t0 = time.monotonic()
+    assert s._join(np.zeros(9), 5, "One two.", "Three four.", True) == "One two. Three four."
+    assert time.monotonic() - t0 < 5
+
+
+def test_the_window_is_a_copy_and_not_the_recording():
+    rec, s, dec = _parakeet_rig()
+    audio = np.zeros(16000 * 60, np.float32)
+    assert s._window(audio, 16000 * 30, final=True).base is None
+
+
+def test_a_conversation_reports_a_pause_without_the_window(monkeypatch):
+    """Turn detection waits for on_settled: the window decode must not come first."""
+    rec, s, dec = _parakeet_rig()
+    s._on_settled, asked = (lambda *a: None), []
+    monkeypatch.setattr(s, "_prepare_join", lambda: asked.append(1))
+    monkeypatch.setattr(s, "_transcribe_and_apply", lambda *a, **k: s._stop_event.set())
+    s._pending.set()
+    s._worker_loop()
+    assert not asked

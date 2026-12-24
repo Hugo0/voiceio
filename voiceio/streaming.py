@@ -548,7 +548,8 @@ class StreamingSession:
                 break
             try:
                 self._transcribe_and_apply()
-                self._prepare_join()
+                if self._on_settled is None:    # there, the next pause must not wait
+                    self._prepare_join()
             except (subprocess.CalledProcessError, OSError):
                 self._typer_fail_count += 1
                 if (self._typer_fail_count >= _TYPER_FAIL_THRESHOLD
@@ -690,16 +691,22 @@ class StreamingSession:
         around = self._across.get(cut)
         if around is None:
             around = self._across[cut] = _Across()
-            self._decode_across(around, audio, cut, final)
-        around.done.wait(transcribe_timeout(2 * _CUT_WINDOW_SECS))
+            self._decode_across(around, self._window(audio, cut, final))
+        deadline = time.monotonic() + transcribe_timeout(2 * _CUT_WINDOW_SECS)
+        while not around.done.wait(0.1) and not self._cancelled and time.monotonic() < deadline:
+            pass
         if around.text is None:
             return _join_text(left, right)
         return _join_at_cut(left, right, around.text)
 
-    def _decode_across(self, around: _Across, audio: np.ndarray, cut: int, final: bool) -> None:
+    def _window(self, audio: np.ndarray, cut: int, final: bool) -> np.ndarray:
+        """The audio around a cut, copied: a slow decode must not keep the
+        whole recording."""
         width = int(_CUT_WINDOW_SECS * self._sample_rate)
+        return self._voiced(audio, max(0, cut - width), cut + width, final).copy()
+
+    def _decode_across(self, around: _Across, window: np.ndarray) -> None:
         try:
-            window = self._voiced(audio, max(0, cut - width), cut + width, final)
             around.text = self._decoder.decode(window, final=True, bias=self._bias).text
         except Exception:  # noqa: BLE001 — the pieces still join as decoded
             log.debug("Decode across a freeze cut failed", exc_info=True)
@@ -721,7 +728,7 @@ class StreamingSession:
             if self._stop_event.is_set():
                 return
             around = self._across[cut] = _Across()
-        self._decode_across(around, audio, cut, final=False)
+        self._decode_across(around, self._window(audio, cut, final=False))
 
     def _start_across(self, audio: np.ndarray, cut: int) -> None:
         """At stop, less than a window after the last cut: decode around it
@@ -729,8 +736,12 @@ class StreamingSession:
         if cut in self._across:
             return
         around = self._across[cut] = _Across()
-        threading.Thread(target=self._decode_across, args=(around, audio, cut, True),
-                         daemon=True, name="decode-across").start()
+        try:
+            threading.Thread(target=self._decode_across, args=(around, self._window(audio, cut, True)),
+                             daemon=True, name="decode-across").start()
+        except RuntimeError:    # no more threads: the pieces join as decoded
+            log.debug("Decode across a freeze cut could not start", exc_info=True)
+            around.done.set()
 
     def _said_nothing_new(self, audio: np.ndarray) -> bool:
         """Silence since the last settled or frozen audio: another interim
@@ -1041,9 +1052,19 @@ class StreamingSession:
     def _commit_interim_on_final(self) -> None:
         """Commit whatever interim text we have when the final pass yields none."""
         with self._apply_lock:
+            if self._cancelled:
+                return
+            if self._display.best:      # all of it, for the history and paste-last
+                self._result = self._display.best
             if self._may_show_final():
                 self._final_shown = True
-                self._display.commit_preview()
+                try:
+                    self._display.commit_preview()
+                except Exception:
+                    self.delivery_failed = True
+                    raise
+                if self._display.text != self._display.best:
+                    self.delivery_failed = True     # not all of it is on screen
 
     def _apply_correction(self, new_text: str, final: bool = False) -> None:
         # A superseded or cancelled session must emit no typer output on the

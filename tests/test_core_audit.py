@@ -138,8 +138,8 @@ def test_f5_failed_type_after_delete_never_deletes_user_text():
     screen = _Screen()
     screen.windows["A"] = "123456"
     d = _display(screen)
-    d.text = "abc"
-    screen.windows["A"] += "abc"
+    _drafts(d, "abc")
+    assert screen.windows["A"] == "123456abc"
     screen.fail_type = True
     with pytest.raises(OSError):
         _drafts(d, "xyz")                 # deletes abc, then typing fails

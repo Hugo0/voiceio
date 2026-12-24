@@ -118,9 +118,14 @@ class KeystrokeTyper:
             modifier_guard.wait_for_release()
             self._type(text)
 
-    def delete_chars(self, n: int) -> None:
+    def wait_ready(self) -> None:
+        modifier_guard.wait_for_release()
+
+    def delete_chars(self, n: int, *, waited: bool = False) -> None:
+        """`waited`: the caller has just called wait_ready() itself."""
         if n > 0:
-            modifier_guard.wait_for_release()
+            if not waited:
+                self.wait_ready()
             self._delete(n)
 
     def _type(self, text: str) -> None:
