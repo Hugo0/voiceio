@@ -14,6 +14,7 @@ budget (see tokens) rather than a character-count proxy.
 from __future__ import annotations
 
 import logging
+import os
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -137,8 +138,8 @@ def select_terms(
 # A vocabulary term is a word or short phrase of letters (allowing internal
 # apostrophes/hyphens and CamelCase). Rejects punctuation-only junk, numbers,
 # and stray symbols that would just waste the hotword budget.
-_VALID_TERM = re.compile(r"^[A-Za-zÀ-ɏ][A-Za-zÀ-ɏ'\-]*"
-                         r"(?: [A-Za-zÀ-ɏ][A-Za-zÀ-ɏ'\-]*)*$")
+_VALID_TERM = re.compile(r"^[A-Za-zÀ-ӿ][A-Za-zÀ-ӿ'\-]*"
+                         r"(?: [A-Za-zÀ-ӿ][A-Za-zÀ-ӿ'\-]*)*$")
 
 
 
@@ -318,6 +319,15 @@ _WORD = re.compile(r"(?<![\w@/\\.])[^\W\d_]+(?![\w@/\\]|\.\w)")
 _NON_WORD_ZIPF = 1.5
 _MIN_LETTERS = 5
 _TWO_EDITS_FROM = 7
+# Names keep one form here (but for an "s"). Elsewhere the end of a name is
+# grammar: "Otwórz Grafanę" is right, with "Grafana" in the list.
+_NAMES_KEEP_THEIR_FORM = frozenset({"en", "de", "fr", "es", "it", "pt", "nl"})
+_ENDING = 2
+
+
+def _same_stem(word: str, term: str) -> bool:
+    """Different in nothing but the ending."""
+    return len(os.path.commonprefix((word, term))) >= max(len(word), len(term)) - _ENDING
 
 
 class NearMisses:
@@ -335,6 +345,7 @@ class NearMisses:
         self._targets = list({
             w.lower(): w for t in terms for w in _WORD.findall(t)
             if len(w) >= _MIN_LETTERS and (w == t or w != w.lower())}.values())
+        self._inflects = language not in _NAMES_KEEP_THEIR_FORM
         self._seen: dict[str, str | None] | None = {} if remember else None
 
     def _listed(self, word: str) -> str | None:
@@ -351,6 +362,8 @@ class NearMisses:
             d = levenshtein(low, term.lower(), limit)
             if d > limit or d > best:
                 continue
+            if self._inflects and d and _same_stem(low, term.lower()):
+                return None
             best, found = d, term if d < best else None     # None: a tie
         return found
 

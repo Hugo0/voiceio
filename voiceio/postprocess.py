@@ -39,20 +39,48 @@ _FILLER_SENTENCE_RE = re.compile(
 )
 _FILLER_NOT_UM_RE, _FILLER_SENTENCE_NOT_UM_RE = (
     re.compile(r.pattern.replace("[Uu]m+", "[Uu]mm+")) for r in (_FILLER_RE, _FILLER_SENTENCE_RE))
-_UM_LANGUAGES = frozenset({"de", "pt", "lb", "is", "fo"})
+_UM_LANGUAGES = frozenset({"de", "pt", "lb", "is", "fo", "hr", "bs", "sr", "sl", "cs", "sk"})   # Slavic: "mind"
 # A word (2+ letters, not part of a dotted name or an ellipsis) ending in "."
 # and followed by a lowercase word: a segment boundary, not a sentence end.
 _SEGMENT_STOP_RE = re.compile(r"(?<![.\w])([A-Za-zÀ-ɏ]{2,})\.(\s+)(?=[a-zà-ÿ])")
+_SMALL_AFTER_STOP_RE = re.compile(r"\.\s+[a-zà-ÿ]")
 _ABBREVIATIONS = frozenset({
     "etc", "vs", "approx", "cf", "al", "mr", "mrs", "ms", "dr", "st", "jr", "sr",
     "inc", "ltd", "co", "fig", "eq", "vol", "no", "pp", "ca", "min", "max", "sec",
 })
+# Elsewhere "3." is "3rd", and no list of abbreviations is ever complete ("np.",
+# "usw.", "esim."), but they are short: only after a longer word is a "." before
+# a lowercase word taken for a segment's end.
+_LONGER_THAN_ABBREVIATIONS = 6
 
 
 def _not_an_ending(word: str) -> bool:
-    """The word before a "." is an abbreviation or a dotted name, not a
-    sentence's last word."""
-    return "." in word or word.lower() in _ABBREVIATIONS
+    """The word before a "." is an abbreviation, an initial ("T. rex") or a
+    dotted name, not a sentence's last word."""
+    return "." in word or word.lower() in _ABBREVIATIONS or (
+        len(word) == 1 and word.isalpha() and word != "I")
+
+
+def is_english(text: str, language: str) -> bool:
+    """Do the rules made for English apply to it?"""
+    if language not in ("", "auto"):
+        return language == "en"
+    from voiceio.wordfreq import reads_as_english   # its word list loads slowly
+    return reads_as_english(text)
+
+
+def _keeps_space_before_marks(text: str, language: str) -> bool:
+    """"Ça va ?" is right in French."""
+    if language in ("", "auto") and re.search(r"\s[?!:;]", text):
+        from voiceio import guard
+        return guard.language_of(text, "auto") is guard.LANGUAGES["fr"]
+    return language == "fr"
+
+
+def close_up(text: str, language: str, space: str = r"\s") -> str:
+    """No space before a punctuation mark, except where the language has one."""
+    marks = ".," if _keeps_space_before_marks(text, language) else ".,;:?!"
+    return re.sub(rf"{space}+([{marks}])", r"\1", text)
 
 
 # A re-decode artifact is a whole duplicated sentence; require this many words
@@ -96,7 +124,7 @@ def strip_disfluencies(text: str, language: str = "en") -> str:
     text = _dedup_adjacent_sentences(text)
     # Repair the debris the deletions leave, without crossing newlines (so
     # paragraph/list structure survives even when punctuation_cleanup is off).
-    text = re.sub(r"[^\S\n]+([,.;:?!])", r"\1", text)  # space before punctuation
+    text = close_up(text, language, r"[^\S\n]")
     text = re.sub(r"[^\S\n]{2,}", " ", text)           # collapse runs of spaces
     return text.strip()
 
@@ -152,8 +180,7 @@ def cleanup(text: str, language: str = "en") -> str:
     # "roadmap.md", "Print.Observer"), never a missing sentence space.
     text = re.sub(r"([?!])([A-Za-z\u00C0-\u024F])", r"\1 \2", text)
 
-    # Remove space before punctuation marks
-    text = re.sub(r"\s+([.,;:?!])", r"\1", text)
+    text = close_up(text, language)
 
     if language not in _NO_CASE_LANGUAGES:
         # Whisper closes every segment with "." even mid-sentence, and the next
@@ -161,22 +188,25 @@ def cleanup(text: str, language: str = "en") -> str:
         # latch"): on real dictation that was 1 in 4 notes. A lowercase
         # continuation means the sentence did not end, so it gets a comma —
         # before the capitalization below would make the false stop permanent.
+        in_english = not _SMALL_AFTER_STOP_RE.search(text) or is_english(text, language)
         text = _SEGMENT_STOP_RE.sub(
             lambda m: m.group(0) if m.group(1).lower() in _ABBREVIATIONS
+            or not in_english and len(m.group(1)) < _LONGER_THAN_ABBREVIATIONS
             else m.group(1) + "," + m.group(2),
             text,
         )
 
-
-        # Capitalize first character
-        text = text[0].upper() + text[1:]
+        # Capitalize first character ("ijs" is one letter less in Dutch: "IJs")
+        first = 2 if language == "nl" and text.startswith("ij") else 1
+        text = text[:first].upper() + text[first:]
 
         # Capitalize after sentence-ending punctuation (an ellipsis is a
         # pause, not an ending, and so is the dot of "etc.", "e.g." or a name
-        # like "hugo0.com")
+        # like "hugo0.com"). Outside English the models' own capitals are the
+        # better guide: "3. května" is a date.
         text = re.sub(
             r"(\S*)(?<!\.\.)([.?!]\s+)([a-z\u00E0-\u00FF])",
-            lambda m: m.group(0) if m.group(2)[0] == "." and _not_an_ending(m.group(1))
+            lambda m: m.group(0) if m.group(2)[0] == "." and (not in_english or _not_an_ending(m.group(1)))
             else m.group(1) + m.group(2) + m.group(3).upper(),
             text,
         )

@@ -53,6 +53,7 @@ class Language:
     days: frozenset[str] = frozenset()
     months: frozenset[str] = frozenset()
     number_words: dict[str, int] = field(default_factory=dict)
+    not_prefix: str = ""                       # "nechci" is "chci" with a not in it
     capital_is_name: bool = True               # not in German, where every noun has one
 
     @functools.cached_property
@@ -155,7 +156,21 @@ LANGUAGES = {
     "sv": Language(negations=_words("inte aldrig ingen inget inga utan nej ej")),
     "da": Language(negations=_words("ikke aldrig ingen intet uden nej")),
     "no": Language(negations=_words("ikke aldri ingen ingenting uten nei")),
-    "cs": Language(negations=_words("ne není nikdy nikdo nic bez žádný žádná žádné ani")),
+    "cs": Language(negations=_words("ne není nikdy nikdo nic bez žádný žádná žádné ani"), not_prefix="ne"),
+    "sk": Language(negations=_words("nie niet nikdy nikto nič bez žiadny žiadna žiadne ani"), not_prefix="ne"),
+    "sl": Language(negations=_words("ne ni nisem nisi nismo niste niso nimam nima nočem noče nikoli nihče nič brez "
+                                    "noben nobena nobeno")),
+    "hr": Language(negations=_words("ne nije nisam nisi nismo niste nisu nemam nema neću neće nikad nikada nitko "
+                                    "ništa bez ni niti nemoj nemojte")),
+    "bg": Language(negations=_words("не няма нямам никога никой нищо без нито")),
+    "el": Language(negations=_words("δεν δε μη μην όχι ποτέ κανείς κανένας καμία τίποτα χωρίς ούτε")),
+    "ro": Language(negations=_words("nu n-am n-ai n-a n-are n-au niciodată nimeni nimic fără nici")),
+    "hu": Language(negations=_words("nem ne nincs nincsenek sem se soha senki semmi nélkül")),
+    "fi": Language(negations=_words("ei en et emme ette eivät eikä älä älkää ilman")),
+    "et": Language(negations=_words("ei ära ärge pole polnud mitte kunagi ilma")),
+    "lt": Language(negations=_words("ne nėra niekada niekas nieko be nei"), not_prefix="ne"),
+    "lv": Language(negations=_words("ne nē nav nekad neviens neviena nekas neko bez"), not_prefix="ne"),
+    "mt": Language(negations=_words("mhux ma mhix mingħajr qatt")),
     "ru": Language(negations=_words("не нет никогда никто ничего без ни")),
     "uk": Language(negations=_words("не ні немає ніколи ніхто нічого без")),
     "tr": Language(negations=_words("değil hayır yok asla hiç")),
@@ -578,6 +593,13 @@ def _is_negation(word: str, lang: Language) -> bool:
     return word in lang.negations or word.endswith("n't")
 
 
+def _not_prefix_changed(said: list[str], wrote: list[str], prefix: str) -> bool:
+    """"nechci" became "chci", or the other way round."""
+    was, now = Counter(said), Counter(wrote)
+    gone, new = was - now, now - was
+    return any(w.startswith(prefix) and w[len(prefix):] in b for a, b in ((gone, new), (new, gone)) for w in a)
+
+
 def _negations(toks: list[Token], lang: Language) -> list[int]:
     return [i for i, t in enumerate(toks) if _is_negation(t.word, lang)]
 
@@ -750,6 +772,8 @@ def _changed_facts(said: list[Token], wrote: list[Token], items: int, lang: Lang
     if _turns_round(said, wrote):
         return "reversed"
 
+    if lang.not_prefix and _not_prefix_changed(words, [t.word for t in wrote], lang.not_prefix):
+        return "negation"
     was, now = _negations(said, lang), _negations(wrote, lang)
     must_stay = sum(not (_negation_may_go(words, i, cues) or _said_twice(said, i, i + 1, lang)) for i in was)
     if not must_stay <= len(now) <= len(was):

@@ -4,6 +4,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from voiceio.postprocess import close_up, is_english
+
 _UNDO_SENTINEL = "__UNDO__"
 _FLAG_SENTINEL = "__FLAG__"
 
@@ -41,6 +43,9 @@ DEFAULT_COMMANDS: dict[tuple[str, ...], str] = {
 _NOUN_CUES = frozenset({
     "a", "an", "the", "each", "every", "another", "long", "short", "single", "double",
 })
+# Ordinary words elsewhere: "en svår period", "dal comma 2", "cancer du colon".
+# The commands of two words are taken in every language.
+_ENGLISH_ONLY = frozenset({("period",), ("comma",), ("colon",), ("dash",)})
 _PUNCTUATION = frozenset({".", ",", "?", "!", ":", ";", "-", " -- ", '"', "(", ")"})
 
 
@@ -57,10 +62,10 @@ def _used_as_noun(words: list[str], i: int, length: int) -> bool:
     return prev in _NOUN_CUES or nxt == "of"
 
 
-def _normalize_spacing(text: str) -> str:
+def _normalize_spacing(text: str, language: str = "en") -> str:
     """Fix spacing around punctuation after command replacement."""
     # Remove space before closing/sentence punctuation (but not newlines)
-    text = re.sub(r" +([.,;:?!)])", r"\1", text)
+    text = close_up(re.sub(r" +\)", ")", text), language, " ")
     # Ensure space after punctuation before a word char — but never after "."
     # or ":" inside a token: "Call.com", "Print.Observer", "host:port".
     text = re.sub(r"([,;?!])([A-Za-z\u00C0-\u024F])", r"\1 \2", text)
@@ -123,17 +128,18 @@ class CommandProcessor:
         }
         self._max_words = max(len(k) for k in self._commands) if self._commands else 1
 
-    def process(self, text: str) -> str:
+    def process(self, text: str, language: str = "en") -> str:
         """Replace voice commands; the text only."""
-        return self.parse(text).text
+        return self.parse(text, language).text
 
-    def parse(self, text: str) -> ParsedCommands:
+    def parse(self, text: str, language: str = "en") -> ParsedCommands:
         if not self._enabled or not text:
             return ParsedCommands(text)
 
         words = text.split()
         result: list[str] = []
         replaced = False
+        english: bool | None = None     # asked only when it matters
         i = 0
 
         while i < len(words):
@@ -145,13 +151,18 @@ class CommandProcessor:
                     replacement = self._commands[key]
                     if replacement in _PUNCTUATION and _used_as_noun(words, i, length):
                         continue
+                    if key in _ENGLISH_ONLY:
+                        if english is None:
+                            english = is_english(text, language)
+                        if not english:
+                            continue
                     if replacement == _UNDO_SENTINEL:
-                        return ParsedCommands(_normalize_spacing(" ".join(result)), undo=True)
+                        return ParsedCommands(_normalize_spacing(" ".join(result), language), undo=True)
                     if replacement == _FLAG_SENTINEL:
                         # Capture the last word before "correct that"
                         flagged = result.pop() if result else ""
                         return ParsedCommands(
-                            _normalize_spacing(" ".join(result)), flagged_word=flagged)
+                            _normalize_spacing(" ".join(result), language), flagged_word=flagged)
                     result.append(replacement)
                     i += length
                     matched = replaced = True
@@ -162,4 +173,4 @@ class CommandProcessor:
 
         if not replaced:
             return ParsedCommands(text)  # no command spoken: leave the text alone
-        return ParsedCommands(_normalize_spacing(" ".join(result)))
+        return ParsedCommands(_normalize_spacing(" ".join(result), language))

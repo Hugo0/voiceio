@@ -198,7 +198,7 @@ class CleanRules:
 
     def __call__(self, text: str, ctx: StageContext) -> StageResult:
         from voiceio.clean_rules import clean
-        if self._commands is not None and self._commands.parse(text).drops_all:
+        if self._commands is not None and self._commands.parse(text, ctx.language).drops_all:
             return StageResult(text)    # "scratch that": the command's, not a slip to mend
         return StageResult(clean(text, ctx.language))
 
@@ -244,7 +244,7 @@ class Commands:
         self._processor = processor
 
     def __call__(self, text: str, ctx: StageContext) -> StageResult:
-        parsed = self._processor.parse(text)
+        parsed = self._processor.parse(text, ctx.language)
         if parsed.drops_all:
             return StageResult("", abort=True, flagged_word=parsed.flagged_word or None)
         return StageResult(parsed.text)
