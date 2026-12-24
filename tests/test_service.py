@@ -129,8 +129,8 @@ def test_restart_after_a_long_recording_still_waits_for_its_finalize(monkeypatch
         vio._state = _State.FINALIZING
         threading.Timer(0.05, lambda: setattr(vio, "_state", _State.IDLE)).start()
 
-    threading.Timer(0.18, enter_finalizing).start()
-    assert wait_until_idle(timeout=5, poll=0.01, finalizing_timeout=0.15)
+    threading.Timer(1.1, enter_finalizing).start()
+    assert wait_until_idle(timeout=5, poll=0.01, finalizing_timeout=1)
     assert config.STATE_PATH.read_text() == "idle"
 
 

@@ -123,12 +123,14 @@ def _is_remapper(dev) -> bool:
 
 
 _SHIFTS = {42, 54}
-_CHORD_MODS = {29, 97, 56, 100, 125, 126}       # Ctrl, Alt, Super
+_CTRLS = {29, 97}
+_CHORD_MODS = _CTRLS | {56, 100, 125, 126}      # Ctrl, Alt, Super
+_LETTERS = {*range(16, 26), *range(30, 39), *range(44, 51)}
+_F_KEYS = {*range(59, 69), 87, 88, *range(183, 195)}        # F1 to F24
 # Keys that change no text and move no cursor. Any other key counts as
 # editing, unknown ones too: that only costs corrections.
 _HARMLESS = {
     58, 69, 70,                                 # Caps, Num, Scroll Lock
-    *range(59, 69), 87, 88, *range(183, 195),   # F1 to F24
     99, 119, 127, 133, 464,                     # Print Screen, Pause, Menu, Copy, Fn
     113, 114, 115, 248,                         # mute, volume, microphone mute
     163, 164, 165, 166, 167, 168, 200, 201, 207, 208,   # media
@@ -173,7 +175,9 @@ class _Combo:
         held = self._pressed.get(device, set())
         if code in _HARMLESS or any(c.matches(code, held) for c in list(self._all)):
             return "other"
-        return "chord" if held & _CHORD_MODS else "typed"
+        if code in _LETTERS and held & _CTRLS and not held & (_CHORD_MODS - _CTRLS | _SHIFTS):
+            return "typed"      # Ctrl+V: an app's, hardly a desktop's shortcut
+        return "chord" if held & _CHORD_MODS or code in _F_KEYS else "typed"
 
     def feed(self, code: int, value: int, now: float, device: object = None) -> str | None:
         pressed = self._pressed.setdefault(device, set())
@@ -228,7 +232,7 @@ class EvdevHotkey:
         self._input_dir = Path("/dev/input") if input_dir is None else input_dir
         self._dev_lock = threading.Lock()
         self._watched: dict[str, threading.Thread] = {}
-        self._injector_seen = False
+        self._injectors: set[str] = set()   # their device nodes
 
     @property
     def _threads(self) -> list[threading.Thread]:
@@ -311,12 +315,13 @@ class EvdevHotkey:
             raise ValueError(f"Unknown key: {parts[-1]}")
 
         def _try_open_keyboard(path: Path):
+            self._injectors.discard(str(path))      # the node may be another device now
             try:
                 dev = evdev.InputDevice(str(path))
             except (PermissionError, OSError):
                 return None
             if _is_injector(dev):
-                self._injector_seen = True
+                self._injectors.add(str(path))
                 log.info("Evdev: ignoring %s (%s): a keystroke injector, not a keyboard",
                          path, getattr(dev, "name", "?"))
                 try:
@@ -384,6 +389,7 @@ class EvdevHotkey:
 
         def read_device(path_str: str, dev: evdev.InputDevice) -> None:
             remapper = _is_remapper(dev)
+            stamp, nth = None, 0
             try:
                 while not self._stop_event.is_set():
                     ready, _, _ = select.select([dev.fd, wake_r], [], [])
@@ -396,8 +402,11 @@ class EvdevHotkey:
                         with lock:
                             edge = combo_state.feed(event.code, event.value, now, path_str)
                             kind = combo_state.kind(event.code, event.value, path_str)
-                        if kind and not (remapper and self._injector_seen):
-                            press = (path_str, event.sec, event.usec)
+                        # Keys of one report share a time: count them.
+                        nth = nth + 1 if stamp == (event.sec, event.usec) else 0
+                        stamp = (event.sec, event.usec)
+                        if kind and not (remapper and self._injectors):
+                            press = (path_str, *stamp, nth)
                             if kind == "other":
                                 activity.note_other(press)
                             else:
@@ -451,6 +460,7 @@ class EvdevHotkey:
                     if not initial:
                         log.info("Evdev hotplug: attached keyboard %s (%s)",
                                  path_str, getattr(dev, "name", "unknown"))
+            self._injectors.intersection_update(current_paths)
             with dev_lock:
                 for stale in list(ignored):
                     if stale not in current_paths:

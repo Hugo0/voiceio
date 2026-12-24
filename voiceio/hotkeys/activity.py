@@ -8,7 +8,7 @@ Only the evdev listener (Wayland) reports keys here: on X11 and macOS a
 listener also sees the keys voiceio types itself. Clicks aren't seen at all:
 voiceio may only read keyboards.
 
-A chord (Alt+D, Super+V) may be a shortcut of the desktop's that runs
+A chord or F key (Alt+D, Super+V, F9) may be a shortcut of the desktop's that runs
 `voiceio toggle`. It stays undecided for a moment: nothing is deleted then,
 and if the command arrives the chord is forgotten, otherwise it was editing.
 """
@@ -26,7 +26,7 @@ COMMAND_SECS = 2.0
 _lock = threading.Lock()
 _typed = _NEVER     # the last key that edits
 _chord = _NEVER     # a chord still undecided
-# Presses already seen (keyboard and time): each hotkey has its own listener.
+# Presses already seen (keyboard, time, place in its report): each hotkey has its own listener.
 _seen: collections.deque = collections.deque(maxlen=32)
 
 
@@ -52,7 +52,7 @@ def note_key(at: float, press: object, *, chord: bool = False) -> None:
 
 
 def note_other(press: object) -> None:
-    """A key that edits nothing (F9) or a hotkey of voiceio's: if a command
+    """A key that edits nothing (mute) or a hotkey of voiceio's: if a command
     follows, this was its shortcut and not the chord before it."""
     with _lock:
         if press not in _seen:

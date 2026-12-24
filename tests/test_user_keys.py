@@ -43,8 +43,8 @@ def _kind(combo, *codes):
 @pytest.mark.parametrize("codes, kind", [
     ((A,), "typed"), ((SHIFT, A), "typed"), ((ENTER,), "typed"), ((LEFT,), "typed"),
     ((TAB,), "typed"), ((PASTE,), "typed"), ((KEYPAD_COMMA,), "typed"), ((CLICK,), "typed"),
-    ((CTRL, A), "chord"), ((ALT, LEFT), "chord"), ((SUPER, V), "chord"), ((CTRL, ALT, A), "chord"),
-    ((F9,), "other"), ((CAPS,), "other"), ((VOLUME,), "other"),
+    ((CTRL, A), "typed"), ((CTRL, SHIFT, A), "chord"), ((CTRL, LEFT), "chord"), ((ALT, LEFT), "chord"), ((SUPER, V), "chord"), ((CTRL, ALT, A), "chord"),
+    ((F9,), "chord"), ((CAPS,), "other"), ((VOLUME,), "other"),
     ((SHIFT,), None), ((CTRL,), None), ((SUPER,), None),
 ])
 def test_what_a_key_counts_as(codes, kind):
@@ -173,19 +173,26 @@ def test_a_command_nobody_handles_changes_nothing():
     assert activity.typed_since(t0) is None
 
 
-def _listen(monkeypatch, tmp_path, keyboards, until):
-    """Type an A on the last of `keyboards`, listened to for real."""
+def _listen(monkeypatch, tmp_path, keyboards, until, *, events=None, unplug=None):
+    """Type an A on the last of `keyboards`, listened to for real; first
+    `unplug` that one of them."""
     registry = {}
     for i, name in enumerate(keyboards):
         node = tmp_path / f"event{i}"
         node.write_text("kbd")
         registry[str(node)] = _FakeDevice(str(node), is_keyboard=True, name=name)
     monkeypatch.setitem(sys.modules, "evdev", _make_fake_evdev(registry, {}))
-    listener = evdev.EvdevHotkey(rescan_secs=0, input_dir=tmp_path)
+    listener = evdev.EvdevHotkey(rescan_secs=0.02 if unplug is not None else 0,
+                                 input_dir=tmp_path)
     listener.start("ctrl+alt+v", lambda: None)
     try:
-        registry[str(node)].push(_FakeEvent(A, 1), _FakeEvent(A, 0))
         t0 = time.monotonic()
+        if unplug is not None:
+            assert listener._injectors
+            (tmp_path / f"event{unplug}").unlink()
+            while listener._injectors and time.monotonic() - t0 < 5:
+                time.sleep(0.01)
+        registry[str(node)].push(*(events or [_FakeEvent(A, 1), _FakeEvent(A, 0)]))
         while not until() and time.monotonic() - t0 < 5:
             time.sleep(0.01)
     finally:
@@ -197,7 +204,7 @@ def test_the_listener_notes_the_time_and_nothing_else(monkeypatch, tmp_path, cap
     with caplog.at_level("DEBUG"):
         _listen(monkeypatch, tmp_path, ["Keyboard"], lambda: activity.typed_since(t0))
     assert activity.typed_since(t0)
-    assert list(activity._seen)[0][0].endswith("event0") and len(activity._seen[0]) == 3
+    assert list(activity._seen)[0][0].endswith("event0") and len(activity._seen[0]) == 4
     assert [r.getMessage() for r in caplog.records] == [
         "Evdev hotkey listener started on 1 keyboards"]
 
@@ -215,3 +222,18 @@ def test_voiceios_own_keys_through_a_remapper_do_not_count(monkeypatch, tmp_path
     t0 = time.monotonic()
     _listen(monkeypatch, tmp_path, keyboards, lambda: 0 in read)
     assert bool(activity.typed_since(t0)) is counts
+
+
+def test_a_remapper_counts_again_once_the_injector_is_gone(monkeypatch, tmp_path):
+    t0 = time.monotonic()
+    _listen(monkeypatch, tmp_path, ["ydotoold virtual device", "keyd virtual keyboard"],
+            lambda: activity.typed_since(t0), unplug=0)
+    assert activity.typed_since(t0)
+
+
+def test_two_keys_of_one_report_both_count(monkeypatch, tmp_path):
+    mute, left = _FakeEvent(VOLUME, 1), _FakeEvent(LEFT, 1)
+    left.sec, left.usec = mute.sec, mute.usec
+    t0 = time.monotonic()
+    _listen(monkeypatch, tmp_path, ["Keyboard"], lambda: activity.typed_since(t0), events=[mute, left])
+    assert activity.typed_since(t0)
