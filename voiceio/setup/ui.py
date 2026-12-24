@@ -119,7 +119,7 @@ def _ask_yn(prompt: str, default: bool = True) -> bool:
     options = [("Yes",), ("No",)]
     default_idx = 0 if default else 1
     print(f"  {CYAN}›{RESET} {prompt}\n")
-    idx = _ask_choice(options, default=default_idx, keys={"y": 0, "n": 1})
+    idx = _ask_choice(options, default=default_idx, yes_no=True)
     return idx == 0
 
 
@@ -131,8 +131,8 @@ class _MenuRenderer:
     def __init__(self, options: list[tuple[str, ...]], selected: int = 0):
         self.options = options
         self.selected = selected
-        self.keys: dict[str, int] = {}
-        self.typed = False      # one of `keys` was
+        self.yes_no = False     # takes a typed answer too
+        self.typed = ""
         self.n = len(options)
         try:
             self.cols = os.get_terminal_size().columns
@@ -179,14 +179,10 @@ class _MenuRenderer:
 
     def handle_key(self, key: str) -> str | None:
         """Process a key name. Returns 'done' on enter, None otherwise."""
-        if self.keys and len(key) == 1 and key.isalpha():
-            if self.typed or key.lower() not in self.keys:
-                return None     # the rest of "no thank you"
-            self.typed = True
-            self.selected = self.keys[key.lower()]
-        elif self.keys and key in ("\x7f", "\x08"):
-            self.typed = False      # another try
-            return None
+        if self.yes_no and len(key) == 1 and (key.isalpha() or key in " \x7f\x08"):
+            self.typed = self.typed[:-1] if key in "\x7f\x08" else self.typed + key.lower()
+            # Yes is "y" or "yes"; "not now" and "by no means" are not.
+            self.selected = 0 if self.typed in ("y", "ye", "yes") else 1
         elif key in ("up", "w", "k"):
             self.selected = (self.selected - 1) % self.n
         elif key in ("down", "s", "j"):
@@ -213,14 +209,14 @@ class _MenuRenderer:
 
 
 def _ask_choice(options: list[tuple[str, ...]], default: int = 0,
-                keys: dict[str, int] | None = None) -> int:
+                yes_no: bool = False) -> int:
     """Interactive choice with arrow keys, w/s, j/k navigation. Enter to confirm.
-    `keys` select an option by its letter."""
+    `yes_no`: the options are Yes and No, and can be typed."""
     import atexit
     atexit.register(lambda: sys.stdout.write("\033[?25h"))
 
     menu = _MenuRenderer(options, default)
-    menu.keys = keys or {}
+    menu.yes_no = yes_no
     sys.stdout.write("\033[?25l")
     menu.draw()
 
