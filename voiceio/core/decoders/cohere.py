@@ -249,10 +249,10 @@ def _stays_float(name: str) -> bool:
 
     `down_proj` of the encoder's feed-forward blocks gets the product of two
     projections; probably its few large values leave the rest too little of the 8 bits.
-    With it in int8 English loses little, but other languages fall apart: 40
-    FLEURS clips each, float32 / all int8 / int8 but this: German 4.9 / 12.3 /
-    4.9 % word errors, French 3.8 / 9.8 / 3.7 %, Japanese 3.7 / 20.9 / 4.1 %
-    character errors. No other layer matters.
+    With it in int8 English loses little, but other languages fall apart. All in
+    int8 against all but this, 50 FLEURS clips each: German 12.0 -> 5.2 % word
+    errors, Spanish 7.0 -> 1.9, Greek 18.9 -> 7.7, Japanese 31.3 -> 3.6 (of
+    characters); about 8 % slower, 0.2 GB more memory. No other layer matters.
     """
     parts = name.split(".")
     return ("encoder" in parts and "decoder" not in parts and parts[-1] == "down_proj"
@@ -263,7 +263,7 @@ def _quantize_linear_low_ram(model, torch):
     """Quantize the `nn.Linear` layers to dynamic `qint8` one by one from `bfloat16`.
 
     Avoids materializing a full `float32` copy of the 456M model in RAM during
-    startup (cuts peak RSS from ~3.5-4.3 GB down to ~2.1 GB so the decoder fits
+    startup (cuts peak RSS from ~3.5-4.3 GB down to ~2.5 GB so the decoder fits
     comfortably inside 4 GB cgroup / low-RAM servers).
     """
     import gc
