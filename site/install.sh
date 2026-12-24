@@ -299,14 +299,17 @@ python_route() {
       run pipx install "$PYPKG"
     fi
   elif [ "$OS" = Darwin ]; then
-    cat <<'EOF'
+    again=
+    [ -z "$VERSION" ] || again=" --version $VERSION"
+    [ "$DRY" != 1 ] || again="$again --dry-run"
+    cat <<EOF
 
 voiceio needs one helper first: uv, a free tool that installs Python programs.
 
   1. Copy this line into this window and press Return:
        curl -LsSf https://astral.sh/uv/install.sh | sh
   2. Open a new Terminal window and run the voiceio line again:
-       curl -fsSL https://voiceio.dev/install.sh | sh
+       curl -fsSL https://voiceio.dev/install.sh | sh${again:+ -s --$again}
 
 If macOS offers to install "Command Line Developer Tools", say yes.
 EOF

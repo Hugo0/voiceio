@@ -138,7 +138,8 @@ def check_health(p: plat.Platform | None = None) -> HealthReport:
     report.whisper_device, gpu = _whisper_gpu()
     if gpu:
         report.warnings.append(gpu)
-    if kde := _kde_input_method_warning(report.platform):
+    others = any(b.ok for b in report.typer_backends if b.name not in ("ibus", "clipboard"))
+    if kde := _kde_input_method_warning(report.platform, can_type=others):
         report.warnings.append(kde)
     if dead := _unused_keyboard_access(report):
         report.warnings.append(dead)
@@ -201,11 +202,13 @@ def kde_lacks_ibus(p: plat.Platform, kwinrc: Path | None = None) -> bool:
     return not any(k.startswith("inputmethod") and "ibus" in v.lower() for k, v in section.items())
 
 
-def _kde_input_method_warning(p: plat.Platform, kwinrc: Path | None = None) -> str:
+def _kde_input_method_warning(p: plat.Platform, kwinrc: Path | None = None, *, can_type: bool = False) -> str:
     if not kde_lacks_ibus(p, kwinrc):
         return ""
-    return ("KDE isn't using IBus as its Wayland input method, so there's no live preview, and without "
-            f"ydotool voiceio can't type at all. {KDE_IBUS_STEPS}")
+    if can_type and p.input_method == "fcitx":     # fcitx5 has the preview too
+        return ""
+    lost = "there's no live preview" if can_type else "voiceio can't type into apps"
+    return f"KDE isn't using IBus as its Wayland input method, so {lost}. {KDE_IBUS_STEPS}"
 
 
 def _gpu_libs_warning() -> str:

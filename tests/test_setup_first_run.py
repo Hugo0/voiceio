@@ -84,13 +84,38 @@ def test_noninteractive_setup_does_not_either(cfg_paths, monkeypatch, answers, s
 
 def test_a_shortcut_nobody_set_up_is_not_tested(monkeypatch, desktop, capsys):
     desktop("KDE")
-    monkeypatch.setattr(steps, "_test_hotkey", lambda *a: pytest.fail("tested"))
+    monkeypatch.setattr(steps, "_test_hotkey", lambda *a: True)
+    ready = []
+    monkeypatch.setattr(steps, "_ask_yn", lambda q, default=True: bool(ready))
     state = _state(is_linux=True)
     state.backend = "socket"
     steps._setup_desktop_shortcut(state)
     out = capsys.readouterr().out
     assert "Add New → Command or Script" in out and "hyprland" not in out
     assert steps._verify_hotkey(state) is False
+    ready.append(1)     # made in an earlier run
+    assert steps._verify_hotkey(state) is True
+
+
+@pytest.mark.parametrize("key, default, answer", [
+    ("n", True, False), ("N", True, False), ("y", False, True), ("x", False, False)])
+def test_yes_no_takes_the_letters(monkeypatch, key, default, answer):
+    """A typed "n" was ignored, and Enter then said yes."""
+    from voiceio.setup import ui
+
+    def loop(menu):
+        menu.handle_key(key)
+        return menu.selected
+    monkeypatch.setattr(ui, "_menu_loop_unix", loop)
+    monkeypatch.setattr(ui, "_menu_loop_win", loop)
+    assert ui._ask_yn("Sure?", default) is answer
+
+
+def test_the_keyboard_rule_needs_a_clear_yes(monkeypatch, desktop, evdev):
+    desktop("KDE")
+    monkeypatch.setattr(steps, "_ask_yn", lambda q, default=True: default)    # just Enter
+    steps._select_output_backend(_state())
+    assert not evdev.ran
 
 
 def test_on_a_mac_the_terminal_cannot_test_the_shortcut(monkeypatch):
@@ -116,14 +141,23 @@ def test_kde_without_ibus_is_said_in_setup_and_at_the_end(monkeypatch, desktop, 
     assert "Virtual Keyboard" in out and "You're ready" not in out
 
 
+@pytest.mark.parametrize("other, asked", [("fcitx-bridge", False), ("ydotool", False), ("clipboard", True)])
+def test_kde_that_can_type_another_way_is_left_alone(monkeypatch, other, asked):
+    monkeypatch.setattr("voiceio.platform.detect", lambda: KDE)
+    monkeypatch.setattr("voiceio.typers.chain.resolve", lambda p: [
+        ("ibus", None, ProbeResult(ok=True)), (other, None, ProbeResult(ok=True))])
+    assert bool(steps._kde_needs_ibus()) is asked
+
+
 # ── the last screen ──────────────────────────────────────────────────────
 
 @pytest.fixture
 def wizard(monkeypatch):
     """run_wizard with every step stubbed; returns what it printed at the end."""
-    def run(*, service=True, hotkey=True, app_missing="", selftest=None):
+    def run(*, service=True, hotkey=True, app_missing="", permissions=(), selftest=None, autostart=True):
         state = _state(is_linux=True)
-        state.autostart, state.app_missing = True, app_missing
+        state.autostart, state.app_missing = autostart, app_missing
+        state.app_permissions = list(permissions)
         if not hotkey:
             state.problems.append("The shortcut ctrl+alt+v didn't answer.")
         for name in ("_refuse_ephemeral_env", "_preflight_deps", "_step_system_check", "_step_language",
@@ -155,9 +189,27 @@ def test_never_ready_when_something_failed(wizard, capsys, kw, said):
 
 
 def test_a_mac_without_permissions_is_told_what_to_click(wizard, capsys):
-    wizard(app_missing="Accessibility")
+    wizard(app_missing="x", permissions=["Accessibility", "Input Monitoring"])
     out = capsys.readouterr().out
-    assert "Input Monitoring" in out and "voiceio service restart" in out and "You're ready" not in out
+    assert "Accessibility and under Input Monitoring" in out and "voiceio service restart" in out
+    assert "macOS asks for the microphone" in out and "You're ready" not in out
+
+
+def test_a_mac_that_denied_the_microphone_is_sent_there(wizard, capsys):
+    wizard(app_missing="x", permissions=["Microphone"])
+    out = capsys.readouterr().out
+    assert "under Microphone" in out and "Accessibility" not in out and "macOS asks" not in out
+
+
+def test_a_mac_whose_app_was_not_built_is_told_why(wizard, capsys):
+    wizard(app_missing="voiceio.app: no compiler.\n  Run 'voiceio service install'.")
+    out = capsys.readouterr().out
+    assert "no compiler" in out and "service install" in out and "You're ready" not in out
+
+
+def test_without_a_service_the_start_command_is_named(wizard, capsys):
+    wizard(hotkey=False, autostart=False)
+    assert "voiceio run" in capsys.readouterr().out
 
 
 # ── the questions ────────────────────────────────────────────────────────
@@ -173,7 +225,8 @@ def test_extras_are_one_question(monkeypatch):
 
 def test_running_setup_again_keeps_the_extras(cfg_paths, monkeypatch):  # noqa: F811
     config.secure_write(cfg_paths, "[tts]\nenabled = false\nspeed = 1.3\n[llm]\nenabled = true\nmodel = \"phi3\"\n"
-                        "[feedback]\nsound_enabled = false\n[commands]\nenabled = false\n")
+                        "[feedback]\nsound_enabled = false\n[commands]\nenabled = false\n"
+                        '[output]\nmethod = "clipboard"\nstreaming = false\nvoice_input_prefix = "[voice]\\n"\n')
     state = steps.SetupState(cur=config.load(cfg_paths), checks=dict(_LINUX_CHECKS))
     monkeypatch.setattr(steps, "_ask_choice", lambda options, default=0: 0)
     steps._step_extras(state)
@@ -182,6 +235,28 @@ def test_running_setup_again_keeps_the_extras(cfg_paths, monkeypatch):  # noqa: 
     now = config.load(cfg_paths)
     assert not now.tts.enabled and now.tts.speed == 1.3 and now.llm.enabled and now.llm.model == "phi3"
     assert not now.feedback.sound_enabled and not now.commands.enabled
+    assert now.output.method == "clipboard" and not now.output.streaming
+    assert now.output.voice_input_prefix == "[voice]\n"
+
+
+def test_any_text_and_nested_table_survives_the_writer():
+    import tomllib
+
+    from voiceio.setup.configfile import _dump_toml
+    cfg = {"output": {"a": "l1\nl2\t\"q\" \\ \x7f \x01 é"}, "mine": {"deep": {"a b": 1, "c": ["x\n"]}}}
+    assert tomllib.loads(_dump_toml(cfg)) == cfg
+
+
+@pytest.mark.parametrize("on, kept", [(False, False), (True, True)])
+def test_a_tray_switched_off_stays_off(cfg_paths, monkeypatch, on, kept):  # noqa: F811
+    config.secure_write(cfg_paths, f"[tray]\nenabled = {str(on).lower()}\n")
+    monkeypatch.setattr(steps, "_check_system", lambda: dict(_LINUX_CHECKS))
+    for name in ("_print_capability_checks", "_ensure_cli_commands", "_require_mic_and_typer"):
+        monkeypatch.setattr(steps, name, lambda *a: None)
+    monkeypatch.setattr(steps, "_print_tray_check", lambda: True)
+    state = steps.SetupState(cur=config.load(cfg_paths))
+    steps._step_system_check(state)
+    assert state.tray_ok is kept
 
 
 # ── the download ─────────────────────────────────────────────────────────
@@ -212,12 +287,25 @@ def test_a_failed_download_says_what_to_do(monkeypatch, capsys):
 # ── doctor ───────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("before, after", [("socket", "auto"), ("evdev", "evdev")])
-def test_doctor_unpins_the_socket_once_the_keyboard_can_be_read(cfg_paths, before, after, capsys):  # noqa: F811
+def test_doctor_unpins_the_socket_once_the_keyboard_can_be_read(cfg_paths, monkeypatch, before, after, capsys):  # noqa: F811
     from voiceio.cli import doctor
+    monkeypatch.setattr("builtins.input", lambda *a: "")
     config.secure_write(cfg_paths, f'[hotkey]\nbackend = "{before}"\n')
     doctor._use_keyboard_access()
     assert config.load(cfg_paths).hotkey.backend == after
     assert "voiceio service restart" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("text, answer", [
+    ('[hotkey]\nbackend = "socket"\n', "n"),         # their own choice
+    ('hotkey.backend = "socket"\n', "y"),            # a layout the writer can't edit
+])
+def test_doctor_leaves_the_config_alone_otherwise(cfg_paths, monkeypatch, capsys, text, answer):  # noqa: F811
+    from voiceio.cli import doctor
+    monkeypatch.setattr("builtins.input", lambda *a: answer)
+    config.secure_write(cfg_paths, text)
+    doctor._use_keyboard_access()
+    assert cfg_paths.read_text() == text and "auto" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("name, backend, ok, warned", [

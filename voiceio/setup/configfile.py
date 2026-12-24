@@ -1,12 +1,16 @@
 """Merge-preserving config.toml writer used by both setup paths."""
 from __future__ import annotations
 
+import json
+import tomllib
+
 from voiceio.config import CONFIG_DIR, CONFIG_PATH, private_dir
 from voiceio.ui import DIM, GREEN, RESET
 
 
 def _toml_escape(s: str) -> str:
-    return s.replace("\\", "\\\\").replace('"', '\\"')
+    # TOML's basic strings share JSON's escapes, and forbid DEL.
+    return json.dumps(s, ensure_ascii=False)[1:-1].replace("\x7f", "\\u007f")
 
 
 def _toml_value(v) -> str:
@@ -18,6 +22,8 @@ def _toml_value(v) -> str:
         return f'"{_toml_escape(v)}"'
     if isinstance(v, list):
         return "[" + ", ".join(_toml_value(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{ " + ", ".join(f'"{_toml_escape(k)}" = {_toml_value(x)}' for k, x in v.items()) + " }"
     # Unknown scalar types round-trip as their string form.
     return f'"{_toml_escape(str(v))}"'
 
@@ -45,7 +51,6 @@ def _dump_toml(data: dict) -> str:
 
 def _load_raw_config() -> dict:
     """Load the existing config.toml as a raw nested dict (empty if absent)."""
-    import tomllib
     try:
         with open(CONFIG_PATH, "rb") as f:
             return tomllib.load(f)
@@ -128,6 +133,8 @@ def _write_config(
 
     # May hold a cloud API key: written 0600 from the first byte.
     from voiceio.config import secure_write
-    secure_write(CONFIG_PATH, _dump_toml(cfg))
+    text = _dump_toml(cfg)
+    tomllib.loads(text)     # never leave a file the daemon can't parse
+    secure_write(CONFIG_PATH, text)
     if not quiet:
         print(f"\n  {GREEN}✓{RESET} Config saved to {DIM}{CONFIG_PATH}{RESET}")

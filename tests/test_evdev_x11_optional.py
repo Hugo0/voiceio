@@ -151,13 +151,18 @@ def test_setup_shows_evdev_optional_on_x11(capsys):
     assert "✗" not in line and "doctor --fix" not in line
 
 
-def test_setup_keeps_evdev_hint_on_wayland(capsys, monkeypatch):
+@pytest.mark.parametrize("nixos, desktop, said", [
+    (False, "KDE", "step 4 asks you"), (False, "ubuntu:GNOME", "GNOME will handle it"),
+    (True, "KDE", "Keyboard access (evdev)"),   # its rule goes in the system's config
+])
+def test_setup_says_who_grants_keyboard_access_on_wayland(capsys, monkeypatch, nixos, desktop, said):
     from voiceio.setup import steps
-    monkeypatch.setattr("voiceio.platform.is_nixos", lambda: False)
+    monkeypatch.setattr("voiceio.platform.is_nixos", lambda: nixos)
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", desktop)
     steps._print_capability_checks(dict(_CHECKS, display="wayland", pynput=False,
                                         evdev_optional=False))
-    line = next(ln for ln in capsys.readouterr().out.splitlines() if "evdev" in ln)
-    assert "✗" in line and "doctor --fix" in line
+    line = next(ln for ln in capsys.readouterr().out.splitlines() if "eyboard" in ln)
+    assert said in line and ("✗" in line) == nixos
 
 
 def test_check_system_detects_pynput_on_startx_x11(monkeypatch):

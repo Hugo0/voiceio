@@ -55,10 +55,9 @@ _LONGER_THAN_ABBREVIATIONS = 6
 
 
 def _not_an_ending(word: str) -> bool:
-    """The word before a "." is an abbreviation, an initial ("T. rex") or a
-    dotted name, not a sentence's last word."""
-    return "." in word or word.lower() in _ABBREVIATIONS or (
-        len(word) == 1 and word.isalpha() and word != "I")
+    """The word before a "." is an abbreviation or a dotted name, not a
+    sentence's last word."""
+    return "." in word or word.lower() in _ABBREVIATIONS
 
 
 def is_english(text: str, language: str) -> bool:
@@ -72,8 +71,8 @@ def is_english(text: str, language: str) -> bool:
 def _keeps_space_before_marks(text: str, language: str) -> bool:
     """"Ça va ?" is right in French."""
     if language in ("", "auto") and re.search(r"\s[?!:;]", text):
-        from voiceio import guard
-        return guard.language_of(text, "auto") is guard.LANGUAGES["fr"]
+        from voiceio.wordfreq import reads_as_french
+        return reads_as_french(text)
     return language == "fr"
 
 

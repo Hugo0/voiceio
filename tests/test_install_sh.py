@@ -626,3 +626,5 @@ def test_a_mac_without_uv_gets_two_steps_and_no_linux_words(env):
     out = r.stdout + r.stderr
     assert "astral.sh/uv/install.sh" in out and "voiceio.dev/install.sh" in out
     assert "apt" not in out and "pipx" not in out
+    r = env("unknown", args=("--version", "v1.33.0"), extra={"VOICEIO_UNAME_S": "Darwin", "VOICEIO_UNAME_M": "arm64"})
+    assert "install.sh | sh -s -- --version v1.33.0" in r.stdout

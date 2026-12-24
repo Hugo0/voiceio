@@ -119,7 +119,7 @@ def _ask_yn(prompt: str, default: bool = True) -> bool:
     options = [("Yes",), ("No",)]
     default_idx = 0 if default else 1
     print(f"  {CYAN}›{RESET} {prompt}\n")
-    idx = _ask_choice(options, default=default_idx)
+    idx = _ask_choice(options, default=default_idx, keys={"y": 0, "n": 1})
     return idx == 0
 
 
@@ -131,6 +131,7 @@ class _MenuRenderer:
     def __init__(self, options: list[tuple[str, ...]], selected: int = 0):
         self.options = options
         self.selected = selected
+        self.keys: dict[str, int] = {}
         self.n = len(options)
         try:
             self.cols = os.get_terminal_size().columns
@@ -177,7 +178,9 @@ class _MenuRenderer:
 
     def handle_key(self, key: str) -> str | None:
         """Process a key name. Returns 'done' on enter, None otherwise."""
-        if key in ("up", "w", "k"):
+        if key.lower() in self.keys:
+            self.selected = self.keys[key.lower()]
+        elif key in ("up", "w", "k"):
             self.selected = (self.selected - 1) % self.n
         elif key in ("down", "s", "j"):
             self.selected = (self.selected + 1) % self.n
@@ -202,12 +205,15 @@ class _MenuRenderer:
         return self.selected
 
 
-def _ask_choice(options: list[tuple[str, ...]], default: int = 0) -> int:
-    """Interactive choice with arrow keys, w/s, j/k navigation. Enter to confirm."""
+def _ask_choice(options: list[tuple[str, ...]], default: int = 0,
+                keys: dict[str, int] | None = None) -> int:
+    """Interactive choice with arrow keys, w/s, j/k navigation. Enter to confirm.
+    `keys` select an option by its letter."""
     import atexit
     atexit.register(lambda: sys.stdout.write("\033[?25h"))
 
     menu = _MenuRenderer(options, default)
+    menu.keys = keys or {}
     sys.stdout.write("\033[?25l")
     menu.draw()
 

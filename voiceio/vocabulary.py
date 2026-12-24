@@ -322,12 +322,14 @@ _TWO_EDITS_FROM = 7
 # Names keep one form here (but for an "s"). Elsewhere the end of a name is
 # grammar: "Otwórz Grafanę" is right, with "Grafana" in the list.
 _NAMES_KEEP_THEIR_FORM = frozenset({"en", "de", "fr", "es", "it", "pt", "nl"})
-_ENDING = 2
+_ENDING, _LONG_ENDING, _LONG_NAME = 2, 3, 9       # "Korpelainen", "Korpelaisen"
 
 
 def _same_stem(word: str, term: str) -> bool:
     """Different in nothing but the ending."""
-    return len(os.path.commonprefix((word, term))) >= max(len(word), len(term)) - _ENDING
+    longer = max(len(word), len(term))
+    return len(os.path.commonprefix((word, term))) >= longer - (
+        _LONG_ENDING if longer >= _LONG_NAME else _ENDING)
 
 
 class NearMisses:

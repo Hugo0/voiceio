@@ -316,10 +316,24 @@ def _hears_keys(report) -> bool:
 
 def _use_keyboard_access() -> None:
     """Up to 1.33 setup wrote down "socket" where voiceio couldn't read the
-    keyboard. Now that it can, that would keep the shortcut dead."""
+    keyboard. Now that it can, that would keep the shortcut dead. Asked,
+    because it can also be the user's own choice."""
     from voiceio import config
-    if config.load().hotkey.backend == "socket":
-        config.set_value("hotkey", "backend", "auto")
+    cfg = config.load()
+    if cfg.hotkey.backend == "socket":
+        print('\nYour config says to wait for `voiceio toggle` only (hotkey.backend = "socket").')
+        try:
+            answer = input(f"  Let voiceio listen for {cfg.hotkey.key} itself? [Y/n] ").strip().lower()
+        except EOFError:
+            answer = "n"
+        if answer not in ("", "y", "yes"):
+            print("  Left as it is. To change it later: voiceio config set hotkey.backend auto")
+            return
+        try:
+            config.set_value("hotkey", "backend", "auto")
+        except (OSError, ValueError):   # TOMLDecodeError: a layout set_value can't edit
+            print(f'  Could not change it. In {config.CONFIG_PATH}, set the hotkey backend to "auto".')
+            return
     print("\nvoiceio can hear your shortcut now. Last step: voiceio service restart")
 
 

@@ -292,11 +292,14 @@ def convert_numbers(text: str, language: str = "en") -> str:
     or first–ninth is left as a word.
     Only processes English. Other languages pass through unchanged.
     """
-    from voiceio.postprocess import is_english
-    if not text or not is_english(text, language):    # "ten dom" is "this house" in Polish
+    if not text or language not in ("en", "auto", ""):
         return text
 
     words = text.split()
+    for word in {w.strip(".,;:!?").lower() for w in words} & {"ten", "eleven"}:
+        from voiceio.wordfreq import is_the_english_word
+        if not is_the_english_word(word, text, language):
+            return text
     result: list[str] = []
     i = 0
 
@@ -464,6 +467,8 @@ def convert_numbers(text: str, language: str = "en") -> str:
         result.append(words[i])
         i += 1
 
+    if result == words:
+        return text     # its line breaks and special spaces too
     return " ".join(result)
 
 

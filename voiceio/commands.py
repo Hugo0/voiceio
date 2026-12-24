@@ -4,7 +4,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from voiceio.postprocess import close_up, is_english
+from voiceio.postprocess import close_up
+from voiceio.wordfreq import is_the_english_word
 
 _UNDO_SENTINEL = "__UNDO__"
 _FLAG_SENTINEL = "__FLAG__"
@@ -139,7 +140,6 @@ class CommandProcessor:
         words = text.split()
         result: list[str] = []
         replaced = False
-        english: bool | None = None     # asked only when it matters
         i = 0
 
         while i < len(words):
@@ -151,11 +151,8 @@ class CommandProcessor:
                     replacement = self._commands[key]
                     if replacement in _PUNCTUATION and _used_as_noun(words, i, length):
                         continue
-                    if key in _ENGLISH_ONLY:
-                        if english is None:
-                            english = is_english(text, language)
-                        if not english:
-                            continue
+                    if key in _ENGLISH_ONLY and not is_the_english_word(key[0], text, language):
+                        continue
                     if replacement == _UNDO_SENTINEL:
                         return ParsedCommands(_normalize_spacing(" ".join(result), language), undo=True)
                     if replacement == _FLAG_SENTINEL:

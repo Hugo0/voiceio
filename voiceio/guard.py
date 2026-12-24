@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import difflib
 import functools
+import itertools
 import logging
 import re
 from collections import Counter
@@ -594,10 +595,29 @@ def _is_negation(word: str, lang: Language) -> bool:
 
 
 def _not_prefix_changed(said: list[str], wrote: list[str], prefix: str) -> bool:
-    """"nechci" became "chci", or the other way round."""
-    was, now = Counter(said), Counter(wrote)
-    gone, new = was - now, now - was
-    return any(w.startswith(prefix) and w[len(prefix):] in b for a, b in ((gone, new), (new, gone)) for w in a)
+    """"nechci" became "chci", the other way round, or they changed places.
+    What is only gone is for the other rules to judge."""
+    for stem in {w[len(prefix):] for w in (*said, *wrote) if w.startswith(prefix)} - {""}:
+        pair = (stem, prefix + stem)
+        was, now = ([w for w, _ in itertools.groupby(w for w in words if w in pair)] for words in (said, wrote))
+        rest = iter(was)
+        if not all(w in rest for w in now):
+            return True
+    return False
+
+
+def _unknown_not_changed(said: str, was: list[str], now: list[str]) -> bool:
+    """With the language left to "auto" and no table that fits the text: did
+    any language's "not" come or go?"""
+    from voiceio.wordfreq import reads_as_english
+    if reads_as_english(said):
+        return False
+    best = language_of(said, "auto")
+    known = sum(w in best.common or w in best.negations for w in was)
+    if best is not LANGUAGES["en"] and best.common and known >= 0.3 * len(was):
+        return False
+    every = frozenset().union(*(lang.negations for lang in LANGUAGES.values()))
+    return [w for w in was if w in every] != [w for w in now if w in every] or _not_prefix_changed(was, now, "ne")
 
 
 def _negations(toks: list[Token], lang: Language) -> list[int]:
@@ -923,6 +943,8 @@ def _check(said: str, wrote: str, mode: str, language: str, known: frozenset[str
     reason = _changed_facts(a, b, items, lang, known)
     if reason:
         return reason
+    if language == "auto" and _unknown_not_changed(said, [t.word for t in a], [t.word for t in b]):
+        return "negation"
     if mode == "ramble":
         if "?" in said and "?" not in wrote and not re.search(r"\b(right|you know)\?\s*$", said):
             return "answered"
