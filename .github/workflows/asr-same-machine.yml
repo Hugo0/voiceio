@@ -44,41 +44,13 @@ jobs:
         env: { SHERPA_ONNX_MAKE_ARGS: "-j4" }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: wheel, path: wheel, retention-days: 3 }
-  accuracy:
+  same-machine:   # which CPU a runner has changes int8 results: log it, compare within one machine
     needs: [data, requant, wheel]
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: 13
-      matrix:
-        arm: [v2, v2@2, v2-fixed, v3, v3@2, ultra, ultra-fixed, redux, unified, unified-fixed, unified-s240,
-              unified-s560, unified-s1120, p110m, p110m-fixed, nemo-en-stream, nemotron35, moonshine-tiny,
-              moonshine-small, moonshine-medium, whisper-small, cohere-torch, cohere-verbatim, cohere-onnx-int8,
-              qwen3, rumble2, nemotron35-eu, sensevoice, x-asr, omni300, gigaam4, haas-ja, gigaam-multi, granite]
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with: { python-version: "3.12" }
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with: { path: art }
-      - run: asrbench/setup.sh ${{ matrix.arm }}
-      - run: python asrbench/hotword_check.py
-        if: matrix.arm == 'unified-s560'
-      - run: python asrbench/accuracy.py "${{ matrix.arm }}" data results $(cat asrbench/LIMIT)
-        env: { ASR_REQUANT: "${{ github.workspace }}/requant" }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with: { name: "acc-${{ matrix.arm }}", path: results, retention-days: 7 }
-  latency:
-    needs: [data, requant, wheel]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 350
-    strategy:
-      fail-fast: false
-      matrix: { machine: [1, 2, 3] }
+      matrix: { machine: [1, 2, 3, 4, 5, 6, 7, 8] }
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -86,11 +58,12 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { path: art }
       - run: |
-          lscpu | grep -E "Model name|^CPU\(s\)|Thread|Flags" | cut -c1-2000; free -g; df -h
           asrbench/setup.sh latency
-          lscpu | grep "Model name" > results/cpu-${{ matrix.machine }}.txt
-      - run: python asrbench/latency.py data results/latency-${{ matrix.machine }}.jsonl $(cat asrbench/ROUNDS) $(cat asrbench/LATENCY_ARMS)
-        env: { ASR_REQUANT: "${{ github.workspace }}/requant", ASR_THREADS: "2" }
+          lscpu | grep "Model name" > results/cpu.txt
+          grep -oE "avx512_vnni|avx_vnni|avx512_bf16|amx_int8" /proc/cpuinfo | sort -u >> results/cpu.txt
+          cat results/cpu.txt
+      - run: asrbench/same_machine.sh
+        env: { ASR_REQUANT: "${{ github.workspace }}/requant" }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
-        with: { name: "lat-${{ matrix.machine }}", path: results, retention-days: 7 }
+        with: { name: "same-${{ matrix.machine }}", path: results, retention-days: 7 }

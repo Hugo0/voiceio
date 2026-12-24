@@ -1,0 +1,23 @@
+#!/bin/bash
+# Every key arm on this one machine, one after the other: SETS picks the clips.
+EN="test-clean test-other noisy-5db fleurs-en names"
+EU="fleurs-de fleurs-fr fleurs-es fleurs-pl"
+WORLD="fleurs-zh fleurs-ja fleurs-ko fleurs-ar fleurs-vi fleurs-hi"
+run() { echo "== $1"; SETS="$2" PYTHONPATH="$3" python asrbench/accuracy.py "$1" data results 0 || echo "ARM FAILED $1"; }
+run v2 "$EN"
+run granite "$EN $EU fleurs-ja"
+run granite-beam2 "$EN"
+run granite-beam3 "names"
+run p110m-fixed "$EN"
+run p110m "$EN"
+run ultra-fixed "$EN $EU"
+run v3 "$EN $EU"
+run cohere-torch "$EN $EU $WORLD"
+run cohere-onnx-int8 "$EN $EU $WORLD" "$PWD/master"
+run rumble2 "$EN $WORLD"
+run v2-fixed "$EN"
+run cohere-f32 "test-clean fleurs-de fleurs-ja"
+run sensevoice "fleurs-zh fleurs-ja fleurs-ko"
+run gigaam-multi "fleurs-en $EU"
+run qwen3 "fleurs-en $WORLD"
+run unified-fixed "$EN"

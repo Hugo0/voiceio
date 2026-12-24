@@ -1,6 +1,7 @@
 """python accuracy.py ARM DATA OUT LIMIT: decode every set of the arm, one JSON
 line a clip. LIMIT 0 means all clips; otherwise a smoke test that prints text."""
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -10,7 +11,7 @@ import soundfile as sf
 from arms import arm
 
 BIASED = ("v2 v2-fixed v3 ultra ultra-fixed redux unified unified-fixed p110m p110m-fixed nemo-en-stream "
-          "nemotron35 moonshine-tiny moonshine-small moonshine-medium whisper-small cohere-torch qwen3 rumble2").split()
+          "nemotron35 moonshine-tiny moonshine-small moonshine-medium whisper-small cohere-torch cohere-f32 qwen3 rumble2 granite-beam2 granite-beam3").split()
 
 name, data, out, limit = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), int(sys.argv[4])
 a = arm(name)
@@ -19,7 +20,8 @@ a.load()
 out.mkdir(parents=True, exist_ok=True)
 failed = []
 with open(out / f"{name}.jsonl", "w") as f:
-    for s in a.sets:
+    only = os.environ.get("SETS", "").split()
+    for s in a.sets if not only else [x for x in a.sets if x in only]:
         rows = [json.loads(x) for x in open(data / s / "refs.jsonl")]
         passes = [(s, ())]
         if s == "names" and name.split("@")[0] in BIASED:

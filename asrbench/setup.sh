@@ -16,7 +16,8 @@ case "$1" in
   latency)
     pip install -q $TORCH
     pip install -q transformers==5.27.1 sentencepiece "protobuf>=4.25" faster-whisper==1.2.1 moonshine-voice==0.1.6 onnx==1.23.2 \
-      onnxruntime==1.31.1 "onnx-asr[cpu,hub]==0.13.0" ;;
+      onnxruntime==1.31.1 "onnx-asr[cpu,hub]==0.13.0"
+    if [ -d art/wheel ]; then pip install -q --no-deps --target master art/wheel/*.whl; fi ;;
 esac
 pip list 2>/dev/null | grep -iE "sherpa|onnx|torch|transformers|whisper|moonshine|ctranslate" || true
 df -h / | tail -1

@@ -275,8 +275,8 @@ class Whisper:
 class Cohere:
     """voiceio's [cohere] decoder: PyTorch, bf16 or int8 as it picks for the CPU."""
 
-    def __init__(self, mode="clean"):
-        self.mode = mode
+    def __init__(self, mode="clean", compute="int8"):
+        self.mode, self.compute = mode, compute
 
     def prepare(self):
         from huggingface_hub import snapshot_download
@@ -289,7 +289,7 @@ class Cohere:
         if self.dec is not None:
             self.dec.close()
         self.dec = CohereDecoder("CohereLabs/cohere-transcribe-2.0-nano", language=lang,
-                                 transcript_mode=self.mode, compute_type="int8", threads=THREADS)
+                                 transcript_mode=self.mode, compute_type=self.compute, threads=THREADS)
         self.lang = lang
         print("cohere dtype", self.dec._dtype, flush=True)
 
@@ -411,6 +411,7 @@ class GigaMulti:
 
 
 class Granite:
+    beam = None      # a number: beam search with that name bonus
     """Granite Speech 5.0 470M TurboCTC: community int8 export, features from
     transformers (PyTorch, only for the bench), greedy CTC."""
     REPO, REV = "qwertz92/granite-speech-5.0-470m-turboctc-multilingual-onnx", "208430c2b4f47a7211e6984fbee9f790fac92e60"
@@ -435,10 +436,27 @@ class Granite:
         for c in chunks30(pcm):
             x = self.fe(c, sampling_rate=RATE, return_tensors="pt")
             feats = np.asarray(x["input_features"], np.float32)
-            ids = self.s.run(None, {"input_features": feats})[0][0].argmax(-1)
-            keep = [int(t) for i, t in enumerate(ids) if t and (i == 0 or t != ids[i - 1])]
+            logits = self.s.run(None, {"input_features": feats})[0][0]
+            if self.beam is None:
+                ids = logits.argmax(-1)
+                keep = [int(t) for i, t in enumerate(ids) if t and (i == 0 or t != ids[i - 1])]
+            else:
+                from ctc_bias import beam_search, build_trie
+                if names != getattr(self, "names", None):
+                    enc = lambda n: self.tok(n, add_special_tokens=False)["input_ids"]   # noqa: E731
+                    self.names, self.trie = names, build_trie([enc(n) for n in names])
+                    print("trie sample", [(n, self.tok.convert_ids_to_tokens(enc(n))) for n in names[:3]], flush=True)
+                x = logits.astype(np.float64)
+                x -= x.max(-1, keepdims=True)
+                x -= np.log(np.exp(x).sum(-1, keepdims=True))
+                keep = beam_search(x, self.trie, self.beam)
             out.append(self.tok.decode(keep, skip_special_tokens=True).strip())
         return " ".join(out)
+
+
+class GraniteBeam(Granite):
+    def __init__(self, bonus):
+        self.beam = bonus
 
 
 def arm(name):
@@ -469,6 +487,8 @@ def arm(name):
         "sensevoice": lambda: (Simple("sensevoice"), fl("zh ja ko en")),
         "x-asr": lambda: (Simple("x-asr"), fl("zh en")), "omni300": lambda: (Simple("omni300"), WORLD),
         "gigaam-multi": lambda: (GigaMulti(), fl("en de fr es it nl pl pt ro ru")),
+        "granite-beam2": lambda: (GraniteBeam(2.0), EN), "granite-beam3": lambda: (GraniteBeam(3.0), EN),
+        "cohere-f32": lambda: (Cohere(compute="float32"), EN + COHERE),
         "granite": lambda: (Granite(), EN + fl("fr de es pt it ja")),
     }[name.split("@")[0]]
     a, a_sets = make()
