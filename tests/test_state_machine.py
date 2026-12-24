@@ -347,7 +347,7 @@ class TestWatchdogBackoffDoesNotStarveOtherChecks:
 
         vio.recorder.reopen_stream.assert_not_called()
         vio._idle_audio.tick.assert_called_once()
-        mock_tray.restart.assert_called_once_with(vio.on_hotkey)
+        mock_tray.restart.assert_called_once_with(vio.on_tray_click)
         mock_bubble.restart.assert_called_once_with()
         vio._typers.health_upkeep.assert_called_once()
         vio._ibus.health_tick.assert_called_once_with(True)
