@@ -27,7 +27,10 @@ def fresh_lookup():
 def _apple_silicon():
     if sys.platform != "darwin" or platform.machine() != "arm64":
         pytest.skip("CoreAudio on Apple silicon only")
-    pytest.importorskip("sounddevice")
+    try:
+        portaudio_mac.load_sounddevice()
+    except ImportError:
+        pytest.skip("no sounddevice")
 
 
 @pytest.mark.parametrize("system, machine, bundled, own", [
@@ -41,6 +44,7 @@ def test_homebrews_portaudio_is_passed_over(monkeypatch, tmp_path, system, machi
         "portaudio, other = find_library('portaudio'), find_library('c')\n")
     folder = tmp_path / "_sounddevice_data" / "portaudio-binaries"
     folder.mkdir(parents=True)
+    (folder.parent / "__init__.py").touch()     # so that the real one is not found
     if bundled:
         (folder / "libportaudio.dylib").touch()
     monkeypatch.syspath_prepend(str(tmp_path))

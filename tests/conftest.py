@@ -144,7 +144,8 @@ def _no_real_audio(monkeypatch, tmp_path):
     monkeypatch.setattr(audio_devices, "_before_restart", None)
     monkeypatch.setattr(audio_devices, "_shutting_down", False)
     try:
-        import sounddevice as sd
+        from voiceio.portaudio_mac import load_sounddevice
+        sd = load_sounddevice()
     except Exception:  # not installed, or PortAudioError: no sound server
         return
 
