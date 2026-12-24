@@ -96,12 +96,12 @@ def access_hint() -> str:
 
 # Keyboards that exist to inject keystrokes (ydotool's daemon): what they
 # type is voiceio's own output (a Ctrl+V paste), never a hotkey press.
-_INJECTOR_NAMES = ("ydotoold", "ydotool", "dotool")
+INJECTOR_NAMES = ("ydotoold", "ydotool", "dotool")
 
 
 def _is_injector(dev) -> bool:
     name = str(getattr(dev, "name", "") or "").lower()
-    return any(n in name for n in _INJECTOR_NAMES)
+    return any(n in name for n in INJECTOR_NAMES)
 
 
 def _accepts_at(fn) -> bool:
@@ -114,12 +114,12 @@ def _accepts_at(fn) -> bool:
 
 # Programs that remap keys send them on from a keyboard of their own. When an
 # injector is there too, its keys may come back through that one.
-_REMAPPER_NAMES = ("virtual", "keyd", "kanata", "kmonad", "xremap", "evremap", "input-remapper")
+REMAPPER_NAMES = ("virtual", "keyd", "kanata", "kmonad", "xremap", "evremap", "input-remapper")
 
 
 def _is_remapper(dev) -> bool:
     name = str(getattr(dev, "name", "") or "").lower()
-    return any(n in name for n in _REMAPPER_NAMES)
+    return any(n in name for n in REMAPPER_NAMES)
 
 
 _SHIFTS = {42, 54}
@@ -137,6 +137,18 @@ _HARMLESS = {
     116, 142, 143, 152,                         # power, sleep, wake, lock
     224, 225, 227, 228, 229, 230, 236, 237, 238, 246, 247,  # brightness, display, radio
 }
+
+
+def key_kind(code: int, held: set[int], is_hotkey: bool) -> str | None:
+    """What a key going down with `held` says about the user's text (see
+    activity.py): "typed", "chord", "other", or None for nothing."""
+    if code in _SHIFTS | _CHORD_MODS:
+        return None
+    if code in _HARMLESS or is_hotkey:
+        return "other"
+    if code in _LETTERS and held & _CTRLS and not held & (_CHORD_MODS - _CTRLS | _SHIFTS):
+        return "typed"      # Ctrl+V: an app's, hardly a desktop's shortcut
+    return "chord" if held & _CHORD_MODS or code in _F_KEYS else "typed"
 
 
 class _Combo:
@@ -168,16 +180,11 @@ class _Combo:
         return code == self._key and all(group & held for group in self._required)
 
     def kind(self, code: int, value: int, device: object = None) -> str | None:
-        """What the event just fed says about the user's text (see
-        activity.py): "typed", "chord", "other", or None for nothing."""
-        if value != self._DOWN or code in _SHIFTS | _CHORD_MODS:
+        """key_kind of the event just fed."""
+        if value != self._DOWN:
             return None
         held = self._pressed.get(device, set())
-        if code in _HARMLESS or any(c.matches(code, held) for c in list(self._all)):
-            return "other"
-        if code in _LETTERS and held & _CTRLS and not held & (_CHORD_MODS - _CTRLS | _SHIFTS):
-            return "typed"      # Ctrl+V: an app's, hardly a desktop's shortcut
-        return "chord" if held & _CHORD_MODS or code in _F_KEYS else "typed"
+        return key_kind(code, held, any(c.matches(code, held) for c in list(self._all)))
 
     def feed(self, code: int, value: int, now: float, device: object = None) -> str | None:
         pressed = self._pressed.setdefault(device, set())

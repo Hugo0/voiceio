@@ -4,9 +4,9 @@ the cursor. Only times are kept, never which key, and nothing is logged.
 A keystroke typer corrects by pressing BackSpace, counting on its own words
 being right before the cursor. A key of the user's in between makes that wrong,
 in the same window too: a letter, an arrow, a switch to another terminal pane.
-The evdev listener (Wayland) and pynput's on macOS report keys here; on X11 a
-listener can't tell them from the keys voiceio types itself. Clicks aren't seen
-at all: voiceio only reads keyboards.
+The evdev listener (Wayland), pynput's (macOS) and x11_keys.py report keys here,
+never the ones voiceio types itself. Clicks are seen on X11 only: elsewhere
+voiceio only reads keyboards.
 
 A chord or F key (Alt+D, Super+V, F9) may be a shortcut of the desktop's that runs
 `voiceio toggle`. It stays undecided for a moment: nothing is deleted then,

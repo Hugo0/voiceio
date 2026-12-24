@@ -108,7 +108,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y --no-install-recommends $pkgs
 
       - name: Install package
-        run: pip install -e .
+        run: pip install -e "${{ matrix.leg == 'x11' && '.[desktop,dev]' || '.' }}"
 
       - name: Let the test make a keyboard and listen to it
         if: matrix.leg == 'wayland'
@@ -124,6 +124,13 @@ jobs:
         env:
           PYTHON: python
         run: packaging/ci/typing-e2e.sh ${{ matrix.leg }}
+
+      - name: The user's own keys on X11
+        if: matrix.leg == 'x11'
+        shell: bash     # with pipefail
+        run: |
+          pytest tests/test_x11_keys.py -q -rs | tee /tmp/x11-keys.txt
+          ! grep -q skipped /tmp/x11-keys.txt
 
   lint:
     runs-on: ubuntu-latest

@@ -256,6 +256,39 @@ def run_key_cases(work: Path) -> list[bool]:
     return results
 
 
+def run_x11_watcher_case(work: Path) -> list[bool]:
+    """xdotool's own keys must not end corrections (the user's do:
+    tests/test_x11_keys.py)."""
+    from voiceio import platform as plat
+    from voiceio.config import Config
+    from voiceio.display import TypedText
+    from voiceio.hotkeys import activity
+    from voiceio.hotkeys.x11_keys import X11Keys
+    from voiceio.typers import chain, typer_options
+
+    wrong, right = "the red fax jumps", "the red fox jumps over"
+    out = work / "keys.txt"
+    proc = _start_target("x11", out)
+    watcher = X11Keys(lambda: ["ctrl+alt+v"])
+    try:
+        watcher.start()
+        display = TypedText(chain.select(plat.redetect(), "xdotool", **typer_options(Config())))
+        t0 = time.monotonic()
+        display.apply(wrong)
+        display.apply(wrong)
+        _read_until(out, wrong)
+        display.apply(right, final=True)
+        got = _read_until(out, right)
+        time.sleep(0.5)
+        alive, typed = watcher._thread.is_alive(), activity.typed_since(t0)
+    finally:
+        watcher.stop()
+        _stop_target(proc)
+    ok = got == right and alive and typed is False
+    print(f"{'PASS' if ok else 'FAIL'} x11/keys, only xdotool's: {got!r}, watching {alive}, typed {typed}")
+    return [ok]
+
+
 def main() -> int:
     if len(sys.argv) != 2 or sys.argv[1] not in ("x11", "wayland"):
         print(__doc__, file=sys.stderr)
@@ -294,9 +327,9 @@ def main() -> int:
         except Exception as e:  # noqa: BLE001 - report and run the next case
             print(f"FAIL {leg}/{backend or 'auto'}: {type(e).__name__}: {e}")
             results.append(False)
-    if leg == "wayland" and os.environ.get("TYPING_E2E_KEYS"):
+    if leg == "x11" or os.environ.get("TYPING_E2E_KEYS"):
         try:
-            results += run_key_cases(work)
+            results += run_x11_watcher_case(work) if leg == "x11" else run_key_cases(work)
         except Exception as e:  # noqa: BLE001
             print(f"FAIL {leg}/keys: {type(e).__name__}: {e}")
             results.append(False)

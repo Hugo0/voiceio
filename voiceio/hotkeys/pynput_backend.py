@@ -88,10 +88,12 @@ class PynputHotkey:
     # knows all of voiceio's hotkeys, (target, groups of modifiers) each.
     _started: ClassVar[list[PynputHotkey]] = []
     _combo: tuple = (None, ())
+    _combo_name = ""
+    _x11: ClassVar[object] = None     # x11_keys.X11Keys while any listener runs
 
     def _report_key(self, key, pressed_mods: set, groups: dict) -> None:
         """Tell activity.py about a key the user pressed. macOS only: there
-        pynput says which keys a program typed; on X11 it can't tell xdotool's."""
+        pynput says which keys a program typed (X11: x11_keys.py)."""
         reporter = next((hk for hk in list(self._started) if hk._listener.is_alive()), None)
         if reporter is not self:
             return
@@ -234,13 +236,31 @@ class PynputHotkey:
 
         self._cancel_pending = cancel_pending
         self._listener = keyboard.Listener(on_press=on_press, on_release=on_release_key)
+        self._combo_name = combo
         self._started.append(self)
+        if sys.platform == "linux":
+            self._watch_x11()
         _start_one_at_a_time(self._listener)
         log.info("Pynput hotkey listener started")
+
+    def _watch_x11(self) -> None:
+        if PynputHotkey._x11 is not None:
+            return
+        try:
+            from voiceio.hotkeys.x11_keys import X11Keys
+            watcher = X11Keys(lambda: [hk._combo_name for hk in list(self._started)])
+            watcher.start()
+            PynputHotkey._x11 = watcher
+        except Exception:   # noqa: BLE001 — only corrections are less careful then
+            log.debug("Not watching the user's own keys on X11", exc_info=True)
 
     def stop(self) -> None:
         if self in self._started:
             self._started.remove(self)
+        watcher = PynputHotkey._x11
+        if watcher is not None and not self._started:
+            PynputHotkey._x11 = None
+            watcher.stop()
         if hasattr(self, "_listener"):
             self._listener.stop()
         cancel = getattr(self, "_cancel_pending", None)
