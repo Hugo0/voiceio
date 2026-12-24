@@ -176,7 +176,7 @@ CATALOG: tuple[ModelInfo, ...] = (
     ModelInfo(COHERE_NANO_ONNX_INT8, "sherpa-onnx", "456M", "Apache-2.0", BiasMode.NONE,
               languages=",".join(sorted(COHERE_LANGUAGES)),
               notes="the int8 export of the above (0.95 GB on disk): faster, and as "
-                    "accurate as the PyTorch path in float32",
+                    "accurate as PyTorch in float32 (184 to 188 errors, 160 FLEURS clips, de fr ja en)",
               url=f"{_SHERPA_RELEASES}/sherpa-onnx-cohere-transcribe-2.0-nano-int8.tar.bz2",
               sha256="9ebcb7a6e2717f685111d515e39e872bc54e9c2bd45c2b16a52e8b619b9cafb3",
               size_mb=516,

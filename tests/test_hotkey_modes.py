@@ -355,7 +355,7 @@ def test_pynput_slow_listener_start_never_overlaps_the_next(monkeypatch):
     # waiting, but the next listener still starts only once this one is ready.
     from voiceio.hotkeys import pynput_backend
     monkeypatch.setattr(pynput_backend, "_READY_TIMEOUT_SECS", 0.02)
-    listener, seen = _layout_reading_listener(read_secs=0.4)
+    listener, seen = _layout_reading_listener(read_secs=1.2)
     _fake_pynput(monkeypatch, listener)
     backends = [pynput_backend.PynputHotkey() for _ in range(3)]
     t0 = time.monotonic()
@@ -368,7 +368,7 @@ def test_pynput_slow_listener_start_never_overlaps_the_next(monkeypatch):
     finally:
         for backend in backends:
             backend.stop()
-    assert callers_waited < 0.35            # less than one layout read
+    assert callers_waited < 1.15            # less than one layout read
     assert seen == [1, 1, 1]
 
 

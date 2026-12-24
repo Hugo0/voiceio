@@ -259,12 +259,13 @@ def _stays_float(name: str) -> bool:
             and any(p.startswith("feed_forward") for p in parts))
 
 
-def _quantize_linear_low_ram(model, torch):
+def _quantize_linear_low_ram(model, torch) -> tuple[object, bool]:
     """Quantize the `nn.Linear` layers to dynamic `qint8` one by one from `bfloat16`.
 
     Avoids materializing a full `float32` copy of the 456M model in RAM during
     startup (cuts peak RSS from ~3.5-4.3 GB down to ~2.5 GB so the decoder fits
-    comfortably inside 4 GB cgroup / low-RAM servers).
+    comfortably inside 4 GB cgroup / low-RAM servers). Returns the model and
+    whether it is int8 now.
     """
     import gc
 
@@ -274,11 +275,13 @@ def _quantize_linear_low_ram(model, torch):
     q_mod = getattr(getattr(q_ao, "nn", None), "quantized", None)
     q_lin_cls = getattr(getattr(q_mod, "dynamic", None), "Linear", None)
     q_cfg = getattr(getattr(q_ao, "quantization", None), "default_dynamic_qconfig", None)
-    if q_lin_cls is None or q_cfg is None or not any(_stays_float(n) for n, _ in model.named_modules()):
+    engine = getattr(getattr(getattr(torch, "backends", None), "quantized", None), "engine", "none")
+    if (q_lin_cls is None or q_cfg is None or engine == "none"
+            or not any(_stays_float(n) for n, _ in model.named_modules())):
         # Slow and right, rather than fast and wrong outside English.
-        log.warning("Cohere Transcribe runs in float32, which is slower: this PyTorch or "
-                    "transformers version has no int8 layers or names the model's layers differently")
-        return model.float()
+        log.warning("Cohere Transcribe runs in float32, which is slower: this PyTorch has no "
+                    "int8 layers, or this transformers version names the model's layers differently")
+        return model.float(), False
 
     for path, mod in model.named_modules():
         if not isinstance(mod, torch.nn.Linear) or _stays_float(path):
@@ -307,7 +310,7 @@ def _quantize_linear_low_ram(model, torch):
     _replace(model)
     gc.collect()
     memory.give_back()
-    return model
+    return model, True
 
 
 class CohereDecoder:
@@ -431,7 +434,7 @@ class CohereDecoder:
         if self._device != "cpu":
             model = model.to(self._device)
         elif quantize:
-            model = _quantize_linear_low_ram(model, torch)
+            model, quantize = _quantize_linear_low_ram(model, torch)
         self._model = model
         log.info(
             "Loaded Cohere Transcribe %s on %s (dtype=%s, int8=%s) in %.1fs",
@@ -464,7 +467,7 @@ class CohereDecoder:
         if device != "cpu":
             merged = merged.to(device)
         elif quantize:
-            merged = _quantize_linear_low_ram(merged, torch)
+            merged, quantize = _quantize_linear_low_ram(merged, torch)
         self._model = merged
         log.info(
             "Loaded & merged Cohere LoRA %s (base=%s) on %s (dtype=%s, int8=%s) in %.1fs",

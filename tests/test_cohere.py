@@ -95,7 +95,7 @@ def _install_fake_stack(monkeypatch, *, text: str = "hello world", cuda: bool = 
 
     def quantize(model, torch):
         state["quantized"] += 1
-        return model
+        return model, True
 
     fake_torch = types.ModuleType("torch")
     fake_torch.float32 = "float32"
@@ -276,6 +276,7 @@ def _int8_torch():
     dynamic = types.SimpleNamespace(Linear=_Int8)
     return types.SimpleNamespace(
         float32="float32", nn=types.SimpleNamespace(Linear=_Linear),
+        backends=types.SimpleNamespace(quantized=types.SimpleNamespace(engine="x86")),
         ao=types.SimpleNamespace(
             nn=types.SimpleNamespace(quantized=types.SimpleNamespace(dynamic=dynamic)),
             quantization=types.SimpleNamespace(default_dynamic_qconfig="dynamic")))
@@ -294,7 +295,8 @@ def test_int8_leaves_the_encoders_feed_forward_outputs_alone():
     # In int8 they cost little in English but broke every other language
     # (German 4.9 -> 12.3 % word errors, Japanese 3.7 -> 20.9 %).
     from voiceio.core.decoders import cohere
-    model = cohere._quantize_linear_low_ram(_speech_model(), _int8_torch())
+    model, int8 = cohere._quantize_linear_low_ram(_speech_model(), _int8_torch())
+    assert int8
     kinds = {n: m for n, m in model.named_modules() if isinstance(m, (_Linear, _Int8))}
     floats = {n for n, m in kinds.items() if isinstance(m, _Linear)}
     assert floats == {"model.encoder.layers.0.feed_forward1.down_proj",
@@ -303,15 +305,17 @@ def test_int8_leaves_the_encoders_feed_forward_outputs_alone():
     assert len(kinds) == 10
 
 
-@pytest.mark.parametrize("missing", ["layer names", "int8 layers"])
+@pytest.mark.parametrize("missing", ["layer names", "int8 layers", "engine"])
 def test_unknown_layers_run_in_float32_not_in_broken_int8(missing, caplog):
     from voiceio.core.decoders import cohere
     torch = _int8_torch()
     if missing == "int8 layers":
         torch.ao = None
-    model = cohere._quantize_linear_low_ram(
+    if missing == "engine":
+        torch.backends.quantized.engine = "none"
+    model, int8 = cohere._quantize_linear_low_ram(
         _speech_model(down="w2" if missing == "layer names" else "down_proj"), torch)
-    assert not any(isinstance(m, _Int8) for _, m in model.named_modules())
+    assert not int8 and not any(isinstance(m, _Int8) for _, m in model.named_modules())
     assert {m.weight.dtype for _, m in model.named_modules()} == {"float32"}
     assert "float32" in caplog.text
 

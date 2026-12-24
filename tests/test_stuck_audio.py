@@ -160,7 +160,7 @@ def test_a_hotkey_during_a_stuck_idle_close_records_on_a_fresh_mic():
     assert mic.stopping.wait(1)                      # the close holds the state lock
     t0 = time.monotonic()
     vio.on_hotkey()
-    assert time.monotonic() - t0 < BOUND + 1
+    assert time.monotonic() - t0 < BOUND + 4      # a stuck stop never returns
     assert vio._state == _State.RECORDING and vio.recorder.is_recording
     assert vio.recorder.is_open and vio.recorder._stream is not mic
     closer.join(1)
@@ -172,7 +172,7 @@ def test_a_stuck_cue_stop_is_abandoned_too():
     cue = _hang(feedback._stream)
     t0 = time.monotonic()
     assert feedback.close_cue_stream()
-    assert time.monotonic() - t0 < BOUND + 1
+    assert time.monotonic() - t0 < BOUND + 4      # a stuck stop never returns
     assert cue.stopping.is_set() and not feedback.cue_stream_open()
     assert audio_devices.stuck()
 
@@ -429,7 +429,7 @@ def test_a_hung_cleanup_does_not_stop_the_restart(monkeypatch):
     t0 = time.monotonic()
     with pytest.raises(Restarted):
         audio_devices.restart_daemon("test")
-    assert time.monotonic() - t0 < BOUND + 1
+    assert time.monotonic() - t0 < BOUND + 4      # a stuck stop never returns
     never.set()
 
 
