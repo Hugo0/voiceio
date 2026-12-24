@@ -92,7 +92,8 @@ def check_health(p: plat.Platform | None = None) -> HealthReport:
     # Check audio
     report.audio_reason = plat.audio_problem()
     if not report.audio_reason:
-        import sounddevice as _sd
+        from voiceio.portaudio_mac import load_sounddevice
+        _sd = load_sounddevice()
         try:
             _sd.query_devices(kind="input")
             report.audio_ok = True

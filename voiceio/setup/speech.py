@@ -360,10 +360,11 @@ class _DecodeFailed(Exception):
 
 def _listen(ctrl_c, model, language: str | None, device: str | None) -> str:
     import numpy as np
-    import sounddevice as sd
 
+    from voiceio.portaudio_mac import load_sounddevice
     from voiceio.postprocess import cleanup
 
+    sd = load_sounddevice()
     sample_rate = 16000
     chunk_secs = 0.5
     chunk_size = int(sample_rate * chunk_secs)

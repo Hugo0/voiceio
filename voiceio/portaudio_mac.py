@@ -24,16 +24,22 @@ The listener's address and the stream's AudioUnit fields are private to one
 build. ``detach()`` acts only when the listener's machine code is the code of
 the build it was checked against (sounddevice 0.5.6, arm64), whose code also
 reads the AudioUnit fields at the offsets used here. On any other build it does
-nothing. Delete this module once the bundled PortAudio includes #1175.
+nothing. sounddevice prefers a PortAudio it finds on the system, and
+Homebrew's is another build of the same 19.7, so ``load_sounddevice()`` makes
+it take the bundled one. Delete this module once that includes #1175.
 """
 from __future__ import annotations
 
 import ctypes
+import ctypes.util
 import functools
 import hashlib
+import importlib.util
 import logging
 import platform
 import sys
+import threading
+from pathlib import Path
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +54,33 @@ _UNIT_OFFSETS = (0x1A0, 0x1A8)
 _IS_RUNNING = 2001   # kAudioOutputUnitProperty_IsRunning
 
 
+_loading = threading.Lock()
+
+
+def _bundled() -> bool:
+    """Does sounddevice bring its own PortAudio? Its wheels for the Mac do."""
+    spec = importlib.util.find_spec("_sounddevice_data")
+    return any(Path(folder, "portaudio-binaries", "libportaudio.dylib").is_file()
+               for folder in (spec and spec.submodule_search_locations) or ())
+
+
+def load_sounddevice():
+    """The sounddevice module; on Apple silicon with the PortAudio it bundles.
+    Every import of it in voiceio goes through here: the first one decides."""
+    with _loading:
+        if ("sounddevice" in sys.modules or sys.platform != "darwin"
+                or platform.machine() != "arm64" or not _bundled()):
+            import sounddevice
+            return sounddevice
+        find = ctypes.util.find_library
+        ctypes.util.find_library = lambda name: None if "portaudio" in name else find(name)
+        try:
+            import sounddevice
+        finally:
+            ctypes.util.find_library = find
+        return sounddevice
+
+
 class _DlInfo(ctypes.Structure):
     _fields_ = [("dli_fname", ctypes.c_char_p), ("dli_fbase", ctypes.c_void_p),
                 ("dli_sname", ctypes.c_char_p), ("dli_saddr", ctypes.c_void_p)]
@@ -60,7 +93,7 @@ def _listener() -> int | None:
     if sys.platform != "darwin" or platform.machine() != "arm64":
         return None
     try:
-        import sounddevice
+        sounddevice = load_sounddevice()
         pa_initialize = ctypes.CDLL(sounddevice._libname).Pa_Initialize
         info = _DlInfo()
         if not ctypes.CDLL(None).dladdr(
@@ -95,7 +128,7 @@ def detach(stream: object) -> bool:
     listener = _listener()
     if listener is None:
         return False
-    import sounddevice
+    sounddevice = load_sounddevice()
     if not isinstance(stream, sounddevice._StreamBase):
         return False
     pa_stream = int(sounddevice._ffi.cast("uintptr_t", stream._ptr))

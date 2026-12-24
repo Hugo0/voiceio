@@ -1,5 +1,6 @@
 import socket
 import struct
+import tempfile
 
 import pytest
 
@@ -8,8 +9,16 @@ from voiceio.typers.base import TyperBackend
 
 
 @pytest.fixture
-def bridge(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+def run_dir(monkeypatch):
+    """Not tmp_path, which has the user's name in it: a Mac allows a socket's
+    path about 104 bytes."""
+    with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+        monkeypatch.setenv("XDG_RUNTIME_DIR", folder)
+        yield folder
+
+
+@pytest.fixture
+def bridge(run_dir):
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
     srv.bind(str(fcitx_bridge.socket_path()))
     srv.settimeout(2)
@@ -17,8 +26,7 @@ def bridge(tmp_path, monkeypatch):
     srv.close()
 
 
-def test_probe_needs_the_addon_socket(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+def test_probe_needs_the_addon_socket(run_dir):
     assert not fcitx_bridge.FcitxBridgeTyper().probe().ok
 
 
@@ -39,9 +47,8 @@ def test_long_text_is_split_on_utf8_boundaries(bridge, monkeypatch):
     assert all(p.decode() for p in parts)  # each part is valid UTF-8
 
 
-def test_stale_socket_file_does_not_probe_ok(tmp_path, monkeypatch):
+def test_stale_socket_file_does_not_probe_ok(run_dir):
     """A crashed fcitx5 leaves its socket file behind."""
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
     srv.bind(str(fcitx_bridge.socket_path()))
     srv.close()  # file remains, nobody listening

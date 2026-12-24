@@ -120,7 +120,8 @@ def _check_system() -> dict:
     try:
         if checks["audio_reason"]:
             raise RuntimeError(checks["audio_reason"])
-        import sounddevice as sd
+        from voiceio.portaudio_mac import load_sounddevice
+        sd = load_sounddevice()
         devices = sd.query_devices()
         input_devs = [d for d in devices if d["max_input_channels"] > 0]
         checks["audio"] = len(input_devs) > 0

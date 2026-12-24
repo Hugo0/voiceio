@@ -387,7 +387,8 @@ def _reinitialize_bounded() -> None:
 
 
 def _reinitialize() -> None:
-    import sounddevice
+    from voiceio.portaudio_mac import load_sounddevice
+    sounddevice = load_sounddevice()
     # Pa_Initialize is reference-counted: the device list is only rebuilt
     # once the count reaches zero.
     n = sounddevice._initialized

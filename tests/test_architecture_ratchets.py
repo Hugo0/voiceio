@@ -213,6 +213,16 @@ def test_headless_modules_never_import_desktop_deps_at_module_load():
     assert not offenders, f"Desktop-only module-load imports in headless modules: {offenders}"
 
 
+def test_sounddevice_is_imported_in_one_place():
+    """The first import decides which PortAudio a Mac uses: only
+    portaudio_mac.load_sounddevice() makes it the build that is safe to stop."""
+    found = [f"{rel}:{node.lineno}" for rel, tree in _parsed_sources().items()
+             if rel != "portaudio_mac.py" for node in ast.walk(tree)
+             if (isinstance(node, ast.Import) and any(a.name == "sounddevice" for a in node.names))
+             or (isinstance(node, ast.ImportFrom) and node.module == "sounddevice")]
+    assert not found
+
+
 def test_sensitive_persistence_uses_atomic_secure_write():
     """history.py and retention.py must rewrite files via config.secure_write(),
     never via non-atomic write_text/write_bytes or truncating open(..., 'w')."""

@@ -7,6 +7,7 @@ message has the numbers).
 """
 from __future__ import annotations
 
+import ctypes.util
 import logging
 import platform
 import sys
@@ -27,6 +28,34 @@ def _apple_silicon():
     if sys.platform != "darwin" or platform.machine() != "arm64":
         pytest.skip("CoreAudio on Apple silicon only")
     pytest.importorskip("sounddevice")
+
+
+@pytest.mark.parametrize("system, machine, bundled, own", [
+    ("darwin", "arm64", True, True), ("darwin", "arm64", False, False),
+    ("darwin", "x86_64", True, False), ("linux", "aarch64", True, False)])
+def test_homebrews_portaudio_is_passed_over(monkeypatch, tmp_path, system, machine, bundled, own):
+    """detach() knows the bundled build only. With Homebrew's in its place a
+    stream stop could hang again."""
+    (tmp_path / "sounddevice.py").write_text(
+        "from ctypes.util import find_library\n"
+        "portaudio, other = find_library('portaudio'), find_library('c')\n")
+    folder = tmp_path / "_sounddevice_data" / "portaudio-binaries"
+    folder.mkdir(parents=True)
+    if bundled:
+        (folder / "libportaudio.dylib").touch()
+    monkeypatch.syspath_prepend(str(tmp_path))
+    for name in ("sounddevice", "_sounddevice_data"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    monkeypatch.setattr(sys, "platform", system)
+    monkeypatch.setattr(platform, "machine", lambda: machine)
+    find = lambda name: f"/opt/homebrew/lib/lib{name}.dylib"     # noqa: E731
+    monkeypatch.setattr(ctypes.util, "find_library", find)
+    try:
+        sd = portaudio_mac.load_sounddevice()
+    finally:
+        sys.modules.pop("sounddevice", None)    # monkeypatch puts the real one back
+    assert (sd.portaudio is None) is own
+    assert sd.other == find("c") and ctypes.util.find_library is find
 
 
 def test_off_macos_it_does_nothing(monkeypatch):

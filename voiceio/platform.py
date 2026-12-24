@@ -26,7 +26,8 @@ class LazySounddevice:
         if name.startswith("_"):  # introspection (mock, inspect) must not import it
             raise AttributeError(name)
         try:
-            import sounddevice
+            from voiceio.portaudio_mac import load_sounddevice
+            sounddevice = load_sounddevice()
         except ImportError as e:
             raise ImportError(desktop_dep_hint("sounddevice")) from e
         return getattr(sounddevice, name)
@@ -634,7 +635,8 @@ def _portaudio_lib_present() -> bool:
 
 def _probe_portaudio() -> bool:
     try:
-        import sounddevice  # noqa: F401
+        from voiceio.portaudio_mac import load_sounddevice
+        load_sounddevice()
         return True
     except OSError:
         return False  # sounddevice is there, the PortAudio library is not
@@ -649,7 +651,8 @@ def audio_problem() -> str:
     package (the desktop extra) and a missing system PortAudio need
     different fixes, so they get different messages."""
     try:
-        import sounddevice  # noqa: F401
+        from voiceio.portaudio_mac import load_sounddevice
+        load_sounddevice()
     except OSError:
         return "PortAudio library not found — install: " + system_deps_install_cmd(["portaudio"])
     except ImportError:
