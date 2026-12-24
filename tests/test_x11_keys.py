@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import threading
 import time
+import types
 
 import pytest
 
@@ -32,18 +33,17 @@ class _DeviceInfo(ctypes.Structure):
 class _Server:
     """An Xvfb, with keys pressed on a chosen device."""
 
-    def __init__(self, tmp_path):
-        r, w = os.pipe()
+    def __init__(self):
+        # A number of our own: Xvfb's choice is the lowest free one, and a
+        # server on its way out removes the socket of the next one there.
+        self.name = f":{1000 + os.getpid()}"
         self.proc = subprocess.Popen(
-            ["Xvfb", "-displayfd", str(w), "-screen", "0", "640x480x24", "-nolisten", "tcp"],
-            pass_fds=(w,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        os.close(w)
-        self.name = ":" + os.read(r, 16).decode().strip()
-        os.close(r)
+            ["Xvfb", self.name, "-screen", "0", "640x480x24", "-nolisten", "tcp"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.x11, self.xi, self.xtst = (ctypes.CDLL(lib) for lib in _LIBS)
         self.x11.XOpenDisplay.restype = ctypes.c_void_p
         self.dpy = None
-        for _ in range(100):    # now and then it names itself before it listens
+        for _ in range(200):
             self.dpy = self.x11.XOpenDisplay(self.name.encode())
             if self.dpy:
                 break
@@ -82,8 +82,8 @@ class _Server:
 
 
 @pytest.fixture(scope="module")
-def server(tmp_path_factory):
-    s = _Server(tmp_path_factory)
+def server():
+    s = _Server()
     yield s
     s.proc.terminate()
     s.proc.wait(10)
@@ -143,22 +143,38 @@ def test_a_click_counts(server, watched):
     assert _settled(server, t0, None) is None       # until it is known to be no command
 
 
-def test_the_wheel_does_not(server, watched):
-    # Called directly: Xvfb's mouse has no wheel.
+@pytest.fixture
+def unconnected(monkeypatch):
+    """Events handed over directly, for devices Xvfb doesn't have. Never with
+    a running watcher: its connection belongs to its thread."""
+    from voiceio.hotkeys.x11_keys import X11Keys
+    monkeypatch.setattr(activity, "_typed", float("-inf"))
+    monkeypatch.setattr(activity, "_chord", float("-inf"))
+    keys = X11Keys(lambda: ["ctrl+alt+v"])
+    keys._names = {10: "Laptop keyboard", 11: "USB keyboard", 12: "Mouse"}
+    keys._x = types.SimpleNamespace(keysym_to_keycode=lambda keysym: V + 8 if keysym == ord("v") else 0)
+    return keys
+
+
+def test_the_wheel_does_not(unconnected):
     t0 = time.monotonic()
-    watched._button(4, server.devices["Xvfb mouse"])
+    unconnected._button(4, 12)
     assert activity.typed_since(t0) is False
-    watched._button(3, server.devices["Xvfb mouse"])
+    unconnected._button(3, 12)
     assert activity.typed_since(t0) is None
 
 
-def test_modifiers_and_key_on_two_keyboards_are_one_hotkey(server, watched):
-    keyboard = server.devices["Xvfb keyboard"]
+def test_modifiers_and_key_on_two_keyboards_are_one_hotkey(unconnected):
     t0 = time.monotonic()
-    for code in (CTRL, ALT):
-        watched._key_down(code + 8, keyboard)
-    watched._key_down(V + 8, server.devices["Xvfb mouse"])      # stands in for a second one
+    unconnected._key_down(CTRL + 8, 10)
+    unconnected._key_down(ALT + 8, 10)
+    unconnected._key_down(V + 8, 11)
     assert activity.typed_since(t0) is False
+    unconnected._key_up(ALT + 8, 10)
+    unconnected._key_up(CTRL + 8, 10)
+    unconnected._key_up(V + 8, 11)
+    unconnected._key_down(V + 8, 11)
+    assert activity.typed_since(t0) is True
 
 
 def test_a_watcher_stops(server, watched):

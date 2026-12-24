@@ -750,7 +750,7 @@ class TestTrayWatchdog:
         with patch("voiceio.watchdog.tray") as mock_tray:
             mock_tray.is_alive.return_value = False
             vio._watchdog.check()
-            mock_tray.restart.assert_called_once_with(vio.on_hotkey)
+            mock_tray.restart.assert_called_once_with(vio.on_tray_click)
 
     def test_tray_not_restarted_when_alive(self):
         vio, _, _ = _make_vio()
