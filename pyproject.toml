@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "python-voiceio"
-version = "1.31.0"
+version = "1.32.0"
 description = "Talk, it types, it learns you: free local voice dictation for Linux and macOS, into any app and coding agent"
 readme = "README.md"
 license = "MIT"
