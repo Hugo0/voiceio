@@ -129,7 +129,8 @@ def detach(stream: object) -> bool:
     if listener is None:
         return False
     sounddevice = load_sounddevice()
-    if not isinstance(stream, sounddevice._StreamBase):
+    base = getattr(sounddevice, "_StreamBase", None)    # private: it may go
+    if base is None or not isinstance(stream, base):
         return False
     pa_stream = int(sounddevice._ffi.cast("uintptr_t", stream._ptr))
     units = {ctypes.c_void_p.from_address(pa_stream + offset).value
