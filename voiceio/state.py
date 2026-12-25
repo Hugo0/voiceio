@@ -93,6 +93,7 @@ class DaemonStateMachine:
         self.overtaken: int = -1
         self.recording_id: int = 0
         self.cancelled: set[int] = set()
+        self.waiting: set[int] = set()   # stopped, and still to be typed
         self.stop_announced: int = 0
         self.batch_generations: set[int] = set()
 
@@ -181,6 +182,7 @@ class DaemonStateMachine:
         """Suppress the newest stop's output and return to IDLE if FINALIZING."""
         cancelled_gen = self.generation
         self.cancelled.add(cancelled_gen)
+        self.waiting.discard(cancelled_gen)
         self.generation += 1
         if self.state is DaemonState.FINALIZING:
             self._apply(DaemonEvent.CANCEL)
@@ -199,6 +201,7 @@ class DaemonStateMachine:
         Consumes ``gen`` from ``cancelled`` when present so cancelled entries
         never leak.
         """
+        self.waiting.discard(gen)
         if gen in self.cancelled:
             self.cancelled.discard(gen)
             return OutputDisposition.CANCELLED

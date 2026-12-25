@@ -273,3 +273,24 @@ def test_post_json_http_error_compatible():
     assert exc.value.code == 401
     assert b"bad key" in exc.value.read()
     assert not llm_api._CONN_POOL  # error connections are not pooled
+
+
+@pytest.mark.parametrize("url", ["https://openrouter.ai/api/v1", "https://api.anthropic.com/v1"])
+@pytest.mark.parametrize("data,status", [
+    ({"error": {"message": "cannot fix: my secret words"}}, 400),   # quotes the request
+    ({"content": "my secret words", "my secret words": 1}, 200),    # not the shape it should have
+    (["my secret words"], 200),
+])
+def test_a_strange_answer_is_logged_without_its_text(url, data, status, caplog):
+    with patch("http.client.HTTPSConnection", return_value=_fake_conn(data, status)), \
+            caplog.at_level("DEBUG"):
+        assert chat(_cfg(base_url=url), "sys", "my secret words") is None
+    assert caplog.text and "secret" not in caplog.text
+    assert status == 200 or "400" in caplog.text
+
+
+def test_a_failed_connection_is_logged_by_its_kind(caplog):
+    error = urllib.error.URLError(TimeoutError("my secret words"))
+    with patch("voiceio.llm_api._post_json", side_effect=error):
+        assert chat(_cfg(), "sys", "msg") is None
+    assert "TimeoutError" in caplog.text and "secret" not in caplog.text

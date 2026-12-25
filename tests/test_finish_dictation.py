@@ -2,6 +2,7 @@
 kept and told, in which order, and what is left behind."""
 from __future__ import annotations
 
+import os
 import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -226,10 +227,10 @@ def test_a_kept_recording_is_decoded_once_more_when_the_decoder_is_back(
     vio._watchdog._typers = MagicMock()
     vio.decoder.healthy.return_value = False
     vio.decoder.recover.side_effect = [RuntimeError("no worker"), None]
-    monkeypatch.setattr(vio._watchdog, "_on_decoder_failed", lambda: None)
     vio._watchdog.check()
-    assert vio._kept                                # not while the decoder is down
+    assert vio._kept and vio._state is DaemonState.ERROR    # not while the decoder is down
     vio._watchdog.check()
+    assert vio._state is DaemonState.IDLE
     vio.decoder.healthy.return_value = True
     for t in threading.enumerate():
         if t.name == "spool-retry":
@@ -241,6 +242,80 @@ def test_a_kept_recording_is_decoded_once_more_when_the_decoder_is_back(
     if again:
         assert "paste-last" in told[1] and "words" in told[1] and "the words" not in told[1]
         assert vio._undelivered == "the words"
+
+
+def _retry(vio):
+    vio._on_decoder_ok()
+    for t in threading.enumerate():
+        if t.name == "spool-retry":
+            t.join(5)
+
+
+def test_no_model_gets_a_recovered_recording(monkeypatch, tmp_path):
+    r, _ = _spooled(monkeypatch, tmp_path, False, None)
+    asked = []
+    r.vio.engine.final_pass = lambda title, may: asked.append(may()) or MagicMock()
+    r.vio.engine.transcribe = lambda *a, **k: Transcript("the words", "raw")
+    _retry(r.vio)
+    monkeypatch.setattr("voiceio.spool.orphans",
+                        lambda: [(tmp_path / "gone.f32", np.ones(SR, np.float32), SR)])
+    r.vio._recover_orphans()
+    assert asked == [False, False]
+
+
+def test_several_recovered_texts_can_all_be_pasted(monkeypatch, tmp_path):
+    r, told = _spooled(monkeypatch, tmp_path, False, None)
+    monkeypatch.setattr("voiceio.history.append", lambda *a, **k: False)
+    texts = iter(["one two", "three"])
+    r.vio.engine.transcribe = lambda *a, **k: Transcript(next(texts), "raw")
+    files = [tmp_path / f"{i}.f32" for i in range(2)]
+    monkeypatch.setattr("voiceio.spool.orphans",
+                        lambda: [(p, np.ones(SR, np.float32), SR) for p in files])
+    told.clear()
+    r.vio._recover_orphans()
+    assert r.vio._undelivered == "one two\n\nthree"
+    assert len(told) == 1 and "2 dictations" in told[0] and "3 words" in told[0]
+
+
+def test_after_a_typed_draft_the_recovery_says_so(monkeypatch, tmp_path):
+    r, told = _spooled(monkeypatch, tmp_path, True, "hello", decode_failed=True)
+    r.vio.engine.transcribe = lambda *a, **k: Transcript("hello there", "raw")
+    _retry(r.vio)
+    assert "The first part was typed already." in told[-1] and "types all of it" in told[-1]
+    r, told = _spooled(monkeypatch, tmp_path, True, None)
+    r.vio.engine.transcribe = lambda *a, **k: Transcript("hello there", "raw")
+    _retry(r.vio)
+    assert "recovered" in told[-1] and "typed already" not in told[-1]
+
+
+@pytest.mark.parametrize("at", ["focus", "refused"])
+def test_a_failed_decode_for_a_password_field_keeps_nothing(monkeypatch, tmp_path, streaming, at):
+    told = []
+    monkeypatch.setattr("voiceio.feedback.notify", lambda title, body, **k: told.append(title))
+
+    def password(vio):
+        vio._spool = Spool(tmp_path)
+        vio._spool.begin(7, SR, prebuffer=np.ones(2 * SR, np.float32))
+        vio._typers.typer = SimpleNamespace(name="ibus", refused=at == "refused",
+                                            into_password_field=lambda: at == "focus")
+    r = _Run(monkeypatch, streaming, None, before=password)
+    r.vio._spool.finish(7)
+    r.vio._spool.flush()
+    assert not r.vio._kept and not list(tmp_path.glob("*.f32")) and "discard a.wav" in r.did
+    assert told == ["VoiceIO: that is a password field"]
+
+
+def test_the_kept_recordings_are_bounded_while_running(monkeypatch, tmp_path):
+    monkeypatch.setattr("voiceio.spool.MAX_ORPHANS", 1)
+    r, told = _spooled(monkeypatch, tmp_path, False, None)
+    vio = r.vio
+    (first,) = vio._kept
+    os.utime(first, (1000, 1000))
+    assert len(told) == 1
+    vio._spool.begin(8, SR, prebuffer=np.ones(SR, np.float32))
+    vio._keep_failed(8, False)
+    assert [p.name for p in vio._kept] == [vio._spool.path(8, SR).name]
+    assert not first.exists() and "will be deleted" in told[-1]
 
 
 def test_batch_decodes_only_up_to_the_end_of_speech(monkeypatch):

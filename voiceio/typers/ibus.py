@@ -276,6 +276,7 @@ class IBusTyper:
         try:
             if self._sock is None:
                 self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+                self._sock.settimeout(PING_TIMEOUT)     # an engine that hangs reads nothing
             self._sock.sendto(msg.encode("utf-8"), str(SOCKET_PATH))
             return True
         except OSError as e:

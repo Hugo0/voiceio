@@ -88,3 +88,15 @@ class TestClear:
 
     def test_clear_nonexistent(self, tmp_path):
         history.clear(path=tmp_path / "nope.jsonl")  # no error
+
+
+def test_the_list_says_which_text_is_not_all_of_it(tmp_path, monkeypatch, capsys):
+    from argparse import Namespace
+
+    from voiceio.cli.history import cmd_history
+    monkeypatch.setattr(history, "HISTORY_PATH", tmp_path / "history.jsonl")
+    history.append("all of it")
+    history.append("the first part", extra={"partial": True})
+    cmd_history(Namespace(path=False, clear=False, search=None, limit=20))
+    whole, part = capsys.readouterr().out.splitlines()[:2]
+    assert "not all of it was understood" in part and "understood" not in whole

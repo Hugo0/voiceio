@@ -1668,3 +1668,18 @@ def test_a_conversation_reports_a_pause_without_the_window(monkeypatch):
     s._pending.set()
     s._worker_loop()
     assert not asked
+
+
+@pytest.mark.parametrize("spoken,lost", [(1, False), (2, True), (0, False)])
+def test_an_empty_final_result_loses_what_was_said_after_the_draft(spoken, lost):
+    from voiceio.audio_source import SpeechSpans
+    sr, dec, screen = 16000, FakeDecoder(), _Windows()
+    s = StreamingSession(decoder=dec, typer=screen, recorder=MagicMock(sample_rate=sr))
+    s._process_and_display("one two", np.zeros(sr, np.float32), final=False)
+    dec.transcribe.return_value = ""
+    spans = SpeechSpans(sr)
+    spans.mark(0, 3 * sr, False)
+    if spoken:
+        spans.mark(0, spoken * sr, True)
+    assert s.stop(np.full(3 * sr, 0.1, np.float32), spans) == "one two"
+    assert (s.final_latency.get("decode_failed") is True) is lost

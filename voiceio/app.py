@@ -54,13 +54,16 @@ class _AppLookup:
 
 _NO_MIC = "No microphone answers. Connect one, then press the shortcut again."
 
-# How long a press waits for logind to say whether the session is in use.
+# How long a press, or a text to be typed, waits for logind to say whether the
+# session is in use, and how often it is asked during a recording.
 _SESSION_WAIT_SECS = 0.25
+_SESSION_CHECK_SECS = 2.0
 
-# Restarts this close together are one problem that goes on. After the second,
-# the mic stays closed this long unless a dictation needs it.
+# Restarts this close together are one problem that goes on. From the second on,
+# the mic stays closed this long unless a dictation needs it, and with every one
+# longer: systemd gives up after 5 starts in 5 minutes.
 _RESTART_SERIES_SECS = 300.0
-_MIC_HOLD_SECS = 60.0
+_MIC_HOLD_SECS = (0.0, 0.0, 60.0, 120.0, 180.0)
 
 
 def _recent_restarts() -> int:
@@ -82,11 +85,13 @@ def _note_restart() -> None:
 
 
 # While recording: how often the mic is checked, how long it may send nothing
-# at all, and how often a mic that is gone is tried again. After the last one
-# the recording ends: the user may have left with the headset.
+# at all, how often a mic that is gone is tried again, and how long it must send
+# steadily to count as back. After _MIC_GONE_SECS the recording ends: the user
+# may have left with the headset.
 _MIC_CHECK_SECS = 0.5
 _MIC_QUIET_SECS = 2.0
 _MIC_RETRY_SECS = 3.0
+_MIC_STEADY_SECS = 2.0
 _MIC_GONE_SECS = 120.0
 _MIC_ALERT_EVERY_SECS = 60.0
 # A recording without one word for this long was started by accident.
@@ -99,7 +104,8 @@ _APP_LOOKUP_SECS = 1.0
 @dataclasses.dataclass
 class _Output:
     """A stopped dictation until its text is typed: the next one waits for it."""
-    until: float   # but no longer than this (monotonic): its decode or typer hangs
+    until: float   # but no longer than this (monotonic): its decode hangs
+    rid: int
     done: threading.Event = dataclasses.field(default_factory=threading.Event)
 
 
@@ -438,7 +444,7 @@ class VoiceIO:
         from voiceio.spool import Spool
         self._spool = Spool()
         # Recordings whose decode failed, to decode again (_retry_failed), and
-        # whether no model may see their text.
+        # whether the start of their text was typed.
         self._kept: dict[Path, bool] = {}
         self._tts_hotkey = None
         if cfg.tts.enabled:
@@ -494,6 +500,8 @@ class VoiceIO:
         # would commit through a source never claimed for that recording).
         self._outputs = 0
         self._last_output: _Output | None = None   # of the last stop
+        # Held while a finished text is typed. Before _hotkey_lock, never in it.
+        self._typing = threading.Lock()
         self._outputs_lock = threading.Lock()
         self._typers = TyperManager(
             platform, typer,
@@ -516,10 +524,10 @@ class VoiceIO:
             is_idle=self._is_idle,
             is_recording=lambda: self._state == _State.RECORDING,
             on_decoder_failed=self._on_decoder_failed,
+            on_decoder_ok=self._on_decoder_ok,
             on_hotkey=self.on_tray_click,
             shutdown=self._shutdown,
             idle_audio=self._idle_audio,
-            retry_failed=self._retry_failed,
             find_keyboard=self._find_keyboard,
         )
 
@@ -746,6 +754,8 @@ class VoiceIO:
         and it keeps nothing (_cancelled)."""
         sm = self._get_sm()
         sm.cancel_output()
+        if self._last_output is not None:   # now: its turn to finish may take a while
+            self._spool.finish(self._last_output.rid)
         self._publish_state(sm.state)
         self._finalizing = None
         tray.set_processing(False)
@@ -780,9 +790,13 @@ class VoiceIO:
         # The IBus engine knows the text field only while it has the input
         # source. A password field gets nothing; what the engine does not
         # reach gets a paste (clipboard copy + the paste chord).
+        if self._away():
+            log.info("paste-last: ignored, the session is locked or left")
+            return
         typer, rid = self._typers.typer, self._recording
         ibus = typer.name == "ibus"
         self._typers.begin(rid)
+        self._typing.acquire()
         try:
             field = typer.claimed_field() if ibus else ""
             if field == "password":
@@ -804,6 +818,7 @@ class VoiceIO:
             log.exception("paste-last failed")
             self._copy_untyped(text)
         finally:
+            self._typing.release()
             self._typers.end(rid)
 
     def _not_all_typed(self, typer, text: str) -> bool:
@@ -849,54 +864,69 @@ class VoiceIO:
 
     _last_mic_alert = float("-inf")
 
-    def _alert_mic_gone(self, hint: str) -> None:
+    def _alert_mic_gone(self, hint: str) -> bool:
+        """False: said a short while ago, so not again."""
         now = time.monotonic()
         if now - self._last_mic_alert < _MIC_ALERT_EVERY_SECS:
-            return
+            return False
         self._last_mic_alert = now
         from voiceio import feedback
         feedback.mic_alert("VoiceIO: microphone stopped sending audio",
                            "Your words so far are kept.", hint=hint)
+        return True
 
     def _watch_mic(self, rid: int) -> None:
         """While `rid` is recorded: a mic that sends nothing at all any more (a
         headset gone, the sound server restarted) is opened again until it
         answers, and the user hears it at once. (_revive_mic is for one that
-        sends zeros.)"""
+        sends zeros.) And nobody dictates into a session that was locked or
+        left: the recording ends. A stop that already waits out its tail may be
+        withdrawn, so this goes on until the recording is over."""
+        from voiceio import feedback
         gone_at: float | None = None
-        tried_at = float("-inf")
+        steady_at: float | None = None      # since when a mic that was gone sends again
+        told = False
+        tried_at, asked_at = float("-inf"), time.monotonic()
         while not self._shutdown.wait(_MIC_CHECK_SECS):
             sm = self._get_sm()
             if sm.state is not DaemonState.RECORDING or sm.recording_id != rid:
                 return
-            ok, reason = self.recorder.stream_health(_MIC_QUIET_SECS)
             now = time.monotonic()
-            if ok:
-                if gone_at is not None and self.recorder.has_received_callback:
-                    log.info("Mic is back after %.0fs", now - gone_at)
-                    gone_at = None
-                    from voiceio import feedback
-                    feedback.notify("VoiceIO: the microphone is back", "The recording goes on.")
-                if self._nobody_dictates():
-                    log.info("Auto-stopping: no words so far")
-                    from voiceio import feedback
-                    feedback.notify("VoiceIO stopped recording", "Nobody said anything.")
-                    self._request_stop(rid)
+            if now - asked_at >= _SESSION_CHECK_SECS:
+                asked_at = now
+                if self._away() and self._request_stop(rid):
+                    log.info("Ending the recording: the session was locked or left")
                     return
+            seen = self.recorder.seen
+            ok, reason = self.recorder.stream_health(
+                _MIC_QUIET_SECS if gone_at is None else _MIC_CHECK_SECS)
+            if not ok:
+                steady_at = None
+                if gone_at is None:
+                    gone_at = now
+                    log.warning("Mic gone mid-recording (%s), opening it again", reason)
+                    told = self._alert_mic_gone("VoiceIO is trying to get it back.")
+            elif gone_at is not None and self.recorder.has_received_callback:
+                steady_at = steady_at or now
+                if now - steady_at >= _MIC_STEADY_SECS:
+                    log.info("Mic is back after %.0fs", now - gone_at)
+                    gone_at = steady_at = None
+                    if told:
+                        feedback.notify("VoiceIO: the microphone is back", "The recording goes on.")
+            if gone_at is not None and now - gone_at >= _MIC_GONE_SECS:
+                if self._request_stop(rid):
+                    log.warning("Mic still gone after %.0fs, recording ended", now - gone_at)
                 continue
-            if gone_at is None:
-                gone_at = now
-                log.warning("Mic gone mid-recording (%s), opening it again", reason)
-                self._alert_mic_gone("VoiceIO is trying to get it back.")
-            elif now - gone_at >= _MIC_GONE_SECS:
-                log.warning("Mic still gone after %.0fs, ending the recording", now - gone_at)
-                self._request_stop(rid)
-                return
+            if ok:
+                if self._nobody_dictates() and self._request_stop(rid):
+                    log.info("Auto-stopped: no words so far")
+                    feedback.notify("VoiceIO stopped recording", "Nobody said anything.")
+                continue
             if now - tried_at < _MIC_RETRY_SECS:
                 continue
             try:
                 # Not under the state lock: a stop never waits for the open.
-                self.recorder.reopen_stream()
+                self.recorder.reopen_stream(seen)
             except Exception as e:  # noqa: BLE001 — still gone
                 log.debug("Mic reopen failed (%s)", type(e).__name__)
             tried_at = time.monotonic()
@@ -911,12 +941,20 @@ class VoiceIO:
                 and not self.recorder.speech_spans().heard)
 
     def _tell_missing(self) -> None:
-        """After a stop: part of the recording never arrived. When nothing did,
-        _warn_if_nothing_captured says so (a streaming session only)."""
+        """After a stop: all or part of the recording never arrived. (Words from
+        just before the shortcut may still become text.)"""
+        from voiceio import feedback
         secs = self.recorder.missing_secs
-        if secs and (self.recorder.heard_signal or not self._streaming):
+        if self.recorder.stream_was_stalled and not self.recorder.heard_signal:
+            log.warning("Recording captured no audio callbacks — mic stream stalled")
+            feedback.mic_alert(
+                "VoiceIO: the microphone sent no audio",
+                "Nothing you said after the shortcut was recorded. "
+                "Try plugging the microphone in again, or restarting audio.",
+                hint="",
+            )
+        elif secs:
             log.warning("The mic delivered %.1fs less audio than the recording took", secs)
-            from voiceio import feedback
             feedback.notify(f"VoiceIO: about {secs:.0f} s of your dictation are missing",
                             "The microphone sent no audio for that long. The rest is kept.",
                             urgent=True)
@@ -956,52 +994,39 @@ class VoiceIO:
             )
         threading.Thread(target=self._request_stop, args=(rid,), daemon=True).start()
 
-    def _warn_if_nothing_captured(self, final_text: str, gen: int) -> None:
-        """Warn when a finished recording captured no audio at all.
+    def _warn_if_nothing_captured(self, final_text: str, silent: bool) -> None:
+        """Warn when all a finished recording captured was silence.
 
         This is the moment the user actually notices — they look for their text
         and nothing appeared. The pre-flight warning is a 3s toast they talk
         straight through, and the 20s no-speech auto-stop never fires on a
         shorter take stopped by hand, which is exactly how a muted mic slips
-        by silently. Generation-guarded: a newer recording owns the recorder,
-        so never read its state to judge this one.
+        by silently. `silent` is what the recorder said at the stop: by now it
+        may be on the next dictation.
         """
-        with self._hotkey_lock:
-            if self._get_sm().generation != gen:
-                return
-        if final_text.strip() or self.recorder.heard_signal:
+        if final_text.strip() or not silent:
             return
         from voiceio import feedback
-        if self.recorder.stream_was_stalled:
-            log.warning("Recording captured no audio callbacks — mic stream stalled")
-            feedback.mic_alert(
-                "VoiceIO: microphone stream stalled — nothing recorded",
-                "No audio callbacks arrived from the mic. Try replugging it or restarting audio.",
-                hint="",
-            )
-            return
         log.warning("Recording captured no audio at all — mic muted?")
         feedback.mic_alert(
             "VoiceIO: microphone is muted — nothing recorded",
             "No audio reached voiceio for that entire recording.",
         )
 
-    def _request_stop(self, rid: int | None = None) -> None:
-        """Stop recording `rid` (default: the current one) if active. Unlike
-        on_hotkey, never starts. A stop already waiting out its tail is left
+    def _request_stop(self, rid: int | None = None) -> bool:
+        """Stop recording `rid` (default: the current one) if active; whether it
+        did. Unlike on_hotkey, never starts. A stop already waiting out its tail is left
         to finish it. Not debounced: no key was pressed, and a dropped
         auto-stop is not re-armed (the recorder's callback is single-shot).
         A late auto-stop of an earlier recording stops nothing."""
         with self._hotkey_lock:
-            if self._stop_pending_for() is not None:
-                return
-            if self._state != _State.RECORDING:
-                return
-            if rid is not None and rid != self._recording:
-                return
+            if (self._stop_pending_for() is not None or self._state != _State.RECORDING
+                    or rid is not None and rid != self._recording):
+                return False
             # A key press right after must not start the next recording.
             self._last_hotkey = time.monotonic()
             self._do_stop()
+            return True
 
     # ── State machine ───────────────────────────────────────────────────
 
@@ -1019,9 +1044,7 @@ class VoiceIO:
             log.info("Attempting recovery from error state")
             try:
                 self.decoder.recover()
-                sm.on_recovered()
-                self._publish_state(sm.state)
-                tray.set_error(False)
+                self._leave_error()
                 self._do_start()
             except Exception:
                 log.exception("Recovery failed")
@@ -1038,6 +1061,28 @@ class VoiceIO:
             if sm.on_decoder_failed():
                 self._publish_state(sm.state)
                 tray.set_error(True)
+
+    def _leave_error(self) -> None:
+        sm = self._get_sm()
+        sm.on_recovered()
+        self._publish_state(sm.state)
+        tray.set_error(False)
+
+    def _on_decoder_ok(self) -> None:
+        """Watchdog, every time it looks: the worker runs. What had to wait for
+        that, or for the user to be back, is done now."""
+        with self._hotkey_lock:
+            if self._get_sm().state is DaemonState.ERROR:
+                self._leave_error()
+        if not self._is_idle():
+            return
+        if self._withheld and not self._away():
+            self._withheld = False
+            from voiceio import feedback
+            feedback.notify("VoiceIO: a dictation was not typed",
+                            "The screen was locked, or in use by someone else. "
+                            "`voiceio paste-last` types it.", urgent=True)
+        self._retry_failed()
 
     def _context_titles_map(self) -> dict[int, str | None]:
         titles = self.__dict__.get("_context_titles")
@@ -1120,19 +1165,32 @@ class VoiceIO:
             return
         log.info("Recording... press [%s] again to stop", self.cfg.hotkey.key)
 
-    def _shut_out(self) -> bool:
-        """True when the press can't be meant for this session: its screen is
-        locked, or another user is at the computer. When logind doesn't say
-        (or not at once), it is meant."""
+    # Why nobody can dictate into this session, as logind last said, and when it
+    # was asked. "" until it says something else.
+    _away_why: tuple[str, float] = ("", 0.0)
+    _withheld = False   # a text was not typed for that, and the user not told yet
+
+    def _away(self) -> str:
+        """"locked" or "inactive" (someone else has the screen) when nothing may
+        be typed or recorded in this session now, else "". When logind does not
+        answer, or not at once, what it said last still holds."""
         if sys.platform != "linux":
-            return False
-        answer: list[str | None] = []
-        asking = threading.Thread(target=lambda: answer.append(presence.SessionProbe().shut_out()),
-                                  daemon=True, name="ask-session")
+            return ""
+        asked_at = time.monotonic()
+
+        def ask() -> None:
+            why = presence.SessionProbe().shut_out()
+            if why is not None and asked_at >= self._away_why[1]:
+                self._away_why = why, asked_at
+        asking = threading.Thread(target=ask, daemon=True, name="ask-session")
         asking.start()
         asking.join(_SESSION_WAIT_SECS)
-        why = answer[0] if answer else None
-        if why is None:
+        return self._away_why[0]
+
+    def _shut_out(self) -> bool:
+        """True when a press can't be meant for this session (see _away)."""
+        why = self._away()
+        if not why:
             self._told_shut_out = False
             return False
         log.info("Shortcut ignored: this session is %s", why)
@@ -1141,7 +1199,7 @@ class VoiceIO:
             from voiceio import feedback
             feedback.notify("VoiceIO ignored the shortcut",
                             "The screen was locked." if why == "locked"
-                            else "Another user was at the computer.")
+                            else "The screen was in use by someone else.")
         return True
 
     def _start_failed(self, body: str) -> None:
@@ -1246,8 +1304,7 @@ class VoiceIO:
             if sm.state is not DaemonState.RECORDING or sm.recording_id != rid:
                 return   # over already; the typer refuses the text
             self._cancel_recording()
-        from voiceio import feedback
-        feedback.notify("VoiceIO: that is a password field", "Nothing was recorded.", urgent=True)
+        self._notify_password()
 
     def _apply_style(self, rid: int) -> None:
         from voiceio import focus, style
@@ -1353,20 +1410,16 @@ class VoiceIO:
             session = self._session
             self._session = None
             self._finalizing = session
-            # Output-ownership gate: the moment a newer dictation overtakes
-            # this generation, the session must stop emitting typer output.
-            # Lock-free read of the immutable int avoids AB-BA deadlock with
-            # cancel() (which holds _hotkey_lock while calling session.cancel()
-            # -> _apply_lock).
-            session.set_is_current(lambda g=gen: self._get_sm().may_type(g))
             # Finalize in background. Pass audio snapshot — session no longer
             # touches the recorder.
-            self._output_thread(self._in_turn, *self._next_output(audio), audio, gen, rid, elapsed, speech, session)
+            silent = not self.recorder.heard_signal and not self.recorder.stream_was_stalled
+            self._output_thread(self._in_turn, *self._next_output(audio, gen, rid), audio, gen, rid,
+                                elapsed, speech, session, None, None, silent)
         elif not self._streaming:
             log.info("Stopped recording (%.1fs)", elapsed)
             if audio is not None:
                 # _finish owns deactivation (its finally block).
-                self._output_thread(self._in_turn, *self._next_output(audio), audio, gen, rid,
+                self._output_thread(self._in_turn, *self._next_output(audio, gen, rid), audio, gen, rid,
                                     len(audio) / self.recorder.sample_rate, speech, None,
                                     self._recording_bias, self._recording_pipeline)
             else:
@@ -1483,14 +1536,16 @@ class VoiceIO:
 
     # ── Background work ─────────────────────────────────────────────────
 
-    def _next_output(self, audio: np.ndarray | None) -> tuple[_Output | None, _Output]:
+    def _next_output(self, audio: np.ndarray | None, gen: int, rid: int
+                     ) -> tuple[_Output | None, _Output]:
         """The output this stop has to wait for, and its own. Under _hotkey_lock."""
         prior = self._last_output
         if prior is not None and prior.done.is_set():
             prior = None
         secs = len(audio) / self.recorder.sample_rate if audio is not None else 0.0
         start = max(time.monotonic(), prior.until if prior is not None else 0.0)
-        self._last_output = _Output(start + transcribe_timeout(secs) + _OUTPUT_EXTRA_SECS)
+        self._last_output = _Output(start + transcribe_timeout(secs) + _OUTPUT_EXTRA_SECS, rid)
+        self._get_sm().waiting.add(gen)
         return prior, self._last_output
 
     def _in_turn(self, prior: _Output | None, output: _Output,
@@ -1500,9 +1555,15 @@ class VoiceIO:
         whole of the first costs the second next to nothing."""
         try:
             if prior is not None and not prior.done.wait(max(0.0, prior.until - time.monotonic())):
-                log.warning("Previous dictation still not typed; typing this one")
-                with self._hotkey_lock:
-                    self._get_sm().overtake(gen)
+                # One that is being typed by now is typed to its end first.
+                with self._typing, self._hotkey_lock:
+                    sm = self._get_sm()
+                    cancelled = gen in sm.cancelled
+                    if not cancelled:
+                        log.warning("Previous dictation still not typed; typing this one")
+                        sm.overtake(gen)
+                if cancelled:
+                    prior.done.wait()   # it still needs the input source
             self._finish(audio, gen, *args)
         finally:
             output.done.set()
@@ -1510,7 +1571,7 @@ class VoiceIO:
     def _finish(
         self, audio: np.ndarray | None, gen: int, rid: int, secs: float,
         speech: SpeechSpans | None = None, session: StreamingSession | None = None,
-        bias: Bias | None = None, pipeline: Pipeline | None = None,
+        bias: Bias | None = None, pipeline: Pipeline | None = None, silent: bool = False,
     ) -> None:
         """The end of a dictation, in its own thread: decode, type, keep. A
         streaming session types its own text as it decodes; without one (batch
@@ -1519,6 +1580,8 @@ class VoiceIO:
         extra: dict = {}
         classified = False
         lost = True   # until all of it is decoded: words missing from the text
+        claimed = typed = delivered = False     # may be typed; was, in part; all of it
+        away = ""     # why it was not typed, if the session was locked or left
         # What no model may see, now or as context of a later dictation.
         private = getattr(session or pipeline or self.engine.pipeline, "raw", False) is True
 
@@ -1527,6 +1590,15 @@ class VoiceIO:
             allowed = self._may_use_model(rid)
             private = private or not allowed
             return allowed
+
+        def may_type() -> bool:
+            """Asked with _typing held, right before the text is typed. Never
+            takes _hotkey_lock: cancel() waits for this with that lock held."""
+            nonlocal claimed, away
+            if self._get_sm().may_type(gen):
+                away = self._away()
+                claimed = not away
+            return claimed
 
         try:
             with self._hotkey_lock:
@@ -1552,6 +1624,7 @@ class VoiceIO:
                 # This recording's context for its post-processing, set when its
                 # final pipeline runs, never one a newer stop set meanwhile.
                 session.set_final_context(lambda: self.engine.final_pass(context_title, may_use_model))
+                session.set_is_current(may_type, self._typing)
                 text = session.stop(audio, speech)
                 lost = session.final_latency.get("decode_failed") is True
                 result = Transcript(text, session.raw_final_text, session.final_segments,
@@ -1568,16 +1641,24 @@ class VoiceIO:
                         voiced, bias=bias, **({"pipeline": pipeline} if pipeline else {}))
                 lost = False
                 text = "" if result.abort else result.text   # a voice command dropped it
-            with self._hotkey_lock:
-                if self._finalizing is session:
-                    self._finalizing = None
-                sm = self._get_sm()
-                disposition = sm.classify_final_output(gen)
-                classified = True
-                if disposition is OutputDisposition.CURRENT:
-                    # Claimed: from here on a cancel is too late (it would
-                    # leave a cancelled entry nobody consumes).
-                    sm.end_batch(gen)
+            with self._typing:
+                with self._hotkey_lock:
+                    if self._finalizing is session:
+                        self._finalizing = None
+                    sm = self._get_sm()
+                    disposition = sm.classify_final_output(gen)
+                    classified = True
+                    if claimed and disposition is OutputDisposition.SUPERSEDED:
+                        disposition = OutputDisposition.CURRENT     # but typed before that
+                    if disposition is OutputDisposition.CURRENT:
+                        # Claimed: from here on a cancel is too late (it would
+                        # leave a cancelled entry nobody consumes).
+                        sm.end_batch(gen)
+                    is_last = not any(g > gen for g in sm.waiting)
+                if session is not None:
+                    delivered = not away and not session.delivery_failed
+                elif text and disposition is OutputDisposition.CURRENT and may_type():
+                    delivered = self._type_batch(text)
             if disposition is OutputDisposition.CANCELLED:
                 lost = False
                 self._discard_cancelled_audio(extra)
@@ -1592,19 +1673,24 @@ class VoiceIO:
                          gen, self._generation, describe_transcript(text))
                 if text:
                     extra["superseded"] = True
-                    self._undelivered = text
-                    if not lost:   # else _keep_failed says so
+                    if not lost:   # else _keep_failed says so, and all of it comes later
+                        self._undelivered = text
                         self._notify_overtaken()
                     self.engine.commit(text, raw=result.raw, duration=secs, extra=extra, private=private or self._may_be_raw(rid),
                                        segments=() if session is not None else result.segments)
                 return
             if text:
-                delivered = self._type_batch(text) if session is None else not session.delivery_failed
-                self._undelivered = "" if delivered else text
+                typed = delivered or session is not None and not away
+                if delivered and not self._withheld:    # that one the user was not told of yet
+                    self._undelivered = ""
                 if not delivered:
                     extra["delivery_failed"] = True
-                    if not lost:   # else _keep_failed says so
-                        self._notify_delivery_failed()
+                    if not lost:   # as above
+                        self._undelivered = text
+                        if away:
+                            self._withheld = True   # told once the user is back
+                        else:
+                            self._notify_delivery_failed()
                 elif (self._not_all_typed(self._typers.typer, text)
                         and self._typers.typer.refused is True):
                     # Maybe a password: in memory only.
@@ -1612,8 +1698,8 @@ class VoiceIO:
                     self._discard_cancelled_audio(extra)
                     log.info("Dictation refused by a password field: not kept")
                     return
-                if delivered or session is not None:
-                    if gen == self._generation:   # else the next text is about to be pasted
+                if typed:
+                    if is_last:   # else the next text is about to be pasted
                         self._copy_result_async(text)
                     if not lost:
                         self._play_feedback(text)
@@ -1627,7 +1713,7 @@ class VoiceIO:
                     self._save_trace(session, extra, secs)
             log.info("Dictation done (%.1fs): %s", secs, describe_transcript(text))
             if session is not None and not lost:
-                self._warn_if_nothing_captured(text, gen)
+                self._warn_if_nothing_captured(text, silent)
         except Exception:
             log.exception("Finishing the dictation failed")
         finally:
@@ -1643,19 +1729,33 @@ class VoiceIO:
                 sm.end_batch(gen)
                 if session is None:
                     self._show_bubble()   # streaming: with its state, below
-            if cancelled:
-                self._discard_cancelled_audio(extra)
-            elif lost and audio is not None:
-                self._keep_failed(rid, private or self._may_be_raw(rid))
+            try:
+                if cancelled or lost and self._at_password():
+                    self._discard_cancelled_audio(extra)
+                elif lost and audio is not None:
+                    self._keep_failed(rid, typed)
+            except Exception:
+                log.exception("Keeping the recording failed")
             self._end_recording(rid)
             with self._hotkey_lock:
                 if sm.finish_finalizing(gen):
                     self._publish_state(sm.state)
                     tray.set_processing(False)
 
-    def _keep_failed(self, rid: int, private: bool) -> None:
+    def _at_password(self) -> bool:
+        """A dictation that could not be decoded was for a password field, as far
+        as anyone can tell (the one of a locked screen doesn't count): nothing of
+        it may be kept."""
+        typer = self._typers.typer
+        if not (getattr(typer, "refused", False) is True
+                or typer.name == "ibus" and not self._away() and typer.into_password_field()):
+            return False
+        self._notify_password()
+        return True
+
+    def _keep_failed(self, rid: int, typed: bool) -> None:
         """Not all of a dictation could be decoded: keep its recording for
-        _retry_failed, and say so."""
+        _retry_failed, and say so. `typed`: its last draft was typed."""
         path = self._spool.keep(rid)
         if path is None:
             body = "The recording could not be kept. Please say it again."
@@ -1664,20 +1764,34 @@ class VoiceIO:
         else:
             body = "The recording is kept. VoiceIO tries again in a moment."
             with self._hotkey_lock:
-                self._kept[path] = private
+                self._kept[path] = typed
         from voiceio import feedback
         feedback.mic_alert("VoiceIO: not all of your words became text", body, hint="")
+        self._trim_spool()
+
+    def _trim_spool(self) -> None:
+        old = self._spool.over_cap()
+        if not old:
+            return
+        log.warning("spool: deleting %d old recording(s) that could not be decoded", len(old))
+        from voiceio import feedback
+        feedback.notify("VoiceIO: too many recordings are waiting",
+                        "They could not be turned into text so far. "
+                        f"The oldest ({len(old)}) will be deleted.", urgent=True)
+        for path in old:
+            with self._hotkey_lock:
+                self._kept.pop(path, None)
+            path.unlink(missing_ok=True)
 
     def _retry_failed(self) -> None:
-        """Watchdog, while idle and the decoder works: decode what _keep_failed
-        kept, once. What fails again waits for the next start."""
+        """While idle and the decoder works: decode what _keep_failed kept, once.
+        What fails again waits for the next start."""
         with self._hotkey_lock:
             kept, self._kept = self._kept, {}
 
         def run() -> None:
-            for path, private in kept.items():
-                audio = np.fromfile(path, dtype=np.float32)
-                self._recover(path, audio, self.recorder.sample_rate, retry=True, private=private)
+            self._recover([(path, np.fromfile(path, dtype=np.float32)) for path in kept],
+                          retry=True, typed=any(kept.values()))
         if kept:
             threading.Thread(target=run, daemon=True, name="spool-retry").start()
 
@@ -1727,6 +1841,8 @@ class VoiceIO:
             tray.set_processing(False)
             log.info("TTS: cancelled")
             return
+        if self._shut_out():    # the key and the clipboard may be of two users
+            return
         from voiceio import clipboard_read
         text = clipboard_read.read_text()
         if not text:
@@ -1770,6 +1886,10 @@ class VoiceIO:
                         "It took too long, and the next one was typed first. "
                         "`voiceio paste-last` types it.", urgent=True)
 
+    def _notify_password(self) -> None:
+        from voiceio import feedback
+        feedback.notify("VoiceIO: that is a password field", "Nothing was recorded.", urgent=True)
+
     def _notify_refused(self) -> None:
         from voiceio import feedback
         feedback.notify("VoiceIO: not typed into the password field",
@@ -1779,51 +1899,75 @@ class VoiceIO:
     def _end_recording(self, rid: int) -> None:
         """A dictation is over: delivered, saved to history, or cancelled.
         Exactly one call per recording."""
-        self._typers.end(rid)
         self._spool.finish(rid)
         self._app_lookups.pop(rid, None)
+        prior = self._last_output
+        if prior is None or prior.rid >= rid or prior.done.is_set():
+            self._typers.end(rid)
+        else:   # the one before it is not typed yet, and needs the input source
+            threading.Thread(target=lambda: (prior.done.wait(), self._typers.end(rid)),
+                             daemon=True, name="release-source").start()
 
     def _recover_orphans(self) -> None:
         """Decode recordings a killed daemon left in the spool into history."""
         from voiceio import spool
+        self._trim_spool()
+        found = []
         for path, audio, rate in spool.orphans():
             if rate != self.recorder.sample_rate:
                 log.warning("spool: %s is at %d Hz, not %d; left as is", path.name, rate,
                             self.recorder.sample_rate)
                 continue
-            self._recover(path, audio, rate)
+            found.append((path, audio))
+        self._recover(found)
 
-    def _recover(self, path: Path, audio: np.ndarray, rate: int, *, retry: bool = False,
-                 private: bool = False) -> None:
-        """Decode a spooled recording into history and delete it. ``retry``: its
-        first decode failed in this daemon, and the user was told so."""
+    def _recover(self, recordings: list[tuple[Path, np.ndarray]], *, retry: bool = False,
+                 typed: bool = False) -> None:
+        """Decode spooled recordings into history and delete them. No model gets
+        one: what app or field it was for is not known any more. ``retry``: the
+        first decode failed in this daemon, and the user was told so. ``typed``:
+        the start of a text was typed then."""
         from voiceio import feedback, history
-        secs = len(audio) / rate
-        try:
-            with self.engine.final_pass(None, lambda: not private):
-                result = self.engine.transcribe(audio, bias=self.engine.bias())
-        except Exception:
-            log.exception("spool: could not decode %s (%.0fs); left for the next start",
-                          path.name, secs)
-            if retry and not self._closing:
-                feedback.notify("VoiceIO: the second try failed too",
-                                f"The recording ({secs:.0f}s) is kept. "
-                                "VoiceIO tries again when it next starts.", urgent=True)
-            return
-        text = (result.text or "").strip()
-        if text:
-            history.append(text, raw=result.raw, duration=secs,
-                           extra={"recovered": True}, cfg=self.cfg.history)
-            self._undelivered = text   # what paste-last types, history on or off
+        rate = self.recorder.sample_rate
+        texts, done = [], []
+        secs = failed = empty = 0.0
+        for path, audio in recordings:
+            took = len(audio) / rate
+            try:
+                with self.engine.final_pass(None, lambda: False):
+                    result = self.engine.transcribe(audio, bias=self.engine.bias())
+            except Exception:
+                log.exception("spool: could not decode %s (%.0fs); left for the next start",
+                              path.name, took)
+                failed += took
+                continue
+            done.append(path)
+            if text := (result.text or "").strip():
+                history.append(text, raw=result.raw, duration=took,
+                               extra={"recovered": True}, cfg=self.cfg.history)
+                texts.append(text)
+                secs += took
+            else:
+                empty += took
+        if texts:
+            # What paste-last types, history on or off.
+            self._undelivered = "\n\n".join(filter(None, (self._undelivered, *texts)))
+            what = "a dictation" if len(texts) == 1 else f"{len(texts)} dictations"
             why = "failed at first" if retry else "cut off when voiceio stopped"
-            feedback.notify("VoiceIO recovered a dictation",
-                            f"{secs:.0f}s {why}, {feedback.words(text)} "
-                            "— `voiceio paste-last` types it", urgent=True)
+            feedback.notify(f"VoiceIO recovered {what}",
+                            f"{secs:.0f}s {why}, {feedback.words(' '.join(texts))}. "
+                            + ("The first part was typed already. " if typed else "")
+                            + "`voiceio paste-last` types all of it.", urgent=True)
             log.info("spool: recovered %.0fs into history", secs)
-        elif retry:
+        if retry and failed and not self._closing:
+            feedback.notify("VoiceIO: the second try failed too",
+                            f"The recording ({failed:.0f}s) is kept. "
+                            "VoiceIO tries again when it next starts.", urgent=True)
+        if retry and empty:
             feedback.notify("VoiceIO: the second try found no words",
-                            f"The recording ({secs:.0f}s) holds no speech.")
-        path.unlink(missing_ok=True)
+                            f"The recording ({empty:.0f}s) holds no speech.")
+        for path in done:   # not before the user knows
+            path.unlink(missing_ok=True)
 
     # ── Announcements (`voiceio say`) ───────────────────────────────────
 
@@ -1994,7 +2138,7 @@ class VoiceIO:
                             "dictating, please check the text.", urgent=True)
         # Opening it hung right after a restart, too: every try would cost one
         # of the starts systemd allows. A dictation still opens it.
-        self._idle_audio.start(hold_secs=_MIC_HOLD_SECS if restarts > 1 else 0.0)
+        self._idle_audio.start(hold_secs=_MIC_HOLD_SECS[min(restarts, 4)])
 
         if self.cfg.tray.enabled:
             tray.start(self.request_shutdown, self.on_tray_click, self.cfg.polish.level,

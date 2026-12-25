@@ -229,7 +229,7 @@ class PostCorrector:
             self._record(text, None, "timeout")
             return text
         if "error" in outcome:
-            log.debug("PostCorrector LLM error: %s — keeping original", outcome["error"])
+            log.debug("PostCorrector LLM error (%s) — keeping original", type(outcome["error"]).__name__)
             self._record(text, None, "error")
             return text
         response = outcome.get("response")

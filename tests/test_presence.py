@@ -96,16 +96,19 @@ def test_probe_reads_the_logind_graphical_session():
 _shut_out = SessionProbe.shut_out       # conftest replaces it for each test
 
 
-@pytest.mark.parametrize("user,hint,why", [
-    ('s "active"\n(so) "3" "/org/freedesktop/login1/session/_33"\n', "b false\n", None),
-    ('s "active"\n(so) "3" "/org/freedesktop/login1/session/_33"\n', "b true\n", "locked"),
-    ('s "online"\n(so) "3" "/org/freedesktop/login1/session/_33"\n', "b false\n", "inactive"),
-    ('s "active"\n(so) "" "/"\n', "b true\n", None),
-    ('s "active"\n(so) "3" "/org/freedesktop/login1/session/_33"\n', None, None),
+_GRAPHICAL = '(so) "3" "/org/freedesktop/login1/session/_33"\n'
+
+
+@pytest.mark.parametrize("display,session,why", [
+    (_GRAPHICAL, "b true\nb false\n", ""),
+    (_GRAPHICAL, "b true\nb true\n", "locked"),
+    (_GRAPHICAL, "b false\nb false\n", "inactive"),   # whatever the user's other sessions do
+    ('(so) "" "/"\n', "b true\nb true\n", None),
+    (_GRAPHICAL, None, None),
     (None, None, None),
 ])
-def test_who_a_press_of_the_shortcut_is_for(user, hint, why):
-    answers = {"State": user, "LockedHint": hint}
+def test_who_a_press_of_the_shortcut_is_for(display, session, why):
+    answers = {"LockedHint": session, "Display": display}
     bus = _bus({k: v for k, v in answers.items() if v is not None})
     assert _shut_out(SessionProbe(bus)) == why
     assert len(bus.calls) <= 2

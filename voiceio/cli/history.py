@@ -65,7 +65,8 @@ def cmd_history(args: argparse.Namespace) -> None:
         return
     for e in reversed(entries):  # oldest first
         ts = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(e.get("ts", 0)))
-        print(f"  [{ts}] {e.get('text', '')}")
+        partial = " (not all of it was understood)" if e.get("partial") else ""
+        print(f"  [{ts}]{partial} {e.get('text', '')}")
     print(f"\n{len(entries)} shown")
     if not args.search and args.limit and len(entries) == args.limit:
         print(f"More: voiceio history -n {args.limit * 2}")

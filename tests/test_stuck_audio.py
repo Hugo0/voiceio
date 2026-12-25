@@ -503,3 +503,6 @@ def test_a_read_aloud_that_hangs_ends_and_frees_the_audio(coreaudio, monkeypatch
     while audio_devices.stuck() and time.monotonic() < end:
         time.sleep(0.005)
     assert not audio_devices.stuck() and stream.write.call_count == 1
+    while not stream.close.called and time.monotonic() < end:
+        time.sleep(0.005)
+    stream.close.assert_called_once()       # by the thread that was stuck

@@ -31,8 +31,8 @@ class Watchdog:
     tray, shortcut (macOS), typer and IBus engine; a full re-probe after suspend/resume.
 
     It never mutates the daemon's state machine itself: ``is_idle`` /
-    ``is_recording`` read it, ``on_decoder_failed`` asks the daemon to
-    enter ERROR, and typer/platform changes go through ``typers``' IDLE-gated
+    ``is_recording`` read it, ``on_decoder_failed`` and ``on_decoder_ok`` ask
+    the daemon to enter and leave ERROR, and typer/platform changes go through ``typers``' IDLE-gated
     swap helpers.
     """
 
@@ -51,7 +51,7 @@ class Watchdog:
         on_hotkey: Callable[[], None],
         shutdown: threading.Event,
         idle_audio: IdleAudio | None = None,
-        retry_failed: Callable[[], None] = lambda: None,
+        on_decoder_ok: Callable[[], None] = lambda: None,
         find_keyboard: Callable[[], None] = lambda: None,
     ):
         self._cfg = cfg
@@ -66,7 +66,7 @@ class Watchdog:
         self._on_hotkey = on_hotkey
         self._shutdown = shutdown
         self._idle_audio = idle_audio
-        self._retry_failed = retry_failed
+        self._on_decoder_ok = on_decoder_ok
         self._find_keyboard = find_keyboard
 
         # Audio stream recovery backoff
@@ -153,8 +153,8 @@ class Watchdog:
             except RuntimeError:
                 log.error("Transcriber worker permanently failed")
                 self._on_decoder_failed()
-        if usable and self._is_idle():
-            self._retry_failed()
+        if usable:
+            self._on_decoder_ok()
         self._find_keyboard()
 
         # Check audio stream (covers ALSA underrun, PulseAudio/PipeWire
