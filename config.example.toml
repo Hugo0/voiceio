@@ -5,7 +5,7 @@
 #   voiceio config set output.streaming_freeze_secs 8
 
 [hotkey]
-key = "ctrl+alt+v"            # e.g. super+v, ctrl+shift+r
+key = "ctrl+alt+v"            # e.g. super+v, ctrl+shift+r; on a Mac control+option+d (Command+V is Paste)
 backend = "auto"              # auto | evdev | pynput | socket (bind `voiceio toggle` in your WM)
 mode = "auto"                 # auto: tap toggles, hold = push-to-talk | toggle | hold
                               # (releases need evdev/pynput, or `voiceio toggle --press/--release`)

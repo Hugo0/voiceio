@@ -44,7 +44,9 @@ def _cmd_service(args: argparse.Namespace) -> None:
         if install_service():
             print("Service installed and enabled. It will start on next login.")
             from voiceio import macos_launcher, service
-            missing = macos_launcher.missing_text(macos_launcher.status()) if service._IS_MAC else ""
+            st = macos_launcher.status() if service._IS_MAC else None
+            macos_launcher.ask_permissions(st)
+            missing = macos_launcher.missing_text(st)
             if missing:
                 print(f"\n{missing}")
             elif sys.platform != "win32":
@@ -64,8 +66,9 @@ def _cmd_service(args: argparse.Namespace) -> None:
         if not is_installed():
             print("Service not installed. Run 'voiceio service install' first.", file=sys.stderr)
             sys.exit(1)
+        _forget_old_socket()
         if start_service():
-            print("Service started.")
+            _report_started("started")
         else:
             print("Failed to start service.", file=sys.stderr)
             sys.exit(1)
@@ -73,8 +76,11 @@ def _cmd_service(args: argparse.Namespace) -> None:
     elif action in ("stop", "restart"):
         if not getattr(args, "now", False):
             wait_until_idle()
-        if stop_service() if action == "stop" else restart_service():
-            print(f"Service {'stopped' if action == 'stop' else 'restarted'}.")
+        _forget_old_socket()
+        if action == "stop" and stop_service():
+            print("Service stopped.")
+        elif action == "restart" and restart_service():
+            _report_started("restarted")
         else:
             print(f"Failed to {action} the service.", file=sys.stderr)
             sys.exit(1)
@@ -89,6 +95,54 @@ def _cmd_service(args: argparse.Namespace) -> None:
             subprocess.call(cmd)
         except KeyboardInterrupt:
             pass
+
+
+def _forget_old_socket() -> None:
+    """A socket left by a daemon that crashed would look like a started one."""
+    from voiceio import service
+    from voiceio.hotkeys.socket_backend import SOCKET_PATH
+    if service._IS_MAC and not service.is_running():
+        SOCKET_PATH.unlink(missing_ok=True)
+
+
+def _report_started(what: str) -> None:
+    """launchd says it started the service, not that it stayed up: without a
+    permission it exits at once, and stays off. Look, and say what is missing."""
+    from voiceio import macos_launcher, service
+    if not service._IS_MAC:
+        print(f"Service {what}.")
+        return
+    alive = wait_until_started()
+    print(f"Service {what}." if alive else "The service stopped right after it started.")
+    missing = macos_launcher.missing_text(macos_launcher.status())
+    if missing:
+        print(f"\n{missing}")
+    elif not alive:
+        from voiceio.config import LOG_DIR
+        print(f"Why: see the last lines of {LOG_DIR / 'launchd.log'}, or run 'voiceio doctor'.")
+    if not alive:
+        sys.exit(1)
+
+
+def wait_until_started(timeout: float = 30.0, poll: float = 0.5, grace: float = 2.0) -> bool:
+    """Wait for the launchd agent's daemon to open its socket. False once
+    launchd has shown it stopped for `grace` seconds; a daemon still loading
+    its model at the timeout counts as started."""
+    import time
+
+    from voiceio import service
+    from voiceio.hotkeys.socket_backend import SOCKET_PATH
+    deadline = time.monotonic() + timeout
+    last_up = time.monotonic()
+    while time.monotonic() < deadline:
+        if service._launch_agent_state() in ("running", service._STATE_UNKNOWN):
+            last_up = time.monotonic()
+            if SOCKET_PATH.exists():
+                return True
+        elif time.monotonic() - last_up >= grace:
+            return False
+        time.sleep(poll)
+    return True
 
 
 def wait_until_idle(timeout: float = 300.0, poll: float = 0.25,

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from voiceio.config import CONFIG_DIR, CONFIG_PATH
+from voiceio.hotkeys import combo
 from voiceio.setup import speech
 from voiceio.setup.configfile import _record_cloud_consent, _write_config
 from voiceio.setup.extras import _run_advanced_options, _setup_ollama, _tts_demo
@@ -36,6 +37,14 @@ _HOTKEY_OPTIONS = [
     ("super+v", "Super + V (may not work on Wayland/GNOME)"),
     ("Custom",),
 ]
+# macOS shows voiceio the keys but still sends them to the app: none of these
+# types a character or is a common command (Command+V is Paste, Option+V types √).
+_MAC_HOTKEY_OPTIONS = [
+    ("ctrl+alt+v", "Control + Option + V (recommended)"),
+    ("ctrl+alt+d", "Control + Option + D"),
+    ("alt_r", "Right Option, on its own (hold it to talk)"),
+    ("Custom",),
+]
 
 
 @dataclass
@@ -54,6 +63,7 @@ class SetupState:
     autostart: bool = False
     # macOS: what voiceio.app still needs before the service can start
     app_missing: str = ""
+    mac_tools_missing: bool = False     # so voiceio.app could not be built
     app_permissions: list[str] = field(default_factory=list)    # by name, when that is what
     microphone_not_asked: bool = False
     # What still keeps the first dictation from working, for the last screen
@@ -148,6 +158,8 @@ def run_wizard() -> None:
         state.problems.append("The test of the speech model failed.")
     if state.app_missing:
         _print_mac_permissions_panel(state)
+    elif state.mac_tools_missing:
+        _print_mac_tools_panel(state)
     elif state.problems:
         _print_not_ready_panel(state)
     else:
@@ -188,11 +200,29 @@ def _step_system_check(state: SetupState) -> None:
         print(f"  If something doesn't work, `voiceio doctor` says what to do.{RESET}\n")
 
     _print_capability_checks(checks)
+    if checks["is_mac"]:
+        _offer_mac_tools()
     state.tray_ok = _print_tray_check()
     if state.tray_ok and state.cur is not None and not state.cur.tray.enabled:
         print(f"      {DIM}off in your config; to have it: voiceio config set tray.enabled true{RESET}")
     _ensure_cli_commands()
     _require_mic_and_typer(state)
+
+
+def _offer_mac_tools() -> None:
+    """The last step compiles voiceio.app. Apple's installer for the compiler
+    takes minutes: start it now, while there is a model to download too."""
+    from voiceio import macos_launcher
+    if not macos_launcher.lacks_tools():
+        return
+    _print_check("Apple's Command Line Tools", False, "voiceio needs them to run in the background")
+    if not _ask_yn("Install them now? They are free, from Apple"):
+        print(f"      {DIM}To do it later: xcode-select --install{RESET}")
+        return
+    if not macos_launcher.install_tools():
+        print(f"  {YELLOW}⚠{RESET}  That didn't work. Run it yourself: xcode-select --install")
+        return
+    print(f"  {DIM}Click Install in the window that opens. Setup goes on meanwhile.{RESET}")
 
 
 def _print_capability_checks(checks: dict) -> None:
@@ -297,7 +327,7 @@ def _ensure_cli_commands() -> None:
         _print_check("CLI commands", True, "installed via pipx (already on PATH)")
     elif packaged_by():
         _print_check("CLI commands", True, f"installed by the {packaged_by()} package (/usr/bin)")
-    elif not symlinks_installed():
+    elif not symlinks_installed() or not shutil.which("voiceio"):   # there, but not on PATH
         linked = install_symlinks()
         if linked:
             _print_check("CLI commands", True, f"linked {len(linked)} commands to ~/.local/bin/")
@@ -433,18 +463,26 @@ def _step_hotkey(state: SetupState) -> None:
     cur = state.cur
     _print_step(4, _TOTAL_STEPS, "Keyboard shortcut")
     print(f"  {DIM}This combo toggles recording on/off.{RESET}")
-    _current_note(state.is_rerun, cur.hotkey.key if cur else "")
+    _current_note(state.is_rerun, combo.label(cur.hotkey.key) if cur else "")
     print()
-    hk_default = _index_of(_HOTKEY_OPTIONS, cur.hotkey.key, 0) if cur else 0
-    state.hotkey = _choose_hotkey(default=hk_default, custom_default="super+v")
+    options = _MAC_HOTKEY_OPTIONS if state.checks["is_mac"] else _HOTKEY_OPTIONS
+    hk_default = _index_of(options, cur.hotkey.key, 0) if cur else 0
+    state.hotkey = _choose_hotkey(options, default=hk_default,
+                                  custom_default="control+option+r" if state.checks["is_mac"] else "super+v")
     _select_output_backend(state)
 
 
-def _choose_hotkey(default: int, custom_default: str) -> str:
-    hk_idx = _ask_choice(_HOTKEY_OPTIONS, default=default)
-    if hk_idx == len(_HOTKEY_OPTIONS) - 1:
-        return _ask("Enter combo (e.g. ctrl+shift+r)", custom_default)
-    return _HOTKEY_OPTIONS[hk_idx][0]
+def _choose_hotkey(options: list[tuple], default: int, custom_default: str) -> str:
+    hk_idx = _ask_choice(options, default=default)
+    if hk_idx < len(options) - 1:
+        return options[hk_idx][0]
+    mac = options is _MAC_HOTKEY_OPTIONS
+    while True:
+        typed = combo.normalize(_ask(f"Enter combo (e.g. {'control+option+r' if mac else 'ctrl+shift+r'})",
+                                     custom_default))
+        if not (why := combo.problem(typed, mac=mac)):
+            return typed
+        print(f"  {YELLOW}⚠{RESET}  {why}")
 
 
 def _select_output_backend(state: SetupState) -> None:
@@ -553,7 +591,7 @@ def _step_tts(state: SetupState) -> None:
         print(f"  {DIM}Select text and run 'voiceio speak' (bind it to a shortcut)"
               f" to hear it spoken.{RESET}")
     else:
-        print(f"  {DIM}Select text and press ctrl+alt+s to hear it spoken.{RESET}")
+        print(f"  {DIM}{combo.read_aloud('ctrl+alt+s')}{RESET}")
     print(f"  {DIM}Engines: piper (offline), edge-tts (cloud), espeak-ng (system).{RESET}")
     if not _tts_engine_installed():
         print(f"  {DIM}None is installed yet: 'Enabled' stays silent until you install one,"
@@ -813,6 +851,11 @@ def _install_autostart(state: SetupState) -> None:
                 state.autostart = True
             else:
                 sp.warn("Could not install the launchd agent")
+        if not state.autostart:
+            from voiceio import macos_launcher
+            state.mac_tools_missing = macos_launcher.lacks_tools()
+            if not state.mac_tools_missing:
+                state.problems.append("The background service isn't installed. Try: voiceio service install")
         if state.autostart:
             from voiceio import macos_launcher
             status = macos_launcher.status()
@@ -821,6 +864,7 @@ def _install_autostart(state: SetupState) -> None:
                 state.app_permissions = [p.name for p in status.missing]
                 state.microphone_not_asked = any(
                     p.name == "Microphone" and p.granted is None for p in status.permissions)
+            macos_launcher.ask_permissions(status)
             if state.app_missing:
                 print(f"\n  {YELLOW}⚠{RESET}  " + state.app_missing.replace("\n", "\n     "))
     else:
@@ -856,7 +900,7 @@ def _verify_hotkey(state: SetupState) -> bool | None:
         print(f"  {DIM}• Shortcut command should be: {BOLD}voiceio toggle{RESET}")
     if _ask_yn("Try a different shortcut?"):
         print()
-        state.hotkey = _choose_hotkey(default=1, custom_default="ctrl+shift+v")
+        state.hotkey = _choose_hotkey(_HOTKEY_OPTIONS, default=1, custom_default="ctrl+shift+v")
         _write_config(**state.config_kwargs())
         if gnome_socket:
             _setup_gnome_shortcut(state.hotkey)
@@ -884,6 +928,12 @@ def _start_service() -> bool:
 _FIRST_SENTENCE = "Hello world, this is my first dictation with voiceio."
 
 
+def _voiceio() -> str:
+    """What to type for `voiceio` in this window: setup may have put it on PATH
+    only for the next one."""
+    return "voiceio" if shutil.which("voiceio") else "~/.local/bin/voiceio"
+
+
 def _panel(color: str, *lines: str) -> None:
     rule = f"{color}{'━' * 54}{RESET}"
     print("\n".join(["", rule, *lines, rule, ""]))
@@ -898,7 +948,19 @@ def _print_not_ready_panel(state: SetupState) -> None:
            *([] if len(kde) == len(state.problems) else
              [f"  Run this: it finds the cause and offers to fix it.  {CYAN}voiceio doctor --fix{RESET}"]),
            *([] if state.autostart else [f"  Start voiceio:  {CYAN}voiceio run{RESET}"]),
-           f"  Then open a text editor, press {BOLD}{state.hotkey}{RESET} and speak.")
+           f"  Then open a text editor, press {BOLD}{combo.label(state.hotkey)}{RESET} and speak.")
+
+
+def _print_mac_tools_panel(state: SetupState) -> None:
+    _panel(YELLOW,
+           f"{BOLD}  Almost there.{RESET}  voiceio can't run in the background yet:",
+           "  that needs Apple's Command Line Tools.", "",
+           *(f"  {YELLOW}•{RESET} {p}" for p in state.problems), *([""] if state.problems else []),
+           f"  1. Run:  {CYAN}xcode-select --install{RESET}",
+           "     and click Install in the window that opens.",
+           f"  2. When it has finished, run:  {CYAN}{_voiceio()} service install{RESET}",
+           "     It says what macOS still wants you to allow.", "",
+           f"  Then open a text editor, press {BOLD}{combo.label(state.hotkey)}{RESET} and speak.")
 
 
 def _print_mac_permissions_panel(state: SetupState) -> None:
@@ -907,20 +969,25 @@ def _print_mac_permissions_panel(state: SetupState) -> None:
                *("  " + line for line in state.app_missing.splitlines()))
         return
     where = " and under ".join(state.app_permissions)
+    open_it = ["  1. Open System Settings → Privacy & Security."]
+    if set(state.app_permissions) != {"Microphone"}:    # see ask_permissions()
+        open_it = ["  1. If macOS asks about voiceio now, click Open System Settings. If not,",
+                   "     open it yourself: System Settings → Privacy & Security."]
     _panel(YELLOW,
            f"{BOLD}  Almost ready: macOS needs your OK.{RESET}", "",
-           "  1. Open System Settings → Privacy & Security.",
+           *open_it,
            f"  2. Turn on {BOLD}voiceio{RESET} under {where}.",
            "     Not in the list? Click + and choose voiceio in the Applications folder",
            "     of your home folder.",
-           f"  3. Come back here and run:  {CYAN}voiceio service restart{RESET}", "",
+           f"  3. Come back here and run:  {CYAN}{_voiceio()} service restart{RESET}", "",
            *(["  The first time you dictate, macOS asks for the microphone: choose Allow."]
              if state.microphone_not_asked else []),
-           f"  Then open a text editor, press {BOLD}{state.hotkey}{RESET} and speak.")
+           f"  Then open a text editor, press {BOLD}{combo.label(state.hotkey)}{RESET} and speak.")
 
 
 def _print_ready_panel(hotkey: str, autostart: bool) -> None:
     """The 'you're ready' panel shown after a successful setup."""
+    hotkey = combo.label(hotkey)
     from voiceio.config import LOG_DIR, LOG_PATH
     from voiceio.service import _is_managed_install
 

@@ -133,6 +133,14 @@ if [ "$OS" = Linux ]; then
 fi
 [ "$ARCH" = x86_64 ] || family=other  # the .deb, .rpm and AUR package are x86_64 only
 
+# The first Python 3 minor onnxruntime has no wheels for: 3.15, and 3.14 on an
+# Intel Mac, where 1.23.2 was its last release.
+case $OS-$ARCH in
+  Darwin-x86_64) py_below=14 on_intel=' on an Intel Mac' ;;
+  *) py_below=15 on_intel= ;;
+esac
+pyrange=">=3.11,<3.$py_below"
+
 # ---- release files --------------------------------------------------------
 release_json() {
   if [ -n "${VOICEIO_RELEASE_JSON:-}" ]; then cat "$VOICEIO_RELEASE_JSON"
@@ -287,14 +295,17 @@ python_route() {
     say "      if it fails, install those (https://github.com/Hugo0/voiceio/blob/main/INSTALL.md) and run this again"
   fi
   if command -v uv >/dev/null 2>&1; then
-    # onnxruntime has no wheels for Python 3.15 yet; uv fetches a usable Python if needed.
-    run uv tool install --python '>=3.11,<3.15' "$PYPKG"
+    # uv fetches a usable Python if needed.
+    run uv tool install --python "$pyrange" "$PYPKG"
   elif command -v pipx >/dev/null 2>&1; then
     py=$(command -v python3 || true)
-    if [ -n "$py" ] && "$py" -c 'import sys; sys.exit(sys.version_info < (3, 15))' 2>/dev/null; then
-      command -v python3.14 >/dev/null 2>&1 \
-        || die "python3 is 3.15+, which onnxruntime has no wheels for yet. Install python3.14 (Fedora: sudo dnf install python3.14 python3.14-devel), then run this again."
-      run pipx install --python python3.14 "$PYPKG"
+    if [ -n "$py" ] && "$py" -c "import sys; sys.exit(sys.version_info < (3, $py_below))" 2>/dev/null; then
+      best=python3.$((py_below - 1))
+      if [ "$OS" = Darwin ]; then how="brew install python@${best#python}"
+      else how="Fedora: sudo dnf install $best $best-devel"; fi
+      command -v "$best" >/dev/null 2>&1 \
+        || die "python3 is 3.$py_below+, which onnxruntime has no wheels for yet$on_intel. Install $best ($how), then run this again."
+      run pipx install --python "$best" "$PYPKG"
     else
       run pipx install "$PYPKG"
     fi
@@ -334,7 +345,7 @@ if existing=$(command -v voiceio 2>/dev/null); then
         # A pin asks for one exact release: say so if this isn't it.
         have=$("$existing" --version 2>/dev/null </dev/null | sed -n 's/^voiceio //p' | head -n1) || have=
         if [ "v$have" = "$VERSION" ]; then say "voiceio $VERSION is already installed at $existing"; exit 0; fi
-        die "voiceio ${have:-of another version} is already installed at $existing, not $VERSION. To replace it with $VERSION: uv tool install --python '>=3.11,<3.15' '$PYPKG'  (pipx: pipx install --force '$PYPKG')"
+        die "voiceio ${have:-of another version} is already installed at $existing, not $VERSION. To replace it with $VERSION: uv tool install --python '$pyrange' '$PYPKG'  (pipx: pipx install --force '$PYPKG')"
       fi
       say "voiceio is already installed at $existing. Upgrade it with: voiceio upgrade"; exit 0 ;;
   esac
@@ -382,14 +393,22 @@ case $family in
 esac
 
 # ---- first-run setup ------------------------------------------------------
-if [ "$DRY" = 1 ]; then
-  say "then: voiceio setup"
-elif [ -t 1 ] && ( true </dev/tty ) 2>/dev/null && command -v voiceio >/dev/null 2>&1; then
-  say "running: voiceio setup"
-  voiceio setup </dev/tty
+if [ "$DRY" = 1 ]; then say "then: voiceio setup"; exit 0; fi
+# With uv from Homebrew, voiceio lands in a folder that may not be on PATH, and
+# only setup adds it: until then it runs by its full path.
+voiceio=
+if command -v voiceio >/dev/null 2>&1; then voiceio=voiceio
 else
-  say "installed. Now run: voiceio setup"
-  command -v voiceio >/dev/null 2>&1 || say "(open a new shell first if 'voiceio' is not found: ~/.local/bin may not be on PATH yet)"
+  for dir in "$(uv tool dir --bin 2>/dev/null || true)" "$HOME/.local/bin"; do
+    if [ -n "$dir" ] && [ -x "$dir/voiceio" ]; then voiceio=$dir/voiceio; break; fi
+  done
+fi
+if [ -t 1 ] && ( true </dev/tty ) 2>/dev/null && [ -n "$voiceio" ]; then
+  say "running: $voiceio setup"
+  "$voiceio" setup </dev/tty
+else
+  say "installed. Now run: ${voiceio:-voiceio} setup"
+  [ -n "$voiceio" ] || say "(open a new shell first if 'voiceio' is not found: ~/.local/bin may not be on PATH yet)"
 fi
 }
 

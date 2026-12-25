@@ -176,6 +176,11 @@ def mic_alert(title: str, body: str, *, hint: str = MIC_HINT) -> None:
     """A dead or muted mic: an alert sound as well as the notification, since
     you are talking, not looking at the screen."""
     _play("alert")
+    from voiceio.macos_launcher import microphone_refused
+    if microphone_refused():
+        title, hint = "VoiceIO: macOS doesn't let voiceio use the microphone", ""
+        body = ("Turn it on in System Settings → Privacy & Security → Microphone, "
+                "then run 'voiceio service restart'.")
     msg = f"{body} {hint}".strip() if hint else body
     notify(title, msg, urgent=True)
 

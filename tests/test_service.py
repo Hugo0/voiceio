@@ -552,6 +552,7 @@ def test_service_cli_reports_the_launch_agent(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(service.time, "sleep", lambda s: None)
     launchd = _FakeLaunchd()
     monkeypatch.setattr(service.subprocess, "run", launchd)
+    monkeypatch.setattr(servicecmd, "wait_until_started", lambda: launchd.loaded)
 
     def cli(action: str) -> str:
         try:

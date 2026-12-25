@@ -11,13 +11,14 @@ import types
 import pytest
 
 from voiceio.hotkeys import activity, pynput_backend
+from voiceio.typers import macos_keys
 
 _NAMES = ("ctrl ctrl_l ctrl_r alt alt_l alt_r shift shift_l shift_r cmd cmd_l cmd_r esc left "
           "enter backspace f3 fn caps_lock media_volume_up").split()
 Key = enum.Enum("Key", _NAMES)
 
 
-class KeyCode(collections.namedtuple("KeyCode", "char")):
+class KeyCode(collections.namedtuple("KeyCode", "char vk", defaults=(None,))):
     @classmethod
     def from_char(cls, char):
         return cls(char)
@@ -56,6 +57,7 @@ def mac(monkeypatch):
     keyboard = types.SimpleNamespace(Listener=_Listener, KeyCode=KeyCode, Key=Key)
     monkeypatch.setitem(sys.modules, "pynput", types.SimpleNamespace(keyboard=keyboard))
     monkeypatch.setitem(sys.modules, "pynput.keyboard", keyboard)
+    monkeypatch.setattr(macos_keys, "key_code", {"v": 9}.get)
 
 
 def _hotkeys(*combos):
@@ -77,12 +79,12 @@ def _press(*keys, injected=(False,)):
     return activity.typed_since(t0)
 
 
-A, D = KeyCode("a"), KeyCode("d")
+A, D, V = KeyCode("a", 0), KeyCode("d", 2), KeyCode("v", 9)
 
 
 @pytest.mark.parametrize("keys, typed", [
-    ((A,), True), ((Key.shift, KeyCode("A")), True), ((Key.enter,), True), ((Key.left,), True),
-    ((None,), True), ((Key.cmd, KeyCode("v")), True), ((Key.ctrl, A), True),
+    ((A,), True), ((Key.shift, KeyCode("A", 0)), True), ((Key.enter,), True), ((Key.left,), True),
+    ((None,), True), ((Key.cmd, V), True), ((Key.ctrl, A), True),
     # Undecided until a command follows or not.
     ((Key.alt, D), None), ((Key.cmd, Key.shift, D), None), ((Key.cmd, Key.left), None),
     ((Key.f3,), None),
@@ -99,7 +101,8 @@ def test_voiceios_own_keys_and_hotkeys_do_not_count(mac):
     assert _press(A, injected=(True,)) is False
     assert _press(A, injected=()) is False          # pynput before 1.8
     assert _press(Key.alt_r) is False
-    assert _press(Key.ctrl, Key.alt, KeyCode("v")) is False
+    assert _press(Key.ctrl, Key.alt, V) is False
+    assert _press(Key.ctrl, Key.alt, KeyCode("√", 9)) is False
     assert _press(Key.esc) is False
 
 

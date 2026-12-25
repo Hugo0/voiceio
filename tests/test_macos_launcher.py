@@ -284,7 +284,8 @@ def test_doctor_fix_opens_the_pane_of_the_first_missing_permission(monkeypatch, 
                                      Permission("Input Monitoring", False),
                                      Permission("Microphone", False)])
     assert not doctor._fix_macos_app(st)                # only the user can grant it
-    assert calls == [["open", ml.PANES["Input Monitoring"]]]
+    assert calls == [[str(ml.executable()), sys.executable, "-I", "-c", ml._REQUEST],
+                     ["open", ml.PANES["Input Monitoring"]]]
     assert "turn voiceio on" in capsys.readouterr().out
 
 
@@ -295,6 +296,22 @@ def test_doctor_fix_rebuilds_an_outdated_app(monkeypatch):
     monkeypatch.setattr(service, "install_service", lambda: built.append(1) or True)
     assert doctor._fix_macos_app(LauncherStatus(problem="x", rebuild=True))
     assert built == [1]
+
+
+@pytest.mark.parametrize("st", [
+    None, LauncherStatus(problem="not built", rebuild=True),
+    LauncherStatus(permissions=[Permission("Accessibility", True), Permission("Input Monitoring", True),
+                                Permission("Microphone", False)])])
+def test_macos_is_not_made_to_ask_without_need(monkeypatch, st):
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("ran a command"))
+    ml.ask_permissions(st)
+
+
+def test_a_mac_that_cannot_be_made_to_ask_is_no_error(monkeypatch):
+    def slow(argv, **k):
+        raise subprocess.TimeoutExpired(argv, 30)
+    monkeypatch.setattr(subprocess, "run", slow)
+    ml.ask_permissions(LauncherStatus(permissions=[Permission("Accessibility", False)]))
 
 
 # ── voiceio service install / uninstall ──────────────────────────────────
@@ -308,8 +325,11 @@ def test_service_install_lists_what_the_app_still_needs(monkeypatch, tmp_path, c
     monkeypatch.setattr(ml, "status", lambda: LauncherStatus(
         permissions=[Permission("Accessibility", False), Permission("Input Monitoring", True),
                      Permission("Microphone", None)]))
+    asked = []
+    monkeypatch.setattr(ml, "ask_permissions", asked.append)
     servicecmd._cmd_service(argparse.Namespace(action="install", now=False))
     out = capsys.readouterr().out
+    assert len(asked) == 1
     assert "✗ Accessibility" in out and "Privacy_Accessibility" in out
     assert "voiceio service restart" in out and "Start now" not in out
 

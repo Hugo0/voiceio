@@ -89,6 +89,11 @@ def check_health(p: plat.Platform | None = None) -> HealthReport:
             fix_hint=probe.fix_hint, fix_cmd=probe.fix_cmd,
         ))
 
+    if p.is_mac:
+        from voiceio import macos_launcher
+        report.macos_app = macos_launcher.status()
+        _judge_by_the_app(report)
+
     # Check audio
     report.audio_reason = plat.audio_problem()
     if not report.audio_reason:
@@ -117,10 +122,6 @@ def check_health(p: plat.Platform | None = None) -> HealthReport:
     if ibus_backends and ibus_backends[0].ok:
         report.ibus_checks = _check_ibus()
 
-    if report.platform.is_mac:
-        from voiceio import macos_launcher
-        report.macos_app = macos_launcher.status()
-
     # Platform-specific warnings
     active_hotkey = next((b.name for b in report.hotkey_backends if b.ok), None)
     if active_hotkey == "pynput":
@@ -135,6 +136,11 @@ def check_health(p: plat.Platform | None = None) -> HealthReport:
                 "Grant it in System Settings → Privacy & Security → Accessibility."
             )
 
+    if report.platform.is_mac and (why := _shortcut_problem()):
+        report.warnings.append(why)
+    if report.platform.is_mac and (taken := _keyboard_taken()):
+        report.warnings.append(taken)
+
     report.whisper_device, gpu = _whisper_gpu()
     if gpu:
         report.warnings.append(gpu)
@@ -145,6 +151,24 @@ def check_health(p: plat.Platform | None = None) -> HealthReport:
         report.warnings.append(dead)
 
     return report
+
+
+def _judge_by_the_app(report: HealthReport) -> None:
+    """The service listens and types as voiceio.app. The probes answered for
+    the terminal doctor runs in, whose own permissions don't matter then."""
+    from voiceio.hotkeys.pynput_backend import NO_ACCESSIBILITY
+    app = report.macos_app
+    if app is None:
+        return
+    for backends, needs in ((report.hotkey_backends, ("Accessibility", "Input Monitoring")),
+                            (report.typer_backends, ("Accessibility",))):
+        lacks = [p.name for p in app.missing if p.name in needs]
+        for b in backends:
+            if b.name != "pynput" or not (b.ok or b.reason == NO_ACCESSIBILITY):
+                continue    # not installed, say
+            b.ok, b.fix_hint = not (lacks or app.problem), ""
+            b.reason = "" if b.ok else "voiceio.app " + (
+                f"is not allowed: {', '.join(lacks)} (see below)" if lacks else "needs a repair (see below)")
 
 
 def _mark_evdev_optional(report: HealthReport) -> None:
@@ -165,6 +189,32 @@ def _mark_evdev_optional(report: HealthReport) -> None:
             b.reason = NOT_NEEDED_ON_X11
             b.fix_hint = ""
             b.fix_cmd = []
+
+
+def _keyboard_taken() -> str:
+    from voiceio.typers.macos_keys import keyboard_taken_by
+    try:
+        program = keyboard_taken_by()
+    except Exception:  # noqa: BLE001 — no pyobjc, no answer
+        return ""
+    if program is None:
+        return ""
+    return (f"{program or 'Another program'} keeps the keyboard to itself right now, so your shortcut does "
+            "nothing. In Terminal, turn off Secure Keyboard Entry in the Terminal menu; elsewhere, "
+            "leave the password field.")
+
+
+def _shortcut_problem() -> str:
+    """Setup up to 1.34 took any shortcut on a Mac: Command+V, and names the
+    service then didn't know."""
+    from voiceio.config import load
+    from voiceio.hotkeys import combo
+    try:
+        key = load().hotkey.key
+    except Exception:  # noqa: BLE001 — the config has its own check
+        return ""
+    why = combo.problem(combo.normalize(key), mac=True)
+    return f"Your shortcut is {key}. {why} Pick another: voiceio setup" if why else ""
 
 
 def _unused_keyboard_access(report: HealthReport) -> str:

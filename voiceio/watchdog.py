@@ -7,6 +7,7 @@ import time
 from typing import TYPE_CHECKING, Callable
 
 from voiceio import bubble, tray
+from voiceio.hotkeys import pynput_backend
 
 if TYPE_CHECKING:
     from voiceio import config
@@ -28,7 +29,7 @@ _RESUME_THRESHOLD = 30  # seconds
 
 class Watchdog:
     """Every ``_HEALTH_CHECK_INTERVAL``: decoder worker, audio stream,
-    tray, typer and IBus engine; a full re-probe after suspend/resume.
+    tray, shortcut (macOS), typer and IBus engine; a full re-probe after suspend/resume.
 
     It never mutates the daemon's state machine itself: ``is_idle`` /
     ``is_recording`` read it, ``on_decoder_failed`` asks the daemon to
@@ -202,6 +203,8 @@ class Watchdog:
         if self._cfg.tray.enabled and not tray.is_alive():
             log.warning("Tray subprocess died, restarting")
             tray.restart(self._on_hotkey)
+
+        pynput_backend.restart_dead_listeners()     # macOS
 
         # Recording bubble helper (macOS): respawn it if it exited
         if not bubble.is_alive():

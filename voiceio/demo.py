@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sys
 
+from voiceio.hotkeys import combo
 from voiceio.setup.speech import _get_or_load_model, _streaming_test
 from voiceio.setup.ui import Spinner, _print_step, _rl_prompt
 from voiceio.ui import BOLD, CYAN, DIM, GREEN, RESET, YELLOW
@@ -34,6 +35,7 @@ def run_demo() -> None:
     from voiceio.config import load
 
     cfg = load()
+    hotkey = combo.label(cfg.hotkey.key)
 
     # Check if TTS is available
     has_tts = False
@@ -74,7 +76,7 @@ def run_demo() -> None:
     _streaming_test(model=model)
 
     print(f"\n  {DIM}In normal use, this text appears at your cursor in any app.{RESET}")
-    print(f"  {DIM}Press {BOLD}{cfg.hotkey.key}{RESET}{DIM} to start/stop recording.{RESET}")
+    print(f"  {DIM}Press {BOLD}{hotkey}{RESET}{DIM} to start/stop recording.{RESET}")
     _press_enter()
 
     # ── Step 2: Voice Commands ───────────────────────────────────────
@@ -108,8 +110,8 @@ def run_demo() -> None:
     if has_tts:
         step_num += 1
         _print_step(step_num, total_steps, "Text-to-Speech")
-        print(f"  {DIM}voiceio can also read text aloud. Select text and press{RESET}")
-        print(f"  {BOLD}{cfg.tts.hotkey}{RESET}{DIM} to hear it spoken.{RESET}\n")
+        print(f"  {DIM}voiceio can also read text aloud.{RESET}")
+        print(f"  {DIM}{combo.read_aloud(cfg.tts.hotkey)}{RESET}\n")
         print(f"  {DIM}Engine: {BOLD}{tts_engine.name}{RESET}")
 
         print(f"\n  {DIM}Let's play a demo sentence:{RESET}\n")
@@ -127,7 +129,7 @@ def run_demo() -> None:
             except Exception as e:
                 sp.fail(f"TTS failed: {e}")
 
-        print(f"\n  {DIM}In normal use: select text → {BOLD}{cfg.tts.hotkey}{RESET}{DIM} → hear it spoken.{RESET}")
+        print(f"\n  {DIM}In normal use: {combo.read_aloud(cfg.tts.hotkey)}{RESET}")
         print(f"  {DIM}Press the hotkey again to cancel playback.{RESET}")
         _press_enter()
 
@@ -154,9 +156,10 @@ def run_demo() -> None:
     _print_step(step_num, total_steps, "What's Next")
 
     print(f"  {BOLD}Hotkeys:{RESET}")
-    print(f"    {GREEN}{cfg.hotkey.key}{RESET}          toggle recording")
+    print(f"    {GREEN}{hotkey}{RESET}          toggle recording")
     if has_tts:
-        print(f"    {GREEN}{cfg.tts.hotkey}{RESET}      read selected text aloud")
+        print(f"    {GREEN}{combo.label(cfg.tts.hotkey)}{RESET}      "
+              f"read {'copied' if combo.is_mac() else 'selected'} text aloud")
 
     print(f"\n  {BOLD}CLI commands:{RESET}")
     cli_commands = [
@@ -188,7 +191,7 @@ def run_demo() -> None:
 
     print(f"\n{GREEN}{'━' * 50}{RESET}")
     print(f"{BOLD}  Tour complete!{RESET} You're ready to use voiceio.")
-    print(f"  Press {BOLD}{cfg.hotkey.key}{RESET} in any app to start dictating.")
+    print(f"  Press {BOLD}{hotkey}{RESET} in any app to start dictating.")
     if history_count >= 20:
         print(f"\n  {CYAN}Tip:{RESET} You have {history_count} dictation entries.")
         print(f"  Run {BOLD}voiceio vocab suggest{RESET} to find names it keeps mishearing.")

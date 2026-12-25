@@ -113,6 +113,20 @@ def _compiler() -> list[str] | None:
     return ["xcrun", "clang"]   # xcrun supplies the SDK
 
 
+def lacks_tools() -> bool:
+    """voiceio.app has yet to be built, and there is nothing to build it with."""
+    return not is_current() and _compiler() is None
+
+
+def install_tools() -> bool:
+    """Open Apple's installer for the Command Line Tools, a window of its own."""
+    try:
+        subprocess.run(["xcode-select", "--install"], capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return True
+
+
 def _run(tool: str, argv: list[str]) -> None:
     proc = subprocess.run(argv, capture_output=True, text=True, timeout=120)
     if proc.returncode != 0:
@@ -191,6 +205,12 @@ class LauncherStatus:
 
 
 _PREFLIGHT = "from voiceio.macos_launcher import _print_preflight; _print_preflight()"
+_REQUEST = "from voiceio.macos_launcher import _request; _request()"
+
+
+def _framework(name: str):
+    import ctypes
+    return ctypes.cdll.LoadLibrary(f"/System/Library/Frameworks/{name}.framework/{name}")
 
 
 def _print_preflight() -> None:
@@ -198,29 +218,61 @@ def _print_preflight() -> None:
     JSON. Preflight calls only: none of them asks the user or opens the
     microphone."""
     import ctypes
-
-    def framework(name: str):
-        return ctypes.cdll.LoadLibrary(f"/System/Library/Frameworks/{name}.framework/{name}")
-
-    trusted = framework("ApplicationServices").AXIsProcessTrusted
+    trusted = _framework("ApplicationServices").AXIsProcessTrusted
     trusted.restype = ctypes.c_bool
-    listen = framework("CoreGraphics").CGPreflightListenEventAccess
+    listen = _framework("CoreGraphics").CGPreflightListenEventAccess
     listen.restype = ctypes.c_bool
-    # [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]
+    print(json.dumps({"accessibility": trusted(), "input_monitoring": listen(),
+                      "microphone": microphone_status()}))
+
+
+def _request() -> None:
+    """Run as the launcher's child: have macOS ask the user for the two
+    permissions, which also puts the app in both lists of System Settings."""
+    from ApplicationServices import AXIsProcessTrustedWithOptions, kAXTrustedCheckOptionPrompt
+    AXIsProcessTrustedWithOptions({kAXTrustedCheckOptionPrompt: True})
+    _framework("CoreGraphics").CGRequestListenEventAccess()
+
+
+def ask_permissions(st: LauncherStatus | None) -> None:
+    """Let macOS ask for the keyboard permissions the app is missing. Best
+    effort: the steps to turn them on by hand are printed either way."""
+    if st is None or {"Accessibility", "Input Monitoring"}.isdisjoint(p.name for p in st.missing):
+        return
+    try:
+        subprocess.run([str(executable()), sys.executable, "-I", "-c", _REQUEST],
+                       capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log.debug("macOS could not be made to ask: %s", e)
+
+
+def microphone_status() -> int:
+    """This process's AVAuthorizationStatus for the microphone:
+    [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]"""
+    import ctypes
     objc = ctypes.cdll.LoadLibrary("/usr/lib/libobjc.A.dylib")
     objc.objc_getClass.restype = objc.sel_registerName.restype = ctypes.c_void_p
     objc.objc_getClass.argtypes = objc.sel_registerName.argtypes = [ctypes.c_char_p]
     send = ctypes.CFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p,
                             ctypes.c_void_p)(("objc_msgSend", objc))
-    audio = ctypes.c_void_p.in_dll(framework("AVFoundation"), "AVMediaTypeAudio").value
-    mic = send(objc.objc_getClass(b"AVCaptureDevice"),
-               objc.sel_registerName(b"authorizationStatusForMediaType:"), audio)
-    print(json.dumps({"accessibility": trusted(), "input_monitoring": listen(),
-                      "microphone": mic}))
+    audio = ctypes.c_void_p.in_dll(_framework("AVFoundation"), "AVMediaTypeAudio").value
+    return send(objc.objc_getClass(b"AVCaptureDevice"),
+                objc.sel_registerName(b"authorizationStatusForMediaType:"), audio)
 
 
 # AVAuthorizationStatus: 0 not determined, 1 restricted, 2 denied, 3 authorized
 _MIC = {0: None, 3: True}
+
+
+def microphone_refused() -> bool:
+    """macOS gives this process silence instead of the microphone."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        return _MIC.get(microphone_status(), False) is False
+    except Exception:  # noqa: BLE001 — only picks the words of a message
+        log.debug("Could not ask macOS about the microphone", exc_info=True)
+        return False
 
 
 def check_permissions() -> list[Permission]:
