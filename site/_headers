@@ -20,3 +20,7 @@
 # and `curl | sh` gets exactly this file.
 /install.sh
   Content-Type: text/plain; charset=utf-8
+
+# Without a charset, browsers show its dashes as three odd characters.
+/llms.txt
+  Content-Type: text/plain; charset=utf-8

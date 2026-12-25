@@ -71,7 +71,7 @@ body {
 h1, h2, h3 { font-family: var(--display); font-weight: 700; letter-spacing: -0.02em; line-height: 1.05; text-wrap: balance; margin: 0; }
 p { margin: 0; }
 a { color: inherit; text-decoration: none; }
-code { white-space: nowrap; font-family: var(--mono); font-size: 0.95em; background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 0 5px; }
+code { overflow-wrap: anywhere; font-family: var(--mono); font-size: 0.95em; background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 0 5px; }
 ::selection { background: var(--signal); color: var(--dark); }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
@@ -235,6 +235,8 @@ h2 { font-size: clamp(30px, 5vw, 54px); max-width: 19ch; }
 .sub { margin-top: 16px; max-width: 58ch; color: var(--muted); font-size: 14px; }
 
 .grid3 { margin-top: 52px; display: grid; gap: 1px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); background: var(--line); border: 1px solid var(--line); }
+/* two columns: an odd last one takes the whole row, not half of it */
+@media (min-width: 611px) and (max-width: 891px) { .grid3 > :last-child:nth-child(odd) { grid-column: 1 / -1; } }
 .cell { min-width: 0; position: relative; background: var(--bg); padding: 28px 26px 32px; display: flex; flex-direction: column; }
 .scan::after { content: ""; position: absolute; inset: 0; pointer-events: none;
   background: repeating-linear-gradient(0deg, transparent 0 2px, oklch(0 0 0 / 0.16) 2px 3px); mix-blend-mode: multiply; opacity: 0.35; }
@@ -326,11 +328,12 @@ h2 { font-size: clamp(30px, 5vw, 54px); max-width: 19ch; }
 .how-tab { font: 500 11px/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; border: 0; border-radius: 999px; padding: 9px 14px;
            background: transparent; color: var(--muted); cursor: pointer; transition: background .2s, color .2s; }
 .how-tab[aria-selected="true"] { background: var(--ink); color: var(--surface); }
-.how + .cmds, .cmds + .cmds { margin-top: 16px; }
+.how + .cmds, .how ~ div > .cmds, .cmds + .cmds { margin-top: 16px; }
 .cmds[hidden] { display: none; }
+@media (min-width: 651px) and (max-width: 951px) { .cmds > :last-child:nth-child(odd) { grid-column: 1 / -1; } }
 .cmd pre.prompt { white-space: pre-wrap; font-size: 13.5px; line-height: 1.7; }
 .sub a { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
-.comments { margin-top: 36px; min-height: 120px; --sm-ink: #20232b; --sm-accent: #2f8f4e; --sm-heading-font: "Bricolage Grotesque", system-ui, sans-serif;
+.comments { margin-top: 36px; min-height: 120px; max-height: 900px; overflow-y: auto; --sm-ink: #20232b; --sm-accent: #2f8f4e; --sm-heading-font: "Bricolage Grotesque", system-ui, sans-serif;
             --sm-bg: transparent; --sm-border: color-mix(in oklch, var(--ink) 14%, transparent); font-family: var(--mono); font-size: 14px; }
 .after { margin-top: 18px; color: var(--muted); font-size: 13px; }
 .after a { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
@@ -568,13 +571,13 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
 <pre id="agent-prompt" class="prompt">Install voiceio, local voice dictation for Linux and macOS, on this machine. Follow the agent runbook at https://voiceio.dev/llms.txt. First ask me three things: which hotkey I want; which speech model I want (Parakeet: small install, English and 24 more European languages; or Cohere Transcribe 2.0 Nano: bigger install, 14 languages); and whether to keep my recordings on this computer so voiceio can learn my voice. Then detect my OS and distro, install the system packages, install python-voiceio[desktop,sherpa] for Parakeet or python-voiceio[desktop,cohere] for Cohere with pipx, and run the non-interactive setup with my answers. Pass retain_audio as true or false, exactly as I answered. Finish with voiceio doctor and fix whatever it reports.</pre>
       </div>
     </div>
-    <div class="cmds" id="panel-script" role="tabpanel" aria-labelledby="tab-script" data-panel="script" hidden>
-      <div class="cmd">
+    <div id="panel-script" role="tabpanel" aria-labelledby="tab-script" data-panel="script" hidden>
+      <div class="cmds"><div class="cmd">
         <span class="label">linux / macos</span>
         <button type="button" class="copy" data-copy="c-script">copy</button>
 <pre id="c-script"><span class="c"># .deb on Debian/Ubuntu, .rpm on Fedora/openSUSE, else uv or pipx</span>
 <span class="p">$</span> curl -fsSL https://voiceio.dev/install.sh | sh</pre>
-      </div>
+      </div></div>
       <p class="after">It checks the package against GitHub's SHA-256, uses sudo only for the package manager, then runs <code>voiceio setup</code>. <a href="/install.sh">Read the script</a>, or see what it would do: <code>curl -fsSL https://voiceio.dev/install.sh | sh -s -- --dry-run</code>. The packages include Parakeet and Whisper; for Cohere Transcribe, install by hand.</p>
       <p class="after">Ubuntu says <code>curl</code> isn't found? Run <code>sudo apt install curl</code> first. Rather click? Get the <a href="https://github.com/Hugo0/voiceio/releases/latest">.deb or .rpm</a>, open it, then run <code>voiceio setup</code> in a terminal. On a Mac without <code>uv</code>, the line says how to get it.</p>
     </div>
