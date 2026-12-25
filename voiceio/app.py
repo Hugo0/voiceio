@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from voiceio import bubble, config, memory, platform as plat, tray
+from voiceio import bubble, config, memory, platform as plat, presence, tray
 from voiceio.audio_source import SpeechSpans, speech_of
 from voiceio.commands import CommandProcessor
 from voiceio.core.decoders.base import Bias, transcribe_timeout
@@ -53,6 +53,9 @@ class _AppLookup:
 
 
 _NO_MIC = "No microphone answers. Connect one, then press the shortcut again."
+
+# How long a press waits for logind to say whether the session is in use.
+_SESSION_WAIT_SECS = 0.25
 
 # Restarts this close together are one problem that goes on. After the second,
 # the mic stays closed this long unless a dictation needs it.
@@ -314,6 +317,7 @@ class VoiceIO:
         # Socket backend runs alongside native hotkey for extra robustness
         self._socket: SocketHotkey | None = None
         self._no_evdev = False
+        self._told_shut_out = False
         if self._hotkey.name != "socket":
             self._socket = SocketHotkey()
         elif platform.desktop not in ("gnome", "kde"):
@@ -1033,6 +1037,8 @@ class VoiceIO:
 
     def _do_start(self) -> None:
         """Transition to RECORDING."""
+        if self._shut_out():
+            return
         # Streams closed while idle (keep_warm): mic first, so the ring starts
         # catching words while the cue stream opens. A cold ring is no
         # pre-buffer, so the zombie / silent-mic checks below can't judge it.
@@ -1096,6 +1102,30 @@ class VoiceIO:
             self._start_failed("Press the shortcut to try again. `voiceio doctor` shows what is wrong.")
             return
         log.info("Recording... press [%s] again to stop", self.cfg.hotkey.key)
+
+    def _shut_out(self) -> bool:
+        """True when the press can't be meant for this session: its screen is
+        locked, or another user is at the computer. When logind doesn't say
+        (or not at once), it is meant."""
+        if sys.platform != "linux":
+            return False
+        answer: list[str | None] = []
+        asking = threading.Thread(target=lambda: answer.append(presence.SessionProbe().shut_out()),
+                                  daemon=True, name="ask-session")
+        asking.start()
+        asking.join(_SESSION_WAIT_SECS)
+        why = answer[0] if answer else None
+        if why is None:
+            self._told_shut_out = False
+            return False
+        log.info("Shortcut ignored: this session is %s", why)
+        if not self._told_shut_out:     # once: the keys may be another user's
+            self._told_shut_out = True
+            from voiceio import feedback
+            feedback.notify("VoiceIO ignored the shortcut",
+                            "The screen was locked." if why == "locked"
+                            else "Another user was at the computer.")
+        return True
 
     def _start_failed(self, body: str) -> None:
         """A press that starts no recording: say so before the user speaks."""

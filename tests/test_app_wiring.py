@@ -1,6 +1,7 @@
 """Test that VoiceIO app wires up correctly with mocked backends."""
 from __future__ import annotations
 
+import sys
 import threading
 import time
 from unittest.mock import MagicMock, patch
@@ -10,6 +11,7 @@ from fakes import FakeDecoder
 import numpy as np
 import pytest
 
+from voiceio.app import _State
 from voiceio.config import Config
 
 
@@ -347,6 +349,45 @@ class TestIBusWiring:
         vio._watchdog.check()
         vio._ibus.health_tick.assert_called_with(False)
         vio._ibus.hijacked.assert_called_once()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="logind")
+class TestSessionNotInUse:
+    @pytest.fixture
+    def told(self, monkeypatch):
+        told = []
+        monkeypatch.setattr("voiceio.feedback.notify", lambda title, body, **k: told.append(body))
+        return told
+
+    def _press(self, vio):
+        vio._last_hotkey = 0
+        vio.on_hotkey()
+        return vio._state
+
+    def test_a_locked_screen_starts_nothing(self, monkeypatch, told):
+        vio, _, _ = _make_vio()
+        opened = vio._idle_audio.ensure_open = MagicMock(return_value=False)
+        monkeypatch.setattr("voiceio.presence.SessionProbe.shut_out", lambda self: "locked")
+        assert self._press(vio) == self._press(vio) == _State.IDLE
+        assert told == ["The screen was locked."]       # once, not for each press
+        opened.assert_not_called()
+
+    def test_a_recording_can_be_stopped_there(self, monkeypatch, told):
+        vio, _, _ = _make_vio()
+        assert self._press(vio) == _State.RECORDING
+        monkeypatch.setattr("voiceio.presence.SessionProbe.shut_out", lambda self: "locked")
+        vio._request_stop()
+        assert vio._state != _State.RECORDING
+
+    def test_logind_that_does_not_answer_costs_nothing(self, monkeypatch, told):
+        monkeypatch.setattr("voiceio.app._SESSION_WAIT_SECS", 0.02)
+        hang = threading.Event()
+        monkeypatch.setattr("voiceio.presence.SessionProbe.shut_out", lambda self: hang.wait(5))
+        vio, _, _ = _make_vio()
+        t0 = time.monotonic()
+        assert self._press(vio) == _State.RECORDING
+        assert time.monotonic() - t0 < 1 and told == []
+        hang.set()
 
 
 class TestStartCue:

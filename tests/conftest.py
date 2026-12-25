@@ -225,6 +225,13 @@ def _no_real_keyboards(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_session(monkeypatch):
+    """Each start asks logind whether the session is locked."""
+    from voiceio import presence
+    monkeypatch.setattr(presence.SessionProbe, "shut_out", lambda self: None)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_user_state(tmp_path, monkeypatch):
     """Keep tests out of the user's real state dir (recordings, history)."""
     # The old-log cleanup also rewrites the IBus engine's log in /tmp and
