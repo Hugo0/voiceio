@@ -27,6 +27,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import logging
+import math
 import os
 import queue
 import re
@@ -39,7 +40,8 @@ from voiceio import runtime_dir
 
 log = logging.getLogger(__name__)
 
-_NAME = re.compile(r"^recording-(\d+)-(\d+)-(\d+)\.f32$")   # pid, rid, sample rate
+# pid, rid, sample rate; "-typed" when the start of its text was typed
+_NAME = re.compile(r"^recording-(\d+)-(\d+)-(\d+)(-typed)?\.f32$")
 MIN_SECS = 0.3   # what the recorder calls too short, too
 MAX_FILE_SECS = 31 * 60
 MAX_PENDING_BYTES = 32 * 1024 * 1024
@@ -66,6 +68,10 @@ class Spool:
         self._dir = directory or spool_dir()
         self._queue: queue.Queue = queue.Queue()
         self._files: dict[int, object] = {}
+        self._paths: dict[int, Path] = {}
+        # Held to make a file, and to remove one that was cancelled.
+        self._file_lock = threading.Lock()
+        self._cancelled: set[int] = set()
         # Bytes of audio queued for the writer, and the recordings no longer
         # spooled because the queue was full (under _pending_lock).
         self._pending = 0
@@ -80,6 +86,7 @@ class Spool:
     def begin(self, rid: int, sample_rate: int, prebuffer: np.ndarray | None = None) -> None:
         with self._pending_lock:
             self._overflowed.discard(rid)
+        self._paths[rid] = self.path(rid, sample_rate)
         self._queue.put(("begin", rid, sample_rate))
         if prebuffer is not None and len(prebuffer):
             self.write(rid, prebuffer)
@@ -101,15 +108,25 @@ class Spool:
         self._queue.put(("write", rid, chunk))
 
     def finish(self, rid: int) -> None:
-        """The dictation is decoded and delivered (or cancelled): forget it."""
+        """The dictation is decoded and delivered: forget it."""
         self._queue.put(("finish", rid, None))
 
-    def keep(self, rid: int, timeout: float = 2.0) -> Path | None:
+    def cancel(self, rid: int) -> None:
+        """The same at once, however far behind the writer is: once this
+        returns, no restart finds the recording."""
+        with self._file_lock, contextlib.suppress(OSError):
+            self._cancelled.add(rid)
+            if (path := self._paths.get(rid)) is not None:
+                path.unlink(missing_ok=True)
+        self.finish(rid)
+
+    def keep(self, rid: int, typed: bool = False, timeout: float = 2.0) -> Path | None:
         """Its decode failed: leave the file for another try, and say where it
-        is (None: there is none). finish() no longer deletes it."""
+        is (None: there is none). finish() no longer deletes it. `typed`: the
+        start of its text was typed; the file's name says so."""
         kept: list[Path] = []
         done = threading.Event()
-        self._queue.put(("keep", rid, (kept, done)))
+        self._queue.put(("keep", rid, (kept, done, typed)))
         done.wait(timeout)
         return kept[0] if kept else None
 
@@ -135,8 +152,7 @@ class Spool:
         done.wait(timeout)
 
     def _run(self) -> None:
-        paths: dict[int, Path] = {}
-        room: dict[int, int] = {}   # bytes each file may still grow by
+        paths, room = self._paths, {}   # room: bytes each file may still grow by
         while True:
             op, rid, arg = self._queue.get()
             if op == "write":
@@ -145,10 +161,12 @@ class Spool:
             try:
                 if op == "begin":
                     _ensure_private(self._dir)
-                    p = self.path(rid, arg)
-                    fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-                                 | getattr(os, "O_NOFOLLOW", 0), 0o600)
-                    self._files[rid], paths[rid] = os.fdopen(fd, "wb", buffering=0), p
+                    with self._file_lock:
+                        if rid in self._cancelled:
+                            continue
+                        fd = os.open(paths[rid], os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+                                     | getattr(os, "O_NOFOLLOW", 0), 0o600)
+                    self._files[rid] = os.fdopen(fd, "wb", buffering=0)
                     room[rid] = int(MAX_FILE_SECS * arg) * 4
                 elif op == "write" and rid in self._files:
                     data = np.ascontiguousarray(arg, dtype=np.float32).tobytes()
@@ -173,13 +191,16 @@ class Spool:
                     p = paths.pop(rid, None)
                     if p is not None:
                         p.unlink(missing_ok=True)
+                    self._cancelled.discard(rid)
                 elif op == "keep":
-                    kept, done = arg
+                    kept, done, typed = arg
                     f, p = self._files.pop(rid, None), paths.pop(rid, None)
                     room.pop(rid, None)
                     if f is not None:
                         f.close()
                     if p is not None and p.exists():
+                        if typed:
+                            p = p.rename(p.with_name(f"{p.stem}-typed{p.suffix}"))
                         kept.append(p)
                         self._kept.append(p)
                     done.set()
@@ -188,6 +209,24 @@ class Spool:
             except OSError as e:   # a full or missing runtime dir: recording goes on
                 log.warning("spool: %s failed: %s", op, e)
                 self._files.pop(rid, None)
+
+
+def was_typed(path: Path) -> bool:
+    """The start of its text was typed (see Spool.keep)."""
+    return path.stem.endswith("-typed")
+
+
+def spoken(path: Path) -> tuple[float, int]:
+    """Sorts recordings in the order they were made: those of this process,
+    which are the last ones, by their number, older ones by their time first."""
+    m = _NAME.match(path.name)
+    pid, rid = int(m[1]), int(m[2])
+    if pid == os.getpid():
+        return math.inf, rid
+    try:
+        return path.stat().st_mtime, rid
+    except OSError:     # deleted meanwhile (over_cap)
+        return 0.0, rid
 
 
 def _dead(d: Path) -> list[tuple[Path, int]]:
@@ -200,10 +239,10 @@ def _dead(d: Path) -> list[tuple[Path, int]]:
 
 
 def orphans(directory: Path | None = None) -> list[tuple[Path, np.ndarray, int]]:
-    """Recordings a dead daemon left behind: (path, audio, sample_rate).
-    Files of a process still alive are not orphans."""
+    """Recordings a dead daemon left behind: (path, audio, sample_rate), in the
+    order they were made. Files of a process still alive are not orphans."""
     out = []
-    for p, rate in _dead(directory or spool_dir()):
+    for p, rate in sorted(_dead(directory or spool_dir()), key=lambda e: spoken(e[0])):
         audio = np.fromfile(p, dtype=np.float32)
         if len(audio) < MIN_SECS * rate:
             p.unlink(missing_ok=True)

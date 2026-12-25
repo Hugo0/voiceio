@@ -231,6 +231,7 @@ def _no_real_session(monkeypatch):
     """Each start asks logind whether the session is locked."""
     from voiceio import presence
     monkeypatch.setattr(presence.SessionProbe, "shut_out", lambda self: None)
+    monkeypatch.setattr(presence.MacSessionProbe, "shut_out", lambda self: None)
 
 
 @pytest.fixture(autouse=True)

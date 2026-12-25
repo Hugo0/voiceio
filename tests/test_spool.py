@@ -1,5 +1,7 @@
 """The crash spool: a dictation's audio survives a killed daemon."""
 import os
+import threading
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -73,7 +75,6 @@ def test_recorder_taps_every_chunk_of_a_recording():
 
 
 def test_daemon_recovers_an_orphan_into_history(tmp_path, monkeypatch):
-    from types import SimpleNamespace
     from unittest.mock import MagicMock
     from voiceio import app, feedback, history
     orphan = tmp_path / "recording-999999-1-16000.f32"
@@ -89,6 +90,7 @@ def test_daemon_recovers_an_orphan_into_history(tmp_path, monkeypatch):
     vio.engine.transcribe.return_value = SimpleNamespace(text="the words that were cut off", raw="r")
     vio.cfg = SimpleNamespace(history=None)
     vio._spool = spool.Spool(tmp_path)
+    vio._hotkey_lock, vio._untyped = threading.Lock(), {}
     vio._recover_orphans()
     assert saved[0][0] == "the words that were cut off"
     assert saved[0][1]["extra"] == {"recovered": True}
@@ -126,3 +128,30 @@ def test_a_new_folder_is_private(tmp_path):
     _wait(s)
     assert s.path(7, 16000).exists()
     assert oct((tmp_path / "new" / "spool").stat().st_mode & 0o777) == "0o700"
+
+
+def test_a_cancelled_recording_is_gone_before_the_writer_gets_to_it(tmp_path):
+    s, disk = spool.Spool(tmp_path), threading.Event()
+    s.begin(7, 16000, prebuffer=np.ones(160, np.float32))
+    _wait(s)
+    s._queue.put(("flush", 0, SimpleNamespace(set=lambda: disk.wait(5))))
+    s.begin(8, 16000, prebuffer=np.ones(160, np.float32))
+    s.cancel(7)
+    s.cancel(8)
+    assert not s.path(7, 16000).exists()
+    disk.set()
+    s.write(8, np.ones(160, np.float32))
+    _wait(s)
+    assert list(tmp_path.iterdir()) == [] and not s._cancelled
+
+
+def test_orphans_come_in_the_order_they_were_spoken(tmp_path, monkeypatch):
+    monkeypatch.setattr(spool, "_alive", lambda pid: False)
+    names = [("999999-10-16000", 2000), ("999999-9-16000-typed", 2000), ("999998-50-16000", 1000)]
+    for name, at in names:
+        path = tmp_path / f"recording-{name}.f32"
+        path.write_bytes(np.zeros(16000, np.float32).tobytes())
+        os.utime(path, (at, at))
+    found = [p for p, _, _ in spool.orphans(tmp_path)]
+    assert [p.name for p in found] == [f"recording-{n}.f32" for n, _ in reversed(names)]
+    assert [spool.was_typed(p) for p in found] == [False, True, False]

@@ -110,17 +110,19 @@ def test_the_length_cap_stop_says_so(monkeypatch, secs, label):
     vio = VoiceIO.__new__(VoiceIO)
     vio.cfg = Config(audio=AudioConfig(max_recording_secs=secs))
     vio.recorder = MagicMock()
-    stops = []
-    monkeypatch.setattr(vio, "_request_stop", lambda rid=None: stops.append(rid), raising=False)
+    stops, ended = [], True
+    monkeypatch.setattr(vio, "_request_stop", lambda rid, at_limit: stops.append(rid) or ended, raising=False)
     notes = []
     monkeypatch.setattr(feedback, "notify", lambda title, body, **k: notes.append((title, body)))
     vio._on_auto_stop("max_duration", rid=3)
-    assert notes == [(f"VoiceIO: recording reached {label}", "Stopped and transcribed.")]
     for _ in range(100):
-        if stops:
+        if notes:
             break
         time.sleep(0.01)
-    assert stops == [3]
+    assert notes == [(f"VoiceIO: recording reached {label}", "Stopped and transcribed.")]
+    ended = False                       # over already: nothing to say
+    vio._stop_at_limit(3)
+    assert stops == [3, 3] and len(notes) == 1
 
 
 def test_audio_buffer_growth_stops_at_its_cap_and_clear_shrinks_it():

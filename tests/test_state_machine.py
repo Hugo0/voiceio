@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 from fakes import FakeDecoder
 
+from voiceio.app import _Output
 from voiceio.config import AudioConfig, Config
 from voiceio.ibus.session import IBusSession
 from voiceio.platform import Platform
@@ -93,7 +94,7 @@ class TestTransitionTable:
             for _step in range(80):
                 op = rng.choice([
                     "start", "stop_streaming", "stop_batch",
-                    "finalize_done", "cancel", "decoder_failed", "recover", "overtake",
+                    "finalize_done", "cancel", "decoder_failed", "recover", "claim",
                 ])
                 if op == "start" and sm.state in (DaemonState.IDLE, DaemonState.FINALIZING):
                     rid = sm.begin_recording()
@@ -130,10 +131,12 @@ class TestTransitionTable:
                 elif op == "decoder_failed":
                     entered = sm.on_decoder_failed()
                     assert entered == (sm.state is DaemonState.ERROR)
-                elif op == "overtake" and in_flight_gens:
-                    gen = rng.choice(in_flight_gens)
-                    sm.overtake(gen)
-                    assert sm.may_type(gen) is (gen not in sm.cancelled and gen > sm.overtaken)
+                elif op == "claim" and in_flight_gens:
+                    gen, before = rng.choice(in_flight_gens), sm.overtaken
+                    if not sm.claim(gen):       # it overtakes nobody then
+                        assert gen in sm.cancelled or gen <= before == sm.overtaken
+                        continue
+                    assert sm.may_type(gen) and gen not in sm.cancelled
                     assert not any(sm.may_type(g) for g in in_flight_gens if g < gen)
                 elif op == "recover" and sm.state is DaemonState.ERROR:
                     sm.on_recovered()
@@ -673,12 +676,13 @@ class TestAdversarialConcurrencyRegressions:
                     rid = vio._begin_recording()
                     vio._record_start = time.monotonic()
                     vio._session = MagicMock()
-                    vio._session.cancel.return_value = True
+                    vio._session.mark_cancelled.return_value = True
                     return rid
 
                 def fake_stop():
                     vio._take_pending_stop()
-                    gen, _rid, _ = vio._get_sm().stop_recording(streaming=True)
+                    gen, rid, _ = vio._get_sm().stop_recording(streaming=True)
+                    vio._last_output = _Output(0.0, rid)
                     vio._finalizing = vio._session
                     vio._session = None
                     return gen

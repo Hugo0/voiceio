@@ -556,7 +556,7 @@ def test_f35_superseded_batch_result_goes_to_history():
     sm = vio._get_sm()
     vio._state = DaemonState.RECORDING
     gen, rid, _ = sm.stop_recording(streaming=False)
-    sm.overtake(gen + 1)                     # a newer one waits no longer
+    sm.claim(gen + 1)                        # a newer one was typed
     vio.engine.transcribe = MagicMock(return_value=MagicMock(
         text="older words", raw="older words", segments=(), latency={}, abort=False))
     vio._typers.type_with_fallback = MagicMock()

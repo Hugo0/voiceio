@@ -1683,3 +1683,45 @@ def test_an_empty_final_result_loses_what_was_said_after_the_draft(spoken, lost)
         spans.mark(0, spoken * sr, True)
     assert s.stop(np.full(3 * sr, 0.1, np.float32), spans) == "one two"
     assert (s.final_latency.get("decode_failed") is True) is lost
+
+
+def _empty_final(typer, spoken, sr=16000):
+    """A session whose final decode finds no word in 3 s, `spoken` of them speech."""
+    from voiceio.audio_source import SpeechSpans
+    dec, spans = FakeDecoder(), SpeechSpans(sr)
+    dec.transcribe.return_value = ""
+    s = StreamingSession(decoder=dec, typer=typer, recorder=MagicMock(sample_rate=sr))
+    spans.mark(0, 3 * sr, False)
+    spans.mark(0, spoken * sr, True)
+    return s, lambda: s.stop(np.full(3 * sr, 0.1, np.float32), spans)
+
+
+@pytest.mark.parametrize("draft,spoken,lost", [(2, 2, False), (2, 3, True), (0, 2, True), (0, 1, False)])
+def test_an_empty_tail_after_a_freeze_loses_nothing_silently(draft, spoken, lost):
+    screen = _Windows()
+    s, stop = _empty_final(screen, spoken)
+    s._frozen_raw, s._frozen_samples = "One two.", 16000
+    if draft:
+        s._process_and_display("One two. Three four", np.zeros(draft * 16000, np.float32), final=False)
+    text = "One two. Three four" if draft else "One two."
+    assert stop() == text == screen.windows["A"]
+    assert (s.final_latency.get("decode_failed") is True) is lost
+
+
+@pytest.mark.parametrize("preedit", [True, False])
+def test_a_draft_that_waited_for_the_dictation_before_is_not_lost(preedit):
+    typer = MagicMock(spec=StreamingTyper if preedit else TyperBackend)
+    s, stop = _empty_final(typer, spoken=2)
+    s.set_after(threading.Event())      # still typing
+    s._process_and_display("one two", np.zeros(16000, np.float32), final=False)
+    typer.type_text.assert_not_called()
+    assert stop() == "one two" and s.final_latency["decode_failed"] is True
+    typer.type_text.assert_called_once_with("one two")
+
+
+def test_a_draft_that_ibus_did_not_take_is_not_typed():
+    typer = MagicMock(spec=StreamingTyper)
+    s, stop = _empty_final(typer, spoken=1)
+    s._process_and_display("one two", np.zeros(16000, np.float32), final=False)
+    typer.commit_text.side_effect = RuntimeError("gone")
+    assert stop() == "one two" and s.delivery_failed and not s.typed_some

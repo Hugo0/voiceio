@@ -243,17 +243,19 @@ def test_the_app_says_so_and_leaves_the_text_on_the_clipboard(monkeypatch, daemo
     monkeypatch.setattr("voiceio.clipboard_read.copy_text", lambda t: copied.append(t) or True)
     monkeypatch.setattr(vio, "_notify_delivery_failed", lambda: told.append(1))
     monkeypatch.setattr(vio, "_play_feedback", lambda t: pytest.fail("chimed"))
-    monkeypatch.setattr(vio.engine, "transcribe", lambda a, bias=None: Transcript("one", "one"))
+    monkeypatch.setattr(vio.engine, "transcribe", lambda a, bias=None, pipeline=None: Transcript("one", "one"))
     monkeypatch.setattr(vio.engine, "commit", lambda t, **k: kept.append(k["extra"]))
     if again:
-        vio._type_again("one")
+        vio._untyped[0, 1] = "one"
+        vio._type_again()
+        assert vio._untyped == {(0, 1): "one"}      # until it is typed
     else:
         sm = vio._get_sm()
         sm.begin_recording()
         gen, rid, _ = sm.stop_recording(streaming=False)
         sm.begin_batch(gen)
         vio._finish(np.zeros(16000, np.float32), gen, rid, 1.0)
-        assert kept[0]["delivery_failed"] is True and told and vio._undelivered == "one"
+        assert kept[0]["delivery_failed"] is True and told and list(vio._untyped.values()) == ["one"]
     assert copied == ([] if setting == "off" else ["one"])
 
 

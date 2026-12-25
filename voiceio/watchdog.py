@@ -112,9 +112,10 @@ class Watchdog:
         # works would cost words.
         self._stream_fail_count = 0
         self._next_stream_retry = 0
+        seen = self._recorder.seen      # before the look at the state
         if not self._recorder.is_parked and not self._is_recording():
             try:
-                self._recorder.reopen_stream()
+                self._recorder.reopen_stream(seen)
                 log.info("Resume: audio stream reopened")
             except Exception:
                 log.warning("Resume: audio stream reopen failed", exc_info=True)
@@ -162,6 +163,7 @@ class Watchdog:
         # defers the reopen attempt — tray, idle audio, typer and IBus checks
         # below must keep running. While recording, VoiceIO._watch_mic looks
         # far more often, and without the backoff.
+        seen = self._recorder.seen      # first: a recording may begin at any moment
         ok, reason = (True, "") if self._is_recording() else self._recorder.stream_health()
         if not ok:
             now = time.monotonic()
@@ -170,7 +172,7 @@ class Watchdog:
                 log.warning("Audio stream unhealthy: %s — reopening (attempt %d)",
                             reason, self._stream_fail_count + 1)
                 try:
-                    self._recorder.reopen_stream()
+                    self._recorder.reopen_stream(seen)
                     if never_fired:
                         # The previous reopen succeeded in opening a stream that
                         # never delivered a single callback. Back off and keep the

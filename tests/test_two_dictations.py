@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import threading
 import time
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -105,9 +107,11 @@ def test_cancelling_the_second_deletes_its_recording_at_once(rig):
     vio._spool.flush()
     first, second = (vio._spool.path(rid, 16000) for rid in (1, 2))
     assert first.exists() and second.exists()
+    disk = threading.Event()            # slow: the writer is behind
+    vio._spool._queue.put(("flush", 0, SimpleNamespace(set=lambda: disk.wait(5))))
     vio.cancel()
-    vio._spool.flush()
     assert first.exists() and not second.exists()       # though the first still decodes
+    disk.set()
     dec.go.set()
     _settle(vio)
 
@@ -201,4 +205,94 @@ def test_one_that_hangs_is_overtaken_and_told(rig, monkeypatch):
     _settle(vio)
     assert _words(typed) == "second words"
     assert told == ["VoiceIO: a dictation was not typed"]
-    assert vio._undelivered.lower() == "first words"
+    assert [t.lower() for t in vio._untyped.values()] == ["first words"]
+
+
+@pytest.mark.parametrize("rig", [False], indirect=True, ids=["batch"])
+def test_no_model_gets_a_cancelled_dictation(rig, monkeypatch):
+    vio, dec, _, _ = rig
+    asks, final_pass = [], vio.engine.final_pass
+    monkeypatch.setattr(vio.engine, "final_pass", lambda title, ask: asks.append(ask) or final_pass(title, ask))
+    _dictate(vio)
+    assert dec.waiting.wait(5)
+    vio.cancel()
+    assert [ask() for ask in asks] == [False]
+    dec.go.set()
+    _settle(vio)
+
+
+def test_a_dictation_keeps_the_pipeline_it_began_with(rig):
+    vio, dec, typed, _ = rig
+    _dictate(vio)
+    assert dec.waiting.wait(5)
+    vio.engine.pipeline = MagicMock(raw=False)      # another polish level since
+    dec.go.set()
+    _settle(vio)
+    assert _words(typed) == "first words"
+    vio.engine.pipeline.assert_not_called()
+
+
+def test_a_password_field_seen_late_still_counts(rig):
+    vio, dec, typed, told = rig
+    _dictate(vio)
+    assert dec.waiting.wait(5)
+    vio._check_field(1, MagicMock(into_password_field=lambda wait: True))
+    assert not vio._may_use_model(1) and vio._may_use_model(2)
+    dec.go.set()                        # the focus is elsewhere by now
+    _settle(vio)
+    assert typed == [] == history.read() and not vio._untyped and not vio._password_rids
+    assert told == ["VoiceIO: that is a password field"]
+
+
+@pytest.mark.parametrize("rig", [True], indirect=True, ids=["streamed"])
+def test_one_cancelled_while_it_decodes_overtakes_nobody(rig, monkeypatch):
+    vio, dec, typed, told = rig
+    monkeypatch.setattr(app, "transcribe_timeout", lambda secs: 0.05)
+    monkeypatch.setattr(app, "_OUTPUT_EXTRA_SECS", 0.0)
+    texts, second, on = dec.transcribe.side_effect, threading.Event(), threading.Event()
+
+    def transcribe(audio, **kw):
+        text = texts(audio, **kw)
+        if text == "second words":
+            second.set()
+            assert on.wait(5)
+        return text
+    dec.transcribe.side_effect = transcribe
+    _dictate(vio)
+    assert dec.waiting.wait(5)
+    _dictate(vio)
+    assert second.wait(5)               # it no longer waits for the first
+    vio.cancel()
+    dec.go.set()
+    on.set()
+    _settle(vio)
+    assert _words(typed) == "first words" and told == []
+
+
+@pytest.mark.parametrize("rig", [True], indirect=True, ids=["streamed"])
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_cancel_waits_for_no_typer(rig, monkeypatch, stopped):
+    vio, dec, typed, _ = rig
+    monkeypatch.setattr(app, "_CANCEL_WAIT_SECS", 0.02, raising=False)
+    vio._last_hotkey = 0
+    vio.on_hotkey()
+    session = vio._session
+    if stopped:
+        vio.recorder._callback(np.full((16000, 1), 0.3, np.float32), 16000, None, None)
+        vio._request_stop()
+        assert dec.waiting.wait(5)
+    with session._apply_lock:           # a typer that hangs
+        cancel = threading.Thread(target=vio.cancel, daemon=True)
+        cancel.start()
+        cancel.join(2)
+        assert not cancel.is_alive() and not vio._hotkey_lock.locked()
+        assert vio._state is DaemonState.IDLE
+        if not stopped:                 # what it typed is deleted before new words come
+            vio._last_hotkey = 0
+            vio.on_hotkey()
+            vio._session._process_and_display("a b c", np.zeros(9), final=False)
+            assert typed == []
+            vio.cancel()
+    dec.go.set()
+    _settle(vio)
+    assert typed == []
