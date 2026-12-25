@@ -5,6 +5,7 @@ import os
 import subprocess
 
 from voiceio.config import CONFIG_PATH
+from voiceio.hotkeys import combo
 from voiceio.setup.configfile import _record_cloud_consent, _write_config
 from voiceio.setup.hotkey import _setup_gnome_shortcut
 from voiceio.setup.languages import normalize_language
@@ -70,9 +71,11 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
     model = str(answers.get("model", choices[default_choice(choices)][0]))
     if model not in valid_models:
         return _fail("validate", f"invalid model '{model}'; choose from {sorted(valid_models)}", 2)
-    hotkey = str(answers.get("hotkey", "ctrl+alt+v")).strip()
+    hotkey = combo.normalize(str(answers.get("hotkey", "ctrl+alt+v")).strip())
     if not hotkey:
         return _fail("validate", "hotkey must not be empty", 2)
+    if why := combo.problem(hotkey):
+        return _fail("validate", f"invalid hotkey '{hotkey}'. {why}", 2)
 
     from voiceio.install_env import UV_TOOL_INSTALL, running_ephemeral
     if running_ephemeral():

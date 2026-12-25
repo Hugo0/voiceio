@@ -134,6 +134,8 @@ def test_pynput_stop_cancels_pending_autorepeat_release_timer(monkeypatch):
     )
     monkeypatch.setitem(sys.modules, "pynput", types.SimpleNamespace(keyboard=keyboard))
     monkeypatch.setitem(sys.modules, "pynput.keyboard", keyboard)
+    from voiceio.typers import macos_keys       # when this runs on a Mac
+    monkeypatch.setattr(macos_keys, "key_code", KeyCode.from_char)
 
     events: list[str] = []
     hk = pynput_backend.PynputHotkey()

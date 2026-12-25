@@ -136,6 +136,9 @@ def check_health(p: plat.Platform | None = None) -> HealthReport:
                 "Grant it in System Settings → Privacy & Security → Accessibility."
             )
 
+    if report.platform.is_mac and (why := _shortcut_problem()):
+        report.warnings.append(why)
+
     report.whisper_device, gpu = _whisper_gpu()
     if gpu:
         report.warnings.append(gpu)
@@ -184,6 +187,19 @@ def _mark_evdev_optional(report: HealthReport) -> None:
             b.reason = NOT_NEEDED_ON_X11
             b.fix_hint = ""
             b.fix_cmd = []
+
+
+def _shortcut_problem() -> str:
+    """Setup up to 1.34 took any shortcut on a Mac: Command+V, and names the
+    service then didn't know."""
+    from voiceio.config import load
+    from voiceio.hotkeys import combo
+    try:
+        key = load().hotkey.key
+    except Exception:  # noqa: BLE001 — the config has its own check
+        return ""
+    why = combo.problem(combo.normalize(key), mac=True)
+    return f"Your shortcut is {key}. {why} Pick another: voiceio setup" if why else ""
 
 
 def _unused_keyboard_access(report: HealthReport) -> str:

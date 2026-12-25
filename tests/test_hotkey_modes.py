@@ -250,6 +250,8 @@ def _fake_pynput(monkeypatch, listener):
         Key=types.SimpleNamespace(**{n: KeyCode("<" + n + ">") for n in names}))
     monkeypatch.setitem(sys.modules, "pynput", types.SimpleNamespace(keyboard=keyboard))
     monkeypatch.setitem(sys.modules, "pynput.keyboard", keyboard)
+    from voiceio.typers import macos_keys       # when this runs on a Mac
+    monkeypatch.setattr(macos_keys, "key_code", KeyCode.from_char)
     return keyboard
 
 

@@ -10,6 +10,7 @@ from typing import Callable, ClassVar
 from voiceio.backends import ProbeResult
 from voiceio.hotkeys import activity, x11_keys
 from voiceio.hotkeys.base import DEBOUNCE_SECS
+from voiceio.hotkeys.combo import normalize
 from voiceio.safelog import SystemProblem
 
 log = logging.getLogger(__name__)
@@ -77,6 +78,13 @@ def _check_macos_accessibility() -> bool:
     return bool(AXIsProcessTrusted())
 
 
+def _position(key):
+    """macOS: a character key as its key code. With modifiers held, the
+    character that comes with it is another one (Option+V is "√") or none."""
+    vk = getattr(key, "vk", None)
+    return key if vk is None else vk
+
+
 def _mac_listener(base: type) -> type:
     """pynput's listener, with its event tap kept: pynput drops the handle,
     and when macOS refuses the tap, it ends its thread without a word."""
@@ -113,7 +121,7 @@ class PynputHotkey:
         reporter = next((hk for hk in list(self._started) if hk._listener.is_alive()), None)
         if reporter is not self:
             return
-        if any(key == target and all(group & pressed_mods for group in mods)
+        if any(_position(key) == target and all(group & pressed_mods for group in mods)
                for target, mods in (hk._combo for hk in list(self._started))):
             activity.note_other(object())
             return
@@ -164,16 +172,21 @@ class PynputHotkey:
             "shift": {keyboard.Key.shift, keyboard.Key.shift_l, keyboard.Key.shift_r},
         }
 
-        parts = [p.strip().lower() for p in combo.split("+")]
-        required_mods = [parts[i] for i in range(len(parts) - 1)]
-        key_name = parts[-1]
-        if len(key_name) == 1:
-            target_key = keyboard.KeyCode.from_char(key_name)
+        combo = normalize(combo)
+        *required_mods, key_name = combo.split("+")
+        mac = sys.platform == "darwin"
+        if len(key_name) != 1:
+            target_key = getattr(keyboard.Key, {"escape": "esc", "super": "cmd"}.get(key_name, key_name), None)
+        elif mac:
+            from voiceio.typers import macos_keys
+            target_key = macos_keys.key_code(key_name)
         else:
-            target_key = getattr(keyboard.Key, {"escape": "esc"}.get(key_name, key_name))
+            target_key = keyboard.KeyCode.from_char(key_name)
+        if target_key is None or not set(required_mods) <= set(MOD_MAP):
+            raise SystemProblem(f"The shortcut {combo} has a key voiceio doesn't know. "
+                                "Pick another: voiceio setup")
 
         self._combo = (target_key, [MOD_MAP[m] for m in required_mods])
-        report = sys.platform == "darwin"
         pressed_mods: set = set()
         last_trigger = [0.0]
         # X11 autorepeat may report a held key as release+press pairs: a
@@ -199,8 +212,8 @@ class PynputHotkey:
             with lock:
                 if stopped[0]:
                     return
-                _on_press(key)
-                if report and injected is False:
+                _on_press(_position(key) if mac else key)
+                if mac and injected is False:
                     self._report_key(key, pressed_mods, MOD_MAP)
 
         def _on_press(key):
@@ -229,7 +242,7 @@ class PynputHotkey:
             with lock:
                 if stopped[0]:
                     return
-                _on_release_key(key)
+                _on_release_key(_position(key) if mac else key)
 
         def _on_release_key(key):
             for mod_keys in MOD_MAP.values():
@@ -250,7 +263,7 @@ class PynputHotkey:
                 fired[0] = False
 
         self._cancel_pending = cancel_pending
-        listener = _mac_listener(keyboard.Listener) if report else keyboard.Listener
+        listener = _mac_listener(keyboard.Listener) if mac else keyboard.Listener
         self._listener = listener(on_press=on_press, on_release=on_release_key)
         self._started.append(self)
         if sys.platform == "linux":

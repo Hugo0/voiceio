@@ -31,14 +31,13 @@ def _tap(keycode: int, command: bool, count: int = 1) -> None:
             Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
 
 
-def _command_v_key() -> int:
-    """The key that types v with Command held on the active input source.
+def _key_codes(modifiers: int = 0) -> dict[str, int]:
+    """{character: key code} on the active input source, while ``modifiers``
+    (as UCKeyTranslate takes them) are held.
 
-    A key code is a key position: on Dvorak, Cmd+V is the key QWERTY calls
-    period; on "Dvorak - QWERTY ⌘" and Cyrillic layouts it is the QWERTY V.
-    The layout is read per paste, so a switch of input source applies at once.
-    Reading it is a TIS call, which must not overlap a pynput listener start;
-    if one holds TIS_LOCK too long, the QWERTY V is the best guess.
+    Read per use, so a switch of input source applies at once. Reading it is
+    a TIS call, which must not overlap a pynput listener start; {} when one
+    holds TIS_LOCK too long.
     """
     # pynput's own layout reader: the same TIS calls its listener makes.
     from pynput._util.darwin import keycode_context, keycode_to_string
@@ -46,16 +45,35 @@ def _command_v_key() -> int:
     from voiceio.hotkeys.pynput_backend import TIS_LOCK
 
     if not TIS_LOCK.acquire(timeout=_LAYOUT_WAIT_SECS):
-        log.warning("Keyboard layout busy, pasting with the QWERTY V key")
-        return _KEY_V
+        log.warning("Keyboard layout busy, assuming a US one")
+        return {}
     try:
         with keycode_context() as layout:
+            codes: dict[str, int] = {}
             for keycode in range(128):
-                if keycode_to_string(layout, keycode, _COMMAND) == "v":
-                    return keycode
+                codes.setdefault(keycode_to_string(layout, keycode, modifiers), keycode)
     finally:
         TIS_LOCK.release()
-    return _KEY_V
+    return codes
+
+
+def _command_v_key() -> int:
+    """The key that types v with Command held. A key code is a key position:
+    on Dvorak, Cmd+V is the key QWERTY calls period; on "Dvorak - QWERTY ⌘"
+    and Cyrillic layouts it is the QWERTY V."""
+    return _key_codes(_COMMAND).get("v", _KEY_V)
+
+
+def key_code(char: str) -> int | None:
+    """The key labelled ``char``: the one that types it, or types it with
+    Command held (Latin letters on a Cyrillic layout), else the one a US
+    keyboard has it on (the digits of a French one). None: no such key."""
+    from pynput._util.darwin_vks import SYMBOLS
+
+    for modifiers in (0, _COMMAND):
+        if (code := _key_codes(modifiers).get(char)) is not None:
+            return code
+    return next((code for code, symbol in SYMBOLS.items() if symbol == char), None)
 
 
 def paste() -> None:
