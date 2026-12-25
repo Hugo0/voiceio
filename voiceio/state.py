@@ -188,9 +188,13 @@ class DaemonStateMachine:
             self._apply(DaemonEvent.CANCEL)
         return cancelled_gen
 
-    def overtake(self, gen: int) -> None:
-        """``gen`` waits no longer: whatever stopped before it types nothing."""
+    def claim(self, gen: int) -> bool:
+        """``gen`` is typed now, if it still may be: whatever stopped before it
+        and is not typed by now types nothing."""
+        if not self.may_type(gen):
+            return False
         self.overtaken = max(self.overtaken, gen - 1)
+        return True
 
     def may_type(self, gen: int) -> bool:
         return gen > self.overtaken and gen not in self.cancelled

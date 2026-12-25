@@ -650,14 +650,18 @@ class AudioRecorder:
             secs = max(secs, time.monotonic() - revived)
         return secs
 
-    def revive_stream(self) -> None:
+    def revive_stream(self, seen: tuple[int, int] | None = None) -> None:
         """Reopen a stream that died mid-recording; the recording goes on in
-        the new stream. Raises if the device can't be opened."""
-        with self._lock:
-            self._revived_at = time.monotonic()
-            self._signal_since_revive = False
+        the new stream. `seen`: see reopen_stream. Raises if the device can't
+        be opened."""
+        seen = seen or self.seen
         try:
-            self._reopen()
+            with self._lock:
+                if self.seen != seen:
+                    return
+                self._revived_at = time.monotonic()
+                self._signal_since_revive = False
+            self.reopen_stream(seen)
             with self._lock:
                 self._silent_signal_secs = 0.0
         finally:

@@ -12,7 +12,7 @@ from test_mic_gone import _wait
 from test_two_dictations import _dictate, _settle, rig  # noqa: F401 — a fixture
 
 from voiceio import app, history
-from voiceio.presence import SessionProbe
+from voiceio.presence import MacSessionProbe, SessionProbe
 from voiceio.state import DaemonState
 
 
@@ -49,7 +49,8 @@ def test_a_text_finished_meanwhile_waits_for_the_user(rig, seat):  # noqa: F811
     _settle(vio)
     vio._on_decoder_ok()
     assert typed == [] and told == []
-    assert vio._undelivered.lower() == "first words" == history.last_text().lower()
+    assert [t.lower() for t in vio._untyped.values()] == ["first words"]
+    assert history.last_text().lower() == "first words"
     seat.why = ""
     vio._on_decoder_ok()
     vio._on_decoder_ok()
@@ -66,7 +67,7 @@ def test_a_text_finished_meanwhile_waits_for_the_user(rig, seat):  # noqa: F811
 
 def test_without_an_answer_the_last_one_holds(rig, seat, monkeypatch):  # noqa: F811
     vio, _, _, _ = rig
-    monkeypatch.setattr(app, "_SESSION_WAIT_SECS", 0.02)
+    monkeypatch.setattr(app, "_SESSION_ANSWER_SECS", 0.02)
     hangs = threading.Event()
     seat.why = hangs.wait
     assert vio._away() == ""                # never known otherwise
@@ -89,3 +90,77 @@ def test_the_clipboard_is_read_aloud_only_to_its_user(rig, seat, monkeypatch):  
     seat.why = ""
     vio.on_tts_hotkey()
     assert read == [1]
+
+
+def test_all_texts_finished_meanwhile_wait_for_the_user(rig, seat):  # noqa: F811
+    vio, dec, typed, told = rig
+    vio.cfg.history.enabled = False
+    _dictate(vio)
+    assert dec.waiting.wait(5)
+    _dictate(vio)
+    seat.why = "locked"
+    dec.go.set()
+    _settle(vio)
+    seat.why = ""
+    vio._on_decoder_ok()
+    vio.paste_last()
+    _settle(vio)
+    assert "".join(typed).lower() == "first words\n\nsecond words" and len(told) == 1
+
+
+def _slowly(why):
+    return lambda: time.sleep(0.05) or why
+
+
+def test_a_text_waits_for_a_slow_answer(rig, seat, monkeypatch):  # noqa: F811
+    vio, dec, typed, _ = rig
+    monkeypatch.setattr(app, "_SESSION_WAIT_SECS", 0.01)
+    _dictate(vio)
+    assert dec.waiting.wait(5)
+    seat.why = _slowly("locked")
+    dec.go.set()
+    _settle(vio)
+    assert typed == [] and len(vio._untyped) == 1
+
+
+def test_a_press_does_not_wait_for_it_but_the_recording_ends_at_once(rig, seat, monkeypatch):  # noqa: F811
+    vio, dec, _, _ = rig        # the mic itself is not watched here: conftest
+    monkeypatch.setattr(app, "_SESSION_WAIT_SECS", 0.01)
+    dec.go.set()
+    seat.why = _slowly("locked")
+    vio.on_hotkey()
+    assert vio._state is DaemonState.RECORDING
+    _wait(lambda: vio._state is not DaemonState.RECORDING)
+    _settle(vio)
+
+
+def test_paste_last_looks_again_after_waiting_its_turn(rig, seat):  # noqa: F811
+    vio, _, typed, _ = rig
+    vio._untyped[0, 1] = "some words"
+    with vio._typing:
+        vio.paste_last()
+        time.sleep(0.05)
+        seat.why = "locked"
+    _settle(vio)
+    assert typed == [] and vio._untyped
+
+
+def test_nothing_is_read_aloud_to_the_next_user(rig, seat):  # noqa: F811
+    vio, _, _, _ = rig
+    vio._tts_player, vio._tts_engine = MagicMock(), MagicMock()
+    vio._tts_player.is_playing.return_value = False
+
+    def synthesize(*a, **k):
+        seat.why = "inactive"
+        return [0.0], 16000
+    vio._tts_engine.synthesize = synthesize
+    vio._speak("some words", threading.Event())
+    seat.why = ""
+    vio._speak_now("some words")
+    vio._tts_player.play.assert_not_called()
+
+
+def test_a_mac_is_asked_too(rig, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(MacSessionProbe, "shut_out", lambda self: "locked")
+    assert rig[0]._away() == "locked"

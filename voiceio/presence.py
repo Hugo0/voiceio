@@ -204,6 +204,14 @@ class MacSessionProbe:
     def idle_inhibited(self) -> bool:
         return False
 
+    def shut_out(self) -> str | None:
+        """SessionProbe.shut_out: "locked", "inactive" (another user has the
+        screen), or "" also when macOS doesn't say."""
+        session = self._session() or {}
+        if session.get("CGSSessionScreenIsLocked"):
+            return "locked"
+        return "" if session.get("kCGSSessionOnConsoleKey", True) else "inactive"
+
     def seat_session(self) -> SeatSession | None:
         return None   # no logind: without the HID idle time, nothing can tell
 

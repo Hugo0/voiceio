@@ -123,6 +123,7 @@ def test_fast_check_costs_two_calls_while_away():
 
 # ── macOS ───────────────────────────────────────────────────────────────
 
+_mac_shut_out = presence.MacSessionProbe.shut_out   # before conftest replaces it
 IOREG = """\
 +-o IOHIDSystem  <class IOHIDSystem, id 0x1000008da, registered, matched, active, busy 0>
     {
@@ -159,3 +160,12 @@ def test_mac_presence_decision(monkeypatch, ioreg, session, here, why):
     monkeypatch.setattr(presence, "SessionProbe", lambda: pytest.fail("asked D-Bus on a Mac"))
     p = presence.check(AWAY)
     assert p.here is here and why in p.why
+
+
+@pytest.mark.parametrize("session, why", [
+    ({"kCGSSessionOnConsoleKey": True}, ""), ({}, ""), (None, ""),      # not said: here
+    ({"kCGSSessionOnConsoleKey": True, "CGSSessionScreenIsLocked": True}, "locked"),
+    ({"kCGSSessionOnConsoleKey": False}, "inactive"),
+])
+def test_who_has_the_screen_of_a_mac(session, why):
+    assert _mac_shut_out(presence.MacSessionProbe(session=lambda: session)) == why

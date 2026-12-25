@@ -18,7 +18,7 @@ from voiceio.platform import Platform
 from voiceio.typers import base, create_typer_backend, keymap, modifier_guard, typer_options
 from voiceio.typers import chain as typer_chain
 from voiceio.typers import ydotool as ydotool_mod
-from voiceio.typers.base import HelperError, TyperBackend, describe_error
+from voiceio.typers.base import HelperError, TyperBackend, Undelivered, describe_error
 from voiceio.typers.manager import TyperManager
 
 SECRET = "my bank PIN is 4321"
@@ -465,3 +465,37 @@ def test_paste_last_gets_its_clipboard_typer():
                        is_idle=lambda: True, state=lambda: "IDLE", shutdown=threading.Event(),
                        options=typer_options(Config()))
     assert mgr.clipboard_fallback().name == "clipboard"
+
+
+@pytest.mark.parametrize("error,again", [
+    (HelperError("wtype", "type", None), False),        # may have typed some of it
+    (subprocess.TimeoutExpired("ydotool", 3), False),
+    (Undelivered("the start only"), False),
+    (HelperError("wl-copy", "copy", None), True),       # nothing pasted yet
+])
+def test_a_text_that_may_be_typed_in_part_is_not_typed_again(error, again):
+    wtype, clipboard = _backend("wtype"), _backend("clipboard")
+    wtype.type_text.side_effect = error
+    mgr = _mgr(wtype)
+    mgr.on_broken = MagicMock()
+    with _resolve_from([wtype, clipboard]):
+        if again:
+            mgr.type_with_fallback("hello")
+        else:
+            with pytest.raises(type(error)):
+                mgr.type_with_fallback("hello")
+    assert clipboard.type_text.called is again
+
+
+def test_an_ibus_text_that_goes_nowhere_is_not_delivered(monkeypatch):
+    typer, _ = _ibus(monkeypatch, focused=True, copied=False, send_ok=False)
+    with pytest.raises(Undelivered):
+        typer.commit_text("hello")
+
+
+def test_without_a_paste_tool_nothing_is_delivered(monkeypatch):
+    from voiceio.typers import ibus
+    typer = ibus.IBusTyper()
+    monkeypatch.setattr(typer, "_paste_tool", lambda: None)
+    with pytest.raises(Undelivered):
+        typer._simulate_paste()

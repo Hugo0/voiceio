@@ -10,6 +10,7 @@ import pytest
 from voiceio import focus
 from voiceio.focus import FocusedWindow
 from voiceio.typers import paste
+from voiceio.typers.base import Undelivered
 from voiceio.typers.ibus import IBusTyper
 
 _SESSION_VARS = ("HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "NIRI_SOCKET",
@@ -201,7 +202,8 @@ def test_ibus_failed_ydotool_paste_releases_modifiers(monkeypatch):
         return MagicMock(returncode=0)
 
     with patch.object(paste.subprocess, "run", side_effect=run) as mock_run:
-        typer.commit_text("hello")     # logged, never raised into the session
+        with pytest.raises(Undelivered):
+            typer.commit_text("hello")
     assert mock_run.call_args.args[0] == ["ydotool", "key", "47:0", "42:0", "29:0"]
 
 

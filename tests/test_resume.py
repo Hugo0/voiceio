@@ -61,3 +61,18 @@ def test_a_resume_reopens_the_mic_but_not_under_a_recording():
     wd = _watchdog(recording=True)
     wd.on_resume()
     wd._recorder.reopen_stream.assert_not_called()
+
+
+@pytest.mark.parametrize("ask", ["check", "on_resume"])
+def test_the_mic_of_a_recording_begun_meanwhile_is_left_alone(ask):
+    wd = _watchdog()
+    mic = wd._recorder
+    mic.seen = (1, 1)
+
+    def look(*a):                       # a press comes right after it
+        mic.seen = (2, 2)
+        return False, "no audio"
+    mic.stream_health = look
+    wd._is_recording = lambda: ask == "on_resume" and not look()
+    getattr(wd, ask)()
+    mic.reopen_stream.assert_called_once_with((1, 1))

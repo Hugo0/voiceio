@@ -93,32 +93,38 @@ def test_with_history_off_the_recovered_words_can_still_be_pasted(watch, tmp_pat
     vio.cfg.history.enabled = False
     vio.engine.transcribe.return_value = _result()
     typed = []
-    vio._output_thread = lambda fn, *a: typed.append(a)
+    jobs = []
+    vio._output_thread = jobs.append
+    vio._typers.type_with_fallback = typed.append
     with patch("voiceio.spool.orphans", return_value=_orphan(tmp_path)), \
             patch("voiceio.history.last_text", return_value=None):
         vio._recover_orphans()
         vio.paste_last()
-    assert typed == [(TEXT,)]
+        jobs.pop()()
+    assert typed == [TEXT]
     watch.assert_clean(spawned="paste-last")
 
 
 @pytest.mark.parametrize("history_on", [True, False])
-def test_a_dictation_that_could_not_be_typed_can_be_pasted_until_the_next_one(watch, history_on):
+def test_dictations_that_could_not_be_typed_can_all_be_pasted_once(watch, history_on):
     vio = _make_vio(streaming=False)
     vio.cfg.history.enabled = history_on
     vio.engine.final_pass.return_value.__enter__.return_value.transcribe.return_value = _result()
     vio.engine.transcribe.return_value = _result()
     typed = []
-    vio._output_thread = lambda fn, *a: typed.append(a)
+    jobs = []
+    vio._output_thread = jobs.append
     vio._typers.type_with_fallback.side_effect = subprocess.CalledProcessError(1, ["x", TEXT])
-    vio._finish(np.ones(16000, np.float32), vio._generation, 1, 1.0)
+    for rid in (10, 9):
+        vio._finish(np.ones(16000, np.float32), vio._generation, rid, 1.0)
+    vio._typers.type_with_fallback.side_effect = typed.append
+    vio._finish(np.ones(16000, np.float32), vio._generation, 11, 1.0)
     with patch("voiceio.history.last_text", return_value=None):
-        vio.paste_last()
-        assert typed == [(TEXT,)]
-        vio._typers.type_with_fallback.side_effect = None
-        vio._finish(np.ones(16000, np.float32), vio._generation, 2, 1.0)
-        vio.paste_last()
-    assert len(typed) == 1        # delivered since: nothing kept
+        vio.paste_last()                    # one typed since changes nothing
+        jobs.pop()()
+        vio.paste_last()                    # none is left
+        jobs.pop()()
+    assert typed == [TEXT, f"{TEXT}\n\n{TEXT}"]
     watch.assert_clean(spawned="could not type")
 
 

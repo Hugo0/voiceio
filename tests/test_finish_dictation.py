@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 from test_robustness import _make_vio
 
+from voiceio.app import _Output
 from voiceio.core.engine import Transcript
 from voiceio.spool import Spool
 from voiceio.state import DaemonState
@@ -50,6 +51,7 @@ class _Run:
         vio._state = DaemonState.RECORDING
         sm.recording_id = 7
         vio._context_titles_map()[7] = "Mail"
+        vio._last_output = _Output(0.0, 7)
         gen, rid, _ = sm.stop_recording(streaming=streaming)
         self.gen = gen
         if not streaming:
@@ -70,11 +72,12 @@ class _Run:
                 self.did.append("typed" if not fails else "not typed")
                 return "" if abort else text
             session = MagicMock(interim_text="hel", raw_final_text="raw", final_segments=list(SEGMENTS),
-                                final_latency={"decode": 1.0, "decode_failed": decode_failed}, delivery_failed=fails, trace=[], stop=stop)
-            session.cancel.return_value = True
+                                final_latency={"decode": 1.0, "decode_failed": decode_failed}, delivery_failed=fails, trace=[], stop=stop,
+                                typed_some=not fails)
+            session.mark_cancelled.return_value = True
             vio._finalizing = session
         else:
-            def transcribe(audio, bias=None):
+            def transcribe(audio, bias=None, pipeline=None):
                 self.decoded = len(audio)
                 result()
                 return Transcript(text, "raw", SEGMENTS, {"decode": 1.0}, abort=abort)
@@ -106,7 +109,7 @@ class _Run:
 def _newer(vio):
     sm = vio._get_sm()
     sm.generation += 1                  # stopped, waited for this one, gave up
-    sm.overtake(sm.generation)          # and one more begun
+    sm.claim(sm.generation)             # and was typed, and one more begun
     vio._state = DaemonState.RECORDING
 
 
@@ -133,12 +136,12 @@ def test_typed_copied_and_kept(monkeypatch, streaming):
     assert ("finalize_total" in extra["latency"]) is streaming
     assert not {"superseded", "delivery_failed"} & set(extra)
     assert r.titles == ["Mail"]
-    assert r.vio._undelivered == ""
+    assert not r.vio._untyped
 
 
 def test_text_that_could_not_be_typed_is_kept_and_told(monkeypatch, streaming):
     r = _Run(monkeypatch, streaming, fails=True)
-    assert r.vio._undelivered == "hello there"
+    assert list(r.vio._untyped.values()) == ["hello there"]
     assert r.kept[0]["extra"]["delivery_failed"] is True
     assert "notify" in r.did and "keep" in r.did
     assert "copy hello there" in r.did
@@ -158,7 +161,7 @@ def test_an_overtaken_dictation_is_kept_and_told(monkeypatch, streaming):
     told = []
     monkeypatch.setattr("voiceio.feedback.notify", lambda title, body, **k: told.append(body))
     r = _Run(monkeypatch, streaming, during=_newer)
-    assert r.vio._undelivered == "hello there"          # what paste-last types
+    assert list(r.vio._untyped.values()) == ["hello there"]          # what paste-last types
     assert len(told) == 1 and "paste-last" in told[0]
     (kept,) = r.kept
     assert kept["extra"]["superseded"] is True and "latency" not in kept["extra"]
@@ -192,7 +195,7 @@ def test_a_failing_decode_ends_the_dictation_keeps_the_recording_and_says_so(mon
     r.vio._spool.finish(7)              # the end of the dictation deletes it no more
     r.vio._spool.flush()
     (path,) = tmp_path.glob("*.f32")
-    assert r.vio._kept == {path: False}
+    assert r.vio._kept == [path]
     assert len(told) == 1 and "tries again" in told[0]
 
     def cancel_then_fail(vio):
@@ -241,7 +244,7 @@ def test_a_kept_recording_is_decoded_once_more_when_the_decoder_is_back(
     assert history == ([("the words", {"recovered": True})] if again else [])
     if again:
         assert "paste-last" in told[1] and "words" in told[1] and "the words" not in told[1]
-        assert vio._undelivered == "the words"
+        assert list(vio._untyped.values()) == ["the words"]
 
 
 def _retry(vio):
@@ -257,8 +260,10 @@ def test_no_model_gets_a_recovered_recording(monkeypatch, tmp_path):
     r.vio.engine.final_pass = lambda title, may: asked.append(may()) or MagicMock()
     r.vio.engine.transcribe = lambda *a, **k: Transcript("the words", "raw")
     _retry(r.vio)
+    path = tmp_path / f"recording-1-1-{SR}.f32"
+    path.touch()
     monkeypatch.setattr("voiceio.spool.orphans",
-                        lambda: [(tmp_path / "gone.f32", np.ones(SR, np.float32), SR)])
+                        lambda: [(path, np.ones(SR, np.float32), SR)])
     r.vio._recover_orphans()
     assert asked == [False, False]
 
@@ -268,12 +273,14 @@ def test_several_recovered_texts_can_all_be_pasted(monkeypatch, tmp_path):
     monkeypatch.setattr("voiceio.history.append", lambda *a, **k: False)
     texts = iter(["one two", "three"])
     r.vio.engine.transcribe = lambda *a, **k: Transcript(next(texts), "raw")
-    files = [tmp_path / f"{i}.f32" for i in range(2)]
+    files = [tmp_path / f"recording-1-{i}-{SR}.f32" for i in range(2)]
+    for path in files:
+        path.touch()
     monkeypatch.setattr("voiceio.spool.orphans",
                         lambda: [(p, np.ones(SR, np.float32), SR) for p in files])
     told.clear()
     r.vio._recover_orphans()
-    assert r.vio._undelivered == "one two\n\nthree"
+    assert list(r.vio._untyped.values()) == ["one two", "three"]
     assert len(told) == 1 and "2 dictations" in told[0] and "3 words" in told[0]
 
 
@@ -288,7 +295,7 @@ def test_after_a_typed_draft_the_recovery_says_so(monkeypatch, tmp_path):
     assert "recovered" in told[-1] and "typed already" not in told[-1]
 
 
-@pytest.mark.parametrize("at", ["focus", "refused"])
+@pytest.mark.parametrize("at", ["focus", "refused", "seen"])
 def test_a_failed_decode_for_a_password_field_keeps_nothing(monkeypatch, tmp_path, streaming, at):
     told = []
     monkeypatch.setattr("voiceio.feedback.notify", lambda title, body, **k: told.append(title))
@@ -298,6 +305,8 @@ def test_a_failed_decode_for_a_password_field_keeps_nothing(monkeypatch, tmp_pat
         vio._spool.begin(7, SR, prebuffer=np.ones(2 * SR, np.float32))
         vio._typers.typer = SimpleNamespace(name="ibus", refused=at == "refused",
                                             into_password_field=lambda: at == "focus")
+        if at == "seen":        # while it was recorded; the focus is elsewhere now
+            vio._password_rids.add(7)
     r = _Run(monkeypatch, streaming, None, before=password)
     r.vio._spool.finish(7)
     r.vio._spool.flush()
@@ -334,7 +343,7 @@ def test_a_refused_text_is_kept_in_memory_only(monkeypatch, streaming):
     monkeypatch.setattr("voiceio.feedback.notify", lambda *a, **k: notes.append(a))
     r = _Run(monkeypatch, streaming, clipboard="final",
              before=lambda vio: setattr(vio._typers.typer, "refused", True))
-    assert r.vio._undelivered == "hello there" and not r.kept
+    assert r.vio._refused == "hello there" and not r.vio._untyped and not r.kept
     assert "discard a.wav" in r.did and not {"copy hello there", "notify", "trace"} & set(r.did)
     ((title, body),) = notes
     assert "password" in title and "until your next dictation" in body and "paste-last" in body
@@ -347,5 +356,48 @@ def test_a_text_typed_in_part_is_kept_and_told(monkeypatch, streaming):
     def lost_focus(vio):
         vio._typers.typer.refused, vio._typers.typer.unfinished = False, True
     r = _Run(monkeypatch, streaming, before=lost_focus)
-    assert r.vio._undelivered == "hello there" and len(r.kept) == 1
+    assert list(r.vio._untyped.values()) == ["hello there"] and len(r.kept) == 1
     assert [body for _, body in notes] == ["Only part of your text was typed; `voiceio paste-last` types all of it."]
+
+
+def _pasted(vio, n):
+    typed = []
+    vio._typers.type_with_fallback = typed.append
+    for _ in range(n):
+        vio._type_again()
+    return typed
+
+
+@pytest.mark.parametrize("recovered_after", [True, False])
+def test_a_refused_text_is_never_pasted_with_another(monkeypatch, tmp_path, recovered_after):
+    monkeypatch.setattr("voiceio.feedback.notify", lambda *a, **k: None)
+    monkeypatch.setattr("voiceio.history.last_text", lambda: None)
+    r = _Run(monkeypatch, False, before=lambda vio: setattr(vio._typers.typer, "refused", True))
+    vio, path = r.vio, tmp_path / f"recording-1-1-{SR}.f32"
+    path.touch()
+    vio._typers.typer.refused = False
+    if recovered_after:
+        vio.engine.transcribe = lambda *a, **k: Transcript("other words", "raw")
+        vio._recover([(path, np.ones(SR, np.float32))])
+        assert _pasted(vio, 2) == ["other words"]
+    else:
+        vio._untyped[0, 1] = "other words"
+        assert _pasted(vio, 3) == ["hello there", "other words"]
+
+
+def test_the_note_on_a_typed_part_is_about_the_texts_that_came_back(monkeypatch, tmp_path):
+    r, told = _spooled(monkeypatch, tmp_path, True, "hello", decode_failed=True)
+    vio = r.vio
+    vio._spool.begin(8, SR, prebuffer=np.ones(SR, np.float32))
+    vio._keep_failed(8, False)
+    vio.engine.transcribe = MagicMock(side_effect=[RuntimeError("no"), Transcript("two words", "raw")])
+    _retry(vio)
+    assert "recovered" in told[-2] and "typed already" not in told[-2]
+    # The other one after a restart: it may be typed in part.
+    (path,) = tmp_path.glob("*.f32")
+    path.rename(path.with_name(path.name.replace(str(os.getpid()), "999999")))
+    monkeypatch.setattr("voiceio.spool.spool_dir", lambda: tmp_path)
+    monkeypatch.setattr("voiceio.spool._alive", lambda pid: False)
+    vio.engine.transcribe = lambda *a, **k: Transcript("hello there", "raw")
+    vio._recover_orphans()
+    assert "recovered" in told[-1] and "may have been typed already" in told[-1]

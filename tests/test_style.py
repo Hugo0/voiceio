@@ -181,7 +181,7 @@ def test_an_answer_too_late_never_styles_the_next_dictation(monkeypatch):
     vio.on_hotkey()
     general = vio._session._pipeline
     vio._apply_style(vio._recording - 1)
-    assert vio._session._pipeline is general and vio._recording_pipeline is None
+    assert vio._session._pipeline is general is vio._recording_pipeline
     vio._session.cancel()
 
 

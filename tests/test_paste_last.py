@@ -80,9 +80,10 @@ def test_paste_last_asks_the_text_field(monkeypatch, answers, typed, notes):
     monkeypatch.setattr(typer, "_copy_to_clipboard", lambda text: True)
     monkeypatch.setattr(typer, "_send", lambda msg: msg.startswith("commit:") and sent.append(msg[7:]) or True)
     monkeypatch.setattr("voiceio.feedback.notify", lambda title, body, **k: told.append(body))
-    vio._type_again("hello again")
+    vio._untyped[0, 1] = "hello again"
+    vio._type_again()
     assert (sent, len(told)) == (typed, notes)
-    assert vio._undelivered == ("" if typed else "hello again")
+    assert bool(vio._untyped) is not bool(typed)
     vio._typers.clipboard_fallback.assert_not_called()
     vio._typers.begin.assert_called_once()      # the engine hears of the field only with the input source
     vio._typers.end.assert_called_once()
@@ -100,9 +101,8 @@ def test_paste_last_waits_out_a_dictation(state):
 
 def test_paste_last_without_history_does_nothing():
     vio = _make_app()
-    with patch.object(vio, "_output_thread") as spawn:
-        vio.paste_last()
-    spawn.assert_not_called()
+    vio._type_again()
+    vio._typers.type_with_fallback.assert_not_called()
 
 
 def test_paste_last_is_a_control_socket_command():

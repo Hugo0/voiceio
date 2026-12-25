@@ -13,6 +13,7 @@ from voiceio.ibus import SOCKET_PATH, ask_engine, install
 from voiceio.ibus.session import ENGINE_NAME, set_global_engine
 from voiceio.ibus.textlimit import COMMIT_GAP_MS, TAIL_WAIT_SECS, commit_secs
 from voiceio.typers import paste
+from voiceio.typers.base import Undelivered, describe_error
 from voiceio.typers.ydotool import ydotoold_running
 
 log = logging.getLogger(__name__)
@@ -245,7 +246,8 @@ class IBusTyper:
             # case the focus answer was wrong (engine slow to reply).
             log.warning("IBus engine has no focus and the clipboard copy "
                         "failed: not pasting (it would paste older clipboard text)")
-            self._send(f"commit:{text}")
+            if not self._send(f"commit:{text}"):
+                raise Undelivered("the IBus engine does not answer")
             return
         self._send("clear")   # no preview left behind
         self._simulate_paste()
@@ -301,16 +303,12 @@ class IBusTyper:
         """Press the paste chord for an app IBus does not reach (terminals)."""
         tool = self._paste_tool()
         if tool is None:
-            log.warning("No paste tool available (ydotoold not running, no wtype/xdotool)")
-            return
+            raise Undelivered("no paste tool available (ydotoold not running, no wtype/xdotool)")
         try:
             paste.press(tool, *self._keys.for_focus())
-            log.debug("Pasted via %s", tool)
-        except subprocess.CalledProcessError as e:
-            log.warning("%s paste failed (rc=%d): %s", tool, e.returncode,
-                        (e.stderr or b"").decode(errors="replace").strip())
-        except (subprocess.TimeoutExpired, OSError) as e:
-            log.warning("Paste simulation failed: %s", e)
+        except (subprocess.SubprocessError, OSError) as e:
+            raise Undelivered(f"the paste keys were not pressed: {describe_error(e)}") from None
+        log.debug("Pasted via %s", tool)
 
     def _copy_to_clipboard(self, text: str) -> bool:
         """Copy text to clipboard as backup for non-IBus apps (terminals).

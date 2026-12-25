@@ -239,3 +239,53 @@ def test_the_session_knows_how_long_no_word_was_found():
         s._last_decode_secs = 0
         s._transcribe_and_apply()
         assert s.wordless_secs == wordless
+
+
+def test_the_length_limit_ends_a_recording_whose_stop_could_be_withdrawn(told):
+    vio, _, _ = _make_vio()
+    _Mic(vio, fails=0)
+    vio.on_hotkey()
+    rid = vio._recording
+    vio._pending_stop = app._PendingStop(rid, 60, lambda pending: None)
+    vio._on_auto_stop("max_duration", rid=rid)
+    _wait(lambda: vio._state is not DaemonState.RECORDING)
+    _wait(lambda: any("reached" in t for t in told))
+    _wait(lambda: not vio._output_pending())
+    said = len(told)
+    vio._stop_at_limit(rid)             # over already
+    assert len(told) == said
+
+
+def test_a_muted_mic_is_told_once(told):
+    vio, _, _ = _make_vio()
+    _Mic(vio, fails=0)
+    vio.on_hotkey()
+    for _ in range(10):
+        vio.recorder._callback(np.zeros((SR // 10, 1), np.float32), SR // 10, None, None)
+    vio._on_auto_stop("no_speech", rid=vio._recording)
+    _wait(lambda: vio._state is DaemonState.IDLE and not vio._output_pending())
+    assert [t for t in told if "muted" in t] == ["VoiceIO: microphone is muted"]
+
+
+def test_a_dead_mic_is_reopened_without_the_state_lock(monkeypatch):
+    vio, _, _ = _make_vio()
+    vio.on_hotkey()
+    seen, locked = vio.recorder.seen, []
+    monkeypatch.setattr(app.time, "sleep", lambda secs: None)
+    monkeypatch.setattr(vio.recorder, "revive_stream",
+                        lambda s: locked.append((s, vio._hotkey_lock.locked())))
+    vio._revive_mic(vio._recording)
+    assert locked == [(seen, False)]
+    vio.cancel()
+
+
+def test_a_revive_leaves_a_later_recording_alone(monkeypatch):
+    rec = _recording(1, 1)
+    seen, reopened = rec.seen, []
+    monkeypatch.setattr(rec, "_reopen", lambda: reopened.append(1))
+    rec.stop()
+    rec.start()
+    rec.revive_stream(seen)
+    assert not reopened
+    rec.revive_stream(rec.seen)
+    assert reopened

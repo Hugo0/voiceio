@@ -227,8 +227,10 @@ class StreamingSession:
         self._is_current = is_current or (lambda: True)
         # Held while the final text is typed. Taken before the apply lock.
         self._typing: contextlib.AbstractContextManager = contextlib.nullcontext()
-        self._cancelled = False
+        self._cancelled = self._taken_back = False
         self._final_shown = False
+        # Held to set one of the two: never both, and never for long.
+        self._outcome = threading.Lock()
         self._recorder: AudioSource | None = recorder
         self._sample_rate = recorder.sample_rate
         self._generation = generation
@@ -267,7 +269,7 @@ class StreamingSession:
         self._pipeline_lock = threading.Lock()
         # Set once the previous dictation types nothing more: until then this
         # one shows nothing, so the two never edit each other's text.
-        self._after: threading.Event | None = None
+        self._after: tuple[threading.Event, ...] = ()
         # The final text as decoded and processed, whether or not it reached
         # the screen (a failed injection must not lose it: history keeps it).
         self._result: str | None = None
@@ -300,7 +302,7 @@ class StreamingSession:
         self._last_decode_end = 0     # samples covered by the last decode
         self._any_words = False       # an interim found some
         self._wordless_end = 0        # samples covered by the last interim, if none did
-        self._shown_samples = 0       # samples covered by the interim text on screen
+        self._shown_samples = 0       # samples covered by the newest interim text
         self._last_decode_secs = 0.0  # how long that decode took
         # Raw (pre-pipeline) text + confidence of the final pass, for history
         self.raw_final_text: str | None = None
@@ -315,6 +317,13 @@ class StreamingSession:
     def raw(self) -> bool:
         """The words as recognised (the polish level "raw")."""
         return self._pipeline.raw
+
+    @property
+    def typed_some(self) -> bool:
+        """After a failed final decode: some of the text reached the app, or may have."""
+        if isinstance(self._display.typer, StreamingTyper):     # all of it or nothing
+            return bool(self._display.text) and not self.delivery_failed
+        return bool(self._display.text) or self._display.uncertain
 
     @property
     def interim_text(self) -> str:
@@ -336,9 +345,9 @@ class StreamingSession:
         self._is_current = is_current
         self._typing = typing or self._typing
 
-    def set_after(self, prior_done: threading.Event | None) -> None:
+    def set_after(self, *prior_done: threading.Event) -> None:
         """Show nothing until the dictation stopped before this one has typed
-        its final text: its char-level correction deletes back from the end of
+        its final text, and a cancelled one has taken back its own: its char-level correction deletes back from the end of
         what IT typed, so it must never run after this session typed past that.
         (The final pass starts only after that: VoiceIO._in_turn.)"""
         self._after = prior_done
@@ -444,6 +453,8 @@ class StreamingSession:
                 self.final_latency["decode_failed"] = True
                 self._commit_interim_on_final()
         finally:
+            if self._cancelled:
+                self.cancel()     # its preview is gone before the next dictation types
             self._final_audio = None  # release memory
             self._final_speech = None
             self._detach_recorder()
@@ -470,12 +481,15 @@ class StreamingSession:
     def cancel(self) -> bool:
         """Abandon the dictation: stop decoding and take back what was shown
         (IBus preedit cleared, typed interim words deleted). False when the
-        final text is already out — too late to cancel."""
+        final text is already out — too late to cancel. Waits for what is being
+        typed at the moment; mark_cancelled() doesn't."""
         self.detach()
+        if not self.mark_cancelled():
+            return False
         with self._apply_lock:
-            if self._final_shown:
-                return False
-            self._cancelled = True
+            if self._taken_back:
+                return True
+            self._taken_back = True
             try:
                 self._display.clear()
             except Exception as e:  # noqa: BLE001 — cancelled all the same
@@ -484,8 +498,19 @@ class StreamingSession:
         log.debug("Streaming session cancelled (gen=%d)", self._generation)
         return True
 
-    def _may_show_final(self) -> bool:
-        return not self._cancelled and self._is_current()
+    def mark_cancelled(self) -> bool:
+        """The final text will not be typed. False: too late."""
+        with self._outcome:
+            self._cancelled = not self._final_shown
+            return self._cancelled
+
+    def _claim_final(self) -> bool:
+        """Whether the final text may be typed. If so, a cancel is too late."""
+        if self._cancelled or not self._is_current():
+            return False
+        with self._outcome:
+            self._final_shown = not self._cancelled
+            return self._final_shown
 
     def _decode_past_pending_freeze(self, audio: np.ndarray | None):
         """If a freeze is decoding on the final lane, decode the audio after
@@ -957,15 +982,19 @@ class StreamingSession:
                 "tail_secs": round(len(tail) / self._sample_rate, 2),
                 "transcribe": round(t_transcribe, 3),
             }
-            if not raw:
-                # The final pass produced nothing. If we already have interim
-                # text (e.g. the final transcription timed out on a long
-                # dictation), commit that instead of silently dropping it.
-                # What was said after it is lost, unless decoded again.
-                speech = self._final_speech
-                if (self.interim_text and speech is not None and speech.heard
-                        and not speech.silent_after(self._shown_samples, len(audio))):
-                    self.final_latency["decode_failed"] = True
+            speech = self._final_speech
+            known = max(self._shown_samples, self._frozen_samples)
+            if (not tail_text and len(voiced) and (raw or self.interim_text)
+                    and speech is not None and speech.heard
+                    and not speech.silent_after(known, len(audio))):
+                # Something was said after all that was understood so far: lost,
+                # unless decoded again.
+                self.final_latency["decode_failed"] = True
+            if not raw or not tail_text and len(voiced) and self._shown_samples > self._frozen_samples:
+                # The final pass produced nothing (for what follows the last
+                # freeze). If we already have interim text (e.g. the final
+                # transcription timed out on a long dictation), commit that
+                # instead of silently dropping it.
                 self._commit_interim_on_final()
                 return
 
@@ -986,7 +1015,7 @@ class StreamingSession:
             self.final_latency["pipeline"] = round(time.monotonic() - t1, 3)
             if "postcorrect" in processed.timings:
                 self.final_latency["postcorrect"] = processed.timings["postcorrect"]
-        prior_busy = not final and self._after is not None and not self._after.is_set()
+        prior_busy = not final and not all(e.is_set() for e in self._after)
         with self._typing if final else contextlib.nullcontext(), self._apply_lock:
             # Re-check under the lock: the final pass may have committed while
             # this interim was decoding, or the dictation was cancelled.
@@ -994,6 +1023,8 @@ class StreamingSession:
                 return
             if prior_busy:
                 # The previous dictation is still typing: show nothing yet.
+                if text and not abort:
+                    self._display.latest, self._shown_samples = text, len(audio)
                 if self._on_interim and text and not abort:
                     try:
                         self._on_interim(text)
@@ -1008,11 +1039,10 @@ class StreamingSession:
                 self._frozen_samples = len(audio)
                 # A superseded session must not touch the typer on the final
                 # path (would corrupt the newer session's output).
-                if final and not self._may_show_final():
+                if final and not self._claim_final():
                     self._display.text = self._display.latest = ""
                     return
                 if final:
-                    self._final_shown = True
                     self._result = ""
                 self._display.clear()
                 return
@@ -1032,8 +1062,7 @@ class StreamingSession:
                 # Processing removed the whole utterance ("Um."): take back
                 # the interim words, nothing stays typed.
                 self._result = ""
-                if self._may_show_final():
-                    self._final_shown = True
+                if self._claim_final():
                     self._display.clear()
 
     def _commit_interim_on_final(self) -> None:
@@ -1043,11 +1072,11 @@ class StreamingSession:
                 return
             if self._display.best:      # all of it, for the history and paste-last
                 self._result = self._display.best
-            if self._may_show_final():
-                self._final_shown = True
+            if self._claim_final():
                 try:
                     self._display.commit_preview()
                 except Exception as e:  # noqa: BLE001 — the text is kept: _result
+                    self.delivery_failed = True
                     log.error("Could not type the last draft (%s)", type(e).__name__)
                 if self._display.text != self._display.best or self._display.incomplete:
                     self.delivery_failed = True     # not all of it is on screen
@@ -1055,14 +1084,13 @@ class StreamingSession:
     def _apply_correction(self, new_text: str, final: bool = False) -> None:
         # A superseded or cancelled session must emit no typer output on the
         # final path.
-        if final and not self._may_show_final():
+        if final and not self._claim_final():
             log.debug("Final output suppressed: session superseded or cancelled")
             if not self._cancelled:
                 self._result = new_text
                 self._display.text = self._display.latest = new_text
             return
         if final:
-            self._final_shown = True
             self._result = new_text
             try:
                 self._display.apply(new_text, final=True)
