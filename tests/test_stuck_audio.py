@@ -15,6 +15,7 @@ import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
 
 from test_concurrency_lockdown import stopping_app  # noqa: F401 — a fixture
@@ -480,3 +481,25 @@ def test_a_wedged_stop_during_shutdown_still_restores_ibus_and_the_pid_file(
     vio._ibus.shutdown.assert_called_once()
     assert not (tmp_path / "pid").exists()
     assert exits == [0]                              # still stuck: no atexit
+
+
+def test_a_read_aloud_that_hangs_ends_and_frees_the_audio(coreaudio, monkeypatch):
+    """The output vanished: the write never returned, every later look for a
+    new mic was skipped as "in use", and the mic never closed on battery."""
+    from voiceio.tts.player import TTSPlayer
+    stuck, stream = threading.Event(), MagicMock()
+    stream.write.side_effect = lambda part: stuck.wait(5)
+    monkeypatch.setattr(feedback, "open_output_stream", lambda samplerate: stream)
+    player = TTSPlayer()
+    t0 = time.monotonic()
+    player.play(np.ones(50_000, dtype=np.int16), 16000)
+    assert time.monotonic() - t0 < BOUND + 2 and not player.is_playing()
+    assert audio_devices._users == 0
+    coreaudio[0] += BOUND + 1
+    assert audio_devices.stuck()            # no re-init frees its stream
+    stream.close.assert_not_called()
+    stuck.set()
+    end = time.monotonic() + 2
+    while audio_devices.stuck() and time.monotonic() < end:
+        time.sleep(0.005)
+    assert not audio_devices.stuck() and stream.write.call_count == 1
