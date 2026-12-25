@@ -7,6 +7,7 @@ import functools
 import logging
 import os
 import signal
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -20,7 +21,7 @@ from voiceio.commands import CommandProcessor
 from voiceio.core.decoders.base import Bias, transcribe_timeout
 from voiceio.core.pipeline import Pipeline
 from voiceio.hotkeys import activity, chain as hotkey_chain
-from voiceio.hotkeys.base import DEBOUNCE_SECS as _DEBOUNCE_SECS
+from voiceio.hotkeys.base import DEBOUNCE_SECS as _DEBOUNCE_SECS, HotkeyBackend
 from voiceio.hotkeys.socket_backend import SocketHotkey
 from voiceio.recorder import AudioRecorder
 from voiceio.state import (
@@ -52,6 +53,30 @@ class _AppLookup:
 
 
 _NO_MIC = "No microphone answers. Connect one, then press the shortcut again."
+
+# Restarts this close together are one problem that goes on. After the second,
+# the mic stays closed this long unless a dictation needs it.
+_RESTART_SERIES_SECS = 300.0
+_MIC_HOLD_SECS = 60.0
+
+
+def _recent_restarts() -> int:
+    """How often in a row the audio stack made the daemon restart, up to now."""
+    path = config.LOG_DIR / "restarts"
+    try:
+        if time.time() - path.stat().st_mtime > _RESTART_SERIES_SECS:
+            return 0
+        return int(path.read_text())
+    except (OSError, ValueError):
+        return 0
+
+
+def _note_restart() -> None:
+    try:
+        (config.LOG_DIR / "restarts").write_text(str(_recent_restarts() + 1))
+    except OSError:
+        log.warning("Could not note the restart", exc_info=True)
+
 
 # While recording: how often the mic is checked, how long it may send nothing
 # at all, and how often a mic that is gone is tried again. After the last one
@@ -288,6 +313,7 @@ class VoiceIO:
 
         # Socket backend runs alongside native hotkey for extra robustness
         self._socket: SocketHotkey | None = None
+        self._no_evdev = False
         if self._hotkey.name != "socket":
             self._socket = SocketHotkey()
         elif platform.desktop not in ("gnome", "kde"):
@@ -488,6 +514,7 @@ class VoiceIO:
             shutdown=self._shutdown,
             idle_audio=self._idle_audio,
             retry_failed=self._retry_failed,
+            find_keyboard=self._find_keyboard,
         )
 
     @property
@@ -1839,14 +1866,10 @@ class VoiceIO:
     def _start_hotkeys(self) -> None:
         """The key itself (with releases, unless toggling) and the control
         socket that `voiceio toggle` and DE shortcuts talk to."""
-        key = self.cfg.hotkey.key
         control = self._socket if self._socket is not None else self._hotkey
         if self._socket is not None:
-            if self._hotkey_mode == "toggle":
-                self._hotkey.start(key, self.on_hotkey)
-            else:
-                self._hotkey.start(key, self.on_hotkey_press, self.on_hotkey_release)
-        control.start(key, self.on_hotkey)
+            self._start_key(self._hotkey)
+        control.start(self.cfg.hotkey.key, self.on_hotkey)
         control.handle("press", self.on_hotkey_press)
         control.handle("release", self.on_hotkey_release)
         control.handle("cancel", self.cancel)
@@ -1857,6 +1880,37 @@ class VoiceIO:
             control.handle_payload("say", self.on_say)
         if self._cancel_hotkey is not None:
             self._cancel_hotkey.start(self.cfg.hotkey.cancel_key, self.cancel)
+
+    def _start_key(self, backend: HotkeyBackend) -> None:
+        if self._hotkey_mode == "toggle":
+            backend.start(self.cfg.hotkey.key, self.on_hotkey)
+        else:
+            backend.start(self.cfg.hotkey.key, self.on_hotkey_press, self.on_hotkey_release)
+
+    def _find_keyboard(self) -> None:
+        """Watchdog: no input device was readable at the start (a keyboard away,
+        permission given since), so only the socket is listened to. Listen to
+        the key itself as soon as that works."""
+        if (self._hotkey.name != "socket" or self.cfg.hotkey.backend not in ("", "auto")
+                or sys.platform != "linux" or self._no_evdev):
+            return
+        from voiceio.hotkeys.evdev import EvdevHotkey
+        key = EvdevHotkey()
+        if not key.can_read():
+            return
+        try:
+            self._start_key(key)
+            self._socket, self._hotkey = self._hotkey, key
+            log.info("Input devices are readable now: listening for [%s]", self.cfg.hotkey.key)
+            if self._tts_engine is not None and self._tts_hotkey is None:
+                self._tts_hotkey = EvdevHotkey()
+                self._tts_hotkey.start(self.cfg.tts.hotkey, self.on_tts_hotkey)
+            if self.cfg.hotkey.cancel_key and self._cancel_hotkey is None:
+                self._cancel_hotkey = EvdevHotkey()
+                self._cancel_hotkey.start(self.cfg.hotkey.cancel_key, self.cancel)
+        except Exception:
+            self._no_evdev = True   # a key it doesn't know: no use trying again
+            log.warning("Could not listen for the keys", exc_info=True)
 
     def run(self) -> None:
         from voiceio.config import LOG_DIR, private_dir
@@ -1886,7 +1940,14 @@ class VoiceIO:
         self._typers.prepare()
 
         # Mic + cue streams, unless the idle policy wants them closed now.
-        self._idle_audio.start()
+        restarts = _recent_restarts()
+        if restarts == 1:
+            from voiceio import feedback
+            feedback.notify("VoiceIO restarted", "The microphone did not answer. If you were "
+                            "dictating, please check the text.", urgent=True)
+        # Opening it hung right after a restart, too: every try would cost one
+        # of the starts systemd allows. A dictation still opens it.
+        self._idle_audio.start(hold_secs=_MIC_HOLD_SECS if restarts > 1 else 0.0)
 
         if self.cfg.tray.enabled:
             tray.start(self.request_shutdown, self.on_tray_click, self.cfg.polish.level,
@@ -2000,6 +2061,7 @@ class VoiceIO:
         """What the shutdown's `always` steps do, before restart_daemon ends
         the process: the PID file (instant), then the IBus input source."""
         self._release_pid_file()
+        _note_restart()
         self._ibus.shutdown()
 
     def _lock_pid_file(self) -> bool:

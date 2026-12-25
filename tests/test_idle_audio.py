@@ -168,6 +168,22 @@ def test_warm_ensure_open_is_not_cold(streams):
     assert pol.ensure_open() is False
 
 
+@pytest.mark.parametrize("mode", ["always", "auto"])
+def test_after_a_hang_the_mic_opens_later_or_for_a_dictation(streams, mode):
+    pol, rec, clock, _ = _policy(mode)
+    pol.start(hold_secs=60)
+    pol.tick()
+    assert _closed(rec)
+    clock.now += 61
+    pol.tick()
+    assert _open(rec)
+    pol, rec, clock, _ = _policy(mode)
+    pol.start(hold_secs=60)
+    pol.ensure_open()               # the shortcut
+    pol.tick()
+    assert _open(rec)
+
+
 def test_cues_off_leaves_the_output_alone(streams):
     pol, rec, _, _ = _policy("always", cues=False)
     pol.start()

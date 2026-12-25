@@ -87,12 +87,15 @@ class IdleAudio:
         self._on_battery = on_battery or (lambda: power.on_battery())
         self._clock = clock
         self._last_activity: float | None = None
+        self._held_until = float("-inf")   # see start()
         self._timer: threading.Timer | None = None
 
     # ── Policy ──────────────────────────────────────────────────────────
 
     def wanted(self) -> bool:
         """Should the streams be open right now (while idle)?"""
+        if self._clock() < self._held_until:
+            return False
         if self.mode == "always":
             return True
         if self.mode == "auto" and not self._on_battery():
@@ -109,19 +112,24 @@ class IdleAudio:
 
     # ── Open (hotkey path) / close (tick) ───────────────────────────────
 
-    def start(self) -> None:
-        """Daemon startup: open when the policy wants it now."""
-        if self.mode == "always" or self.wanted():
+    def start(self, hold_secs: float = 0.0) -> None:
+        """Daemon startup: open when the policy wants it now. ``hold_secs``: not
+        before then, except for a dictation (opening just hung the daemon)."""
+        if hold_secs:
+            self._held_until = self._clock() + hold_secs
+        if self.wanted():
             self.ensure_open()
         else:
             self._recorder.park()
-            log.info("Audio closed while idle (keep_warm=%s)", self.mode)
+            log.info("Audio closed while idle (keep_warm=%s%s)", self.mode,
+                     f", held for {hold_secs:.0f}s" if hold_secs else "")
 
     def ensure_open(self) -> bool:
         """Open both streams if closed, mic first. True on a cold open (the
         mic had no stream, so the pre-buffer is empty). Never raises: a mic that fails to open is left
         to the caller's stream_health() pre-flight."""
         self._last_activity = self._clock()
+        self._held_until = float("-inf")
         if self._recorder.is_open:
             return False
         t0 = time.monotonic()

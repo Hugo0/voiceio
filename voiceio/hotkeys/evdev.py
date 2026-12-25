@@ -247,6 +247,14 @@ class EvdevHotkey:
         with self._dev_lock:
             return list(self._watched.values())
 
+    def can_read(self) -> bool:
+        """probe().ok, cheap enough for a check that runs all the time."""
+        try:
+            import evdev  # noqa: F401
+        except ImportError:
+            return False
+        return any(os.access(path, os.R_OK) for path in self._input_dir.glob("event*"))
+
     def probe(self) -> ProbeResult:
         try:
             import evdev  # noqa: F401
@@ -479,8 +487,12 @@ class EvdevHotkey:
 
         initial_count = scan_devices(initial=True)
         if initial_count == 0:
-            self.stop()
-            raise SystemProblem("No keyboard devices accessible")
+            if self._rescan_secs <= 0:
+                self.stop()
+                raise SystemProblem("No keyboard devices accessible")
+            # A KVM switch points elsewhere, a Bluetooth keyboard sleeps: the
+            # rescan attaches it when it comes back.
+            log.warning("No keyboard found yet; waiting for one")
 
         def rescan_loop() -> None:
             while not self._stop_event.wait(self._rescan_secs):

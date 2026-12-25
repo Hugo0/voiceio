@@ -51,6 +51,7 @@ class Watchdog:
         shutdown: threading.Event,
         idle_audio: IdleAudio | None = None,
         retry_failed: Callable[[], None] = lambda: None,
+        find_keyboard: Callable[[], None] = lambda: None,
     ):
         self._cfg = cfg
         self._decoder = decoder
@@ -65,6 +66,7 @@ class Watchdog:
         self._shutdown = shutdown
         self._idle_audio = idle_audio
         self._retry_failed = retry_failed
+        self._find_keyboard = find_keyboard
 
         # Audio stream recovery backoff
         self._stream_fail_count = 0
@@ -152,6 +154,7 @@ class Watchdog:
                 self._on_decoder_failed()
         if usable and self._is_idle():
             self._retry_failed()
+        self._find_keyboard()
 
         # Check audio stream (covers ALSA underrun, PulseAudio/PipeWire
         # restart, device disconnect, stale callback heartbeat). Backoff only

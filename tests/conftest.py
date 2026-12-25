@@ -217,8 +217,11 @@ def _no_shared_reports(monkeypatch, tmp_path):
 def _no_real_keyboards(monkeypatch):
     """The modifier guard reads the developer's real keyboards: holding Ctrl
     while tests run would slow every typer test by its timeout."""
+    from voiceio.hotkeys.evdev import EvdevHotkey
     from voiceio.typers import modifier_guard
     monkeypatch.setattr(modifier_guard, "_open_keyboards", lambda: [])
+    # A daemon on the socket looks for them on each watchdog check.
+    monkeypatch.setattr(EvdevHotkey, "can_read", lambda self: False)
 
 
 @pytest.fixture(autouse=True)
