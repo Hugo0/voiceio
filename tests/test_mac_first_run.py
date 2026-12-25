@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from test_setup import _LINUX_CHECKS, _patch_noninteractive, cfg_paths  # noqa: F401
-from voiceio import health, macos_launcher, service
+from voiceio import feedback, health, macos_launcher, service
 from voiceio.backends import ProbeResult
 from voiceio.cli import servicecmd
 from voiceio.hotkeys import socket_backend
@@ -18,6 +18,7 @@ from voiceio.hotkeys.pynput_backend import MACOS_PERMISSION_HINT, NO_ACCESSIBILI
 from voiceio.macos_launcher import LauncherStatus, Permission
 from voiceio.setup import noninteractive, steps
 
+_microphone_refused = macos_launcher.microphone_refused      # conftest replaces it
 _MAC_CHECKS = dict(_LINUX_CHECKS, is_mac=True, is_linux=False, display="darwin", pynput=True)
 
 
@@ -65,6 +66,37 @@ def test_doctor_judges_the_terminal_while_there_is_no_service(doctor):
 def test_doctor_still_reports_a_missing_pynput(doctor):
     report = doctor(terminal=False, app=_app(), reason="pynput package not installed")
     assert not report.all_ok and report.hotkey_backends[0].reason == "pynput package not installed"
+
+
+@pytest.mark.parametrize("program, said", [
+    ("Terminal", "Terminal keeps the keyboard"), ("", "Another program keeps the keyboard"), (None, "")])
+def test_doctor_names_the_program_that_protects_the_keyboard(doctor, monkeypatch, program, said):
+    monkeypatch.setattr("voiceio.typers.macos_keys.keyboard_taken_by", lambda: program)
+    out = health.format_report(doctor(terminal=True, app=_app()))
+    assert ("Secure Keyboard Entry" in out) is (program is not None) and said in out
+
+
+# ── a refused microphone ─────────────────────────────────────────────────
+
+@pytest.mark.parametrize("status, refused", [(0, False), (1, True), (2, True), (3, False)])
+def test_a_refused_microphone_is_not_called_muted(monkeypatch, status, refused):
+    monkeypatch.setattr("sys.platform", "darwin")
+    monkeypatch.setattr(macos_launcher, "microphone_status", lambda: status)
+    monkeypatch.setattr(macos_launcher, "microphone_refused", _microphone_refused)
+    said = []
+    monkeypatch.setattr(feedback, "notify", lambda title, body, **k: said.append(f"{title} {body}"))
+    feedback.mic_alert("VoiceIO: no sound", "Nothing was heard.")
+    assert ("Privacy & Security → Microphone" in said[0]) is refused
+    assert ("muted" in said[0]) is not refused
+
+
+def test_an_unanswered_microphone_question_keeps_the_usual_words(monkeypatch):
+    monkeypatch.setattr("sys.platform", "darwin")
+
+    def fail():
+        raise OSError("no such framework")
+    monkeypatch.setattr(macos_launcher, "microphone_status", fail)
+    assert _microphone_refused() is False
 
 
 # ── voiceio service start / restart ──────────────────────────────────────

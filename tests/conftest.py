@@ -68,6 +68,8 @@ def _quiet_desktop(monkeypatch):
     """No real notifications or sounds: tests drive the daemon's failure paths
     ("microphone unavailable"), which popped up on the developer's desktop."""
     from voiceio import feedback
+    # Its answer changes the words of the microphone alert.
+    monkeypatch.setattr("voiceio.macos_launcher.microphone_refused", lambda: False)
     monkeypatch.setattr(feedback, "_send_notification", lambda *a, **k: None)
     # Notifications with buttons go straight to notify-send: degrade them to
     # the plain path above (tests of notify_actions itself fake subprocess).

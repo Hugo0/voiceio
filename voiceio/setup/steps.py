@@ -864,6 +864,7 @@ def _install_autostart(state: SetupState) -> None:
                 state.app_permissions = [p.name for p in status.missing]
                 state.microphone_not_asked = any(
                     p.name == "Microphone" and p.granted is None for p in status.permissions)
+            macos_launcher.ask_permissions(status)
             if state.app_missing:
                 print(f"\n  {YELLOW}⚠{RESET}  " + state.app_missing.replace("\n", "\n     "))
     else:
@@ -968,9 +969,13 @@ def _print_mac_permissions_panel(state: SetupState) -> None:
                *("  " + line for line in state.app_missing.splitlines()))
         return
     where = " and under ".join(state.app_permissions)
+    open_it = ["  1. Open System Settings → Privacy & Security."]
+    if set(state.app_permissions) != {"Microphone"}:    # see ask_permissions()
+        open_it = ["  1. If macOS asks about voiceio now, click Open System Settings. If not,",
+                   "     open it yourself: System Settings → Privacy & Security."]
     _panel(YELLOW,
            f"{BOLD}  Almost ready: macOS needs your OK.{RESET}", "",
-           "  1. Open System Settings → Privacy & Security.",
+           *open_it,
            f"  2. Turn on {BOLD}voiceio{RESET} under {where}.",
            "     Not in the list? Click + and choose voiceio in the Applications folder",
            "     of your home folder.",

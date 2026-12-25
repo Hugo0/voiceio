@@ -138,6 +138,8 @@ def check_health(p: plat.Platform | None = None) -> HealthReport:
 
     if report.platform.is_mac and (why := _shortcut_problem()):
         report.warnings.append(why)
+    if report.platform.is_mac and (taken := _keyboard_taken()):
+        report.warnings.append(taken)
 
     report.whisper_device, gpu = _whisper_gpu()
     if gpu:
@@ -187,6 +189,19 @@ def _mark_evdev_optional(report: HealthReport) -> None:
             b.reason = NOT_NEEDED_ON_X11
             b.fix_hint = ""
             b.fix_cmd = []
+
+
+def _keyboard_taken() -> str:
+    from voiceio.typers.macos_keys import keyboard_taken_by
+    try:
+        program = keyboard_taken_by()
+    except Exception:  # noqa: BLE001 — no pyobjc, no answer
+        return ""
+    if program is None:
+        return ""
+    return (f"{program or 'Another program'} keeps the keyboard to itself right now, so your shortcut does "
+            "nothing. In Terminal, turn off Secure Keyboard Entry in the Terminal menu; elsewhere, "
+            "leave the password field.")
 
 
 def _shortcut_problem() -> str:

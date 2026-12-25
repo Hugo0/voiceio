@@ -392,6 +392,8 @@ def _fix_macos_app(app) -> bool:
         ok = service.install_service()
         print("  Done." if ok else "  Failed: run 'voiceio service install'.")
         return ok
+    from voiceio.macos_launcher import ask_permissions
+    ask_permissions(app)        # so voiceio is in the list that opens
     p = app.missing[0]
     print(f"  Opening System Settings → Privacy & Security → {p.name}: turn voiceio on, "
           "then run 'voiceio service restart'.")

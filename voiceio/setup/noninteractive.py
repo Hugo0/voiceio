@@ -251,6 +251,7 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
         if autostart and checks["is_mac"]:
             st = macos_launcher.status()
             app_ok = st is None or st.ok
+            macos_launcher.ask_permissions(st)
             if not app_ok:
                 _progress("permissions", status="missing", app=repr(str(macos_launcher.APP)),
                           missing=repr(", ".join(p.name for p in st.missing) or st.problem))

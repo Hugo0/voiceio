@@ -82,6 +82,23 @@ def key_code(char: str) -> int | None:
     return next((code for code, symbol in SYMBOLS.items() if symbol == char), None)
 
 
+def keyboard_taken_by() -> str | None:
+    """While a password field or Terminal's Secure Keyboard Entry has the
+    keyboard, macOS sends no listener any key. The program behind it, "" when
+    macOS doesn't say; None while the keyboard is free."""
+    import ctypes
+
+    import Quartz
+    carbon = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/Carbon.framework/Carbon")
+    carbon.IsSecureEventInputEnabled.restype = ctypes.c_bool
+    if not carbon.IsSecureEventInputEnabled():
+        return None
+    session = Quartz.CGSessionCopyCurrentDictionary() or {}
+    name = ctypes.create_string_buffer(256)
+    ctypes.CDLL(None).proc_name(int(session.get("kCGSSessionSecureInputPID", 0)), name, len(name))
+    return name.value.decode(errors="replace")
+
+
 def paste() -> None:
     _tap([(_command_v_key(), "")], command=True)
 
