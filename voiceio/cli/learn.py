@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import shutil
@@ -256,7 +257,7 @@ def _retrain_base(learn_cfg) -> str | None:
         if info(active) is not None:
             return active
         train_json = Path(active.removeprefix("cohere:")).expanduser().parent / "train.json"
-        if train_json.exists():
+        with contextlib.suppress(OSError, ValueError):
             meta = json.loads(train_json.read_text(encoding="utf-8"))
             return meta.get("base") or meta.get("base_id") or "cohere-transcribe-2.0-nano"
         return "cohere-transcribe-2.0-nano"
@@ -554,8 +555,11 @@ def _run_eval(model: str | None, ds: Path, *, limit: int | None = None,
         cfg.model.beam_size = beam
     print(f"Loading {cfg.model.name}…", flush=True)
     # Offline scoring needs one lane; streaming mirrors the live setup.
-    decoder = build_decoder(cfg.model, lanes=lanes if lanes is not None else
-                            (None if streaming else 1))
+    try:
+        decoder = build_decoder(cfg.model, lanes=lanes if lanes is not None else
+                                (None if streaming else 1))
+    except Exception as e:
+        raise CannotLoad(f"{type(e).__name__}: {e}") from e
     try:
         bias = BiasProvider(VocabularyLoader(cfg.model)).bias_for(decoder.capabilities)
         result = evaluate.evaluate(
@@ -623,13 +627,17 @@ def cmd_train(args: argparse.Namespace) -> None:
         raise SystemExit("no dataset — run `voiceio learn build` first")
     epochs = args.epochs if args.epochs is not None else (
         ParakeetTrainConfig.epochs if parakeet else (CohereTrainConfig.epochs if cohere else 4))
+    from voiceio.learn import switching
     try:
-        run = _train(ds, base=base, epochs=epochs, synthetic_share=args.synthetic_share,
-                     full=args.full, remote=args.remote,
-                     colab=getattr(args, "colab", False),
-                     colab_gpu=getattr(args, "colab_gpu", "T4"),
-                     lora_r=getattr(args, "lora_r", None),
-                     device_augment=not getattr(args, "no_device_augment", False))
+        with switching.locked("training"):
+            run = _train(ds, base=base, epochs=epochs, synthetic_share=args.synthetic_share,
+                         full=args.full, remote=args.remote,
+                         colab=getattr(args, "colab", False),
+                         colab_gpu=getattr(args, "colab_gpu", "T4"),
+                         lora_r=getattr(args, "lora_r", None),
+                         device_augment=not getattr(args, "no_device_augment", False))
+    except switching.Busy:
+        raise SystemExit("`voiceio learn` is already training; stop it with `voiceio learn stop`") from None
     except RuntimeError as e:
         raise SystemExit(str(e)) from None
     if run is not None:
@@ -667,9 +675,10 @@ def _finished_run(ds: Path, base: str) -> Path | None:
 
 def _train(ds: Path, *, base: str = "small", epochs: int = 4, synthetic_share: float = 0.3,
            full: bool = False, remote: bool = False, colab: bool = False, colab_gpu: str = "T4",
-           lora_r: int | None = None, device_augment: bool = True) -> Path | None:
+           lora_r: int | None = None, device_augment: bool = True, mark: str = "") -> Path | None:
     """Export `ds` and fine-tune on it; returns the run dir (None for --remote).
-    An interrupted run of the same dataset and base carries on where it was."""
+    An interrupted run of the same dataset and base carries on where it was.
+    `mark`: a file to leave in every folder made here (see _tidy)."""
     from voiceio.learn import augment, cohere, parakeet, train
     is_pk = parakeet.is_parakeet_base(base)
     is_coh = cohere.is_cohere_base(base)
@@ -683,10 +692,20 @@ def _train(ds: Path, *, base: str = "small", epochs: int = 4, synthetic_share: f
     else:
         real = len(store.read_split(ds, "train"))
         synth = augment.rows(max_share=synthetic_share, real_rows=real)
+        if mark and not folder.exists():
+            folder.mkdir(parents=True)
+            (folder / mark).touch()
         counts = train.export(ds, folder, extra_train_rows=synth, hotwords=_live_hotwords())
         print(f"exported {counts} windows ({len(synth)} synthetic) to {folder}")
     # A Hugging Face id or path names the run by its last part: one directory.
-    run = run or _models_dir() / f"{ds.name}-{Path(base).name}-{time.strftime('%Y%m%d-%H%M')}"
+    if run is None:
+        now = time.time()
+        while (run := _models_dir() / (f"{ds.name}-{Path(base).name}-"
+                                       + time.strftime('%Y%m%d-%H%M', time.localtime(now)))).exists():
+            now += 60       # a finished model is never written over
+        if mark:
+            run.mkdir(parents=True)
+            (run / mark).touch()
     if is_pk:
         if remote:
             print("\n" + parakeet.remote_recipe(folder, run, base))
@@ -777,14 +796,17 @@ def _pending_retried() -> bool:
     return bool(_pending().get("retried"))
 
 
-def _set_pending(ds: Path | None, *, retried: bool = False, tries: int = 0) -> None:
+def _set_pending(ds: Path | None, **notes: bool | int) -> None:
+    """`notes`: `retried`, `tries`, `damaged`; the dataset's earlier ones stay."""
     path = _pending_path()
     if ds is None:
         path.unlink(missing_ok=True)
         return
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps({"dataset": ds.name} | ({"retried": True} if retried else {})
-                              | ({"tries": tries} if tries else {})) + "\n")
+    earlier = _pending()
+    if earlier.get("dataset") != ds.name:
+        earlier = {}
+    tmp.write_text(json.dumps(earlier | {"dataset": ds.name} | notes) + "\n")
     os.replace(tmp, path)
 
 
@@ -793,8 +815,13 @@ def _set_pending(ds: Path | None, *, retried: bool = False, tries: int = 0) -> N
 _MAX_TRIES = 5
 
 
-def _size(path: Path) -> int:
-    return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
+_KEEP_RUNS = 3
+_SCHEDULED = "scheduled"    # in a folder `maintain` made: only those may it delete
+
+
+def _on_disk(path: Path) -> int:
+    """Bytes really used: the encoder cache is a sparse file."""
+    return sum(p.stat().st_blocks * 512 for p in path.rglob("*") if p.is_file())
 
 
 def _no_room(ds: Path, base: str) -> str:
@@ -802,14 +829,17 @@ def _no_room(ds: Path, base: str) -> str:
     from voiceio.learn.parakeet import is_parakeet_base
     from voiceio.retention import _free_gb
     rows = store.read_split(ds, "train") + store.read_split(ds, "dev")
-    need = sum(r["end"] - r["start"] for r in rows) * 32000     # a copy of every window
+    need = 1.4 * 32000 * sum(r["end"] - r["start"] for r in rows)   # a copy of the audio, synthetic too
     if _resumes(base):
-        need += 2e9 + 3e6 * len(rows)       # two copies of the model, the encoder's outputs
+        size = 3 if "medium" in base or "large" in base else 1
+        need += 2e9 * size                  # the model, twice
+        if not _train_accelerator():        # what the encoder makes of every window
+            need += 3e6 * size * len(rows)
     else:
         need += 4e9 if is_parakeet_base(base) else 1e9
-    have = [store.learn_dir() / "exports" / ds.name,
-            *(r for r in _runs_of(ds, base)[-1:] if not _finished(r))]
-    need_gb = max(0, need - sum(_size(p) for p in have)) / 1024**3
+    need -= sum(_on_disk(p) for p in (store.learn_dir() / "exports" / ds.name,
+                                      *(r for r in _runs_of(ds, base)[-1:] if not _finished(r))))
+    need_gb = max(0, need) / 1024**3
     free, floor = _free_gb(store.learn_dir()), _cfg().data.min_free_gb
     if free - need_gb >= floor:
         return ""
@@ -817,21 +847,41 @@ def _no_room(ds: Path, base: str) -> str:
             f"this disk has {free:.1f} GB")
 
 
-_KEEP_RUNS = 3
-_SCHEDULED = "scheduled"    # in a run's folder: `maintain` made it, `maintain` may delete it
+def _tidy(keep: Path | None = None) -> None:
+    """Delete what scheduled runs left behind: copied audio, half-done work, and
+    models older than the last three that were never in use. Without this every
+    week adds gigabytes. `keep`: the dataset still being worked on. Hold both
+    locks: nothing is trained or switched to meanwhile."""
+    from voiceio.learn import switching, train
+    from voiceio.learn.train import run_model_spec
 
-
-def _tidy(ds: Path) -> None:
-    """After a scheduled run: drop the copied windows, and the older models it
-    made that were never in use. Without this every week adds gigabytes."""
-    shutil.rmtree(store.learn_dir() / "exports" / ds.name, ignore_errors=True)
-    used = {_cfg().model.name} | {row.get(k) for row in _history() for k in ("from", "to")}
-    runs = sorted((r for r in _models_dir().glob("*") if (r / _SCHEDULED).exists()),
-                  key=lambda r: (r / _SCHEDULED).stat().st_mtime)
-    for run in runs[:-_KEEP_RUNS]:
-        if _run_spec(run, strict=False) not in used:
+    def ours(folder: Path) -> list[Path]:
+        return sorted((d for d in folder.glob("*") if (d / _SCHEDULED).exists()),
+                      key=lambda d: (d / _SCHEDULED).stat().st_mtime)
+    for folder in ours(store.learn_dir() / "exports"):
+        if keep is None or folder.name != keep.name:
+            shutil.rmtree(folder, ignore_errors=True)
+    cfg = _cfg()
+    used = [cfg.model.name, cfg.learn.base, cfg.learn.teacher,
+            *(row[k] for row in switching.history() for k in ("from", "to"))]
+    in_use = [f for f in map(switching.folder_of, filter(None, used)) if f]
+    finished = []
+    for run in ours(_models_dir()):
+        if any(f == run.resolve() or f.is_relative_to(run.resolve()) for f in in_use):
+            continue
+        if run_model_spec(run) and not run.name.endswith("-broken"):
+            finished.append(run)
+            train.discard_resume_state(run)
+            shutil.rmtree(run / "hf", ignore_errors=True)
+        elif keep is None or not run.name.startswith(f"{keep.name}-"):
             shutil.rmtree(run, ignore_errors=True)
-            print(f"deleted the older model {run.name}, which was never used")
+    for run in finished[:-_KEEP_RUNS]:
+        shutil.rmtree(run, ignore_errors=True)
+        print(f"deleted the older model {run.name}, which was never used")
+
+
+class CannotLoad(Exception):
+    """The model itself doesn't load (as opposed to: scoring it failed)."""
 
 
 def cmd_maintain(args: argparse.Namespace) -> None:
@@ -867,7 +917,33 @@ def _maintain_recorded(args: argparse.Namespace) -> None:
 
 
 def _maintain(args: argparse.Namespace, learn_cfg) -> None:
-    from voiceio.learn import evaluate, quiet
+    from voiceio import service
+    from voiceio.learn import switching
+    try:
+        with switching.locked("training"):
+            with switching.locked("switch", wait=30):
+                undone = switching.recover()
+            if undone:
+                print(f"the last run was stopped while it switched to {undone['to']}: undone")
+                if service.is_installed():
+                    service.restart_when_idle()
+            switched = _learn(args, learn_cfg)
+            with switching.locked("switch", wait=30):
+                _tidy(keep=_pending_dataset())
+    except switching.Busy as busy:
+        print(f"not now: `voiceio learn` is already {_BUSY[str(busy)]}")
+        return
+    if switched:
+        _on_promote(switched)       # up to an hour: after the restart, and nothing waits for it
+
+
+_BUSY = {"training": "training", "switch": "switching models"}
+
+
+def _learn(args: argparse.Namespace, learn_cfg) -> str | None:
+    """One run's work. Returns the model it switched dictation to, if any."""
+    from voiceio import feedback
+    from voiceio.learn import evaluate, lastrun, quiet, switching
     if not os.environ.get(quiet.RESUMED_ENV):
         _announce_learning(learn_cfg.min_new)
     cmd_label(argparse.Namespace(teacher=learn_cfg.teacher or None, limit=None, relabel=False))
@@ -876,9 +952,13 @@ def _maintain(args: argparse.Namespace, learn_cfg) -> None:
         # Labeling alone is worth it. Exit 0: a nightly timer must not fail
         # every night over an optional install or a missing GPU.
         print(f"labeled; {blocker}")
-        return
+        return None
     ds = _pending_dataset()
-    if ds is not None:
+    if ds is not None and _finished_run(ds, base) is None and store.missing_audio(ds):
+        print(f"some recordings of {ds.name} were deleted since: building it again without them")
+        ds = store.build_dataset()
+        _set_pending(ds)
+    elif ds is not None:
         print(f"carrying on with {ds.name}, which a stopped run had not finished")
     else:
         labels = store.load_labels()
@@ -888,19 +968,22 @@ def _maintain(args: argparse.Namespace, learn_cfg) -> None:
         if new < learn_cfg.min_new:   # the first dataset too: a handful of clips trains nothing
             since = f" since {latest.name}" if latest else ""
             print(f"{new} new labeled clips{since}; retraining waits for {learn_cfg.min_new}.")
-            return
+            return None
         ds = store.build_dataset()
         _set_pending(ds)
         print(f"built {ds.name} ({new} new clips)")
+    run = _finished_run(ds, base)
+    if run is None:
+        with switching.locked("switch", wait=30):
+            _tidy(keep=ds)      # what earlier runs left, before asking for room
+        if full := _no_room(ds, base):
+            print(f"not retraining: {full}")
+            feedback.notify("VoiceIO can't learn: the disk is too full", full, urgent=True)
+            return None
     # Scores already saved for this dataset are reused: a resumed run doesn't
     # spend its time again on evals it finished before it was stopped.
-    from voiceio import feedback
-    run = _finished_run(ds, base)
-    if run is None and (full := _no_room(ds, base)):
-        print(f"not retraining: {full}")
-        feedback.notify("VoiceIO can't learn: the disk is too full", full, urgent=True)
-        return
-    current = _scored(_cfg().model.name, ds, complete=True) or evaluate.as_dict(_run_eval(None, ds))
+    before = _cfg().model.name
+    current = _scored(before, ds, complete=True) or evaluate.as_dict(_run_eval(None, ds))
     if run is None:
         if not _resumes(base):
             tries = int(_pending().get("tries") or 0)
@@ -910,89 +993,95 @@ def _maintain(args: argparse.Namespace, learn_cfg) -> None:
                 feedback.notify("VoiceIO couldn't finish learning",
                                 f"You came back {tries} times before training was done. To train "
                                 f"while you work: voiceio learn train --base {base}", urgent=True)
-                return
+                return None
             _set_pending(ds, tries=tries + 1)
-        run = _train(ds, base=base, epochs=learn_cfg.epochs)
-        if run.is_dir():
-            (run / _SCHEDULED).touch()
-    from voiceio.learn import lastrun
+        run = _train(ds, base=base, epochs=learn_cfg.epochs, mark=_SCHEDULED)
     lastrun.mark_retrained()
     model = _run_spec(run) or str(run / "ct2")
-    if model == _cfg().model.name:      # stopped right after switching to it
+    if switching.same(model, before):
         _set_pending(None)
-        return
+        return None
     try:
         candidate = _scored(model, ds, complete=True) or evaluate.as_dict(_run_eval(model, ds))
-    except Exception as e:  # noqa: BLE001 — a damaged model must not end learning for good
-        before = list(_models_dir().glob(f"{ds.name}-*-broken"))
-        for old in before:
-            shutil.rmtree(old, ignore_errors=True)
-        again = not before
-        os.replace(run, run.with_name(f"{run.name}-broken"))
-        if not again:
-            _set_pending(None)
-        raise SystemExit(f"{run.name} can't be used ({type(e).__name__}: {e}); "
-                         + ("the next run trains it again" if again else "giving up on it")) from e
-    switched = None
-    with quiet.hold():   # from here on: seconds of work that must not be torn
+    except CannotLoad as e:
+        _set_aside(run, ds, e)
+    with quiet.hold(), switching.locked("switch", wait=30):     # must not be torn
         failed = current.get("failures", 0) + candidate.get("failures", 0)
         if failed and not _pending_retried():
             _set_pending(ds, retried=True)
             print(f"{failed} test clips could not be decoded; the next run scores {ds.name} again")
-            return
-        switched = _decide(args, run, ds, candidate, current)
+            return None
+        switched = _decide(args, run, ds, candidate, current, before)
         _set_pending(None)
-    _tidy(ds)
-    if switched:
-        _on_promote(switched)       # up to an hour: after the restart, and not held
+        return switched
+
+
+def _set_aside(run: Path, ds: Path, why: Exception) -> None:
+    """A model that doesn't load: train it once more, then let the dataset go.
+    Only one that a scheduled run made and nobody uses is moved out of the way."""
+    from voiceio.learn import switching
+    again = not _pending().get("damaged") and (run / _SCHEDULED).exists() and not any(
+        switching.same(_run_spec(run) or "", row[k])
+        for row in switching.history() for k in ("from", "to"))
+    if again:
+        os.replace(run, run.with_name(f"{run.name}-broken"))
+        _set_pending(ds, damaged=True)
+    else:
+        _set_pending(None)
+    raise SystemExit(f"{run.name} can't be used ({why}); "
+                     + ("the next run trains it again" if again else "giving up on it"))
 
 
 def _decide(args: argparse.Namespace, run: Path, ds: Path, candidate: dict,
-            current: dict) -> str | None:
-    """Report the comparison; switch models (returns the new one) or say how to."""
-    from voiceio.learn import evaluate
+            current: dict, before: str) -> str | None:
+    """Report the comparison with `before`, the model that dictated; switch
+    (returns the new model) or say how to."""
+    from voiceio import feedback, service
+    from voiceio.learn import evaluate, switching
     ok, table = evaluate.promotion_verdict(candidate, current)
-    print(f"\n{_cfg().model.name} → {run.name} on {ds.name}:\n{table}")
+    print(f"\n{before} → {run.name} on {ds.name}:\n{table}")
     print(f"better or equal on everything — `voiceio learn promote {run.name}`" if ok
           else "not better on everything — keeping the current model")
     if not ok:
         return None
     # Often runs unattended at night: say so where it will be seen.
-    from voiceio import feedback
-    auto = getattr(args, "auto_promote", False)
-    if auto and (doubt := "you undid the last switch" if _paused_path().exists()
-                 else evaluate.not_sure_enough(candidate, current)):
-        print(f"not switching by itself: {doubt}")
-        auto = False
-    if not auto:
+    doubt = ""
+    if auto := getattr(args, "auto_promote", False):
+        doubt = ("you undid the last switch" if switching.paused_path().exists()
+                 else "you chose another model meanwhile" if not switching.same(before, switching.active())
+                 else evaluate.not_sure_enough(candidate, current))
+        if doubt:
+            print(f"not switching by itself: {doubt}")
+    if not auto or doubt:
         feedback.notify("VoiceIO: a new model is ready",
                         "Trained on your dictation, and at least as good on your test clips. "
                         f"Use it: voiceio learn promote {run.name}", urgent=True)
         return None
-    try:
-        spec = _promote(run.name, force=False)
-    except SystemExit as refused:   # the gate's own re-check said no
-        print(f"not promoted: {refused}")
-        return None
-    from voiceio import service
-    if service.is_installed():
-        if not service.restart_when_idle():
-            feedback.notify("VoiceIO: a better model is ready",
-                            f"Switched to {run.name}; restart voiceio to use it "
-                            "(a dictation was in progress). Undo: voiceio learn rollback",
-                            urgent=True)
-            return spec
-        if not _dictation_is_back():
-            _undo_promotion()
+    spec = _run_spec(run) or str(run / "ct2")
+    row = switching.switch(spec, unproven=True)
+    outcome = _restart_with_new_model() if service.is_installed() else "ok"
+    if outcome == "failed":
+        if switching.undo(row):
             service.restart_when_idle()
-            print(f"voiceio did not start with {run.name}: back to the model before")
+            print(f"voiceio did not start with {run.name}: back to {before}")
             feedback.notify("VoiceIO kept your model",
                             "The new one did not start, so you still have the one before.", urgent=True)
-            return None
+        return None
+    switching.proven()
     feedback.notify("VoiceIO: switched to a better model",
-                    f"Trained on your dictation: {run.name}. Undo: voiceio learn rollback",
-                    urgent=True)
+                    f"Trained on your dictation: {run.name}. "
+                    + ("Restart voiceio to use it (a dictation was in progress). " if outcome == "busy" else "")
+                    + "Undo: voiceio learn rollback", urgent=True)
     return spec
+
+
+def _restart_with_new_model() -> str:
+    """"ok", "busy" (a dictation went on and on) or "failed"."""
+    from voiceio import service
+    from voiceio.cli.servicecmd import wait_until_idle
+    if not wait_until_idle():
+        return "busy"
+    return "ok" if service.restart_service() and _dictation_is_back() else "failed"
 
 
 def _dictation_is_back(timeout: float = 180, poll: float = 1.0) -> bool:
@@ -1006,7 +1095,7 @@ def _dictation_is_back(timeout: float = 180, poll: float = 1.0) -> bool:
             state = config.STATE_PATH.read_text().strip()
         except OSError:
             state = ""
-        if state and state != config.STATE_STOPPING and daemon_alive(config.PID_PATH):
+        if state not in ("", "error", config.STATE_STOPPING) and daemon_alive(config.PID_PATH):
             return True
         time.sleep(poll)
     return False
@@ -1108,7 +1197,8 @@ def cmd_schedule(args: argparse.Namespace) -> None:
         if blocker := retrain_blocker(learn_cfg):
             print(f"note: for now it only labels new clips; {blocker}")
         if args.auto_promote:
-            _paused_path().unlink(missing_ok=True)
+            from voiceio.learn import switching
+            switching.paused_path().unlink(missing_ok=True)
         if not service.install_learn_timer(auto_promote=args.auto_promote):
             raise SystemExit("could not load the launchd agent" if service._IS_MAC
                              else "could not enable the timer (needs systemd --user)")
@@ -1130,73 +1220,22 @@ def cmd_schedule(args: argparse.Namespace) -> None:
         print(_schedule_state())
 
 
-def _history_path() -> Path:
-    return _models_dir() / "promotions.jsonl"
-
-
-def _history() -> list[dict]:
-    """The model switches, oldest first. A line cut off by a full disk or a
-    power loss is left out."""
-    try:
-        lines = _history_path().read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return []
-    rows = []
-    for line in lines:
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(row, dict) and row.get("from"):
-            rows.append(row)
-    return rows
-
-
-def _write_history(rows: list[dict]) -> None:
-    from voiceio.config import secure_write
-    secure_write(_history_path(), "".join(json.dumps(r) + "\n" for r in rows))
-
-
-def _paused_path() -> Path:
-    """There after a rollback: --auto-promote then asks, until you promote again."""
-    return store.learn_dir() / "auto-promote-paused"
-
-
 def cmd_promote(args: argparse.Namespace) -> None:
-    spec = _promote(args.run, force=args.force)
-    _paused_path().unlink(missing_ok=True)
+    from voiceio.learn import switching
+    spec = _run_spec(_models_dir() / args.run)
+    if spec is None:
+        raise SystemExit(f"no converted model in {_models_dir() / args.run} "
+                         "(expected ct2/model.bin or sherpa/*.onnx)")
+    try:
+        with switching.locked("switch", wait=240):
+            if not args.force:
+                _check_beats_current(spec)
+            switching.switch(spec)
+            switching.paused_path().unlink(missing_ok=True)
+    except switching.Busy:
+        raise SystemExit("`voiceio learn` is switching models right now; try again in a minute") from None
     print(f"now dictating with {args.run} — restart the daemon: voiceio service restart")
     _on_promote(spec)
-
-
-def _promote(run: str, *, force: bool) -> str:
-    from voiceio.config import set_value
-    run_dir = _models_dir() / run
-    spec = _run_spec(run_dir)
-    if spec is None:
-        raise SystemExit(f"no converted model in {run_dir} (expected ct2/model.bin or sherpa/*.onnx)")
-    if not force:
-        _check_beats_current(spec)
-    _write_history([*_history(), {"ts": time.time(), "from": _cfg().model.name, "to": spec}])
-    set_value("model", "name", spec)
-    return spec
-
-
-def _undo_promotion() -> str:
-    """Back to the model before the last switch; returns it."""
-    from voiceio.config import set_value
-    from voiceio.learn.evaluate import _local_path
-    rows = _history()
-    if not rows:
-        raise SystemExit("nothing to roll back")
-    before = rows[-1]["from"]
-    path = _local_path(before)
-    if path is not None and not path.exists():
-        raise SystemExit(f"the model before, {path}, is no longer there. Nothing was changed; "
-                         "choose another: voiceio models list")
-    set_value("model", "name", before)
-    _write_history(rows[:-1])
-    return before
 
 
 def _on_promote(model: str) -> None:
@@ -1242,8 +1281,12 @@ def _check_beats_current(model_spec: str) -> None:
 
 def cmd_rollback(args: argparse.Namespace) -> None:
     from voiceio import service
-    before = _undo_promotion()
-    _paused_path().touch()
+    from voiceio.learn import switching
+    try:
+        with switching.locked("switch", wait=240):
+            before = switching.roll_back()
+    except switching.Busy:
+        raise SystemExit("`voiceio learn` is switching models right now; try again in a minute") from None
     print(f"back to {before} — restart the daemon: voiceio service restart")
     if service.learn_timer_enabled() and service.learn_timer_auto_promotes():
         print("From now on learning asks before it switches models, until your next "

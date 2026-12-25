@@ -782,7 +782,7 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
         log.info("Merged %d LoRA layers back into base Parakeet weights", n_merged)
 
     base_url = f"https://huggingface.co/{base_id}" if "/" in base_id else ""
-    sherpa_dir = export_sherpa(asr_model, out / "sherpa", base_url=base_url, quantize=cfg.quantize)
+    # First, so that a model in place always has it.
     meta = {
         **dataclasses.asdict(cfg),
         "runtime": "sherpa-onnx",
@@ -794,7 +794,7 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
         "elapsed_secs": round(time.monotonic() - t0, 1),
     }
     (out / "train.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-    return sherpa_dir
+    return export_sherpa(asr_model, out / "sherpa", base_url=base_url, quantize=cfg.quantize)
 
 
 def remote_recipe(folder: Path, run: Path, base: str) -> str:

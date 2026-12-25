@@ -11,8 +11,20 @@ import pytest
 from test_learn_pipeline import _RIGHT, _WRONG, _clip, _real_gate, _run_dir, _spec_and_name
 from voiceio import config, power
 from voiceio.cli import learn as cli
-from voiceio.learn import evaluate, quiet, store, train
+from voiceio.learn import evaluate, quiet, store, switching, train
 from voiceio.learn.store import Segment
+
+
+class _Hears:
+    """A decoder that hears `text` in everything."""
+    name = "fake"
+
+    def __init__(self, text):
+        self.text = text
+
+    def decode(self, audio, final, bias):
+        return self
+
 
 _ARGS = argparse.Namespace(min_new=1, base="small", epochs=1, auto_promote=True)
 
@@ -33,6 +45,10 @@ def night(monkeypatch):
     monkeypatch.setattr(cli, "_no_room", lambda ds, base: "")
     monkeypatch.setattr(feedback, "notify", lambda title, body, **k: said.append(f"{title}: {body}"))
     return argparse.Namespace(run=run, new=new, used=used, said=said, trained=trained)
+
+
+def _switch_to(name: str) -> None:
+    switching.switch(name)
 
 
 def _windows(n: int, secs: float = 20):
@@ -69,15 +85,35 @@ def test_a_run_cleans_up_after_itself_but_keeps_what_was_used(monkeypatch):
         if i != 1:
             (run / "scheduled").touch()
             os.utime(run / "scheduled", (i, i))
-    cli._write_history([{"from": "small", "to": str(models / "v0002-small-x" / "ct2")}])
-    config.set_value("model", "name", str(models / "v0003-small-x" / "ct2"))
-    export = store.learn_dir() / "exports" / "v0007"
-    export.mkdir(parents=True)
-    (store.learn_dir() / "exports" / "tts").mkdir()
-    cli._tidy(store.learn_dir() / "datasets" / "v0007")
+    _switch_to(str(models / "v0002-small-x" / "ct2"))
+    config.set_value("model", "name", str(models / "v0003-small-x" / "ct2") + "/")   # spelled otherwise
+    exports = store.learn_dir() / "exports"
+    for name in ("tts", "v0006", "v0007", "v0008"):
+        (exports / name).mkdir(parents=True)
+    for name in ("v0007", "v0008"):
+        (exports / name / "scheduled").touch()
+    cli._tidy(keep=store.learn_dir() / "datasets" / "v0008")
     # 1: trained by hand. 2: was in use. 3: in use. 4: neither. 5 to 7: the last three.
     assert sorted(p.name[4] for p in models.glob("v*")) == list("123567")
-    assert not export.exists() and (store.learn_dir() / "exports" / "tts").exists()
+    # v0006 was exported by hand (`train --remote`); v0008 is being worked on.
+    assert sorted(p.name for p in exports.iterdir()) == ["tts", "v0006", "v0008"]
+
+
+def test_half_done_work_of_earlier_weeks_is_deleted():
+    models = store.learn_dir() / "models"
+    for name in ("v0001-small-20261201-0330", "v0002-small-20261208-0330"):
+        (models / name).mkdir(parents=True)
+        (models / name / "scheduled").touch()
+    (models / "v0001-small-20261130-1200").mkdir()      # started by hand
+    cli._tidy(keep=store.learn_dir() / "datasets" / "v0002")
+    assert sorted(p.name for p in models.glob("v*")) == [
+        "v0001-small-20261130-1200", "v0002-small-20261208-0330"]
+
+
+def test_only_the_encoder_cache_that_is_written_counts_as_there(tmp_path):
+    with open(tmp_path / "encoder-cache.f16", "wb") as f:
+        f.truncate(10**9)
+    assert cli._on_disk(tmp_path) < 10**6
 
 
 def test_a_clear_win_switches(night):
@@ -129,19 +165,84 @@ def test_after_a_rollback_it_asks_until_the_next_promote(night, monkeypatch):
     cli.cmd_maintain(_ARGS)
     assert config.load().model.name == "small" and "voiceio learn promote v0001-x" in night.said[-1]
     cli.cmd_promote(argparse.Namespace(run="v0001-x", force=False))
-    assert not cli._paused_path().exists()
+    assert not switching.paused_path().exists()
 
 
 def test_a_model_that_does_not_start_is_undone(night, monkeypatch):
     from voiceio import service
     restarts = []
     monkeypatch.setattr(service, "is_installed", lambda: True)
+    monkeypatch.setattr(service, "restart_service", lambda: restarts.append(1) or True)
     monkeypatch.setattr(service, "restart_when_idle", lambda: restarts.append(1) or True)
     monkeypatch.setattr(cli, "_dictation_is_back", lambda: False)
     monkeypatch.setattr(cli, "_on_promote", lambda m: pytest.fail("pushed a model that does not start"))
     cli.cmd_maintain(_ARGS)
     assert config.load().model.name == "small" and len(restarts) == 2
-    assert not cli._history() and "kept your model" in night.said[-1]
+    assert not switching.history() and "kept your model" in night.said[-1]
+
+
+def test_your_own_choice_meanwhile_is_not_undone(night, monkeypatch, tmp_path):
+    from voiceio import service
+    mine = _run_dir(tmp_path, "mine", "ct2") / "ct2"
+    monkeypatch.setattr(service, "is_installed", lambda: True)
+    monkeypatch.setattr(service, "restart_service", lambda: True)
+    monkeypatch.setattr(cli, "_dictation_is_back",
+                        lambda: config.set_value("model", "name", str(mine)) or False)
+    cli.cmd_maintain(_ARGS)
+    assert config.load().model.name == str(mine)
+
+
+def test_a_switch_cut_off_before_it_was_proven_is_undone_by_the_next_run(night, monkeypatch):
+    from voiceio import service
+
+    def killed():
+        raise KeyboardInterrupt
+    monkeypatch.setattr(service, "is_installed", lambda: True)
+    monkeypatch.setattr(service, "restart_service", killed)
+    with pytest.raises(KeyboardInterrupt):
+        cli.cmd_maintain(_ARGS)
+    assert config.load().model.name == night.new        # not known to start
+    restarted = []
+    monkeypatch.setattr(service, "restart_when_idle", lambda: restarted.append(config.load().model.name))
+    monkeypatch.setattr(cli, "_learn", lambda *a: None)
+    cli.cmd_maintain(_ARGS)
+    assert restarted == ["small"] and config.load().model.name == "small" and not switching.history()
+
+
+def test_a_switch_that_cannot_be_saved_leaves_no_trace(monkeypatch):
+    def full(*a):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(config, "set_value", full)
+    with pytest.raises(OSError):
+        switching.switch("other", unproven=True)
+    assert not switching.history() and switching.recover() is None
+
+
+def test_one_training_and_one_switch_at_a_time(night):
+    with switching.locked("training"):
+        cli.cmd_maintain(_ARGS)
+        assert not night.used and not night.trained
+        with pytest.raises(switching.Busy), switching.locked("training"):
+            pass
+    cli.cmd_maintain(_ARGS)
+    assert night.trained
+
+
+def test_a_finished_model_is_never_written_over(monkeypatch):
+    ds = _windows(1)
+    now = 1_800_000_000
+    monkeypatch.setattr(cli.time, "time", lambda: now)
+    stamp = cli.time.strftime("%Y%m%d-%H%M", cli.time.localtime(now))
+    done = _run_dir(store.learn_dir() / "models", f"{ds.name}-small-{stamp}", "ct2")
+    seen = []
+    monkeypatch.setattr(train, "export", lambda *a, **k: {})
+    monkeypatch.setattr(train, "require_train_deps", lambda: None)
+    monkeypatch.setattr(train, "train", lambda folder, run, cfg: seen.append(run) or run / "hf")
+    monkeypatch.setattr(train, "convert", lambda hf, out: out)
+    (store.learn_dir() / "exports" / ds.name).mkdir(parents=True)
+    (store.learn_dir() / "exports" / ds.name / train.HOTWORDS_FILE).write_text("")
+    cli._train(ds, base="small", mark="scheduled")
+    assert seen[0] != done and (seen[0] / "scheduled").exists() and cli._runs_of(ds, "small")
 
 
 def test_dictation_is_back_once_the_daemon_wrote_its_state(monkeypatch):
@@ -159,6 +260,7 @@ def test_dictation_is_back_once_the_daemon_wrote_its_state(monkeypatch):
 def test_a_deleted_recording_does_not_end_learning(night):
     ds = store.build_dataset()
     cli._set_pending(ds)
+    assert not store.missing_audio(ds)
     gone = [store.read_split(ds, split)[0]["file_name"] for split in ("train", "test")]
     for path in gone:
         os.unlink(path)
@@ -166,17 +268,22 @@ def test_a_deleted_recording_does_not_end_learning(night):
     assert counts["train"] == len(store.read_split(ds, "train")) - 1
     cli.cmd_maintain(_ARGS)
     assert cli._pending_dataset() is None and config.load().model.name == night.new
-    assert evaluate.latest(night.new, ds.name, complete=True)      # `promote` accepts it too
+    assert night.trained == ["v0002"]       # built again from what is left
+    os.unlink(store.read_split(store.latest_dataset(), "test")[1]["file_name"])
+    assert evaluate.evaluate(_Hears("x"), store.latest_dataset()).clips == 30
 
 
 def test_a_damaged_model_is_trained_again_once(night, monkeypatch):
-    real = cli._run_eval
+    from voiceio.core import decoders
+    real = decoders.build_decoder
 
-    def broken(model, ds, **k):
-        if model:
+    def broken(cfg, lanes=None):
+        if cfg.name == night.new:
             raise RuntimeError("Unable to open file 'model.bin'")
-        return real(model, ds, **k)
-    monkeypatch.setattr(cli, "_run_eval", broken)
+        return real(cfg, lanes)
+    monkeypatch.setattr(decoders, "build_decoder", broken)
+    monkeypatch.setattr(cli, "_train", lambda ds, mark, **k: night.trained.append(ds.name) or (
+        _run_dir(night.run.parent, night.run.name, "ct2") / mark).touch() or night.run)
     with pytest.raises(SystemExit, match="next run trains it again"):
         cli.cmd_maintain(_ARGS)
     assert (night.run.parent / "v0001-x-broken").is_dir() and cli._pending_dataset() is not None
@@ -184,6 +291,17 @@ def test_a_damaged_model_is_trained_again_once(night, monkeypatch):
         cli.cmd_maintain(_ARGS)
     assert len(night.trained) == 2 and cli._pending_dataset() is None
     assert config.load().model.name == "small"
+
+
+def test_a_full_disk_while_scoring_does_not_touch_the_model(night, monkeypatch):
+    def full(*a):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(evaluate, "save", full)
+    monkeypatch.setattr(cli, "_scored", lambda m, ds, **k: (
+        {"wer": 0.1} if m == "small" else None))
+    with pytest.raises(OSError):
+        cli.cmd_maintain(_ARGS)
+    assert night.run.is_dir() and cli._pending_dataset() is not None
 
 
 def test_training_that_cannot_resume_is_not_started_forever(night, monkeypatch):
@@ -205,15 +323,19 @@ def test_rollback_survives_a_torn_history_and_a_missing_model(tmp_path):
     models = store.learn_dir() / "models"
     models.mkdir(parents=True)
     old, new = tmp_path / "old", tmp_path / "new"
-    old.mkdir()
+    for folder in (old, new):
+        folder.mkdir()
+        (folder / "model.bin").write_text("x")
     config.set_value("model", "name", str(new))
-    (models / "promotions.jsonl").write_text(json.dumps({"from": str(old), "to": str(new)}) + '\n{"ts": 1, "fr')
+    (models / "promotions.jsonl").write_text(json.dumps({"from": str(old), "to": str(new)}) + '\n{"ts": 1, "fr\udce9'
+                                               , errors="surrogateescape")
     cli.cmd_rollback(argparse.Namespace())
     assert config.load().model.name == str(old)
-    cli._write_history([{"from": str(tmp_path / "gone"), "to": str(old)}])
+    config.set_value("model", "name", str(tmp_path / "gone"))
+    switching.switch(str(old))
     with pytest.raises(SystemExit, match="no longer there"):
         cli.cmd_rollback(argparse.Namespace())
-    assert config.load().model.name == str(old) and len(cli._history()) == 1
+    assert config.load().model.name == str(old) and len(switching.history()) == 1
 
 
 def test_whisper_on_auto_only_labels(monkeypatch):
@@ -227,8 +349,8 @@ def test_whisper_on_auto_only_labels(monkeypatch):
 
 def test_a_torn_label_does_not_take_the_next_one_with_it():
     store.add_label("a.wav", [Segment(0, 1, "one")], "teacher:x")
-    with open(store.labels_path(), "a") as f:
-        f.write('{"audio": "b.wav", "segm')
+    with open(store.labels_path(), "ab") as f:
+        f.write('{"audio": "b.wav", "segments": [{"text": "é'.encode()[:-1])
     store.add_label("c.wav", [Segment(0, 1, "thrée")], "human")
     assert {k: v.text for k, v in store.load_labels().items()} == {"a.wav": "one", "c.wav": "thrée"}
 
@@ -277,6 +399,41 @@ def test_a_usb_c_laptop_on_battery_counts_as_on_battery(tmp_path):
     assert power.on_battery(tmp_path)
     (tmp_path / "BAT0" / "status").write_text("Charging\n")
     assert not power.on_battery(tmp_path)
+
+
+def test_after_a_cut_off_history_line_rollback_does_not_skip_a_model(tmp_path):
+    for name in "abc":
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "model.bin").write_text("x")
+    config.set_value("model", "name", str(tmp_path / "a"))
+    switching.switch(str(tmp_path / "b"))
+    config.set_value("model", "name", str(tmp_path / "c"))      # its history line was lost
+    assert switching.roll_back() == str(tmp_path / "b")
+    assert switching.roll_back() == str(tmp_path / "a")
+
+
+def test_a_tie_does_not_switch_and_long_clips_count_more():
+    before = _scores([0.1] * 40)
+    assert "luck" in evaluate.not_sure_enough(_scores([0.1] * 40), before)
+
+    def clips(*errors_words):
+        return {"term_recall": 0.5, "per_clip": [
+            {"file": str(i), "errors": e, "ref_words": n, "wer": e / n} for i, (e, n) in enumerate(errors_words)]}
+    # 29 long clips clearly better, one of two words worse.
+    assert evaluate.not_sure_enough(clips(*[(3, 100)] * 29, (2, 2)), clips(*[(13, 100)] * 29, (0, 2))) == ""
+
+
+def test_the_cohere_trainer_runs_without_voiceio():
+    import ast
+    import inspect
+
+    from voiceio.learn import cohere, parakeet
+    tree = ast.parse(inspect.getsource(cohere))
+    imported = [a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names]
+    imported += [n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)]
+    assert not [m for m in imported if m.split(".")[0] == "voiceio"]
+    code = [inspect.getsource(m.into_place).split('"""')[2] for m in (cohere, parakeet)]
+    assert code[0] == code[1]
 
 
 def test_a_model_is_put_in_place_whole(tmp_path):

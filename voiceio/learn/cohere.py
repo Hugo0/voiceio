@@ -121,6 +121,18 @@ def remote_recipe(dataset_dir: Path, run_dir: Path, base: str = "cohere-transcri
     )
 
 
+def into_place(tmp: Path, out: Path) -> None:
+    """Replace the folder `out` by `tmp`, its files safely on disk first: after
+    a power loss an empty model.bin would look finished.
+    (As in parakeet.py: both files also run on their own.)"""
+    for path in tmp.rglob("*"):
+        if path.is_file():
+            with open(path, "rb+") as f:
+                os.fsync(f.fileno())
+    shutil.rmtree(out, ignore_errors=True)
+    os.replace(tmp, out)
+
+
 def load_wav_16k(path: Path) -> np.ndarray:
     """Read a 16 kHz mono WAV (or OGG/FLAC via soundfile) into float32 [-1, 1]."""
     if path.suffix.lower() != ".wav":
@@ -584,15 +596,7 @@ def _train_on(device: str, dataset_dir: Path, out_dir: Path, cfg: CohereTrainCon
             flush=True,
         )
 
-    from voiceio.learn.parakeet import into_place
-    adapter_dir = out_dir / "cohere"
-    tmp = out_dir / "cohere.tmp"
-    shutil.rmtree(tmp, ignore_errors=True)
-    tmp.mkdir(parents=True)
-    model.save_pretrained(str(tmp))
-    processor.save_pretrained(str(tmp))
-    into_place(tmp, adapter_dir)
-
+    # First, so that a model in place always has it.
     meta = {
         "base": cfg.base,
         "base_id": base_id,
@@ -614,6 +618,14 @@ def _train_on(device: str, dataset_dir: Path, out_dir: Path, cfg: CohereTrainCon
         "config": dataclasses.asdict(cfg),
     }
     (out_dir / "train.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+
+    adapter_dir = out_dir / "cohere"
+    tmp = out_dir / "cohere.tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
+    model.save_pretrained(str(tmp))
+    processor.save_pretrained(str(tmp))
+    into_place(tmp, adapter_dir)
     print(f"[cohere-learn] Saved LoRA adapter to {adapter_dir} ({meta['train_secs']}s)", flush=True)
     return meta
 

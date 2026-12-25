@@ -142,7 +142,7 @@ def evaluate(decoder: Decoder, dataset: Path, *, bias: Bias = Bias(),
 
 def terms_id(terms) -> str:
     """Names a word list without showing it."""
-    return hashlib.sha256("\n".join(sorted(set(terms))).encode()).hexdigest()[:12]
+    return hashlib.sha256("\n".join(sorted(terms)).encode()).hexdigest()[:12]
 
 
 _CHUNK = 1600  # 100 ms, the size real capture delivers
@@ -296,19 +296,24 @@ SLOWER, SLOW = 2, 10
 
 def paired(candidate: dict, current: dict, *, n_boot: int = 2000) -> dict | None:
     """Clip-by-clip comparison of two runs on the same clips: how many got
-    better or worse, and a bootstrap 90% interval for the mean per-clip WER
-    change. On a few dozen clips an average can move by luck; this says how
-    much the difference can be trusted."""
+    better or worse, and a bootstrap 90% interval for the change in WER (every
+    word counts the same, as in the verdict). On a few dozen clips an average
+    can move by luck; this says how much the difference can be trusted."""
     import numpy as np
-    before = {c["file"]: c["wer"] for c in current.get("per_clip", [])}
-    diffs = np.array([c["wer"] - before[c["file"]] for c in candidate.get("per_clip", [])
-                      if c["file"] in before])
-    if len(diffs) < 5:
+    before = {c["file"]: c for c in current.get("per_clip", [])}
+    pairs = [(c, before[c["file"]]) for c in candidate.get("per_clip", []) if c["file"] in before]
+    if len(pairs) < 5:
         return None
-    boots = np.random.default_rng(0).choice(diffs, (n_boot, len(diffs))).mean(axis=1)
+    words = np.array([c.get("ref_words", 1) for c, _ in pairs], dtype=float)
+    diffs = np.array([c["errors"] - b["errors"] if "errors" in c and "errors" in b
+                      else (c["wer"] - b["wer"]) * n for (c, b), n in zip(pairs, words)])
+    if not words.sum():
+        return None
+    picks = np.random.default_rng(0).integers(len(pairs), size=(n_boot, len(pairs)))
+    boots = diffs[picks].sum(axis=1) / np.maximum(words[picks].sum(axis=1), 1)
     lo, hi = np.percentile(boots, [5, 95])
     return {"clips": len(diffs), "better": int((diffs < 0).sum()),
-            "worse": int((diffs > 0).sum()), "mean": float(diffs.mean()),
+            "worse": int((diffs > 0).sum()), "mean": float(diffs.sum() / words.sum()),
             "lo": float(lo), "hi": float(hi)}
 
 
@@ -359,7 +364,7 @@ def not_sure_enough(candidate: dict, current: dict) -> str:
     if not p or p["clips"] < MIN_AUTO_CLIPS:
         return f"only {p['clips'] if p else 0} test clips, {MIN_AUTO_CLIPS} needed"
     gained = candidate["term_recall"] > current["term_recall"]
-    if p["hi"] > (WER_SLACK if gained else 0):
+    if p["hi"] > WER_SLACK if gained else p["hi"] >= 0:     # a tie is no reason to switch
         return "the difference may be luck"
     return ""
 

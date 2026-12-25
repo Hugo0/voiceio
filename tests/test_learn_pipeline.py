@@ -390,7 +390,7 @@ def test_maintain_auto_promote_switches_restarts_and_says_how_to_undo(monkeypatc
     for i in range(3):
         _clip(f"{i}.wav", 3, "x")
         store.add_label(f"{i}.wav", [Segment(0, 3, "hello there")], "teacher:fake")
-    run = store.learn_dir() / "models" / "v0001-small-x"
+    run = _run_dir(store.learn_dir() / "models", "v0001-small-x", "ct2")
     calls = []
     monkeypatch.setattr(cli, "cmd_label", lambda a: None)
     monkeypatch.setattr(cli, "_announce_learning", lambda min_new: None)
@@ -398,26 +398,15 @@ def test_maintain_auto_promote_switches_restarts_and_says_how_to_undo(monkeypatc
     monkeypatch.setattr(cli, "_run_eval", lambda *a, **k: evaluate.EvalResult("fake", "v0001"))
     monkeypatch.setattr(cli, "_train", lambda *a, **k: run)
     monkeypatch.setattr(evaluate, "promotion_verdict", lambda c, b: (True, "table"))
-    monkeypatch.setattr(cli, "_promote", lambda run, force: calls.append(("promote", run)))
     monkeypatch.setattr(evaluate, "not_sure_enough", lambda c, b: "")
     monkeypatch.setattr(cli, "_dictation_is_back", lambda: True)
     monkeypatch.setattr(service, "is_installed", lambda: True)
-    monkeypatch.setattr(service, "restart_when_idle", lambda: calls.append(("restart",)) or True)
+    monkeypatch.setattr(service, "restart_service", lambda: calls.append(("restart",)) or True)
     monkeypatch.setattr(feedback, "notify", lambda t, b, urgent=False: calls.append(("notify", b)))
 
     cli.cmd_maintain(argparse.Namespace(min_new=1, base="small", epochs=1, auto_promote=True))
-    assert calls[:2] == [("promote", "v0001-small-x"), ("restart",)]
-    assert "voiceio learn rollback" in calls[2][1]
-
-    # The gate's own re-check refuses: no restart, no "switched" notification,
-    # and no crash (the nightly unit must not fail).
-    calls.clear()
-
-    def refuse(run, force):
-        raise SystemExit("evaluate both models first")
-    monkeypatch.setattr(cli, "_promote", refuse)
-    cli.cmd_maintain(argparse.Namespace(min_new=1, base="small", epochs=1, auto_promote=True))
-    assert calls == []
+    assert calls[0] == ("restart",) and "voiceio learn rollback" in calls[1][1]
+    assert config.load().model.name == str(run / "ct2")
 
 
 def _spec_and_name(runtime: str, run, decoding: str = "") -> tuple[str, str]:
@@ -658,7 +647,8 @@ def _parakeet_maintain(monkeypatch, missing=()) -> tuple[dict, object]:
     monkeypatch.setattr(cli, "_run_eval", lambda model, ds: got["evals"].append(model)
                         or evaluate.EvalResult("fake", ds.name))
     monkeypatch.setattr(evaluate, "promotion_verdict", lambda c, b: (True, "table"))
-    monkeypatch.setattr(cli, "_promote", lambda run, force: got.update(promoted=run))
+    monkeypatch.setattr("voiceio.learn.switching.switch",
+                        lambda to, unproven: got.update(promoted=run.name) or {})
     monkeypatch.setattr(evaluate, "not_sure_enough", lambda c, b: "")
     monkeypatch.setattr(cli, "_train_accelerator", lambda: True)
     return got, run
@@ -743,7 +733,7 @@ def test_maintain_trains_what_learn_config_says(monkeypatch):
     _learn_config(base="medium.en", teacher="large-v3", epochs=2, min_new=3)
     got = _maintain_calls(monkeypatch)
     cli.cmd_maintain(argparse.Namespace(min_new=None, base=None, epochs=None))
-    assert got == {"teacher": "large-v3", "announced": 3, "base": "medium.en", "epochs": 2}
+    assert got == {"teacher": "large-v3", "announced": 3, "base": "medium.en", "epochs": 2, "mark": "scheduled"}
 
 
 def test_maintain_config_min_new_gates_retraining(monkeypatch, capsys):

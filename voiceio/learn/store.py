@@ -161,11 +161,11 @@ def load_labels() -> dict[str, Label]:
     path = labels_path()
     if not path.exists():
         return out
-    with open(path, encoding="utf-8") as f:
+    with open(path, "rb") as f:
         for line in f:
             try:
                 lab = Label.from_json(line)
-            except (json.JSONDecodeError, TypeError, KeyError):
+            except (ValueError, TypeError, KeyError):      # cut off, maybe inside a letter
                 continue
             prev = out.get(lab.audio)
             if prev is None or lab.reviewed or not prev.reviewed:
@@ -268,6 +268,12 @@ def _train_windows(lab: Label, dropped: dict[str, int]) -> list[list[Segment]]:
         else:
             runs[-1].append(seg)
     return [g for run in runs if run for g in window_groups(tuple(run))]
+
+
+def missing_audio(dataset: Path) -> bool:
+    """Whether retention has deleted recordings this dataset names."""
+    return any(not Path(name).exists() for name in
+               {row["file_name"] for split in SPLITS for row in read_split(dataset, split)})
 
 
 def build_dataset(*, reviewed_only: bool = False) -> Path:
