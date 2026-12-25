@@ -14,7 +14,7 @@ Extras: `desktop`, `server`, `tts`, `mlx`, `sherpa`, `cohere`, `train`, `dev`. T
 ## Architecture
 
 - `voiceio/core/` — Display-free dictation core (`engine.py` composes decoder + bias + `pipeline.py`; `decoders/` implements `Decoder` protocol + `catalog.py`). Desktop daemon, HTTP/WS server, `eval`, and `learn` all use `core.engine.Engine`.
-- `voiceio/state.py` — Pure zero-I/O `DaemonStateMachine` (`ALLOWED_TRANSITIONS`). `app.py` guards state mutations under `_hotkey_lock`. Generation counter prevents slow finalizers from overwriting newer dictations; recording id pairs IBus claim/release.
+- `voiceio/state.py` — Pure zero-I/O `DaemonStateMachine` (`ALLOWED_TRANSITIONS`). `app.py` guards state mutations under `_hotkey_lock`. Finished dictations are typed one at a time, in order (`app._Output`); one that takes too long before it begins is overtaken and not typed; recording id pairs IBus claim/release.
 - `voiceio/streaming.py` — Incremental finalization (VAD pause cuts + quiet-spot tail cuts, dual draft/final decode lanes).
 - `voiceio/typers/`, `hotkeys/`, `tts/` — Chain & probe pattern (`probe() -> ProbeResult`, `chain.select()`). New keystroke typers subclass `KeystrokeTyper`.
 - `voiceio/ibus/` — GLib IBus engine for Wayland/X11 preedit preview.
