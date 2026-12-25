@@ -811,7 +811,7 @@ def _pending_retried() -> bool:
 
 
 def _set_pending(ds: Path | None, **notes: bool | int) -> None:
-    """`notes`: `retried`, `tries`, `damaged`; the dataset's earlier ones stay."""
+    """`notes`: `retried`, `tries`, `not_loaded`, `damaged`; the dataset's earlier ones stay."""
     path = _pending_path()
     if ds is None:
         path.unlink(missing_ok=True)
@@ -1038,15 +1038,19 @@ def _learn(args: argparse.Namespace, learn_cfg) -> str | None:
 
 
 def _set_aside(run: Path, ds: Path, why: Exception) -> None:
-    """A model that doesn't load: train it once more, then let the dataset go.
+    """A model that doesn't load: try it again next time (memory may have been
+    short), then train it once more, then let the dataset go.
     Only one that a scheduled run made and nobody uses is moved out of the way."""
     from voiceio.learn import switching
+    if not _pending().get("not_loaded"):
+        _set_pending(ds, not_loaded=True)
+        raise SystemExit(f"{run.name} did not load ({why}); the next run tries it again")
     with switching.locked("switch", wait=30):
         again = (not _pending().get("damaged") and (run / switching.SCHEDULED).exists()
                  and not _in_use(run))
         if again:
             os.replace(run, run.with_name(f"{run.name}-broken"))
-            _set_pending(ds, damaged=True)
+            _set_pending(ds, damaged=True, not_loaded=False)
         else:
             _set_pending(None)
     raise SystemExit(f"{run.name} can't be used ({why}); "

@@ -25,7 +25,7 @@ voiceio learn tts                         # export clean clips for personal TTS 
 
 - Runs only when idle (`[learn] away_minutes = 10` or locked screen), on mains power, and low CPU load (`max_load = 0.25`). Stops within ~2 s when you're back, start dictating or unplug. Labels and Whisper training carry on where they were; Cohere and Parakeet training starts over, and voiceio gives up and tells you after 5 tries.
 - Needs room: it doesn't start when training would leave less than `[data] min_free_gb` (5 GB) free. Afterwards it deletes its working copies and keeps its last 3 models, plus every model you have used.
-- Your recordings are only ever deleted by the size limit you set (`max_audio_mb`), oldest first, not because the disk is full.
+- Your recordings are only ever deleted by the size limit you set (`max_audio_mb`), oldest first, not because the disk is full. To delete them all: `rm -r ~/.local/state/voiceio/recordings`; to stop keeping new ones: `voiceio config set data.retain_audio false`.
 - Linux runs in an idle-priority systemd cgroup (`CPUSchedulingPolicy=idle`, `MemoryHigh=25%`); macOS uses `org.voiceio.learn` launchd at nice 19 + `caffeinate -i`.
 - Logs: `journalctl --user -u voiceio-learn` (macOS: `~/.local/state/voiceio/learn.log`).
 - `voiceio learn report` emits counts/WER only — never transcripts, vocabulary, or paths.
