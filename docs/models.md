@@ -11,7 +11,7 @@ voiceio models use auto                     # back to default
 |---|---|---|---|
 | `cohere-transcribe-2.0-nano` | `[cohere]` (`transformers`) | Apache-2.0 | **Default when `[cohere]` is installed.** 456M, 14 languages, `clean` disfluency mode, ~20× RT on CPU `bf16`, unbounded trie hotwords, LoRA fine-tuning |
 | `parakeet-tdt-0.6b-v2` / `-ultra` / `-v3` | `[sherpa]` (`sherpa-onnx>=2.0.2`) | CC-BY-4.0 | **Default with `[sherpa]`** (v2 for English, Ultra for 24 more European languages; if you already have v3, it stays until you download Ultra). last word about a second after you stop (median 0.9 to 1.2 s on 4 CPUs), unbounded proper-noun hotwords |
-| `small` / `medium` / `large-v3-turbo` / `distil-large-v3` | `faster-whisper` | MIT | Universal fallback (~35 hotword token cap on Whisper) |
+| `small` / `medium` / `large-v3-turbo` / `distil-large-v3` | `faster-whisper` | MIT | Universal fallback (~35 hotword token cap on Whisper). `distil-large-v3` understands only English |
 | `whispercpp:http://…` | `whisper.cpp` server | model-dependent | Experimental remote/GPU server |
 | `cohere-transcribe-2.0-nano-onnx[-int8]` | `sherpa-onnx>=2.0.5` | Apache-2.0 | Experimental, no PyTorch, no hotword biasing |
 
