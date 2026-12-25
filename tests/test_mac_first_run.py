@@ -70,10 +70,10 @@ def test_doctor_still_reports_a_missing_pynput(doctor):
 
 def test_a_public_report_names_neither_programs_nor_keys(doctor, monkeypatch):
     from voiceio import report
-    from voiceio.config import Config
+    from voiceio.config import Config, ModelConfig
     monkeypatch.setattr("voiceio.typers.macos_keys.keyboard_taken_by", lambda: "1Password")
     monkeypatch.setattr("voiceio.config.load", lambda: SimpleNamespace(
-        hotkey=SimpleNamespace(key="cmd+k", backend="auto")))
+        hotkey=SimpleNamespace(key="cmd+k", backend="auto"), model=ModelConfig(name="small")))
     health = doctor(True, _app())
     assert any("1Password" in w for w in health.warnings)
     text = report.build_report(health, cfg=Config()).lower()

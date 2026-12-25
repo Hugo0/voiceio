@@ -20,7 +20,7 @@ _DENIED = ProbeResult(ok=False, reason="No permission to read /dev/input",
 
 
 def _cfg(backend="auto"):
-    return SimpleNamespace(hotkey=SimpleNamespace(backend=backend),
+    return SimpleNamespace(hotkey=SimpleNamespace(backend=backend), model=config.ModelConfig(name="small"),
                            llm=SimpleNamespace(enabled=False))
 
 

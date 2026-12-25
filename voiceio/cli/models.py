@@ -152,8 +152,8 @@ def cmd_bench(args: argparse.Namespace) -> None:
 
 
 def cmd_use(args: argparse.Namespace) -> None:
-    from voiceio.config import set_value
-    from voiceio.core.decoders.catalog import info, runtime_of
+    from voiceio.config import load, set_value
+    from voiceio.core.decoders.catalog import info, language_problem, runtime_of
     name = args.name
     if name != "auto":
         m = info(name)
@@ -181,6 +181,8 @@ def cmd_use(args: argparse.Namespace) -> None:
                 )
     set_value("model", "name", name)
     print(f"model set to {name} — restart the daemon: voiceio service restart")
+    if problem := language_problem(name, load().model.language):
+        print(f"note: {problem}")
 
 
 def _download(name: str) -> None:

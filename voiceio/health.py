@@ -145,6 +145,10 @@ def check_health(p: plat.Platform | None = None) -> HealthReport:
         report.warnings.append(taken)
         report.public_wording[taken] = "a program keeps the keyboard to itself"
 
+    if why := _language_problem():
+        report.warnings.append(why)
+        report.public_wording[why] = "the speech model doesn't understand the language that is set"
+
     report.whisper_device, gpu = _whisper_gpu()
     if gpu:
         report.warnings.append(gpu)
@@ -155,6 +159,13 @@ def check_health(p: plat.Platform | None = None) -> HealthReport:
         report.warnings.append(dead)
 
     return report
+
+
+def _language_problem() -> str:
+    from voiceio import config
+    from voiceio.core.decoders.catalog import language_problem
+    model = config.load().model
+    return language_problem(model.name, model.language)
 
 
 def _judge_by_the_app(report: HealthReport) -> None:

@@ -17,11 +17,11 @@ if TYPE_CHECKING:
     from voiceio.core.engine import Engine
 
 MODELS = [
-    ("tiny", "75 MB", "Fastest, basic accuracy"),
-    ("base", "150 MB", "Fast, weak on names/technical terms"),
-    ("small", "500 MB", "Good accuracy, ~5x realtime on modern CPUs (recommended)"),
-    ("distil-large-v3", "1.5 GB", "Best accuracy that still streams on a fast CPU"),
-    ("large-v3-turbo", "1.6 GB", "Top accuracy, needs a GPU or batch mode"),
+    ("tiny", "75 MB", "Whisper, for old computers: many mistakes"),
+    ("base", "150 MB", "Whisper, light: weak on names and technical terms"),
+    ("small", "500 MB", "Whisper, good on most computers (recommended)"),
+    ("distil-large-v3", "1.5 GB", "Whisper, more accurate, for a fast computer; English only"),
+    ("large-v3-turbo", "1.6 GB", "Whisper, the most accurate, for a computer with a graphics card"),
 ]
 
 # Offered (and preselected) only where it can run with vocabulary biasing: with
@@ -39,7 +39,7 @@ PARAKEET_INSTALL_CHOICE = (PARAKEET_CHOICE[0], PARAKEET_CHOICE[1],
                            "Fastest, best on names; English only "
                            "(recommended, installs sherpa-onnx ~16 MB)")
 COHERE_CHOICE = ("cohere-transcribe-2.0-nano", "900 MB",
-                 "14 languages, clean mode, proper-noun hotwords, ~20x RT on CPU (recommended)")
+                 "Can leave out ums and slips by itself, good on names; 14 languages (recommended)")
 
 
 def model_choices(language: str = "en", *, offer_install: bool = False,
@@ -51,8 +51,9 @@ def model_choices(language: str = "en", *, offer_install: bool = False,
     work (see `fetch.can_install_sherpa`). Only an interactive wizard asks for
     it; the non-interactive setup never installs packages by itself.
     """
-    from voiceio.core.decoders.catalog import COHERE_LANGUAGES, COHERE_NANO, default_model
+    from voiceio.core.decoders.catalog import COHERE_LANGUAGES, COHERE_NANO, default_model, understands
     from voiceio.core.decoders.cohere import features as cohere_features
+    whispers = [m for m in MODELS if understands(m[0], language)]
     default = default_model(language)
     parakeets = _parakeet_choices(language)
     cohere = [COHERE_CHOICE] if cohere_features().usable and (
@@ -64,11 +65,11 @@ def model_choices(language: str = "en", *, offer_install: bool = False,
     elif offer_install and language == "en" and _can_offer_sherpa_install():
         first = [PARAKEET_INSTALL_CHOICE, *cohere]
     elif cohere:
-        return cohere + MODELS
+        return cohere + whispers
     else:
-        return MODELS
+        return whispers
     return first[:1] + [
-        (n, size, desc.replace(" (recommended)", "")) for n, size, desc in first[1:] + MODELS]
+        (n, size, desc.replace(" (recommended)", "")) for n, size, desc in first[1:] + whispers]
 
 
 def _parakeet_choices(language: str) -> list[tuple[str, str, str]]:

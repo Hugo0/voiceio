@@ -414,7 +414,8 @@ def _ask_language_code() -> str:
 def _step_model(state: SetupState) -> None:
     cur = state.cur
     _print_step(3, _TOTAL_STEPS, "Speech recognition model")
-    print(f"  {DIM}Larger models are more accurate but slower and use more RAM.{RESET}")
+    print(f"  {DIM}The recommended one suits most people. You can try it, and others, right after,{RESET}")
+    print(f"  {DIM}and change it any time: voiceio models use <name>{RESET}")
     _current_note(state.is_rerun, cur.model.name if cur else "")
     print()
     models = model_choices(state.language, offer_install=True)

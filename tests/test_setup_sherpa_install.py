@@ -51,7 +51,7 @@ def test_english_without_sherpa_offers_parakeet_first_with_install_label(install
     assert speech.default_choice(choices) == 0
     assert not any("recommended" in c[2] for c in choices[1:])
     # Only the interactive wizard asks for it.
-    assert speech.model_choices("en") is speech.MODELS
+    assert speech.model_choices("en") == speech.MODELS
 
 
 def test_choosing_it_runs_the_shared_installer_then_selects_parakeet(
@@ -94,10 +94,11 @@ def test_picking_whisper_does_not_install(installable, wizard, monkeypatch):
 
 
 def test_non_english_is_unchanged(installable, wizard, monkeypatch):
-    assert speech.model_choices("es", offer_install=True) is speech.MODELS
+    whispers = [m for m in speech.MODELS if m[0] != "distil-large-v3"]     # that one is English only
+    assert speech.model_choices("es", offer_install=True) == whispers
     monkeypatch.setattr(fetch, "install_sherpa", lambda **kw: pytest.fail("installed"))
     state, shown, _ = wizard(2, language="es")
-    assert shown[0][0] == speech.MODELS and state.model_name == "small"
+    assert shown[0][0] == whispers and state.model_name == "small"
 
 
 def test_already_installed_sherpa_keeps_todays_label(installable, wizard, monkeypatch):
@@ -110,7 +111,7 @@ def test_already_installed_sherpa_keeps_todays_label(installable, wizard, monkey
 
 def test_an_older_sherpa_is_not_swapped_inside_the_wizard(installable, monkeypatch):
     monkeypatch.setattr(sherpa, "features", lambda: SherpaFeatures(installed=True))
-    assert speech.model_choices("en", offer_install=True) is speech.MODELS
+    assert speech.model_choices("en", offer_install=True) == speech.MODELS
 
 
 @pytest.mark.parametrize("where", ["deb", "nix", "uvx", "readonly", "no-pip", "armv7l"])
@@ -134,7 +135,7 @@ def test_not_offered_where_the_install_cannot_work(monkeypatch, tmp_path, where)
     if where == "readonly":
         monkeypatch.setattr(fetch.os, "access", lambda p, mode: False)
     assert fetch.can_install_sherpa() is False
-    assert speech.model_choices("en", offer_install=True) is speech.MODELS
+    assert speech.model_choices("en", offer_install=True) == speech.MODELS
 
 
 def test_offered_in_a_writable_pip_environment(monkeypatch, tmp_path):

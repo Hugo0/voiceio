@@ -72,7 +72,7 @@ def cmd_get(args: argparse.Namespace) -> None:
 def cmd_set(args: argparse.Namespace) -> None:
     import tomllib
 
-    from voiceio.config import set_value
+    from voiceio.config import load, set_value
     section, _, key = args.key.rpartition(".")
     if not section:
         raise SystemExit("use SECTION.KEY, e.g. voiceio config set output.streaming_freeze_secs 8")
@@ -82,6 +82,11 @@ def cmd_set(args: argparse.Namespace) -> None:
         value = args.value
     set_value(section, key, value)
     print(f"[{section}] {key} = {value!r}")
+    if section == "model" and key in ("language", "name"):
+        from voiceio.core.decoders.catalog import language_problem
+        cfg = load()
+        if problem := language_problem(cfg.model.name, cfg.model.language):
+            print(f"note: {problem}")
 
 
 def cmd_prompt(args: argparse.Namespace) -> None:

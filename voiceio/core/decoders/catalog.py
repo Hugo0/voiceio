@@ -229,6 +229,27 @@ def info(name: str) -> ModelInfo | None:
     return None
 
 
+def understands(name: str, language: str) -> bool:
+    """Whether this model writes that language. True where nobody knows: a
+    fine-tune, a server. "auto" needs a model with more languages than one."""
+    m = info(name)
+    languages = m.languages if m is not None else "en" if name.endswith(".en") else "multilingual"
+    if languages == "multilingual" or not language:
+        return True
+    return languages != "en" if language == "auto" else language in languages.split(",")
+
+
+def language_problem(name: str, language: str) -> str:
+    """What to tell someone whose model doesn't know their language, or ""."""
+    if understands(name, language):
+        return ""
+    from voiceio.setup.languages import language_name
+    m = info(name)
+    only = "understands only English" if m is None or m.languages == "en" else "doesn't understand it"
+    return (f"Your language is set to {language_name(language)}, and {name} {only}. "
+            "For a model that fits: voiceio models use auto")
+
+
 def runtime_of(name: str) -> str:
     """The runtime that decodes `[model] name`: anything that isn't a sherpa,
     cohere, or whisper.cpp model is faster-whisper (a size, HF repo, or

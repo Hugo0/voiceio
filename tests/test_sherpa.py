@@ -540,7 +540,7 @@ def test_eval_results_are_found_for_sherpa_models(monkeypatch, tmp_path):
 
 def test_wizard_offers_parakeet_first_only_where_it_can_bias(monkeypatch):
     from voiceio.setup import speech
-    assert speech.model_choices("en") is speech.MODELS
+    assert speech.model_choices("en") == speech.MODELS
     monkeypatch.setattr(sherpa, "features", lambda: FIXED)
     choices = speech.model_choices("en")
     assert choices[0][0] == catalog.PARAKEET and speech.default_choice(choices) == 0
@@ -553,7 +553,7 @@ def test_wizard_offers_parakeet_first_only_where_it_can_bias(monkeypatch):
         assert sum("recommended" in c[2] for c in choices) == 1
         assert speech.default_choice(choices) == 0
     for language in ("ja", "auto"):
-        assert speech.model_choices(language) is speech.MODELS
+        assert speech.model_choices(language) == [m for m in speech.MODELS if m[0] != "distil-large-v3"]
 
 
 def test_download_accepts_any_pinned_sha256(monkeypatch, tmp_path):
