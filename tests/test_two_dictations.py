@@ -39,6 +39,7 @@ def rig(request, monkeypatch):
     vio._streaming = request.param
     typed, told = [], []
     typer.type_text = typed.append
+    del typer.update_preedit    # no StreamingTyper: Python 3.11 asks a mock with hasattr
     monkeypatch.setattr(feedback, "notify", lambda title, body, **k: told.append(title))
     # Drafts would take a text each: only the final passes decode here.
     monkeypatch.setattr("voiceio.streaming.StreamingSession._worker_loop", lambda self: None)
