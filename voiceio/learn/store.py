@@ -180,8 +180,12 @@ def add_label(audio: str, segments: list[Segment] | tuple[Segment, ...],
     path = labels_path()
     config.private_dir(path.parent)
     new = not path.exists()
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(lab.to_json() + "\n")
+    with open(path, "a+b") as f:
+        if f.tell():
+            f.seek(-1, os.SEEK_END)
+            if f.read(1) != b"\n":     # cut off by a power loss: don't lose this label with it
+                f.write(b"\n")
+        f.write((lab.to_json() + "\n").encode())
     if new:
         config._chmod(path, config._SECURE_FILE)
     return lab

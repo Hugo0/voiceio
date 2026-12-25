@@ -155,17 +155,16 @@ class TestDiskFloor:
         )
         assert name is not None and (tmp_path / name).exists()
 
-    def test_prune_shrinks_budget_below_floor(self, tmp_path, monkeypatch):
+    def test_a_full_disk_does_not_delete_recordings(self, tmp_path, monkeypatch):
         from voiceio import retention
         from voiceio.config import DataConfig
         monkeypatch.setattr(retention, "RECORDINGS_DIR", tmp_path)
         monkeypatch.setattr(retention, "_free_gb", lambda p: 1.0)
         for i in range(4):
             (tmp_path / f"r{i}.wav").write_bytes(b"x" * 1000)
-        retention.prune(DataConfig(max_audio_mb=1024, min_free_gb=5.0))
-        # Budget halved from 4000 bytes total → keep <= 2000 bytes
-        remaining = sum(p.stat().st_size for p in tmp_path.glob("*.wav"))
-        assert remaining <= 2000
+        for _ in range(3):      # every start used to delete half of what was left
+            retention.prune(DataConfig(max_audio_mb=1024, min_free_gb=5.0))
+        assert len(list(tmp_path.glob("*.wav"))) == 4
 
 
 def test_save_audio_prunes_periodically(monkeypatch):

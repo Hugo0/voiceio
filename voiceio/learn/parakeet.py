@@ -83,6 +83,17 @@ def is_parakeet_base(base: str) -> bool:
     return "parakeet" in lower or lower.endswith(".nemo")
 
 
+def into_place(tmp: Path, out: Path) -> None:
+    """Replace the folder `out` by `tmp`, its files safely on disk first: after
+    a power loss an empty model.bin would look finished."""
+    for path in tmp.rglob("*"):
+        if path.is_file():
+            with open(path, "rb+") as f:
+                os.fsync(f.fileno())
+    shutil.rmtree(out, ignore_errors=True)
+    os.replace(tmp, out)
+
+
 def is_sherpa_model_dir(path: Path) -> bool:
     """Whether `path` holds a complete sherpa-onnx transducer export."""
     if not path.is_dir() or not (path / "tokens.txt").is_file():
@@ -434,8 +445,7 @@ def export_sherpa(asr_model, out: Path, *, base_url: str = "",
     else:
         _add_onnx_metadata(tmp / "encoder.onnx", meta_data, external_data=True)
 
-    shutil.rmtree(out, ignore_errors=True)
-    os.replace(tmp, out)
+    into_place(tmp, out)
     return out
 
 

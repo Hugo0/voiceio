@@ -4,7 +4,7 @@ Three layers for fixing proper nouns and jargon:
 
 1. **Vocabulary** (`~/.config/voiceio/vocabulary.txt`, `voiceio vocab`): passed as hotwords (unbounded on Cohere/Parakeet; ~35-term token cap on Whisper). What still comes out one or two letters off a listed term, and is no word of the language, is then written as listed ("Quilhaven" → "Quillhaven"; `[output] vocabulary_spelling`, off when the language is `auto`).
 2. **Corrections** (`voiceio corrections add WRONG RIGHT`, `voiceio vocab suggest`, `voiceio corrections audit`). The way to get a term that is not said as it is written: `voiceio corrections add "cube control" kubectl`.
-3. **Fine-tuning** (`voiceio learn`): trains a personal LoRA on your retained audio and tells you when it does at least as well as your current model on held-out clips; you promote it with one command, or automatically with `--auto-promote`.
+3. **Fine-tuning** (`voiceio learn`): trains a personal LoRA on your retained audio and tells you when it does at least as well as your current model on held-out clips; you promote it with one command, or automatically with `--auto-promote`, which switches only when the new model clearly wins on at least 30 test clips. After a `rollback` it asks again.
 
 ```bash
 voiceio learn import DIR --source phone   # optional external clips
@@ -23,7 +23,9 @@ voiceio learn tts                         # export clean clips for personal TTS 
 
 ## Scheduling & safety
 
-- Runs only when idle (`[learn] away_minutes = 10` or locked screen), on mains power, and low CPU load (`max_load = 0.25`). Pauses within ~2s on input or battery; checkpoints resume cleanly.
+- Runs only when idle (`[learn] away_minutes = 10` or locked screen), on mains power, and low CPU load (`max_load = 0.25`). Stops within ~2 s when you're back, start dictating or unplug. Labels and Whisper training carry on where they were; Cohere and Parakeet training starts over, and voiceio gives up and tells you after 5 tries.
+- Needs room: it doesn't start when training would leave less than `[data] min_free_gb` (5 GB) free. Afterwards it deletes its working copies and keeps its last 3 models, plus every model you have used.
+- Your recordings are only ever deleted by the size limit you set (`max_audio_mb`), oldest first, not because the disk is full.
 - Linux runs in an idle-priority systemd cgroup (`CPUSchedulingPolicy=idle`, `MemoryHigh=25%`); macOS uses `org.voiceio.learn` launchd at nice 19 + `caffeinate -i`.
 - Logs: `journalctl --user -u voiceio-learn` (macOS: `~/.local/state/voiceio/learn.log`).
 - `voiceio learn report` emits counts/WER only — never transcripts, vocabulary, or paths.

@@ -9,8 +9,8 @@ only works while nobody is using the machine:
   * the work runs in a child process, and the parent checks every couple of
     seconds; when you come back (or unplug) the child is stopped at once;
   * every stage resumes where it stopped: labels are saved per clip,
-    training checkpoints its progress (voiceio.learn.train), finished evals
-    are reused. The next time you are away it carries on, within the same
+    Whisper training checkpoints its progress (voiceio.learn.train; Cohere
+    and Parakeet start their training over), finished evals are reused. The next time you are away it carries on, within the same
     run while it waits, else at the next scheduled run.
 
 Load is checked only before starting: while the work runs, the load is
@@ -42,10 +42,24 @@ HOLD_ENV = "VOICEIO_LEARN_HOLD"
 _IS_MAC = sys.platform == "darwin"
 
 
+def dictating() -> str | None:
+    """A dictation in progress is someone here, with no key touched for minutes."""
+    from voiceio import config
+    from voiceio.pidlock import daemon_alive
+    try:
+        state = config.STATE_PATH.read_text().strip()
+    except OSError:
+        return None
+    return f"dictating ({state})" if state in ("recording", "finalizing") and \
+        daemon_alive(config.PID_PATH) else None
+
+
 def busy_reason(max_load: float, away_after: float | None = None) -> str | None:
     """Why learning should wait right now, or None when it may start."""
     if on_battery():
         return "on battery"
+    if reason := dictating():
+        return reason
     if away_after is not None:
         p = presence.check(away_after)
         if p.here:
@@ -60,6 +74,8 @@ def stop_reason(away_after: float) -> str | None:
     """Why running work must stop now (you're back, or on battery), else None."""
     if on_battery():
         return "on battery"
+    if reason := dictating():
+        return reason
     p = presence.check(away_after)
     return p.why if p.here else None
 
@@ -161,6 +177,8 @@ def run_while_away(argv: list[str], *, max_load: float, away_minutes: float,
                     continue
                 reason = stop_reason(away_after)
                 if reason is not None and proc.poll() is None:
+                    if hold_file.exists():      # began while we looked
+                        continue
                     stop(proc)
                     break
             else:

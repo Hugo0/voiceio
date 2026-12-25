@@ -152,6 +152,9 @@ def export(dataset: Path, out: Path, *, extra_train_rows: list[dict] = (),
     cache: dict[str, np.ndarray] = {}
     for split in ("train", "dev"):
         rows = read_split(dataset, split) + (list(extra_train_rows) if split == "train" else [])
+        # Retention may have deleted an old recording since the dataset was built.
+        there = {src: Path(src).exists() for src in {row["file_name"] for row in rows}}
+        rows = [row for row in rows if there[row["file_name"]]]
         (out / split).mkdir(exist_ok=True)
         lines = []
         for i, row in enumerate(rows):
@@ -561,8 +564,8 @@ def convert(hf_dir: Path, out: Path, quantization: str = "int8") -> Path:
                           ).convert(str(tmp), quantization=quantization, force=True)
     # Into place whole: a run stopped mid-convert must not leave a model.bin
     # that looks finished.
-    shutil.rmtree(out, ignore_errors=True)
-    os.replace(tmp, out)
+    from voiceio.learn.parakeet import into_place
+    into_place(tmp, out)
     return out
 
 

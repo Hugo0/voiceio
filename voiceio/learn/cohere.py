@@ -34,6 +34,7 @@ import math
 import os
 import random
 import shlex
+import shutil
 import time
 import wave
 from dataclasses import dataclass
@@ -285,7 +286,7 @@ def _collate_full(items: list[dict], processor, cfg: CohereTrainConfig, rng: np.
     pad_id = processor.tokenizer.pad_token_id
 
     for it in items:
-        wav = it["wav"]
+        wav = load_wav_16k(it["path"])
         if rng is not None and cfg.device_augment and float(rng.random()) < cfg.augment_prob:
             wav = augment_waveform(wav, rng)
         inp = processor.apply_transcription_request(
@@ -424,12 +425,13 @@ def _train_on(device: str, dataset_dir: Path, out_dir: Path, cfg: CohereTrainCon
     samples: list[dict] = []
     skipped = 0
     for r in rows:
-        wav = load_wav_16k(Path(r["file_name"]))
-        dur = wav.size / SAMPLE_RATE
+        path = Path(r["file_name"])
+        dur = load_wav_16k(path).size / SAMPLE_RATE
         if dur < cfg.min_secs or dur > cfg.max_secs:
             skipped += 1
             continue
-        samples.append({"wav": wav, "text": r["text"], "dur": dur, "language": r.get("language")})
+        # The path, not the audio: 22 hours would fill 5 GB of memory.
+        samples.append({"path": path, "text": r["text"], "dur": dur, "language": r.get("language")})
     if not samples:
         raise RuntimeError(f"no training clips in [{cfg.min_secs}s, {cfg.max_secs}s] under {dataset_dir}")
 
@@ -454,7 +456,7 @@ def _train_on(device: str, dataset_dir: Path, out_dir: Path, cfg: CohereTrainCon
         with torch.no_grad():
             for idx, s in enumerate(samples, 1):
                 inp = processor.apply_transcription_request(
-                    s["wav"],
+                    load_wav_16k(s["path"]),
                     language=_clip_language(s.get("language"), cfg.language),
                     transcript_mode=cfg.transcript_mode,
                 )
@@ -582,10 +584,14 @@ def _train_on(device: str, dataset_dir: Path, out_dir: Path, cfg: CohereTrainCon
             flush=True,
         )
 
+    from voiceio.learn.parakeet import into_place
     adapter_dir = out_dir / "cohere"
-    adapter_dir.mkdir(parents=True, exist_ok=True)
-    model.save_pretrained(str(adapter_dir))
-    processor.save_pretrained(str(adapter_dir))
+    tmp = out_dir / "cohere.tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
+    model.save_pretrained(str(tmp))
+    processor.save_pretrained(str(tmp))
+    into_place(tmp, adapter_dir)
 
     meta = {
         "base": cfg.base,

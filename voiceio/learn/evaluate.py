@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import collections
 import difflib
+import hashlib
 import json
 import os
 import statistics
@@ -50,6 +51,7 @@ class EvalResult:
     mode: str = "offline"
     waits: list[float] = field(default_factory=list)   # streaming: stop→text
     per_clip: list[dict] = field(default_factory=list)
+    vocabulary: str = ""    # which word list `terms_*` counted (terms_id)
 
     @property
     def wer(self) -> float:
@@ -101,8 +103,10 @@ def evaluate(decoder: Decoder, dataset: Path, *, bias: Bias = Bias(),
              speed: float = 1.0) -> EvalResult:
     rows = read_split(dataset, "test")[:limit]
     res = EvalResult(decoder=decoder.name, dataset=dataset.name,
-                     mode="streaming" if streaming else "offline")
+                     mode="streaming" if streaming else "offline", vocabulary=terms_id(terms))
     for row in rows:
+        if not Path(row["file_name"]).exists():     # deleted by retention since
+            continue
         audio = load_wav(Path(row["file_name"]))
         t0 = time.monotonic()
         try:
@@ -134,6 +138,11 @@ def evaluate(decoder: Decoder, dataset: Path, *, bias: Bias = Bias(),
             clip["wait"] = round(res.waits[-1], 2)
         res.per_clip.append(clip)
     return res
+
+
+def terms_id(terms) -> str:
+    """Names a word list without showing it."""
+    return hashlib.sha256("\n".join(sorted(set(terms))).encode()).hexdigest()[:12]
 
 
 _CHUNK = 1600  # 100 ms, the size real capture delivers
@@ -221,24 +230,28 @@ def _label(model: str, beam: int, decoding: str | None) -> set[str]:
 
 
 def latest(model: str, dataset: str, mode: str = "offline", beam: int = 5,
-           decoding: str | None = None, complete: bool = False) -> dict | None:
+           decoding: str | None = None, complete: bool = False,
+           vocabulary: str = "") -> dict | None:
     """The newest saved run of `model` (a `[model] name`) on `dataset` scored
     by the current metrics, or None. `beam` is Whisper's beam width, `decoding`
     `[model] decoding` for a Parakeet model (None: scored either way).
     `complete`: only a run that decoded every test clip; a promotion takes no
-    other (`learn eval --limit` saves a partial one, a crashed decode too)."""
-    found = latest_run(model, dataset, mode, beam, decoding, complete)
+    other (`learn eval --limit` saves a partial one, a crashed decode too).
+    `vocabulary`: only a run that counted this word list (terms_id)."""
+    found = latest_run(model, dataset, mode, beam, decoding, complete, vocabulary)
     return found[1] if found else None
 
 
 def latest_run(model: str, dataset: str, mode: str = "offline", beam: int = 5,
-               decoding: str | None = None, complete: bool = False) -> tuple[Path, dict] | None:
+               decoding: str | None = None, complete: bool = False,
+               vocabulary: str = "") -> tuple[Path, dict] | None:
     """`latest()` with the file it came from (its name holds the run's time)."""
     runs = learn_dir() / "runs"
     want = _label(model, beam, decoding)
     path_of, models = _local_path(model), (learn_dir() / "models").resolve()
     clips = {Path(row["file_name"]).name for row in
-             read_split(learn_dir() / "datasets" / dataset, "test")} if complete else set()
+             read_split(learn_dir() / "datasets" / dataset, "test")
+             if Path(row["file_name"]).exists()} if complete else set()
     for path in sorted(runs.glob("eval-*.json"), reverse=True) if runs.exists() else []:
         try:
             data = json.loads(path.read_text())
@@ -247,6 +260,8 @@ def latest_run(model: str, dataset: str, mode: str = "offline", beam: int = 5,
         if (data.get("decoder", "").removesuffix("+draft") not in want
                 or data.get("dataset") != dataset or data.get("mode", "offline") != mode
                 or data.get("metrics", 1) != metrics.METRICS_VERSION):
+            continue
+        if vocabulary and data.get("vocabulary") != vocabulary:
             continue
         if "model" in data:
             if data["model"] != _identity(model):
@@ -268,6 +283,15 @@ MIN_EVAL_CLIPS = 5
 
 # A fine-tune may trade a hair of WER for better vocabulary recall, not for nothing.
 WER_SLACK = 0.002
+
+# A switch nobody looks at needs more: this many clips, and a WER change whose
+# whole 90% interval is on the good side. On 10 clips a model that is a sixth
+# worse still wins one try in four, and every retrain is another try.
+MIN_AUTO_CLIPS = 30
+
+# A model this much slower, and slower than this many times realtime, is felt
+# after every dictation.
+SLOWER, SLOW = 2, 10
 
 
 def paired(candidate: dict, current: dict, *, n_boot: int = 2000) -> dict | None:
@@ -298,6 +322,9 @@ def promotion_verdict(candidate: dict, current: dict) -> tuple[bool, str]:
             ("loops", current["repetitions"], candidate["repetitions"], "{}")]
     table = "\n".join(f"  {name:<13} {fmt.format(a):>8} → {fmt.format(b):<8}"
                       for name, a, b, fmt in rows)
+    speed, before_speed = candidate.get("rtf") or 0, current.get("rtf") or 0
+    if speed and before_speed:
+        table += f"\n  {'speed':<13} {f'{before_speed:.1f}x':>8} → {speed:.1f}x realtime"
     p = paired(candidate, current)
     if p:
         table += (f"\n  per clip: {p['better']} better, {p['worse']} worse of {p['clips']}; "
@@ -314,10 +341,27 @@ def promotion_verdict(candidate: dict, current: dict) -> tuple[bool, str]:
         return False, table + "\n  not enough evidence: scored on different clips"
     if not candidate.get("ref_words", 1) or not current.get("ref_words", 1):
         return False, table + "\n  not enough evidence: the test clips have no words"
+    if speed and speed < SLOW and speed * SLOWER < before_speed:
+        return False, table + "\n  much slower: you would wait after every dictation"
     names = candidate["term_recall"] - current["term_recall"]
     ok = (names >= 0 and candidate["wer"] <= current["wer"] + (WER_SLACK if names > 0 else 0)
           and candidate["repetitions"] <= current["repetitions"])
+    if ok and "gold" in candidate:
+        table += (f"\n  you checked {candidate['gold']} of the {clips} test texts yourself; the others "
+                  "are what the labeling model heard (voiceio learn review --test)")
     return ok, table
+
+
+def not_sure_enough(candidate: dict, current: dict) -> str:
+    """Why a candidate that passed `promotion_verdict` isn't switched to
+    without asking, or ""."""
+    p = paired(candidate, current)
+    if not p or p["clips"] < MIN_AUTO_CLIPS:
+        return f"only {p['clips'] if p else 0} test clips, {MIN_AUTO_CLIPS} needed"
+    gained = candidate["term_recall"] > current["term_recall"]
+    if p["hi"] > (WER_SLACK if gained else 0):
+        return "the difference may be luck"
+    return ""
 
 
 # ── text pipeline audit ──────────────────────────────────────────────────

@@ -96,15 +96,8 @@ def prune(cfg: DataConfig) -> None:
         )
         total = sum(p.stat().st_size for p in files)
         budget = cfg.max_audio_mb * 1024 * 1024
-        # Below the free-disk floor, shrink the budget so retention yields
-        # space back instead of holding its full cap on a squeezed disk.
-        free = _free_gb(RECORDINGS_DIR.parent)
-        if free < cfg.min_free_gb:
-            budget = min(budget, total // 2)
-            log.warning(
-                "Disk has %.1fGB free (<%.0fGB floor) — pruning recordings to %.0fMB",
-                free, cfg.min_free_gb, budget / 1024 / 1024,
-            )
+        # Only the cap deletes. Below the free-disk floor new recordings are
+        # not kept (save_audio), but what filled the disk is rarely these.
         while total > budget and files:
             oldest = files.pop(0)
             total -= oldest.stat().st_size

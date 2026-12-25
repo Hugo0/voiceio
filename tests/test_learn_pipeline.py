@@ -398,7 +398,9 @@ def test_maintain_auto_promote_switches_restarts_and_says_how_to_undo(monkeypatc
     monkeypatch.setattr(cli, "_run_eval", lambda *a, **k: evaluate.EvalResult("fake", "v0001"))
     monkeypatch.setattr(cli, "_train", lambda *a, **k: run)
     monkeypatch.setattr(evaluate, "promotion_verdict", lambda c, b: (True, "table"))
-    monkeypatch.setattr(cli, "cmd_promote", lambda a: calls.append(("promote", a.run)))
+    monkeypatch.setattr(cli, "_promote", lambda run, force: calls.append(("promote", run)))
+    monkeypatch.setattr(evaluate, "not_sure_enough", lambda c, b: "")
+    monkeypatch.setattr(cli, "_dictation_is_back", lambda: True)
     monkeypatch.setattr(service, "is_installed", lambda: True)
     monkeypatch.setattr(service, "restart_when_idle", lambda: calls.append(("restart",)) or True)
     monkeypatch.setattr(feedback, "notify", lambda t, b, urgent=False: calls.append(("notify", b)))
@@ -411,9 +413,9 @@ def test_maintain_auto_promote_switches_restarts_and_says_how_to_undo(monkeypatc
     # and no crash (the nightly unit must not fail).
     calls.clear()
 
-    def refuse(a):
+    def refuse(run, force):
         raise SystemExit("evaluate both models first")
-    monkeypatch.setattr(cli, "cmd_promote", refuse)
+    monkeypatch.setattr(cli, "_promote", refuse)
     cli.cmd_maintain(argparse.Namespace(min_new=1, base="small", epochs=1, auto_promote=True))
     assert calls == []
 
@@ -445,9 +447,9 @@ def _real_gate(monkeypatch, texts: dict[str, str]) -> list[str]:
     from voiceio.cli import learn as cli
     from voiceio.core import decoders
     by_split: dict[str, list[str]] = {"train": [], "dev": [], "test": []}
-    for i in range(200):
+    for i in range(400):
         by_split[store.split_of(f"{i}.wav")].append(f"{i}.wav")
-    for name in [n for split in by_split.values() for n in split[:8]]:
+    for name in [n for split in by_split.values() for n in split[:32]]:
         _clip(name, 3, "x")
         store.add_label(name, [Segment(0, 3, "hello there my friend")], "teacher:fake")
     names = {model: name for model, name in texts}
@@ -523,7 +525,8 @@ def test_scores_from_another_dataset_of_the_same_name_do_not_count():
         _clip(name, 3, "x")
         store.add_label(name, [Segment(0, 3, "hi")], "teacher:fake")
     ds = store.build_dataset()
-    (ds / "test.jsonl").write_text(json.dumps({"file_name": "a.wav", "text": "hi"}) + "\n")
+    clip = next(c.path for c in store.clips() if c.audio == "a.wav")
+    (ds / "test.jsonl").write_text(json.dumps({"file_name": str(clip), "text": "hi"}) + "\n")
     res = evaluate.EvalResult("faster-whisper:small", ds.name, clips=1, per_clip=[{"file": "b.wav"}])
     evaluate.save(res, "small")
     assert evaluate.latest("small", ds.name) and not evaluate.latest("small", ds.name, complete=True)
@@ -655,7 +658,8 @@ def _parakeet_maintain(monkeypatch, missing=()) -> tuple[dict, object]:
     monkeypatch.setattr(cli, "_run_eval", lambda model, ds: got["evals"].append(model)
                         or evaluate.EvalResult("fake", ds.name))
     monkeypatch.setattr(evaluate, "promotion_verdict", lambda c, b: (True, "table"))
-    monkeypatch.setattr(cli, "cmd_promote", lambda a: got.update(promoted=a.run))
+    monkeypatch.setattr(cli, "_promote", lambda run, force: got.update(promoted=run))
+    monkeypatch.setattr(evaluate, "not_sure_enough", lambda c, b: "")
     monkeypatch.setattr(cli, "_train_accelerator", lambda: True)
     return got, run
 

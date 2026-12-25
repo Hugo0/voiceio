@@ -365,7 +365,7 @@ class DataConfig:
     max_audio_mb: int = 4096   # prune oldest recordings beyond this
     # Never let retention squeeze the disk: skip saving and prune harder
     # when the filesystem has less than this much free space.
-    min_free_gb: float = 5.0
+    min_free_gb: float = 5.0  # below this, new recordings aren't kept and learning waits
     # Active-window title, stored with each history row and given to the
     # cloud pass as context when that is on.
     capture_context: bool = False
