@@ -116,6 +116,11 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
     # and then exits with the documented code. Heavy/irreversible steps (model
     # download, service install) are skipped while the system is unusable.
     checks = _check_system()
+    from voiceio import macos_launcher
+    wants_service = answers.get("install_service", True)
+    if checks["is_mac"] and wants_service and macos_launcher.lacks_tools():
+        _progress("tools", status="missing", cmd=repr("xcode-select --install"),
+                  reason=repr("the background service needs Apple's Command Line Tools"))
     system_error: tuple[str, int] | None = None  # (reason, exit code)
     if not checks["audio"]:
         reason = checks.get("audio_reason") or "no microphone/audio input device found"
@@ -228,20 +233,19 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
 
     # ── Autostart service ───────────────────────────────────────────────
     autostart = False
-    if answers.get("install_service", True) and system_error is None and not model_ready:
+    if wants_service and system_error is None and not model_ready:
         # Neither started nor enabled: the daemon would fetch the model.
         _progress("service", status="not-started",
                   reason=repr(f"model '{model}' did not load offline and downloads are off"),
                   run=repr(f"voiceio models use {model} && voiceio doctor --selftest "
                            "&& voiceio service install && voiceio service restart"))
-    elif answers.get("install_service", True) and system_error is None:
+    elif wants_service and system_error is None:
         from voiceio.service import has_systemd, install_service, restart_service
         if checks["is_windows"] or checks["is_mac"] or has_systemd():
             autostart = install_service()
         _progress("service", status="installed" if autostart else "skipped")
         app_ok = True   # macOS: voiceio.app has what the service needs to start
         if autostart and checks["is_mac"]:
-            from voiceio import macos_launcher
             st = macos_launcher.status()
             app_ok = st is None or st.ok
             if not app_ok:
@@ -253,6 +257,10 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
     if system_error is not None:
         reason, code = system_error
         return _fail("system", reason, code)
+    if checks["is_mac"] and wants_service and model_ready and not autostart:
+        first = "run xcode-select --install, then " if macos_launcher.lacks_tools() else ""
+        return _fail("service", "the background service isn't installed, so the shortcut does "
+                     f"nothing: {first}voiceio service install", 8)
 
     _progress("done", status="ok", hotkey=hotkey, config=str(CONFIG_PATH))
     return 0

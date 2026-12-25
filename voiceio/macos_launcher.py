@@ -113,6 +113,20 @@ def _compiler() -> list[str] | None:
     return ["xcrun", "clang"]   # xcrun supplies the SDK
 
 
+def lacks_tools() -> bool:
+    """voiceio.app has yet to be built, and there is nothing to build it with."""
+    return not is_current() and _compiler() is None
+
+
+def install_tools() -> bool:
+    """Open Apple's installer for the Command Line Tools, a window of its own."""
+    try:
+        subprocess.run(["xcode-select", "--install"], capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return True
+
+
 def _run(tool: str, argv: list[str]) -> None:
     proc = subprocess.run(argv, capture_output=True, text=True, timeout=120)
     if proc.returncode != 0:

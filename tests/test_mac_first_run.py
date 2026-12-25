@@ -1,0 +1,219 @@
+"""A new Mac user, from the install to the first sentence: doctor, `voiceio
+service` and setup say what is missing. Apple's calls are stood in for."""
+from __future__ import annotations
+
+import argparse
+import subprocess
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
+from test_setup import _LINUX_CHECKS, _patch_noninteractive, cfg_paths  # noqa: F401
+from voiceio import health, macos_launcher, service
+from voiceio.backends import ProbeResult
+from voiceio.cli import servicecmd
+from voiceio.hotkeys import socket_backend
+from voiceio.hotkeys.pynput_backend import MACOS_PERMISSION_HINT, NO_ACCESSIBILITY
+from voiceio.macos_launcher import LauncherStatus, Permission
+from voiceio.setup import noninteractive, steps
+
+_MAC_CHECKS = dict(_LINUX_CHECKS, is_mac=True, is_linux=False, display="darwin", pynput=True)
+
+
+def _app(accessibility=True, listen=True, microphone=True) -> LauncherStatus:
+    return LauncherStatus(permissions=[Permission("Accessibility", accessibility),
+                                       Permission("Input Monitoring", listen),
+                                       Permission("Microphone", microphone)])
+
+
+# ── doctor ───────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def doctor(monkeypatch, macos):
+    """check_health on a Mac: the terminal's Accessibility and the app's status."""
+    def run(terminal: bool, app: LauncherStatus | None, reason: str = NO_ACCESSIBILITY):
+        probe = ProbeResult(ok=True) if terminal else ProbeResult(
+            ok=False, reason=reason, fix_hint=MACOS_PERMISSION_HINT)
+        monkeypatch.setattr(health.hotkey_chain, "resolve", lambda p: [("pynput", MagicMock(), probe)])
+        monkeypatch.setattr(health.typer_chain, "resolve", lambda p: [("pynput", MagicMock(), probe)])
+        monkeypatch.setattr(macos_launcher, "status", lambda: app)
+        report = health.check_health(macos)
+        report.audio_ok = True      # not what these tests are about
+        return report
+    return run
+
+
+def test_doctor_is_content_with_a_working_app_in_a_terminal_without_permissions(doctor):
+    report = doctor(terminal=False, app=_app())
+    assert report.all_ok
+    assert NO_ACCESSIBILITY not in health.format_report(report)
+
+
+def test_doctor_does_not_take_the_terminals_permission_for_the_apps(doctor):
+    report = doctor(terminal=True, app=_app(listen=False))
+    assert not report.all_ok
+    assert not report.hotkey_backends[0].ok and "Input Monitoring" in report.hotkey_backends[0].reason
+    assert report.typer_backends[0].ok      # typing needs Accessibility only
+
+
+def test_doctor_judges_the_terminal_while_there_is_no_service(doctor):
+    report = doctor(terminal=False, app=None)
+    assert not report.all_ok and report.hotkey_backends[0].reason == NO_ACCESSIBILITY
+
+
+def test_doctor_still_reports_a_missing_pynput(doctor):
+    report = doctor(terminal=False, app=_app(), reason="pynput package not installed")
+    assert not report.all_ok and report.hotkey_backends[0].reason == "pynput package not installed"
+
+
+# ── voiceio service start / restart ──────────────────────────────────────
+
+@pytest.fixture
+def launchd(monkeypatch, tmp_path):
+    """The agent's states as launchd reports them, and the daemon's socket."""
+    world = SimpleNamespace(states=["running"], socket=tmp_path / "voiceio.sock", app=_app(), now=0.0)
+
+    def state(*_):
+        return world.states.pop(0) if len(world.states) > 1 else world.states[0]
+
+    def start():
+        if world.states[-1] == "running":
+            world.socket.touch()
+        return True
+
+    def sleep(secs):
+        world.now += secs
+    monkeypatch.setattr(service, "_IS_MAC", True)
+    monkeypatch.setattr(service, "is_installed", lambda: True)
+    monkeypatch.setattr(service, "_launch_agent_state", state)
+    monkeypatch.setattr(service, "start_service", start)
+    monkeypatch.setattr(service, "restart_service", start)
+    monkeypatch.setattr(socket_backend, "SOCKET_PATH", world.socket)
+    monkeypatch.setattr(macos_launcher, "status", lambda: world.app)
+    monkeypatch.setattr("time.sleep", sleep)
+    monkeypatch.setattr("time.monotonic", lambda: world.now)
+    return world
+
+
+def _service(action: str) -> int:
+    try:
+        servicecmd._cmd_service(argparse.Namespace(action=action, now=True))
+    except SystemExit as e:
+        return e.code
+    return 0
+
+
+@pytest.mark.parametrize("action", ["start", "restart"])
+def test_a_service_that_stays_up_is_reported_as_before(launchd, capsys, action):
+    assert _service(action) == 0
+    assert capsys.readouterr().out == f"Service {action}ed.\n"
+
+
+@pytest.mark.parametrize("action", ["start", "restart"])
+def test_a_service_that_stops_for_want_of_a_permission_says_which(launchd, capsys, action):
+    launchd.states, launchd.app = ["running", "running", "not running"], _app(accessibility=False)
+    launchd.socket.touch()      # left by a daemon that crashed
+    launchd.states.insert(0, "not running")
+    assert _service(action) == 1
+    out = capsys.readouterr().out
+    assert "stopped right after it started" in out and f"Service {action}ed" not in out
+    assert "✗ Accessibility" in out and "Input Monitoring" not in out
+
+
+def test_a_service_that_stops_with_every_permission_points_at_the_log(launchd, capsys):
+    launchd.states = ["not running"]
+    assert _service("restart") == 1
+    assert "launchd.log" in capsys.readouterr().out
+
+
+def test_a_service_that_runs_without_the_microphone_still_says_so(launchd, capsys):
+    launchd.app = _app(microphone=False)
+    assert _service("restart") == 0
+    out = capsys.readouterr().out
+    assert "Service restarted." in out and "✗ Microphone" in out
+
+
+def test_a_service_still_loading_its_model_counts_as_started(launchd, monkeypatch):
+    monkeypatch.setattr(service, "restart_service", lambda: True)       # no socket yet
+    assert _service("restart") == 0 and launchd.now >= 30
+
+
+# ── setup without Apple's Command Line Tools ─────────────────────────────
+
+@pytest.fixture
+def no_tools(monkeypatch):
+    monkeypatch.setattr(macos_launcher, "lacks_tools", lambda: True)
+    monkeypatch.setattr(service, "install_service", lambda: False)
+
+
+@pytest.mark.parametrize("yes", [True, False])
+def test_setup_offers_apples_installer_at_the_start(no_tools, monkeypatch, capsys, yes):
+    ran = []
+    monkeypatch.setattr(subprocess, "run", lambda argv, **k: ran.append(argv))
+    monkeypatch.setattr(steps, "_ask_yn", lambda *a, **k: yes)
+    steps._offer_mac_tools()
+    assert ran == ([["xcode-select", "--install"]] if yes else [])
+    out = capsys.readouterr().out
+    assert "Command Line Tools" in out and ("Click Install" in out if yes else "later" in out)
+
+
+def test_setup_does_not_mention_tools_that_are_there(monkeypatch, capsys):
+    monkeypatch.setattr(macos_launcher, "lacks_tools", lambda: False)
+    steps._offer_mac_tools()
+    assert capsys.readouterr().out == ""
+
+
+def test_an_app_that_is_built_needs_no_tools(monkeypatch):
+    monkeypatch.setattr(macos_launcher, "_compiler", lambda: None)
+    monkeypatch.setattr(macos_launcher, "is_current", lambda: True)
+    assert not macos_launcher.lacks_tools()
+    monkeypatch.setattr(macos_launcher, "is_current", lambda: False)
+    assert macos_launcher.lacks_tools()
+
+
+def _finish_setup(monkeypatch) -> steps.SetupState:
+    state = steps.SetupState(checks=dict(_MAC_CHECKS), hotkey="ctrl+alt+v")
+    for name in ("_refuse_ephemeral_env", "_preflight_deps", "_step_system_check", "_step_language",
+                 "_step_model", "_step_hotkey", "_step_extras"):
+        monkeypatch.setattr(steps, name, lambda *a, **k: None)
+    monkeypatch.setattr(steps, "_welcome", lambda: state)
+    monkeypatch.setattr(steps, "_step_finalize", steps._install_autostart)
+    monkeypatch.setattr("voiceio.selftest.after_setup",
+                        lambda **kw: SimpleNamespace(model_loaded=True, failed=None))
+    steps.run_wizard()
+    return state
+
+
+def test_setup_without_the_tools_ends_with_the_two_commands(no_tools, monkeypatch, capsys):
+    _finish_setup(monkeypatch)
+    out = capsys.readouterr().out
+    assert "You're ready" not in out and "Almost there" in out
+    assert out.index("xcode-select --install") < out.rindex("voiceio service install")
+
+
+def test_setup_whose_service_could_not_be_installed_is_not_ready(monkeypatch, capsys):
+    monkeypatch.setattr(macos_launcher, "lacks_tools", lambda: False)
+    monkeypatch.setattr(service, "install_service", lambda: False)
+    _finish_setup(monkeypatch)
+    out = capsys.readouterr().out
+    assert "You're ready" not in out and "voiceio service install" in out
+
+
+def test_setup_defaults_without_the_tools_fails_and_says_why(
+        cfg_paths, no_tools, monkeypatch, capsys):  # noqa: F811
+    _patch_noninteractive(monkeypatch)
+    monkeypatch.setattr(noninteractive, "_check_system", lambda: dict(_MAC_CHECKS))
+    assert noninteractive.run_setup_noninteractive({}) == 8
+    out = capsys.readouterr().out
+    assert out.index("step=tools status=missing") < out.index("step=model")
+    assert "xcode-select --install, then voiceio service install" in out and "step=done" not in out
+    assert cfg_paths.exists()       # the rest of setup is done
+
+
+def test_setup_defaults_without_a_service_needs_no_tools(
+        cfg_paths, no_tools, monkeypatch, capsys):  # noqa: F811
+    _patch_noninteractive(monkeypatch)
+    monkeypatch.setattr(noninteractive, "_check_system", lambda: dict(_MAC_CHECKS))
+    assert noninteractive.run_setup_noninteractive({"install_service": False}) == 0
+    assert "step=tools" not in capsys.readouterr().out

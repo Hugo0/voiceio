@@ -54,6 +54,7 @@ class SetupState:
     autostart: bool = False
     # macOS: what voiceio.app still needs before the service can start
     app_missing: str = ""
+    mac_tools_missing: bool = False     # so voiceio.app could not be built
     app_permissions: list[str] = field(default_factory=list)    # by name, when that is what
     microphone_not_asked: bool = False
     # What still keeps the first dictation from working, for the last screen
@@ -148,6 +149,8 @@ def run_wizard() -> None:
         state.problems.append("The test of the speech model failed.")
     if state.app_missing:
         _print_mac_permissions_panel(state)
+    elif state.mac_tools_missing:
+        _print_mac_tools_panel(state)
     elif state.problems:
         _print_not_ready_panel(state)
     else:
@@ -188,11 +191,29 @@ def _step_system_check(state: SetupState) -> None:
         print(f"  If something doesn't work, `voiceio doctor` says what to do.{RESET}\n")
 
     _print_capability_checks(checks)
+    if checks["is_mac"]:
+        _offer_mac_tools()
     state.tray_ok = _print_tray_check()
     if state.tray_ok and state.cur is not None and not state.cur.tray.enabled:
         print(f"      {DIM}off in your config; to have it: voiceio config set tray.enabled true{RESET}")
     _ensure_cli_commands()
     _require_mic_and_typer(state)
+
+
+def _offer_mac_tools() -> None:
+    """The last step compiles voiceio.app. Apple's installer for the compiler
+    takes minutes: start it now, while there is a model to download too."""
+    from voiceio import macos_launcher
+    if not macos_launcher.lacks_tools():
+        return
+    _print_check("Apple's Command Line Tools", False, "voiceio needs them to run in the background")
+    if not _ask_yn("Install them now? They are free, from Apple"):
+        print(f"      {DIM}To do it later: xcode-select --install{RESET}")
+        return
+    if not macos_launcher.install_tools():
+        print(f"  {YELLOW}⚠{RESET}  That didn't work. Run it yourself: xcode-select --install")
+        return
+    print(f"  {DIM}Click Install in the window that opens. Setup goes on meanwhile.{RESET}")
 
 
 def _print_capability_checks(checks: dict) -> None:
@@ -813,6 +834,11 @@ def _install_autostart(state: SetupState) -> None:
                 state.autostart = True
             else:
                 sp.warn("Could not install the launchd agent")
+        if not state.autostart:
+            from voiceio import macos_launcher
+            state.mac_tools_missing = macos_launcher.lacks_tools()
+            if not state.mac_tools_missing:
+                state.problems.append("The background service isn't installed. Try: voiceio service install")
         if state.autostart:
             from voiceio import macos_launcher
             status = macos_launcher.status()
@@ -898,6 +924,18 @@ def _print_not_ready_panel(state: SetupState) -> None:
            *([] if len(kde) == len(state.problems) else
              [f"  Run this: it finds the cause and offers to fix it.  {CYAN}voiceio doctor --fix{RESET}"]),
            *([] if state.autostart else [f"  Start voiceio:  {CYAN}voiceio run{RESET}"]),
+           f"  Then open a text editor, press {BOLD}{state.hotkey}{RESET} and speak.")
+
+
+def _print_mac_tools_panel(state: SetupState) -> None:
+    _panel(YELLOW,
+           f"{BOLD}  Almost there.{RESET}  voiceio can't run in the background yet:",
+           "  that needs Apple's Command Line Tools.", "",
+           *(f"  {YELLOW}•{RESET} {p}" for p in state.problems), *([""] if state.problems else []),
+           f"  1. Run:  {CYAN}xcode-select --install{RESET}",
+           "     and click Install in the window that opens.",
+           f"  2. When it has finished, run:  {CYAN}voiceio service install{RESET}",
+           "     It says what macOS still wants you to allow.", "",
            f"  Then open a text editor, press {BOLD}{state.hotkey}{RESET} and speak.")
 
 

@@ -10,6 +10,7 @@ from typing import Callable, ClassVar
 from voiceio.backends import ProbeResult
 from voiceio.hotkeys import activity, x11_keys
 from voiceio.hotkeys.base import DEBOUNCE_SECS
+from voiceio.safelog import SystemProblem
 
 log = logging.getLogger(__name__)
 
@@ -58,10 +59,11 @@ def _wait_ready_or_ended(listener) -> None:
         pass
 
 
-MACOS_ACCESSIBILITY_HINT = (
-    "System Settings → Privacy & Security → Accessibility → enable the program that runs "
-    "voiceio: your terminal, or voiceio.app for the background service "
-    "('voiceio doctor' shows what the app is missing)."
+NO_ACCESSIBILITY = "macOS Accessibility permission not granted"
+MACOS_PERMISSION_HINT = (
+    "System Settings → Privacy & Security: under Accessibility and under Input Monitoring, "
+    "turn on the program that runs voiceio: your terminal, or voiceio.app for the background "
+    "service ('voiceio doctor' shows what the app is missing)."
 )
 
 
@@ -73,6 +75,21 @@ def _check_macos_accessibility() -> bool:
         # Can't verify — assume it's fine and let pynput fail later
         return True
     return bool(AXIsProcessTrusted())
+
+
+def _mac_listener(base: type) -> type:
+    """pynput's listener, with its event tap kept: pynput drops the handle,
+    and when macOS refuses the tap, it ends its thread without a word."""
+    class MacListener(base):
+        tap = None
+        refused = False
+
+        def _create_event_tap(self):
+            self.tap = super()._create_event_tap()
+            self.refused = self.tap is None
+            return self.tap
+
+    return MacListener
 
 
 # Keys that change no text and move no cursor (see activity.py).
@@ -131,8 +148,7 @@ class PynputHotkey:
         if sys.platform == "darwin":
             if not _check_macos_accessibility():
                 return ProbeResult(
-                    ok=False, reason="macOS Accessibility permission not granted",
-                    fix_hint=MACOS_ACCESSIBILITY_HINT,
+                    ok=False, reason=NO_ACCESSIBILITY, fix_hint=MACOS_PERMISSION_HINT,
                 )
 
         return ProbeResult(ok=True)
@@ -234,11 +250,15 @@ class PynputHotkey:
                 fired[0] = False
 
         self._cancel_pending = cancel_pending
-        self._listener = keyboard.Listener(on_press=on_press, on_release=on_release_key)
+        listener = _mac_listener(keyboard.Listener) if report else keyboard.Listener
+        self._listener = listener(on_press=on_press, on_release=on_release_key)
         self._started.append(self)
         if sys.platform == "linux":
             x11_keys.follow(self, combo)
         _start_one_at_a_time(self._listener)
+        if getattr(self._listener, "refused", False):
+            self.stop()
+            raise SystemProblem(f"macOS doesn't let voiceio listen for {combo}. {MACOS_PERMISSION_HINT}")
         log.info("Pynput hotkey listener started")
 
     def stop(self) -> None:
