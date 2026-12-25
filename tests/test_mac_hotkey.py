@@ -300,6 +300,31 @@ def test_a_listener_macos_keeps_refusing_is_told_once_and_retried(mac, quartz, m
     assert len(Listener.made) == 5 and len(pynput_backend.PynputHotkey._started) == 1
 
 
+def test_the_shortcut_follows_the_layout(mac, quartz, monkeypatch):
+    fired = threading.Event()
+    pynput_backend.PynputHotkey().start("ctrl+alt+v", fired.set)
+    _use_layout(monkeypatch, {})                # could not be read: no reason to move
+    pynput_backend.restart_dead_listeners()
+    assert len(Listener.made) == 1
+    _use_layout(monkeypatch, DVORAK)
+    pynput_backend.restart_dead_listeners()
+    pynput_backend.restart_dead_listeners()
+    assert len(Listener.made) == 2 and quartz == []
+    _press(Key.ctrl, Key.alt, KeyCode(9))       # K there
+    assert not fired.wait(0.1)
+    _press(Key.ctrl, Key.alt, KeyCode(47))
+    assert fired.wait(2)
+
+
+def test_a_held_shortcut_does_not_move(mac, quartz, monkeypatch):
+    pynput_backend.PynputHotkey().start("ctrl+alt+v", lambda: None, lambda: None)
+    for key in (Key.ctrl, Key.alt, KeyCode(9)):
+        Listener.made[0].on_press(key)
+    _use_layout(monkeypatch, DVORAK)
+    pynput_backend.restart_dead_listeners()
+    assert len(Listener.made) == 1
+
+
 def test_a_listener_still_starting_is_not_started_twice(mac, quartz):
     hotkey = pynput_backend.PynputHotkey()
     hotkey.start("ctrl+alt+v", lambda: None)

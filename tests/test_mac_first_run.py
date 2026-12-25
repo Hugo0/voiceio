@@ -197,6 +197,16 @@ def test_stopping_the_service_leaves_a_daemon_in_a_terminal_its_socket(launchd, 
     assert not launchd.socket.exists()
 
 
+@pytest.mark.parametrize("action", ["start", "restart"])
+def test_the_service_is_not_started_beside_a_daemon_in_a_terminal(launchd, monkeypatch, capsys, action):
+    launchd.states = ["not running"]
+    launchd.socket.touch()
+    monkeypatch.setattr("voiceio.pidlock.daemon_alive", lambda path: True)
+    monkeypatch.setattr(service, f"{action}_service", lambda: pytest.fail("started"))
+    assert _service(action) == 1
+    assert "already runs in a terminal" in capsys.readouterr().err
+
+
 def test_a_service_that_stops_at_the_last_moment_did_not_start(launchd, monkeypatch):
     monkeypatch.setattr(service, "restart_service", lambda: True)
     monkeypatch.setattr(service, "_launch_agent_state",

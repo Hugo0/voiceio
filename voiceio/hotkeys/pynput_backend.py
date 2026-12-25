@@ -123,12 +123,18 @@ def _mac_listener(base: type) -> type:
 
 def restart_dead_listeners() -> None:
     """For the watchdog: macOS switches a listener off when it answers too
-    slowly, and pynput neither notices nor turns it back on."""
+    slowly, and pynput neither notices nor turns it back on. One that works is
+    started anew too when another keyboard layout moved its key."""
     if sys.platform == "darwin":
         for hotkey in list(PynputHotkey._started):
             if hotkey.is_listening():
                 hotkey._told = False
+                if hotkey.key_moved():
+                    log.info("Another keyboard layout, looking for the shortcut's key again")
+                    hotkey.restart()
             else:
+                if not hotkey._told:
+                    log.warning("The keyboard listener stopped, starting it again")
                 hotkey.restart()
 
 
@@ -332,6 +338,7 @@ class PynputHotkey:
 
         handlers = self._handlers = _Handlers(on_trigger, on_release)
         self._cancel_pending = cancel_pending
+        self._held = lambda: fired[0]
         listener = _mac_listener(keyboard.Listener) if mac else keyboard.Listener
         self._listener = listener(on_press=on_press, on_release=on_release_key)
         self._started.append(self)
@@ -354,9 +361,16 @@ class PynputHotkey:
         from Quartz import CGEventTapIsEnabled
         return bool(CGEventTapIsEnabled(self._listener.tap))
 
+    def key_moved(self) -> bool:
+        """macOS: the layout in use now has the shortcut's character on another
+        key. Not asked while the shortcut is held."""
+        name = normalize(self._args[0]).split("+")[-1]
+        if len(name) != 1 or self._starter.is_alive() or self._held():
+            return False
+        from voiceio.typers import macos_keys
+        return macos_keys.key_code(name, guess=False) not in (None, self._combo[0])
+
     def restart(self) -> None:
-        if not self._told:
-            log.warning("The keyboard listener stopped, starting it again")
         if self._cancel_pending():
             self._handlers.put("release", time.monotonic())
         self.stop()

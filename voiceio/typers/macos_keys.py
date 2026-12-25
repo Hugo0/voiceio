@@ -73,16 +73,18 @@ def _command_v_key() -> int:
     return _key_codes(_COMMAND).get("v", _KEY_V)
 
 
-def key_code(char: str) -> int | None:
+def key_code(char: str, *, guess: bool = True) -> int | None:
     """The key labelled ``char``: the one that types it, or types it with
     Command held (Latin letters on a Cyrillic layout), else the one a US
     keyboard has it on (the digits of a French one, which has them plain only
-    on the keypad). None: no such key."""
+    on the keypad) unless `guess` is off. None: no such key."""
     from pynput._util.darwin_vks import SYMBOLS
 
     for modifiers in (0, _COMMAND):
         if (code := _key_codes(modifiers).get(char)) is not None and code not in _KEYPAD:
             return code
+    if not guess:
+        return None
     return next((code for code, symbol in SYMBOLS.items() if symbol == char), None)
 
 

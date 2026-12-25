@@ -249,6 +249,30 @@ def test_typed_text_arrives_after_a_switch_of_the_layout(keys, heard):
     assert "".join(heard) == text * 2
 
 
+def test_the_shortcut_moves_with_the_layout(keys):
+    hotkey = pynput_backend.PynputHotkey()
+    hotkey.start("ctrl+alt+z", lambda: None)
+    before = None
+    try:
+        assert hotkey._combo[0] == 6 and not hotkey.key_moved()
+        before = _pick_layout("com.apple.keylayout.German")
+        pynput_backend.restart_dead_listeners()
+        assert hotkey._combo[0] == 16 and hotkey.is_listening()
+    finally:
+        hotkey.stop()
+        if before:
+            _pick_layout(before)
+
+
+def test_nobody_is_away_from_this_mac():
+    from voiceio import presence
+    session = presence._quartz_session() or {}
+    warnings.warn(f"the session: {sorted(map(str, session))}, on console: "
+                  f"{session.get('kCGSSessionOnConsoleKey')}", stacklevel=1)
+    assert not presence.MacSessionProbe().screen_locked()
+    assert session.get("kCGSSessionOnConsoleKey", True)
+
+
 def test_a_tap_that_was_switched_off_is_started_again(keyboard):
     hotkey = pynput_backend.PynputHotkey()
     hotkey.start("ctrl+alt+v", lambda: None)

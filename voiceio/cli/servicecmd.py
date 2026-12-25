@@ -66,6 +66,7 @@ def _cmd_service(args: argparse.Namespace) -> None:
         if not is_installed():
             print("Service not installed. Run 'voiceio service install' first.", file=sys.stderr)
             sys.exit(1)
+        _refuse_beside_a_terminal()
         _forget_old_socket()
         if start_service():
             _report_started("started")
@@ -76,6 +77,8 @@ def _cmd_service(args: argparse.Namespace) -> None:
     elif action in ("stop", "restart"):
         if not getattr(args, "now", False):
             wait_until_idle()
+        if action == "restart":
+            _refuse_beside_a_terminal()
         _forget_old_socket()
         if action == "stop" and stop_service():
             print("Service stopped.")
@@ -95,6 +98,17 @@ def _cmd_service(args: argparse.Namespace) -> None:
             subprocess.call(cmd)
         except KeyboardInterrupt:
             pass
+
+
+def _refuse_beside_a_terminal() -> None:
+    """The service quits at once while `voiceio run` runs in a terminal, whose
+    socket would make it look started."""
+    from voiceio import service
+    from voiceio.config import PID_PATH
+    from voiceio.pidlock import daemon_alive
+    if service._IS_MAC and not service.is_running() and daemon_alive(PID_PATH):
+        print("VoiceIO already runs in a terminal ('voiceio run'). Stop it there first.", file=sys.stderr)
+        sys.exit(1)
 
 
 def _forget_old_socket() -> None:
