@@ -174,8 +174,8 @@ def _cmd_uninstall() -> None:
 
         # 6. Remove the uinput + keyboard udev rules (need sudo — explicit consent).
         from voiceio.hotkeys.evdev import UACCESS_RULE_PATH
-        from voiceio.typers.ydotool import UINPUT_UDEV_RULE_PATH
-        for rule_path, what in ((UINPUT_UDEV_RULE_PATH, "uinput"),
+        from voiceio.typers.ydotool import OLD_UINPUT_UDEV_RULE_PATH, UINPUT_UDEV_RULE_PATH
+        for rule_path, what in ((UINPUT_UDEV_RULE_PATH, "uinput"), (OLD_UINPUT_UDEV_RULE_PATH, "uinput"),
                                 (UACCESS_RULE_PATH, "keyboard-access")):
             if not Path(rule_path).exists():
                 continue

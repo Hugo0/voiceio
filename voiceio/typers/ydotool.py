@@ -14,7 +14,10 @@ from voiceio.typers.base import KeystrokeTyper, run_helper
 
 log = logging.getLogger(__name__)
 
-UINPUT_UDEV_RULE_PATH = "/etc/udev/rules.d/99-voiceio-uinput.rules"
+# logind acts on the uaccess tag in 73-seat-late.rules: this must sort before
+# it. Up to 1.34 it was a 99- file, whose tag came too late.
+UINPUT_UDEV_RULE_PATH = "/etc/udev/rules.d/70-voiceio-uinput.rules"
+OLD_UINPUT_UDEV_RULE_PATH = "/etc/udev/rules.d/99-voiceio-uinput.rules"
 # Grant the logged-in user access to /dev/uinput without a world-writable
 # device. `uaccess` hands the device to the active seat's user via
 # systemd-logind; the input-group + MODE 0660 fallback covers non-systemd
@@ -34,6 +37,7 @@ def uinput_udev_install_cmd() -> list[str]:
     script = (
         f"mkdir -p {shlex.quote(rules_dir)} "
         f"&& printf %s {shlex.quote(UINPUT_UDEV_RULE)} > {UINPUT_UDEV_RULE_PATH} "
+        f"&& rm -f {OLD_UINPUT_UDEV_RULE_PATH} "
         f"&& modprobe uinput "
         f"&& udevadm control --reload-rules "
         f"&& udevadm trigger /dev/uinput"

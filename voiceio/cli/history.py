@@ -30,9 +30,12 @@ def _last_or_exit() -> str:
 
 def cmd_paste_last(args: argparse.Namespace) -> None:
     """Through the daemon, so the active typer (and its paste keys) is used."""
-    _last_or_exit()
     from voiceio.cli import _send
     _send("paste-last")
+    from voiceio import history
+    if not history.last_text():
+        print("The history is empty: voiceio types a text only if it still holds one "
+              "that it could not type.")
 
 
 def cmd_copy_last(args: argparse.Namespace) -> None:

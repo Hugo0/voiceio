@@ -102,7 +102,7 @@ voiceio corrections add kalchi Kalshi            # a fixed replacement
 voiceio say --from build-bot "tests are green"   # let an agent speak; waits while you dictate
 ```
 
-`voiceio say` needs a voice: the packages have one, with pipx add the `[tts]` extra. On Apple Silicon, the `[mlx]` extra and `engine = "qwen3-mlx"` or `"zonos3-mlx"` (smaller and faster) under `[tts]` give a far more natural one, on your own GPU. See [Choosing a voice](https://github.com/Hugo0/voiceio/blob/main/docs/speech.md).
+`voiceio say` needs a voice: the packages bring the engine and download the voice (about 60 MB) the first time; with pipx add the `[tts]` extra. On Apple Silicon, the `[mlx]` extra and `engine = "qwen3-mlx"` or `"zonos3-mlx"` (smaller and faster) under `[tts]` give a far more natural one, on your own GPU. See [Choosing a voice](https://github.com/Hugo0/voiceio/blob/main/docs/speech.md).
 
 Teach it your voice. Say yes to keeping recordings in setup, and install the training packages with `pipx install --force 'python-voiceio[desktop,cohere,train]'`:
 

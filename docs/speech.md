@@ -34,4 +34,4 @@ We read one 37-second lesson with Qwen3-TTS, Ming-3.0-tts and ZONOS3-Mini on an 
 - **Slow down for teaching.** At `speed = 1.0` it read 169 to 186 words a minute and changed small words ("going to" became "gonna"). At `0.86` it read about 150 to 165.
 - **Write a paragraph per thought.** `zonos3-mlx` reads each paragraph on its own and rests after it. This works with the read-aloud hotkey; `voiceio say` joins its text into one paragraph. Of four takes made this way at `0.86`, 3 had every word right by automatic transcription; the rest had one small word changed.
 - **Write as you would say it**: contractions, short sentences, and a full stop where you want a pause.
-- **Long texts are read in parts**, because the model stops at about two minutes without an error. `voiceio say` reads at most 600 characters; for more, use the hotkey.
+- **`zonos3-mlx` reads long texts in parts**, because the model stops at about two minutes without an error. `voiceio say` reads at most 600 characters; for more, use the hotkey.

@@ -23,8 +23,11 @@ echo "The server reloads both on the next request (mtime-cached); no restart nee
 
 [ "$with_model" = "--model" ] || exit 0
 model="$(voiceio config get model.name 2>/dev/null || true)"
-if [ ! -f "$model/model.bin" ]; then
-  echo "--model: the active model ('${model:-?}') is not a local fine-tune; nothing to copy."
+spec="$model"
+model="${model#sherpa:}"
+model="${model#cohere:}"
+if [ ! -d "$model" ]; then
+  echo "--model: the active model ('${spec:-?}') is not a local fine-tune; nothing to copy."
   exit 0
 fi
 case "$model" in
@@ -34,4 +37,4 @@ esac
 ssh "$host" "umask 077; mkdir -p '$rel'"
 rsync -a --chmod=D700,F600 "$model/" "$host:$rel/"
 echo "synced model → $host:~/$rel"
-echo "Point the server at it — VOICE_MODEL=\$HOME/$rel (or [model] name in its config.toml) — and restart it."
+echo "Point the server at it — VOICE_MODEL=${spec%"$model"}\$HOME/$rel (or [model] name in its config.toml) — and restart it."

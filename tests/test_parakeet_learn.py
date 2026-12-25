@@ -210,7 +210,8 @@ def test_models_and_health_and_promote_support_parakeet_finetunes(monkeypatch, t
 
 
 def test_remote_recipe_mentions_parakeet_module_and_eval(tmp_path):
-    recipe = parakeet.remote_recipe(tmp_path / "exp", tmp_path / "run", "parakeet-tdt-0.6b-v2")
+    recipe = parakeet.remote_recipe(tmp_path / "exp", tmp_path / "run", "parakeet-tdt-0.6b-v2", lora_r=64)
+    assert "--lora-r 64" in recipe
     assert "python -m voiceio.learn.parakeet" in recipe
     assert "sherpa:" in recipe
     assert "voiceio learn promote" in recipe

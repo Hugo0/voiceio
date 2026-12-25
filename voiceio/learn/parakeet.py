@@ -797,7 +797,8 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
     return export_sherpa(asr_model, out / "sherpa", base_url=base_url, quantize=cfg.quantize)
 
 
-def remote_recipe(folder: Path, run: Path, base: str) -> str:
+def remote_recipe(folder: Path, run: Path, base: str, *, lora_r: int = ParakeetTrainConfig.lora_r,
+                  epochs: int = ParakeetTrainConfig.epochs) -> str:
     """Commands to fine-tune Parakeet on a CUDA GPU box and bring back the
     sherpa-onnx int8 model."""
     return f"""\
@@ -805,7 +806,7 @@ def remote_recipe(folder: Path, run: Path, base: str) -> str:
 rsync -a {folder}/ gpu:voiceio-train/
 # 2. on the GPU box (requires CUDA + NeMo)
 pip install 'python-voiceio' 'nemo_toolkit[asr]' onnx onnxruntime
-python -m voiceio.learn.parakeet ~/voiceio-train ~/voiceio-run --base {base}
+python -m voiceio.learn.parakeet ~/voiceio-train ~/voiceio-run --base {base} --lora-r {lora_r} --epochs {epochs}
 # 3. bring the quantized sherpa-onnx model back (then delete remote audio!)
 rsync -a gpu:voiceio-run/sherpa/ {run}/sherpa/
 rsync -a gpu:voiceio-run/train.json {run}/train.json

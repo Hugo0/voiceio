@@ -185,7 +185,7 @@ CATALOG: tuple[ModelInfo, ...] = (
                     "removal (`clean`), unbounded proper-noun trie hotwords, ~20x RT on CPU"),
     # sherpa-onnx's own export (k2-fsa/sherpa-onnx#4481). Its Cohere path is
     # greedy with a fixed prompt: no hotwords, so no vocabulary biasing.
-    ModelInfo(COHERE_NANO_ONNX, "sherpa-onnx", "456M", "Apache-2.0", BiasMode.NONE,
+    ModelInfo(COHERE_NANO_ONNX, "sherpa-onnx", "456M", "Apache-2.0", BiasMode.NONE, experimental=True,
               languages=",".join(sorted(COHERE_LANGUAGES)),
               notes="Cohere Transcribe 2.0 Nano without PyTorch (fp32 ONNX, 1.8 GB on disk): "
                     "14 languages, `clean` mode, NO vocabulary biasing; needs sherpa-onnx "
@@ -202,7 +202,7 @@ CATALOG: tuple[ModelInfo, ...] = (
                     "0424fe863d9051ed4c9d6e64f1aead350c2950bc870fe09d518da2eb9f18c8d1", 369390840),
                    ("tokens.txt",
                     "21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899", 207432)))),
-    ModelInfo(COHERE_NANO_ONNX_INT8, "sherpa-onnx", "456M", "Apache-2.0", BiasMode.NONE,
+    ModelInfo(COHERE_NANO_ONNX_INT8, "sherpa-onnx", "456M", "Apache-2.0", BiasMode.NONE, experimental=True,
               languages=",".join(sorted(COHERE_LANGUAGES)),
               notes="the int8 export of the above (0.95 GB on disk): faster, and as "
                     "accurate as PyTorch in float32 (184 to 188 errors, 160 FLEURS clips, de fr ja en)",

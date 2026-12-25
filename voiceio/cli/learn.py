@@ -721,14 +721,14 @@ def _train(ds: Path, *, base: str = "small", epochs: int = 4, synthetic_share: f
             run.mkdir(parents=True)
             (run / mark).touch()
     if is_pk:
+        r_val = 0 if full else (parakeet.ParakeetTrainConfig.lora_r if lora_r is None else lora_r)
         if remote:
-            print("\n" + parakeet.remote_recipe(folder, run, base))
+            print("\n" + parakeet.remote_recipe(folder, run, base, lora_r=r_val, epochs=epochs))
             return None
         missing, hint = _missing_train_deps(base)
         if missing:
             raise SystemExit(f"Parakeet fine-tuning needs {', '.join(missing)}: {hint}\n"
                              f"(or export for a GPU box with: voiceio learn train --base {base} --remote)")
-        r_val = 0 if full else (parakeet.ParakeetTrainConfig.lora_r if lora_r is None else lora_r)
         lr_val = 1e-5 if r_val == 0 else parakeet.ParakeetTrainConfig.lr
         cfg = parakeet.ParakeetTrainConfig(
             base=base, epochs=epochs, lr=lr_val, lora_r=r_val, lora_alpha=max(r_val * 2, 16),

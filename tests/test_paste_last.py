@@ -135,7 +135,7 @@ def test_cli_copy_last(monkeypatch, capsys):
     assert "2 words" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("command", ["paste-last", "copy-last"])
+@pytest.mark.parametrize("command", ["copy-last"])
 def test_cli_without_history_fails(monkeypatch, capsys, command):
     sent = []
     monkeypatch.setattr("voiceio.hotkeys.socket_backend.send_command",
@@ -144,3 +144,15 @@ def test_cli_without_history_fails(monkeypatch, capsys, command):
         _cli(monkeypatch, command)
     assert exc.value.code == 1 and sent == []
     assert "No dictation" in capsys.readouterr().err
+
+
+def test_paste_last_asks_the_daemon_with_an_empty_history(monkeypatch, capsys):
+    """It may hold words refused by a password field, which are in no history."""
+    import argparse
+
+    from voiceio import cli
+    from voiceio.cli.history import cmd_paste_last
+    sent = []
+    monkeypatch.setattr(cli, "_send", sent.append)
+    cmd_paste_last(argparse.Namespace())
+    assert sent == ["paste-last"] and "history is empty" in capsys.readouterr().out

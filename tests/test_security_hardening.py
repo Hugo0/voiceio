@@ -182,6 +182,8 @@ def test_uinput_udev_rule_content():
     assert "uaccess" in rule
     assert "0666" not in rule  # no world-writable device
     assert ydotool.UINPUT_UDEV_RULE_PATH.startswith("/etc/udev/rules.d/")
+    # logind acts on the tag in 73-seat-late.rules.
+    assert ydotool.UINPUT_UDEV_RULE_PATH.rsplit("/", 1)[1] < "73-seat-late.rules"
 
 
 def test_uinput_install_cmd_uses_sudo_not_chmod_0666():

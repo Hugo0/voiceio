@@ -11,11 +11,11 @@
 | NixOS | As above | As above | Flake udev rule (`github:Hugo0/voiceio`) |
 
 - **Input methods:** IBus is required for Wayland underlined preedit; fcitx5 is left untouched (falls back to wtype/ydotool). Terminals fall back to clipboard.
-- **Password fields:** where the text field says it is one (IBus: GTK apps, Chrome on Wayland; not Firefox), a dictation is cancelled and nothing is kept.
+- **Password fields:** where the text field says it is one (IBus: GTK apps, Chrome on Wayland; not Firefox), a dictation started there is cancelled, and one that reaches it later is not typed. Nothing is stored ([Your data](data.md)).
 - **Mid-sentence:** `voiceio config set output.continue_sentence true` adds the missing space and drops the capital of a small word ("I think that" + "The plan works"). It reads the text around the cursor from the app, in memory only.
 - **Typing while you dictate:** with wtype, ydotool or xdotool, voiceio corrects words it has typed by pressing BackSpace. Press an editing key yourself (on X11 also: click) and it stops deleting for that dictation and only adds new words. On Wayland this needs the evdev hotkey and can't see clicks. voiceio keeps the times of the last few key presses and clicks, and how far a click was from the edge of the screen, in memory only.
 - **Style per app** (`voiceio style on`) needs to know which app has focus: Hyprland, sway, niri and X11 say so, KDE through a KWin script. GNOME on Wayland only shows GTK and X11 apps (X11 ones with `xdotool` installed) and most terminals; anything else there is typed as usual. `gsettings set org.gnome.desktop.interface toolkit-accessibility true` adds Firefox, not Chrome. GNOME and KDE on Wayland need the IBus typer for it.
-- **evdev / ydotool permissions:** `voiceio doctor --fix` installs `/etc/udev/rules.d/60-voiceio-uaccess.rules` (works immediately without re-login). Fallback: `sudo usermod -aG input $USER`.
+- **evdev / ydotool permissions:** `voiceio doctor --fix` installs `60-voiceio-uaccess.rules` (keyboards, for the shortcut) and, for ydotool, `70-voiceio-uinput.rules` in `/etc/udev/rules.d/`. They work at once, without a new login. Fallback: `sudo usermod -aG input $USER`.
 - **Tap vs hold:** `[hotkey] mode = "auto"` taps to toggle and holds (`>= hold_ms`, 1s) for push-to-talk. For Bluetooth/KVM latency, set `audio.input_latency_ms` (up to 5000).
 
 ## Typers tested in CI
@@ -28,7 +28,7 @@ The `typing-e2e` CI job types a mixed string (ASCII punctuation, a leading `-`, 
 | clipboard (X11: xclip + xdotool Ctrl+V) | Yes | Xvfb, Tk text field |
 | wtype | Yes | headless sway, foot terminal; also the automatic sway choice |
 | clipboard (Wayland: wl-copy + wtype) | Yes | headless sway, foot; the terminal is detected and pasted with Ctrl+Shift+V |
-| ydotool | No | needs `/dev/uinput` and ydotoold; GNOME/KDE Wayland only |
+| ydotool | No | needs `/dev/uinput` and ydotoold |
 | IBus, fcitx5 bridge | No | needs a running IM daemon and a GNOME/KDE session |
 | Hyprland, niri, KDE, GNOME focus detection | No | only sway's is exercised |
 
