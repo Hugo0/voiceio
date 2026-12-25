@@ -116,15 +116,17 @@ WantedBy=graphical-session.target
 
 
 # notify-send, not voiceio: what keeps voiceio from starting would stop this too.
+# systemd starts this after every failure, also one it restarts voiceio from
+# (RestartSec): only a service that is still down after that is worth a word.
 _FAILED_UNIT = """\
 [Unit]
 Description=Tell the user that VoiceIO stopped
 
 [Service]
 Type=oneshot
-ExecStart=-/usr/bin/env notify-send --app-name=VoiceIO -u critical \
-    "VoiceIO stopped" \
-    "It failed to start several times, so the shortcut does nothing now. To try again: voiceio service restart. To see why: voiceio doctor"
+ExecStart=-/bin/sh -c 'sleep 8; systemctl --user is-failed --quiet voiceio.service && \
+    notify-send --app-name=VoiceIO -u critical "VoiceIO stopped" \
+    "It failed to start several times, so the shortcut does nothing now. To try again: voiceio service restart. To see why: voiceio doctor"'
 """
 
 

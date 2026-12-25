@@ -262,6 +262,23 @@ def test_the_user_is_told_when_systemd_gives_up(monkeypatch, tmp_path):
     assert not told.exists() and not service.SERVICE_PATH.exists()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script")
+@pytest.mark.parametrize("failed", [True, False])
+def test_a_failure_systemd_restarts_from_is_not_told(tmp_path, failed):
+    """OnFailure starts the unit after every failure, not only the last."""
+    import shlex
+    import subprocess
+    for name, rc in (("sleep", 0), ("systemctl", 0 if failed else 1), ("notify-send", 0)):
+        tool = tmp_path / name
+        tool.write_text(f'#!/bin/sh\necho "{name} $*" >> {tmp_path}/ran\nexit {rc}\n')
+        tool.chmod(0o755)
+    (line,) = (ln for ln in service._FAILED_UNIT.splitlines() if ln.startswith("ExecStart=-"))
+    subprocess.run(shlex.split(line.removeprefix("ExecStart=-")), env={"PATH": str(tmp_path)})
+    ran = (tmp_path / "ran").read_text().splitlines()
+    assert ran[:2] == ["sleep 8", f"systemctl --user is-failed --quiet {service.SERVICE_NAME}"]
+    assert ("voiceio service restart" in ran[-1]) is failed and len(ran) == 2 + failed
+
+
 def test_start_and_restart_clear_a_start_limit_hit(monkeypatch):
     import subprocess
     ran = []
