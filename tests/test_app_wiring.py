@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 from fakes import FakeDecoder
 
 import numpy as np
+import pytest
 
 from voiceio.config import Config
 
@@ -391,6 +392,42 @@ class TestStartCue:
         vio.recorder.reopen_stream = MagicMock(side_effect=OSError("gone"))
         vio.on_hotkey()
         assert events == ["cue"] and vio._state == _State.IDLE
+
+
+class TestFailedStart:
+    """A press that records nothing says so, with a sound: the user speaks
+    a whole dictation otherwise."""
+
+    @pytest.fixture
+    def told(self, monkeypatch):
+        from voiceio import feedback
+        told = []
+        monkeypatch.setattr(feedback, "notify", lambda title, body, **k: told.append((title, body)))
+        monkeypatch.setattr(feedback, "_play", lambda name: told.append(name))
+        return told
+
+    def test_no_microphone(self, told):
+        vio, _, _ = _make_vio()
+        vio.recorder.stream_health = lambda: (False, "stream is None")
+        vio.recorder.reopen_stream = MagicMock(side_effect=OSError("gone"))
+        vio.on_hotkey()
+        assert told[-2] == "alert" and told[-1][0] == "VoiceIO is not recording"
+        assert "microphone" in told[-1][1]
+
+    def test_a_start_that_fails_halfway(self, told):
+        vio, _, _ = _make_vio()
+        vio.recorder.start = MagicMock(side_effect=RuntimeError("no"))
+        vio.on_hotkey()
+        assert told[-2] == "alert" and told[-1][0] == "VoiceIO is not recording"
+        assert vio._is_idle()
+
+    def test_a_model_that_does_not_come_back(self, told):
+        from voiceio.app import _State
+        vio, _, dec = _make_vio()
+        vio._state = _State.ERROR
+        dec.recover.side_effect = RuntimeError("no worker")
+        vio.on_hotkey()
+        assert told[0] == "alert" and "speech model" in told[1][1] and len(told) == 2
 
 
 class TestBubbleWiring:

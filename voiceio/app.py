@@ -51,6 +51,8 @@ class _AppLookup:
     level: str | None = None    # its polish level, "" = the general one; None: not known
 
 
+_NO_MIC = "No microphone answers. Connect one, then press the shortcut again."
+
 # How long a finished dictation may wait for it.
 _APP_LOOKUP_SECS = 1.0
 
@@ -900,6 +902,7 @@ class VoiceIO:
                 self._do_start()
             except Exception:
                 log.exception("Recovery failed")
+                self._start_failed("The speech model does not start. `voiceio doctor` shows why.")
         elif action is ToggleAction.START:
             # Allow starting a new recording even while old one finalizes.
             # The generation counter ensures the old finalizer exits cleanly.
@@ -946,6 +949,7 @@ class VoiceIO:
                 self.recorder.reopen_stream()
             except Exception:
                 log.exception("Cannot reopen audio stream, aborting recording")
+                self._start_failed(_NO_MIC)
                 return
 
         if cold:
@@ -962,12 +966,7 @@ class VoiceIO:
                 time.sleep(0.4)  # let the new stream fill some pre-buffer
             except Exception:
                 log.exception("Audio stream reopen failed, aborting recording")
-                from voiceio import feedback
-                feedback.notify(
-                    "VoiceIO: microphone unavailable",
-                    "Could not reopen the audio stream — check your input device.",
-                    urgent=True,
-                )
+                self._start_failed(_NO_MIC)
                 return
             if not self.recorder.has_signal():
                 log.warning("Mic still silent after reopen — muted or wrong device?")
@@ -993,8 +992,14 @@ class VoiceIO:
         except Exception:
             log.exception("Could not start recording; back to idle")
             self._abort_start(rid)
+            self._start_failed("Press the shortcut to try again. `voiceio doctor` shows what is wrong.")
             return
         log.info("Recording... press [%s] again to stop", self.cfg.hotkey.key)
+
+    def _start_failed(self, body: str) -> None:
+        """A press that starts no recording: say so before the user speaks."""
+        from voiceio import feedback
+        feedback.mic_alert("VoiceIO is not recording", body, hint="")
 
     def _abort_start(self, rid: int) -> None:
         """Undo a start that failed halfway: the state machine, the recorder,

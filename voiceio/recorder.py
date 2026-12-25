@@ -137,6 +137,8 @@ class AudioRecorder:
         # An open in progress (a Bluetooth profile switch can take seconds):
         # not a dead stream for the watchdog to reopen.
         self._opening = False
+        # The last open raised: the device list may be too old (audio_devices.refresh).
+        self._open_failed = False
         self._lock = threading.Lock()
         # The VAD's state is reset by start() while the audio thread runs it.
         self._vad_lock = threading.Lock()
@@ -219,8 +221,10 @@ class AudioRecorder:
             from voiceio import audio_devices
             with audio_devices.stream_in_use():
                 self._opening = True
+                self._open_failed = True
                 try:
                     self._stream = audio_devices.open_bounded(self._start_stream, "mic")
+                    self._open_failed = False
                     self._opened_at = time.monotonic()
                 except Exception:
                     # A stop stuck only briefly is a slow device: raise, and
@@ -243,7 +247,7 @@ class AudioRecorder:
         with self._stream_lock:
             if self._stream is None:
                 from voiceio import audio_devices
-                audio_devices.refresh()
+                audio_devices.refresh(force=self._open_failed)
             self.open_stream()
 
     def _start_stream(self) -> sd.InputStream:
@@ -426,7 +430,7 @@ class AudioRecorder:
                 # the refresh below skips the re-init and the open is fresh.
                 audio_devices.restart_daemon(
                     "the mic stream needs a reopen while an earlier stop is stuck")
-            audio_devices.refresh(close=self.close_stream)
+            audio_devices.refresh(close=self.close_stream, force=self._open_failed)
             self._last_callback_time = 0.0
             self.open_stream()
             self._reopen_gen += 1
