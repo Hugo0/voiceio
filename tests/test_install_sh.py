@@ -154,6 +154,35 @@ def test_macos_uses_uv(env):
     assert "uv tool install" in r.stdout and "note: this builds evdev" not in r.stdout
 
 
+def test_an_intel_mac_gets_a_python_that_onnxruntime_supports(env):
+    """onnxruntime's last Intel Mac release, 1.23.2, has no wheels for 3.14."""
+    mac = {"VOICEIO_UNAME_S": "Darwin", "VOICEIO_UNAME_M": "x86_64"}
+    _script(env.tmp / "bin" / "python3", "exit 0\n")        # 3.14 or later
+    r = env(stubs=["pipx"], extra=mac)
+    assert r.returncode == 1 and "Intel Mac" in r.stderr and "brew install python@3.13" in r.stderr
+    r = env(stubs=["python3.13"], extra=mac)
+    assert "pipx install --python python3.13" in r.stdout
+    r = env(stubs=["uv"], extra=mac)
+    assert "uv tool install --python '>=3.11,<3.14'" in r.stdout
+    r = env(extra=dict(mac, VOICEIO_UNAME_M="arm64"))
+    assert "uv tool install --python '>=3.11,<3.15'" in r.stdout
+
+
+@pytest.mark.parametrize("on_path", [True, False])
+def test_the_last_line_names_a_command_that_runs(env, on_path):
+    """uv from Homebrew: nothing puts ~/.local/bin on PATH, in a new window
+    either, so "run: voiceio setup" was "command not found"."""
+    tools = env.tmp / ("bin" if on_path else ".local/bin")
+    _script(env.tmp / "bin" / "uv", f'''[ "$2" = install ] || exit 2
+mkdir -p "{tools}"; printf '#!/bin/sh\\n' > "{tools}/voiceio"; chmod +x "{tools}/voiceio"
+''')
+    (env.tmp / "bin" / "mkdir").symlink_to(shutil.which("mkdir"))
+    r = env(args=(), extra={"VOICEIO_UNAME_S": "Darwin", "VOICEIO_UNAME_M": "arm64"})
+    assert r.returncode == 0, r.stderr
+    assert f"Now run: {'voiceio' if on_path else tools / 'voiceio'} setup\n" in r.stdout
+    assert "open a new shell" not in r.stdout
+
+
 def test_unknown_distro_uses_pipx(env):
     r = env("unknown", stubs=["pipx"])
     assert r.returncode == 0, r.stderr

@@ -327,7 +327,7 @@ def _ensure_cli_commands() -> None:
         _print_check("CLI commands", True, "installed via pipx (already on PATH)")
     elif packaged_by():
         _print_check("CLI commands", True, f"installed by the {packaged_by()} package (/usr/bin)")
-    elif not symlinks_installed():
+    elif not symlinks_installed() or not shutil.which("voiceio"):   # there, but not on PATH
         linked = install_symlinks()
         if linked:
             _print_check("CLI commands", True, f"linked {len(linked)} commands to ~/.local/bin/")
@@ -927,6 +927,12 @@ def _start_service() -> bool:
 _FIRST_SENTENCE = "Hello world, this is my first dictation with voiceio."
 
 
+def _voiceio() -> str:
+    """What to type for `voiceio` in this window: setup may have put it on PATH
+    only for the next one."""
+    return "voiceio" if shutil.which("voiceio") else "~/.local/bin/voiceio"
+
+
 def _panel(color: str, *lines: str) -> None:
     rule = f"{color}{'━' * 54}{RESET}"
     print("\n".join(["", rule, *lines, rule, ""]))
@@ -951,7 +957,7 @@ def _print_mac_tools_panel(state: SetupState) -> None:
            *(f"  {YELLOW}•{RESET} {p}" for p in state.problems), *([""] if state.problems else []),
            f"  1. Run:  {CYAN}xcode-select --install{RESET}",
            "     and click Install in the window that opens.",
-           f"  2. When it has finished, run:  {CYAN}voiceio service install{RESET}",
+           f"  2. When it has finished, run:  {CYAN}{_voiceio()} service install{RESET}",
            "     It says what macOS still wants you to allow.", "",
            f"  Then open a text editor, press {BOLD}{combo.label(state.hotkey)}{RESET} and speak.")
 
@@ -968,7 +974,7 @@ def _print_mac_permissions_panel(state: SetupState) -> None:
            f"  2. Turn on {BOLD}voiceio{RESET} under {where}.",
            "     Not in the list? Click + and choose voiceio in the Applications folder",
            "     of your home folder.",
-           f"  3. Come back here and run:  {CYAN}voiceio service restart{RESET}", "",
+           f"  3. Come back here and run:  {CYAN}{_voiceio()} service restart{RESET}", "",
            *(["  The first time you dictate, macOS asks for the microphone: choose Allow."]
              if state.microphone_not_asked else []),
            f"  Then open a text editor, press {BOLD}{combo.label(state.hotkey)}{RESET} and speak.")

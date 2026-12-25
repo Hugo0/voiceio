@@ -139,6 +139,31 @@ def test_a_service_still_loading_its_model_counts_as_started(launchd, monkeypatc
     assert _service("restart") == 0 and launchd.now >= 30
 
 
+# ── a folder that is not on PATH ─────────────────────────────────────────
+
+@pytest.mark.parametrize("on_path", [True, False])
+def test_setup_puts_an_installed_voiceio_on_path(monkeypatch, tmp_path, capsys, on_path):
+    """uv from Homebrew leaves ~/.local/bin off PATH: the command was there,
+    so setup said "voiceio in PATH" and left it."""
+    home, env_bin = tmp_path / "home", tmp_path / "env" / "bin"
+    local = home / ".local" / "bin"
+    for folder in (local, env_bin):
+        folder.mkdir(parents=True)
+    (env_bin / "voiceio").write_text("#!/bin/sh\n")
+    (env_bin / "voiceio").chmod(0o755)
+    (local / "voiceio").symlink_to(env_bin / "voiceio")
+    monkeypatch.setattr(service, "LOCAL_BIN", local)
+    monkeypatch.setattr(service, "_PATH_HINT_ADDED", False)
+    monkeypatch.setattr(service.Path, "home", lambda: home)
+    monkeypatch.setattr("sys.prefix", str(tmp_path / "env"))
+    monkeypatch.setenv("SHELL", "/bin/zsh")
+    monkeypatch.setenv("PATH", str(local) if on_path else "/usr/bin:/bin")
+    steps._ensure_cli_commands()
+    assert (home / ".zshrc").exists() is not on_path
+    assert ("Restart your terminal" in capsys.readouterr().out) is not on_path
+    assert steps._voiceio() == ("voiceio" if on_path else "~/.local/bin/voiceio")
+
+
 # ── setup without Apple's Command Line Tools ─────────────────────────────
 
 @pytest.fixture
