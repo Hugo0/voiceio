@@ -6,7 +6,7 @@ import threading
 import time
 from typing import TYPE_CHECKING, Callable
 
-from voiceio import bubble, tray
+from voiceio import bubble, power, tray
 
 if TYPE_CHECKING:
     from voiceio import config
@@ -21,9 +21,8 @@ log = logging.getLogger("voiceio")
 
 _HEALTH_CHECK_INTERVAL = 10  # seconds between health checks
 
-# If the gap between health checks exceeds this, we probably resumed
-# from suspend/hibernate and should re-probe everything.
-_RESUME_THRESHOLD = 30  # seconds
+# Asleep for longer than this between two health checks: re-probe everything.
+_RESUME_THRESHOLD = 3  # seconds
 
 
 class Watchdog:
@@ -78,19 +77,18 @@ class Watchdog:
 
     def _loop(self) -> None:
         """Periodic health check: decoder worker, IBus engine, audio stream."""
-        last_check = time.monotonic()
+        slept_before = power.asleep_secs()
         while not self._shutdown.is_set():
             self._shutdown.wait(_HEALTH_CHECK_INTERVAL)
             if self._shutdown.is_set():
                 break
 
-            now = time.monotonic()
-            gap = now - last_check
-            last_check = now
+            slept = power.asleep_secs()
+            nap, slept_before = slept - slept_before, slept
 
             try:
-                if gap > _RESUME_THRESHOLD:
-                    log.info("System resume detected (%.0fs gap), re-probing all backends", gap)
+                if nap > _RESUME_THRESHOLD:
+                    log.info("System resume detected (asleep for %.0fs), re-probing all backends", nap)
                     self.on_resume()
                 self.check()
             except Exception:
@@ -106,8 +104,12 @@ class Watchdog:
         self._typers.refresh_platform()
 
         # Audio: reopen stream (device may have changed or died). A stream
-        # closed by the idle policy opens fresh on the next hotkey.
-        if not self._recorder.is_parked:
+        # closed by the idle policy opens fresh on the next hotkey. A recording
+        # begun since the resume watches its own stream: reopening one that
+        # works would cost words.
+        self._stream_fail_count = 0
+        self._next_stream_retry = 0
+        if not self._recorder.is_parked and not self._is_recording():
             try:
                 self._recorder.reopen_stream()
                 log.info("Resume: audio stream reopened")
