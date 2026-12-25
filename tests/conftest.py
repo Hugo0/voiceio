@@ -1,6 +1,7 @@
 """Shared test fixtures."""
 from __future__ import annotations
 
+import functools
 import os
 import sys
 import tempfile
@@ -133,6 +134,17 @@ def _no_real_desktop_tools(monkeypatch):
     monkeypatch.setattr(x11_keys, "follow", lambda *a, **k: None)
 
 
+@functools.lru_cache(maxsize=None)
+def _sounddevice():
+    """Once per run: without PortAudio, each try searches the system for it
+    with a dozen subprocesses, which doubled the time of the whole suite."""
+    try:
+        from voiceio.portaudio_mac import load_sounddevice
+        return load_sounddevice()
+    except Exception:  # not installed, or PortAudioError: no sound server
+        return None
+
+
 @pytest.fixture(autouse=True)
 def _no_real_audio(monkeypatch, tmp_path):
     """No real mic or speaker stream: opening one shows the mic as in use on
@@ -151,10 +163,8 @@ def _no_real_audio(monkeypatch, tmp_path):
     # A daemon's run() registers its cleanup and marks its shutdown here.
     monkeypatch.setattr(audio_devices, "_before_restart", None)
     monkeypatch.setattr(audio_devices, "_shutting_down", False)
-    try:
-        from voiceio.portaudio_mac import load_sounddevice
-        sd = load_sounddevice()
-    except Exception:  # not installed, or PortAudioError: no sound server
+    sd = sys.modules.get("sounddevice") or _sounddevice()
+    if sd is None:
         return
 
     def refuse(*a, **k):
