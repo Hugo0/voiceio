@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Callable
 
 import numpy as np
 
-from voiceio import config
+from voiceio import config, power
 from voiceio.audio_source import AudioBuffer, SpeechSpans
 from voiceio.platform import LazySounddevice
 
@@ -29,6 +29,13 @@ _SIGNAL_FLOOR = 1e-4
 # node mid-recording): reopen it rather than record silence to the end.
 _DEAD_STREAM_SECS = 1.0
 _MAX_REVIVES = 2
+# A noise gate, or the user muting, also turns sound into exact zeros. A source
+# seen to do that _GATED_AFTER times, for this long, since the machine last
+# slept is one that goes silent, not one that dies: it is not reopened for a
+# silent pre-buffer, and in a recording only after a far longer silence.
+_GATE_SECS = 0.5
+_GATED_AFTER = 3
+_DEAD_GATED_STREAM_SECS = 10.0
 # Without a pre-buffer ring (prebuffer_secs = 0) live signal is judged over
 # this window instead: the same second the default ring holds.
 _LIVE_SIGNAL_SECS = 1.0
@@ -152,6 +159,11 @@ class AudioRecorder:
         self._stream_epoch = 0
         # When real signal (above _SIGNAL_FLOOR) last arrived, recording or not.
         self._last_signal_time = 0.0
+        # Exact zeros since then, how often sound turned into them, and
+        # power.asleep_secs() at the last time (see _GATE_SECS).
+        self._zero_secs = 0.0
+        self._gates = 0
+        self._gated_asleep = 0.0
         self._tap: Callable[[np.ndarray], None] | None = None
 
         # VAD backend (Silero or RMS fallback)
@@ -221,6 +233,7 @@ class AudioRecorder:
             # A heartbeat left over from before a close would read as a stale stream.
             self._last_callback_time = 0.0
             self._last_signal_time = 0.0
+            self._zero_secs = 0.0
             from voiceio import audio_devices
             with audio_devices.stream_in_use():
                 self._opening = True
@@ -346,7 +359,11 @@ class AudioRecorder:
         The post-suspend PortAudio failure mode: the heartbeat stays healthy
         while the capture node is gone. Distinct from a merely-empty ring
         (fresh stream) or a muted mic (noise floor > 0 on real hardware).
+        Nor is it one that is known to go silent, unless the machine has
+        slept since.
         """
+        if self.goes_silent and power.asleep_secs() - self._gated_asleep < 1:
+            return False
         if self._ring._max == 0:
             # No ring (prebuffer_secs = 0): judge the live signal instead.
             now = time.monotonic()
@@ -358,6 +375,18 @@ class AudioRecorder:
         if self._ring._filled < self._ring._max:
             return False  # ring not yet full — can't judge
         return not self.has_signal()
+
+    @property
+    def goes_silent(self) -> bool:
+        """This source sends exact zeros between sounds (see _GATE_SECS)."""
+        return self._gates >= _GATED_AFTER
+
+    def _note_gate(self) -> None:
+        asleep = power.asleep_secs()
+        if asleep - self._gated_asleep >= 1:    # a suspend kills streams, too
+            self._gates = 0
+        self._gated_asleep = asleep
+        self._gates += 1
 
     @property
     def heard_signal(self) -> bool:
@@ -670,6 +699,12 @@ class AudioRecorder:
             self._last_callback_time = now
             if chunk_peak > _SIGNAL_FLOOR:
                 self._last_signal_time = now
+                self._zero_secs = 0.0
+            else:
+                before = self._zero_secs
+                self._zero_secs += frames / self.sample_rate
+                if before < _GATE_SECS <= self._zero_secs and self._last_signal_time > 0.0:
+                    self._note_gate()
             # Always feed ring buffer; under the lock start() snapshots it
             # under, so the hand-over to a recording loses and repeats nothing.
             self._ring.append(chunk)
@@ -704,7 +739,8 @@ class AudioRecorder:
                 self._silent_signal_secs = 0.0
             else:
                 self._silent_signal_secs += frames / self.sample_rate
-                if (self._heard_signal and self._silent_signal_secs >= _DEAD_STREAM_SECS
+                dead = _DEAD_GATED_STREAM_SECS if self.goes_silent else _DEAD_STREAM_SECS
+                if (self._heard_signal and self._silent_signal_secs >= dead
                         and self._on_dead_stream is not None and not self._reviving
                         and self._revives < _MAX_REVIVES):
                     self._reviving = True

@@ -1000,12 +1000,6 @@ class VoiceIO:
         # catching words while the cue stream opens. A cold ring is no
         # pre-buffer, so the zombie / silent-mic checks below can't judge it.
         cold = self._idle_audio.ensure_open()
-        # The chime first: the checks below can take half a second after an
-        # idle or a suspend, and the 1s pre-buffer keeps the words said
-        # meanwhile.
-        cue_at = time.monotonic()
-        self._play_record_cue(start=True)
-        log.debug("Start cue %.0f ms after the hotkey", (cue_at - self._last_hotkey) * 1000)
         # Pre-flight: ensure audio stream is healthy before recording
         ok, reason = self.recorder.stream_health()
         if not ok:
@@ -1033,7 +1027,7 @@ class VoiceIO:
                 log.exception("Audio stream reopen failed, aborting recording")
                 self._start_failed(_NO_MIC)
                 return
-            if not self.recorder.has_signal():
+            if not self.recorder.has_signal() and not self.recorder.goes_silent:
                 log.warning("Mic still silent after reopen — muted or wrong device?")
                 from voiceio import feedback
                 feedback.mic_alert(
@@ -1051,6 +1045,11 @@ class VoiceIO:
         elif not self.recorder.has_signal():
             log.warning("Mic appears silent or muted (pre-buffer is all zeros)")
 
+        # Only now: a stream reopened above holds nothing said before, and the
+        # chime tells the user to speak. The checks take no time otherwise.
+        cue_at = time.monotonic()
+        self._play_record_cue(start=True)
+        log.debug("Start cue %.0f ms after the hotkey", (cue_at - self._last_hotkey) * 1000)
         rid = self._begin_recording()
         try:
             self._start_recording(rid, cue_at)
