@@ -582,7 +582,7 @@ class AudioRecorder:
             self._stream_was_stalled = self._recording_callbacks == 0 or heartbeat_stale
             took = time.monotonic() - self._started_at
             missing = took - (self._total_samples - self._prebuffered) / self.sample_rate
-            self._missing_secs = missing if missing >= max(1.0, took * 0.002) else 0.0
+            self._missing_secs = missing if missing >= max(2.0, took * 0.002) else 0.0
 
             if not len(self._audio):
                 log.warning("No audio captured")

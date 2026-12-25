@@ -103,7 +103,7 @@ def _recording(took: float, heard: float) -> AudioRecorder:
 
 
 @pytest.mark.parametrize("took,heard,missing", [
-    (20, 14, 6), (20, 19.6, 0), (3, 3.1, 0),
+    (20, 14, 6), (20, 18.5, 0), (3, 3.1, 0),
     (1200, 1198.5, 0),                  # a device clock a little slow
 ])
 def test_the_recorder_knows_how_much_never_arrived(took, heard, missing):
