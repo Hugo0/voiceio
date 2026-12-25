@@ -206,7 +206,8 @@ class PostCorrector:
 
         def _call() -> None:
             try:
-                kwargs: dict = {"max_tokens": 1024}
+                # A token is seldom less than a character: room for all of it.
+                kwargs: dict = {"max_tokens": max(1024, min(len(text), 4096))}
                 if local_key is not None:
                     kwargs["api_key"] = local_key
                 outcome["response"] = chat(

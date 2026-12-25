@@ -209,6 +209,14 @@ def test_uses_postcorrect_model_override():
     assert captured["model"] == "my/override-model"
 
 
+@pytest.mark.parametrize("words,room", [(10, 1024), (400, 2000), (5000, 4096)])
+def test_a_long_dictation_gets_room_for_a_long_answer(words, room):
+    with patch("voiceio.llm_api.chat", return_value=None) as chat:
+        text = " ".join(["word"] * words)
+        assert PostCorrector(_cfg()).correct(text) == text
+    assert abs(chat.call_args.kwargs["max_tokens"] - room) <= 1
+
+
 # ── pipeline ordering ────────────────────────────────────────────────────
 
 
