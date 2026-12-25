@@ -617,6 +617,7 @@ def _train_on(device: str, dataset_dir: Path, out_dir: Path, cfg: CohereTrainCon
         "train_secs": round(time.monotonic() - t0, 1),
         "config": dataclasses.asdict(cfg),
     }
+    out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "train.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
 
     adapter_dir = out_dir / "cohere"

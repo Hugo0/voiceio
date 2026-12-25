@@ -99,6 +99,41 @@ def test_a_run_cleans_up_after_itself_but_keeps_what_was_used(monkeypatch):
     assert sorted(p.name for p in exports.iterdir()) == ["tts", "v0006", "v0008"]
 
 
+def test_a_model_you_used_stays_after_a_rollback():
+    models = store.learn_dir() / "models"
+    for i in range(1, 6):
+        (_run_dir(models, f"v000{i}-small-x", "ct2") / "scheduled").touch()
+    switching.switch(str(models / "v0001-small-x" / "ct2"))
+    switching.roll_back()
+    cli._tidy()
+    assert sorted(p.name[4] for p in models.glob("v*")) == list("1345")
+
+
+def test_training_you_take_over_is_yours(monkeypatch):
+    ds = _windows(1)
+    run = store.learn_dir() / "models" / f"{ds.name}-small-20261201-0330"
+    export = store.learn_dir() / "exports" / ds.name
+    for folder in (run, export):
+        folder.mkdir(parents=True)
+        (folder / "scheduled").touch()
+    for name in ("train.jsonl", "dev.jsonl", train.HOTWORDS_FILE):
+        (export / name).write_text("")
+    monkeypatch.setattr(train, "require_train_deps", lambda: None)
+    monkeypatch.setattr(train, "train", lambda folder, run, cfg: run / "hf")
+    monkeypatch.setattr(train, "convert", lambda hf, out: out)
+    assert cli._train(ds, base="small") == run
+    assert not (run / "scheduled").exists() and not (export / "scheduled").exists()
+
+
+def test_copied_windows_are_enough_to_carry_on(night, monkeypatch):
+    ds = store.build_dataset()
+    cli._set_pending(ds)
+    train.export(ds, cli._export_dir(ds))
+    os.unlink(store.read_split(ds, "train")[0]["file_name"])
+    cli.cmd_maintain(_ARGS)
+    assert night.trained == [ds.name]       # not built again, which would lose the checkpoint
+
+
 def test_half_done_work_of_earlier_weeks_is_deleted():
     models = store.learn_dir() / "models"
     for name in ("v0001-small-20261201-0330", "v0002-small-20261208-0330"):
@@ -209,6 +244,22 @@ def test_a_switch_cut_off_before_it_was_proven_is_undone_by_the_next_run(night, 
     assert restarted == ["small"] and config.load().model.name == "small" and not switching.history()
 
 
+def test_an_old_note_does_not_undo_your_later_choice(tmp_path):
+    for name in "ab":
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "model.bin").write_text("x")
+    a, b = str(tmp_path / "a"), str(tmp_path / "b")
+    config.set_value("model", "name", a)
+    row = switching.switch(b, unproven=True)
+    note = switching._unproven_path().read_text()
+    switching.roll_back()
+    switching.switch(b)
+    assert switching.recover() is None and config.load().model.name == b
+    switching._unproven_path().write_text(note)     # even if the note had survived
+    assert switching.recover() is None and config.load().model.name == b
+    assert row["ts"] not in [r["ts"] for r in switching.history()] and len(switching.history()) == 1
+
+
 def test_a_switch_that_cannot_be_saved_leaves_no_trace(monkeypatch):
     def full(*a):
         raise OSError(28, "No space left on device")
@@ -257,14 +308,14 @@ def test_dictation_is_back_once_the_daemon_wrote_its_state(monkeypatch):
     config.STATE_PATH.unlink()
 
 
-def test_a_deleted_recording_does_not_end_learning(night):
+def test_a_deleted_recording_does_not_end_learning(night, tmp_path):
     ds = store.build_dataset()
     cli._set_pending(ds)
     assert not store.missing_audio(ds)
     gone = [store.read_split(ds, split)[0]["file_name"] for split in ("train", "test")]
     for path in gone:
         os.unlink(path)
-    counts = train.export(ds, store.learn_dir() / "exports" / ds.name)
+    counts = train.export(ds, tmp_path / "windows")
     assert counts["train"] == len(store.read_split(ds, "train")) - 1
     cli.cmd_maintain(_ARGS)
     assert cli._pending_dataset() is None and config.load().model.name == night.new
@@ -432,6 +483,9 @@ def test_the_cohere_trainer_runs_without_voiceio():
     imported = [a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names]
     imported += [n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)]
     assert not [m for m in imported if m.split(".")[0] == "voiceio"]
+    # Colab and the by-hand recipe start without the output folder.
+    source = inspect.getsource(cohere)
+    assert source.index("out_dir.mkdir(") < source.index('"train.json").write_text(')
     code = [inspect.getsource(m.into_place).split('"""')[2] for m in (cohere, parakeet)]
     assert code[0] == code[1]
 

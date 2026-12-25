@@ -101,6 +101,17 @@ def _write_history(rows: list[dict]) -> None:
     config.secure_write(_history_path(), "".join(json.dumps(r) + "\n" for r in rows))
 
 
+# In a folder a scheduled run made: only those may its clean-up delete.
+SCHEDULED = "scheduled"
+
+
+def keep(model: str) -> None:
+    """A model someone chose is never cleaned up again."""
+    path = folder_of(model)
+    if path is not None:
+        (path.parent / SCHEDULED).unlink(missing_ok=True)
+
+
 def paused_path() -> Path:
     """There after a rollback: --auto-promote then asks, until you promote again."""
     return store.learn_dir() / "auto-promote-paused"
@@ -119,6 +130,8 @@ def switch(to: str, *, unproven: bool = False) -> dict:
     row = {"ts": time.time(), "from": active(), "to": to}
     if unproven:
         config.secure_write(_unproven_path(), json.dumps(row) + "\n")
+    else:
+        proven()    # your own choice settles an earlier one
     _write_history([*before, row])
     try:
         config.set_value("model", "name", to)
@@ -126,6 +139,7 @@ def switch(to: str, *, unproven: bool = False) -> dict:
         _write_history(before)
         proven()
         raise
+    keep(to)
     return row
 
 
@@ -135,12 +149,13 @@ def proven() -> None:
 
 def undo(row: dict) -> bool:
     """Take back the switch `row`; False when something else was chosen since."""
-    ours = same(active(), row["to"])
+    rows = history()
+    last = bool(rows) and rows[-1].get("ts") == row.get("ts")
+    ours = last and same(active(), row["to"])
     if ours:
         config.set_value("model", "name", row["from"])
-        rows = history()
-        if rows and rows[-1]["to"] == row["to"] and rows[-1].get("ts") == row.get("ts"):
-            _write_history(rows[:-1])
+    if last:
+        _write_history(rows[:-1])
     proven()
     return ours
 
@@ -172,6 +187,7 @@ def roll_back() -> str:
                          "choose another: voiceio models list")
     config.private_dir(store.learn_dir())
     paused_path().touch()       # first: a stop in between must not let it switch again
+    proven()
     config.set_value("model", "name", before)
     if known:
         _write_history(rows[:-1])

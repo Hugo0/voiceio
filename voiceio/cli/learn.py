@@ -656,6 +656,17 @@ def _train_language() -> str:
     return lang
 
 
+def _export_dir(ds: Path) -> Path:
+    return store.learn_dir() / "exports" / ds.name
+
+
+def _exported(ds: Path) -> bool:
+    """Whether every window of `ds` has its copy: training then no longer
+    needs the recordings."""
+    from voiceio.learn.train import HOTWORDS_FILE
+    return all((_export_dir(ds) / f).exists() for f in ("train.jsonl", "dev.jsonl", HOTWORDS_FILE))
+
+
 def _runs_of(ds: Path, base: str) -> list[Path]:
     """Run dirs that fine-tuned `base` on `ds`, oldest first."""
     import re
@@ -679,14 +690,17 @@ def _train(ds: Path, *, base: str = "small", epochs: int = 4, synthetic_share: f
     """Export `ds` and fine-tune on it; returns the run dir (None for --remote).
     An interrupted run of the same dataset and base carries on where it was.
     `mark`: a file to leave in every folder made here (see _tidy)."""
-    from voiceio.learn import augment, cohere, parakeet, train
+    from voiceio.learn import augment, cohere, parakeet, switching, train
     is_pk = parakeet.is_parakeet_base(base)
     is_coh = cohere.is_cohere_base(base)
-    folder = store.learn_dir() / "exports" / ds.name
+    folder = _export_dir(ds)
     unfinished = [r for r in _runs_of(ds, base) if not _finished(r)]
     run = unfinished[-1] if unfinished and not remote else None
-    if run is not None and all((folder / f).exists()
-                               for f in ("train.jsonl", "dev.jsonl", train.HOTWORDS_FILE)):
+    if not mark:    # yours from here on, whoever began it
+        for made in (folder, run):
+            if made is not None:
+                (made / switching.SCHEDULED).unlink(missing_ok=True)
+    if run is not None and _exported(ds):
         print(f"{'resuming' if _resumes(base) else 'starting over with'} {run.name} "
               "(windows exported before)")
     else:
@@ -816,7 +830,6 @@ _MAX_TRIES = 5
 
 
 _KEEP_RUNS = 3
-_SCHEDULED = "scheduled"    # in a folder `maintain` made: only those may it delete
 
 
 def _on_disk(path: Path) -> int:
@@ -847,27 +860,34 @@ def _no_room(ds: Path, base: str) -> str:
             f"this disk has {free:.1f} GB")
 
 
+def _in_use(run: Path) -> bool:
+    """Whether the config or an earlier switch names a model in `run`."""
+    from voiceio.learn import switching
+    cfg = _cfg()
+    names = [cfg.model.name, cfg.learn.base, cfg.learn.teacher,
+             *(row[k] for row in switching.history() for k in ("from", "to"))]
+    folders = [f for f in map(switching.folder_of, filter(None, names)) if f]
+    return any(f.is_relative_to(run.resolve()) for f in folders)
+
+
 def _tidy(keep: Path | None = None) -> None:
     """Delete what scheduled runs left behind: copied audio, half-done work, and
     models older than the last three that were never in use. Without this every
     week adds gigabytes. `keep`: the dataset still being worked on. Hold both
     locks: nothing is trained or switched to meanwhile."""
-    from voiceio.learn import switching, train
+    from voiceio.learn import train
+    from voiceio.learn.switching import SCHEDULED
     from voiceio.learn.train import run_model_spec
 
     def ours(folder: Path) -> list[Path]:
-        return sorted((d for d in folder.glob("*") if (d / _SCHEDULED).exists()),
-                      key=lambda d: (d / _SCHEDULED).stat().st_mtime)
+        return sorted((d for d in folder.glob("*") if (d / SCHEDULED).exists()),
+                      key=lambda d: (d / SCHEDULED).stat().st_mtime)
     for folder in ours(store.learn_dir() / "exports"):
         if keep is None or folder.name != keep.name:
             shutil.rmtree(folder, ignore_errors=True)
-    cfg = _cfg()
-    used = [cfg.model.name, cfg.learn.base, cfg.learn.teacher,
-            *(row[k] for row in switching.history() for k in ("from", "to"))]
-    in_use = [f for f in map(switching.folder_of, filter(None, used)) if f]
     finished = []
     for run in ours(_models_dir()):
-        if any(f == run.resolve() or f.is_relative_to(run.resolve()) for f in in_use):
+        if _in_use(run):
             continue
         if run_model_spec(run) and not run.name.endswith("-broken"):
             finished.append(run)
@@ -954,7 +974,8 @@ def _learn(args: argparse.Namespace, learn_cfg) -> str | None:
         print(f"labeled; {blocker}")
         return None
     ds = _pending_dataset()
-    if ds is not None and _finished_run(ds, base) is None and store.missing_audio(ds):
+    if ds is not None and _finished_run(ds, base) is None and not _exported(ds) \
+            and store.missing_audio(ds):
         print(f"some recordings of {ds.name} were deleted since: building it again without them")
         ds = store.build_dataset()
         _set_pending(ds)
@@ -995,7 +1016,7 @@ def _learn(args: argparse.Namespace, learn_cfg) -> str | None:
                                 f"while you work: voiceio learn train --base {base}", urgent=True)
                 return None
             _set_pending(ds, tries=tries + 1)
-        run = _train(ds, base=base, epochs=learn_cfg.epochs, mark=_SCHEDULED)
+        run = _train(ds, base=base, epochs=learn_cfg.epochs, mark=switching.SCHEDULED)
     lastrun.mark_retrained()
     model = _run_spec(run) or str(run / "ct2")
     if switching.same(model, before):
@@ -1020,14 +1041,14 @@ def _set_aside(run: Path, ds: Path, why: Exception) -> None:
     """A model that doesn't load: train it once more, then let the dataset go.
     Only one that a scheduled run made and nobody uses is moved out of the way."""
     from voiceio.learn import switching
-    again = not _pending().get("damaged") and (run / _SCHEDULED).exists() and not any(
-        switching.same(_run_spec(run) or "", row[k])
-        for row in switching.history() for k in ("from", "to"))
-    if again:
-        os.replace(run, run.with_name(f"{run.name}-broken"))
-        _set_pending(ds, damaged=True)
-    else:
-        _set_pending(None)
+    with switching.locked("switch", wait=30):
+        again = (not _pending().get("damaged") and (run / switching.SCHEDULED).exists()
+                 and not _in_use(run))
+        if again:
+            os.replace(run, run.with_name(f"{run.name}-broken"))
+            _set_pending(ds, damaged=True)
+        else:
+            _set_pending(None)
     raise SystemExit(f"{run.name} can't be used ({why}); "
                      + ("the next run trains it again" if again else "giving up on it"))
 
@@ -1222,12 +1243,12 @@ def cmd_schedule(args: argparse.Namespace) -> None:
 
 def cmd_promote(args: argparse.Namespace) -> None:
     from voiceio.learn import switching
-    spec = _run_spec(_models_dir() / args.run)
-    if spec is None:
-        raise SystemExit(f"no converted model in {_models_dir() / args.run} "
-                         "(expected ct2/model.bin or sherpa/*.onnx)")
     try:
         with switching.locked("switch", wait=240):
+            spec = _run_spec(_models_dir() / args.run)
+            if spec is None:
+                raise SystemExit(f"no converted model in {_models_dir() / args.run} "
+                                 "(expected ct2/model.bin or sherpa/*.onnx)")
             if not args.force:
                 _check_beats_current(spec)
             switching.switch(spec)

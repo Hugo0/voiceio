@@ -493,7 +493,7 @@ def test_maintain_labels_but_does_not_train_for_an_unused_whisper(monkeypatch, c
     from voiceio.cli import learn
     from voiceio.config import LearnConfig
     monkeypatch.setattr(learn, "_cfg", lambda: types.SimpleNamespace(
-        model=ModelConfig(name="whispercpp:/models/ggml-small.bin")))
+        model=ModelConfig(name="whispercpp:/models/ggml-small.bin"), learn=LearnConfig()))
     labeled = []
     monkeypatch.setattr(learn, "cmd_label", lambda a: labeled.append(a))
     monkeypatch.setattr(learn, "_announce_learning", lambda n: None)
