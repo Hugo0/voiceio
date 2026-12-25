@@ -221,6 +221,19 @@ def _no_real_keyboards(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_hotkeys_left_over(monkeypatch):
+    """A hotkey another test never stopped: on macOS the watchdog would start
+    its listener again, and its keys would count as the user's."""
+    import collections
+
+    from voiceio.hotkeys import activity, pynput_backend
+    monkeypatch.setattr(pynput_backend.PynputHotkey, "_started", [])
+    for name, fresh in (("_typed", float("-inf")), ("_chord", float("-inf")),
+                        ("_clicks", collections.deque(maxlen=8)), ("_seen", collections.deque(maxlen=32))):
+        monkeypatch.setattr(activity, name, fresh)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_user_state(tmp_path, monkeypatch):
     """Keep tests out of the user's real state dir (recordings, history)."""
     # The old-log cleanup also rewrites the IBus engine's log in /tmp and
