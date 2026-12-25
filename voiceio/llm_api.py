@@ -133,6 +133,15 @@ def _cut_short(reason: object) -> bool:
     return True
 
 
+def _shape(data: object) -> str:
+    """An answer that is not as expected, for the log: never a part of it, which
+    may be the dictated text. So only the fields that every API has are named."""
+    if not isinstance(data, dict):
+        return type(data).__name__
+    fields = [f for f in ("choices", "content", "error", "message") if f in data]
+    return f"dict with {', '.join(fields) or 'no known field'}"
+
+
 def _anthropic_request(
     base_url: str,
     model: str,
@@ -164,7 +173,7 @@ def _anthropic_request(
     # may also include `thinking` blocks which we ignore.
     blocks = data.get("content") or []
     if not isinstance(blocks, list):
-        log.warning("Unexpected Anthropic response shape: %s", str(data)[:200])
+        log.warning("Unexpected Anthropic response shape: %s", _shape(data))
         return None
     if _cut_short(data.get("stop_reason")):
         return None
@@ -208,7 +217,7 @@ def _openai_request(
         choice = data["choices"][0]
         msg = choice["message"]
     except (KeyError, IndexError, TypeError):
-        log.warning("Unexpected response shape: %s", str(data)[:200])
+        log.warning("Unexpected response shape: %s", _shape(data))
         return None
     if _cut_short(choice.get("finish_reason")):
         return None
@@ -252,15 +261,13 @@ def chat(
             base_url, cfg.model, system, messages, key, max_tokens, cfg.timeout_secs,
         )
     except urllib.error.HTTPError as e:
-        body_text = ""
-        try:
-            body_text = e.read().decode()[:200]
-        except Exception:
-            pass
-        log.warning("API request failed (HTTP %d): %s", e.code, body_text)
+        # Not the body: it can quote the request, so the dictated text.
+        log.warning("API request failed (HTTP %d)", e.code)
         return None
     except Exception as e:
-        log.warning("API request failed: %s", e)
+        cause = getattr(e, "reason", None)      # of a URLError: no network, a timeout
+        log.warning("API request failed (%s)",
+                    type(cause if isinstance(cause, Exception) else e).__name__)
         return None
 
 
