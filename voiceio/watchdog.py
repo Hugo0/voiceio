@@ -154,8 +154,9 @@ class Watchdog:
         # Check audio stream (covers ALSA underrun, PulseAudio/PipeWire
         # restart, device disconnect, stale callback heartbeat). Backoff only
         # defers the reopen attempt — tray, idle audio, typer and IBus checks
-        # below must keep running.
-        ok, reason = self._recorder.stream_health()
+        # below must keep running. While recording, VoiceIO._watch_mic looks
+        # far more often, and without the backoff.
+        ok, reason = (True, "") if self._is_recording() else self._recorder.stream_health()
         if not ok:
             now = time.monotonic()
             if now >= self._next_stream_retry:

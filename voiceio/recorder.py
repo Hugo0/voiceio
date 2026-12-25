@@ -183,6 +183,9 @@ class AudioRecorder:
         self._heard_signal = False
         self._recording_callbacks = 0
         self._stream_was_stalled = False
+        self._started_at = 0.0
+        self._prebuffered = 0   # samples of the recording from before its start
+        self._missing_secs = 0.0
         self._silent_signal_secs = 0.0
         # A revive's start, and whether the new stream has delivered real
         # signal since: until it does, the mic counts as silent since then.
@@ -288,8 +291,9 @@ class AudioRecorder:
     # stream_health() waits at most this for an open/close in progress.
     _HEALTH_LOCK_SECS = 1.0
 
-    def stream_health(self) -> tuple[bool, str]:
-        """Check audio stream health.  Returns (ok, reason).
+    def stream_health(self, quiet_secs: float | None = None) -> tuple[bool, str]:
+        """Check audio stream health.  Returns (ok, reason). ``quiet_secs``:
+        how long a stream that has delivered audio may deliver none.
 
         Failure modes detected:
         1. Stream object gone or closed     — device removed, close_stream() bug
@@ -327,7 +331,10 @@ class AudioRecorder:
             self._stream_lock.release()
         if ref_time > 0:
             stale = time.monotonic() - ref_time
-            if stale > self._HEARTBEAT_TIMEOUT:
+            limit = self._HEARTBEAT_TIMEOUT
+            if quiet_secs is not None and self._last_callback_time > 0:
+                limit = quiet_secs
+            if stale > limit:
                 if self._last_callback_time > 0:
                     return False, f"no audio callback for {stale:.1f}s"
                 return False, f"no audio callback since open ({stale:.1f}s)"
@@ -368,6 +375,13 @@ class AudioRecorder:
         """True if the recording just finished received zero audio callbacks or
         stalled mid-recording (dead hardware/PipeWire stream, not a muted mic)."""
         return self._stream_was_stalled
+
+    @property
+    def missing_secs(self) -> float:
+        """How much of the recording just finished never arrived (the mic went
+        away and came back, or not): time that passed minus audio received.
+        0 below what a start or a drifting device clock explains."""
+        return self._missing_secs
 
     @property
     def has_received_callback(self) -> bool:
@@ -495,7 +509,8 @@ class AudioRecorder:
             self._tap = tap
             if tap is not None and len(prebuf) > 0:
                 tap(prebuf)
-            self._total_samples = len(self._audio)
+            self._total_samples = self._prebuffered = len(self._audio)
+            self._started_at = time.monotonic()
             # The pre-buffer was never run through the VAD: counts as speech.
             self._speech = SpeechSpans(self.sample_rate, unchecked=len(self._audio))
             self._silent_chunks = 0.0
@@ -536,6 +551,9 @@ class AudioRecorder:
                 and (time.monotonic() - self._last_callback_time) > self._HEARTBEAT_TIMEOUT
             )
             self._stream_was_stalled = self._recording_callbacks == 0 or heartbeat_stale
+            took = time.monotonic() - self._started_at
+            missing = took - (self._total_samples - self._prebuffered) / self.sample_rate
+            self._missing_secs = missing if missing >= max(1.0, took * 0.002) else 0.0
 
             if not len(self._audio):
                 log.warning("No audio captured")

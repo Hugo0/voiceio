@@ -53,6 +53,15 @@ class _AppLookup:
 
 _NO_MIC = "No microphone answers. Connect one, then press the shortcut again."
 
+# While recording: how often the mic is checked, how long it may send nothing
+# at all, and how often a mic that is gone is tried again. After the last one
+# the recording ends: the user may have left with the headset.
+_MIC_CHECK_SECS = 0.5
+_MIC_QUIET_SECS = 2.0
+_MIC_RETRY_SECS = 3.0
+_MIC_GONE_SECS = 120.0
+_MIC_ALERT_EVERY_SECS = 60.0
+
 # How long a finished dictation may wait for it.
 _APP_LOOKUP_SECS = 1.0
 
@@ -791,12 +800,68 @@ class VoiceIO:
         if dead:
             log.warning("Mic still silent after reopening")
             from voiceio import feedback
-            feedback.mic_alert(
-                "VoiceIO: microphone stopped sending audio",
-                "Your words so far are kept.",
-            )
+            self._alert_mic_gone(feedback.MIC_HINT)
         else:
             log.info("Mic stream recovered mid-recording")
+
+    _last_mic_alert = float("-inf")
+
+    def _alert_mic_gone(self, hint: str) -> None:
+        now = time.monotonic()
+        if now - self._last_mic_alert < _MIC_ALERT_EVERY_SECS:
+            return
+        self._last_mic_alert = now
+        from voiceio import feedback
+        feedback.mic_alert("VoiceIO: microphone stopped sending audio",
+                           "Your words so far are kept.", hint=hint)
+
+    def _watch_mic(self, rid: int) -> None:
+        """While `rid` is recorded: a mic that sends nothing at all any more (a
+        headset gone, the sound server restarted) is opened again until it
+        answers, and the user hears it at once. (_revive_mic is for one that
+        sends zeros.)"""
+        gone_at: float | None = None
+        tried_at = float("-inf")
+        while not self._shutdown.wait(_MIC_CHECK_SECS):
+            sm = self._get_sm()
+            if sm.state is not DaemonState.RECORDING or sm.recording_id != rid:
+                return
+            ok, reason = self.recorder.stream_health(_MIC_QUIET_SECS)
+            now = time.monotonic()
+            if ok:
+                if gone_at is not None and self.recorder.has_received_callback:
+                    log.info("Mic is back after %.0fs", now - gone_at)
+                    gone_at = None
+                    from voiceio import feedback
+                    feedback.notify("VoiceIO: the microphone is back", "The recording goes on.")
+                continue
+            if gone_at is None:
+                gone_at = now
+                log.warning("Mic gone mid-recording (%s), opening it again", reason)
+                self._alert_mic_gone("VoiceIO is trying to get it back.")
+            elif now - gone_at >= _MIC_GONE_SECS:
+                log.warning("Mic still gone after %.0fs, ending the recording", now - gone_at)
+                self._request_stop(rid)
+                return
+            if now - tried_at < _MIC_RETRY_SECS:
+                continue
+            try:
+                # Not under the state lock: a stop never waits for the open.
+                self.recorder.reopen_stream()
+            except Exception as e:  # noqa: BLE001 — still gone
+                log.debug("Mic reopen failed (%s)", type(e).__name__)
+            tried_at = time.monotonic()
+
+    def _tell_missing(self) -> None:
+        """After a stop: part of the recording never arrived. When nothing did,
+        _warn_if_nothing_captured says so (a streaming session only)."""
+        secs = self.recorder.missing_secs
+        if secs and (self.recorder.heard_signal or not self._streaming):
+            log.warning("The mic delivered %.1fs less audio than the recording took", secs)
+            from voiceio import feedback
+            feedback.notify(f"VoiceIO: about {secs:.0f} s of your dictation are missing",
+                            "The microphone sent no audio for that long. The rest is kept.",
+                            urgent=True)
 
     def _auto_stop_for(self, rid: int):
         """The recorder's auto-stop callback for recording `rid` only."""
@@ -1058,6 +1123,8 @@ class VoiceIO:
         self.recorder.start(tap=lambda chunk, r=rid: self._spool.write(r, chunk))
         self.recorder.set_on_auto_stop(self._auto_stop_for(rid))
         self.recorder.set_on_dead_stream(lambda: self._revive_mic(rid))
+        threading.Thread(target=self._watch_mic, args=(rid,), daemon=True,
+                         name="mic-watch").start()
         # Ducking lowers the whole output, voiceio's chimes included: it waits
         # for the start chime to play out, and _do_stop restores the volume
         # before the stop chime plays.
@@ -1182,6 +1249,7 @@ class VoiceIO:
         for name, step in (
             ("tray", lambda: tray.set_recording(False)),
             ("idle audio", self._idle_audio.touch),
+            ("missing audio", self._tell_missing),
             ("input level", lambda: self._check_input_level(time.monotonic() - self._record_start)),
         ):
             try:
