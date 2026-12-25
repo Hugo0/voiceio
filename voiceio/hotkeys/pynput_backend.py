@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import queue
 import sys
 import threading
 import time
@@ -11,6 +12,7 @@ from voiceio.backends import ProbeResult
 from voiceio.hotkeys import activity, x11_keys
 from voiceio.hotkeys.base import DEBOUNCE_SECS
 from voiceio.hotkeys.combo import normalize
+from voiceio.hotkeys.evdev import _accepts_at
 from voiceio.safelog import SystemProblem
 
 log = logging.getLogger(__name__)
@@ -26,13 +28,13 @@ _READY_TIMEOUT_SECS = 5.0
 _ALIVE_POLL_SECS = 0.05
 
 
-def _start_one_at_a_time(listener) -> None:
+def _start_one_at_a_time(listener) -> threading.Thread:
     """Start a pynput listener only once the one before it is ready.
 
     The lock stays held until this listener is ready or its thread has ended,
     however long that takes, so a slow layout read never overlaps the next
     listener's. The caller waits at most _READY_TIMEOUT_SECS; after that the
-    start goes on in the background.
+    start goes on in the background, on the thread returned.
     """
     def start() -> None:
         with TIS_LOCK:
@@ -45,6 +47,7 @@ def _start_one_at_a_time(listener) -> None:
     if starter.is_alive():
         log.warning("Pynput hotkey listener not ready after %.0fs, still starting",
                     _READY_TIMEOUT_SECS)
+    return starter
 
 
 def _wait_ready_or_ended(listener) -> None:
@@ -100,6 +103,47 @@ def _mac_listener(base: type) -> type:
     return MacListener
 
 
+def restart_dead_listeners() -> None:
+    """For the watchdog: macOS switches a listener off when it answers too
+    slowly, and pynput neither notices nor turns it back on."""
+    if sys.platform == "darwin":
+        for hotkey in list(PynputHotkey._started):
+            if hotkey.is_listening():
+                hotkey._told = False
+            else:
+                hotkey.restart()
+
+
+class _Handlers:
+    """Runs the hotkey's handlers in order on a thread of their own, with the
+    time the key moved. A start can take seconds (a cold microphone), and the
+    listener's callback has to return at once."""
+
+    def __init__(self, on_trigger: Callable[[], None], on_release: Callable[[], None] | None):
+        self._queue: queue.SimpleQueue = queue.SimpleQueue()
+        self._calls = {"press": on_trigger, "release": on_release}
+        self._thread = threading.Thread(target=self._loop, daemon=True, name="pynput-hotkey")
+        self._thread.start()
+
+    def put(self, edge: str, at: float) -> None:
+        self._queue.put((edge, at))
+
+    def _loop(self) -> None:
+        while (item := self._queue.get()) is not None:
+            edge, at = item
+            call = self._calls[edge]
+            try:
+                if call is not None:
+                    call(at=at) if _accepts_at(call) else call()
+            except Exception:
+                log.exception("Hotkey %s handler failed", edge)
+
+    def stop(self) -> None:
+        self._queue.put(None)
+        if self._thread is not threading.current_thread():
+            self._thread.join(timeout=1.0)
+
+
 # Keys that change no text and move no cursor (see activity.py).
 _HARMLESS = ("caps_lock", "media_play_pause", "media_volume_mute", "media_volume_down",
              "media_volume_up", "media_previous", "media_next", "media_eject")
@@ -113,7 +157,7 @@ class PynputHotkey:
     # knows all of voiceio's hotkeys, (target, groups of modifiers) each.
     _started: ClassVar[list[PynputHotkey]] = []
     _combo: tuple = (None, ())
-    _combo_name = ""
+    _told = False       # the user knows that this one can't listen
 
     def _report_key(self, key, pressed_mods: set, groups: dict) -> None:
         """Tell activity.py about a key the user pressed. macOS only: there
@@ -165,6 +209,7 @@ class PynputHotkey:
               on_release: Callable[[], None] | None = None) -> None:
         from pynput import keyboard
 
+        self._args = (combo, on_trigger, on_release)
         MOD_MAP = {
             "super": {keyboard.Key.cmd, keyboard.Key.cmd_l, keyboard.Key.cmd_r},
             "ctrl": {keyboard.Key.ctrl, keyboard.Key.ctrl_l, keyboard.Key.ctrl_r},
@@ -194,6 +239,7 @@ class PynputHotkey:
         down = [False]
         fired = [False]
         stopped = [False]
+        up_at = [0.0]
         pending: list[threading.Timer | None] = [None]
         lock = threading.RLock()
 
@@ -205,8 +251,7 @@ class PynputHotkey:
                 down[0] = False
                 if fired[0]:
                     fired[0] = False
-                    if on_release is not None:
-                        on_release()
+                    handlers.put("release", up_at[0])
 
         def on_press(key, injected=None):   # pynput before 1.8 does not say
             with lock:
@@ -236,7 +281,7 @@ class PynputHotkey:
             if now - last_trigger[0] >= DEBOUNCE_SECS:
                 last_trigger[0] = now
                 fired[0] = True
-                on_trigger()
+                handlers.put("press", now)
 
         def on_release_key(key):
             with lock:
@@ -249,6 +294,7 @@ class PynputHotkey:
                 if key in mod_keys:
                     pressed_mods.discard(key)
             if key == target_key and down[0] and pending[0] is None:
+                up_at[0] = time.monotonic()
                 pending[0] = threading.Timer(_AUTOREPEAT_SECS, released)
                 pending[0].daemon = True
                 pending[0].start()
@@ -262,17 +308,47 @@ class PynputHotkey:
                 down[0] = False
                 fired[0] = False
 
+        handlers = self._handlers = _Handlers(on_trigger, on_release)
         self._cancel_pending = cancel_pending
         listener = _mac_listener(keyboard.Listener) if mac else keyboard.Listener
         self._listener = listener(on_press=on_press, on_release=on_release_key)
         self._started.append(self)
         if sys.platform == "linux":
             x11_keys.follow(self, combo)
-        _start_one_at_a_time(self._listener)
+        self._starter = _start_one_at_a_time(self._listener)
         if getattr(self._listener, "refused", False):
             self.stop()
             raise SystemProblem(f"macOS doesn't let voiceio listen for {combo}. {MACOS_PERMISSION_HINT}")
         log.info("Pynput hotkey listener started")
+
+    def is_listening(self) -> bool:
+        """macOS: the listener runs, or is still starting, and macOS sends it keys."""
+        if self._starter.is_alive():
+            return True
+        if not self._listener.is_alive():
+            return False
+        if self._listener.tap is None:      # a pynput that makes it elsewhere
+            return True
+        from Quartz import CGEventTapIsEnabled
+        return bool(CGEventTapIsEnabled(self._listener.tap))
+
+    def restart(self) -> None:
+        if not self._told:
+            log.warning("The keyboard listener stopped, starting it again")
+        self.stop()
+        try:
+            self.start(*self._args)
+        except SystemProblem as e:
+            if not self._told:
+                self._told = True
+                log.error("%s", e)
+                from voiceio import feedback
+                feedback.notify("VoiceIO: your shortcut stopped working",
+                                "macOS doesn't let voiceio see the keyboard. Look in System Settings → "
+                                "Privacy & Security, under Accessibility and Input Monitoring.", urgent=True)
+        finally:
+            if self not in self._started:
+                self._started.append(self)      # so the next check tries again
 
     def stop(self) -> None:
         if self in self._started:
@@ -283,3 +359,4 @@ class PynputHotkey:
         cancel = getattr(self, "_cancel_pending", None)
         if cancel is not None:
             cancel()
+            self._handlers.stop()

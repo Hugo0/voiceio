@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import contextlib
 import enum
+import queue
 import sys
 import threading
+import time
 import types
 
 import pytest
@@ -164,3 +166,114 @@ def test_mac_words_name_the_keys(mac, monkeypatch, combo, keys):
 def test_an_unknown_key_says_so(mac, combo):
     with pytest.raises(SystemProblem, match="voiceio setup"):
         pynput_backend.PynputHotkey().start(combo, lambda: None)
+
+
+# ── a listener that keeps listening ──────────────────────────────────────
+
+def test_a_slow_start_does_not_hold_up_the_listener(mac):
+    """macOS switches off a listener whose callback is slow; the handler can
+    wait 10 s for a Bluetooth microphone."""
+    go, edges = threading.Event(), []
+
+    def press(at):
+        go.wait(5)
+        edges.append(("press", at))
+    hotkey = pynput_backend.PynputHotkey()
+    hotkey.start("alt_r", press, lambda at: edges.append(("release", at)))
+    began = time.monotonic()
+    _press(Key.alt_r)
+    returned = time.monotonic()
+    time.sleep(0.1)     # the release comes out of its autorepeat window
+    go.set()
+    hotkey._handlers._queue.put(None)
+    hotkey._handlers._thread.join(2)
+    assert returned - began < 1 and [edge for edge, _ in edges] == ["press", "release"]
+    assert all(began <= at <= returned for _, at in edges)      # when the key moved
+
+
+def test_a_handler_that_fails_does_not_end_the_shortcut(mac, monkeypatch):
+    monkeypatch.setattr(pynput_backend, "DEBOUNCE_SECS", 0)
+    monkeypatch.setattr(pynput_backend, "_AUTOREPEAT_SECS", 0.01)
+    calls = queue.SimpleQueue()
+
+    def fail():
+        calls.put(1)
+        raise ValueError
+    pynput_backend.PynputHotkey().start("alt_r", fail)
+    for _ in range(2):
+        _press(Key.alt_r)
+        assert calls.get(timeout=2)
+        time.sleep(0.05)
+
+
+@pytest.fixture
+def quartz(monkeypatch):
+    module = types.ModuleType("Quartz")
+    module.CGEventTapIsEnabled = lambda tap: tap.enabled
+    monkeypatch.setitem(sys.modules, "Quartz", module)
+    told = []
+    monkeypatch.setattr("voiceio.feedback.notify", lambda title, body, **k: told.append(title))
+    return told
+
+
+def test_a_listener_that_works_is_left_alone(mac, quartz):
+    pynput_backend.PynputHotkey().start("ctrl+alt+v", lambda: None)
+    pynput_backend.restart_dead_listeners()
+    assert len(Listener.made) == 1
+
+
+@pytest.mark.parametrize("how", ["switched off by macOS", "ended"])
+def test_a_dead_listener_is_restarted_and_fires_again(mac, quartz, how):
+    fired = threading.Event()
+    pynput_backend.PynputHotkey().start("ctrl+alt+v", fired.set)
+    first = Listener.made[0]
+    if how == "ended":
+        first.stop()
+        first.join(2)
+    else:
+        first.tap.enabled = False
+    pynput_backend.restart_dead_listeners()
+    assert len(Listener.made) == 2 and quartz == []
+    first.join(2)
+    assert not first.is_alive()
+    _press(Key.ctrl, Key.alt, KeyCode(9))
+    assert fired.wait(2)
+
+
+def test_a_listener_macos_keeps_refusing_is_told_once_and_retried(mac, quartz, monkeypatch):
+    pynput_backend.PynputHotkey().start("ctrl+alt+v", lambda: None)
+    Listener.made[0].tap.enabled = False
+    monkeypatch.setattr(Listener, "allowed", False)
+    for _ in range(3):
+        pynput_backend.restart_dead_listeners()
+    assert len(Listener.made) == 4 and quartz == ["VoiceIO: your shortcut stopped working"]
+    monkeypatch.setattr(Listener, "allowed", True)      # granted again
+    pynput_backend.restart_dead_listeners()
+    pynput_backend.restart_dead_listeners()
+    assert len(Listener.made) == 5 and len(pynput_backend.PynputHotkey._started) == 1
+
+
+def test_a_listener_still_starting_is_not_started_twice(mac, quartz):
+    hotkey = pynput_backend.PynputHotkey()
+    hotkey.start("ctrl+alt+v", lambda: None)
+    Listener.made[0].tap.enabled = False
+    hotkey._starter = threading.current_thread()
+    assert hotkey.is_listening()
+
+
+def test_the_watchdog_checks_the_listeners(mac, quartz):
+    from unittest.mock import MagicMock
+
+    from voiceio.config import Config
+    from voiceio.watchdog import Watchdog
+    pynput_backend.PynputHotkey().start("ctrl+alt+v", lambda: None)
+    Listener.made[0].tap.enabled = False
+    recorder = MagicMock()
+    recorder.stream_health.return_value = (True, "")
+    cfg = Config()
+    cfg.tray.enabled = False
+    Watchdog(cfg, decoder=MagicMock(), recorder=recorder, typers=MagicMock(), ibus=MagicMock(),
+             session=lambda: None, is_idle=lambda: True, is_recording=lambda: False,
+             on_decoder_failed=lambda: None, on_hotkey=lambda: None,
+             shutdown=threading.Event()).check()
+    assert len(Listener.made) == 2
