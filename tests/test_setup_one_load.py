@@ -53,7 +53,7 @@ def log(cfg_paths, monkeypatch):  # noqa: F811
     monkeypatch.setattr("voiceio.platform.check_system_deps", lambda: [])
     monkeypatch.setattr("voiceio.service.has_systemd", lambda: True)
     monkeypatch.setattr("voiceio.service.install_service", lambda: True)
-    monkeypatch.setattr("voiceio.service.restart_service", lambda: events.append(("daemon",)))
+    monkeypatch.setattr("voiceio.service.restart_service", lambda: events.append(("daemon",)) or True)
     return events
 
 

@@ -1,6 +1,7 @@
 """voiceio paste-last / copy-last: the last dictation, again."""
 from __future__ import annotations
 
+import queue
 import sys
 import threading
 from unittest.mock import MagicMock, patch
@@ -49,6 +50,31 @@ def test_paste_last_types_through_the_active_typer():
     vio.paste_last()
     assert vio.typed.wait(5)
     vio._typers.type_with_fallback.assert_called_once_with("hello again")
+
+
+@pytest.fixture
+def told(monkeypatch):
+    told = queue.SimpleQueue()
+    monkeypatch.setattr("voiceio.feedback.notify", lambda title, body, **k: told.put(title + ": " + body))
+    return told
+
+
+@pytest.mark.parametrize("enabled, says", [(True, "no dictation in the history"), (False, "history is off")])
+def test_paste_last_without_a_dictation_says_so(told, enabled, says):
+    vio = _make_app("wtype")
+    vio.cfg.history.enabled = enabled
+    vio.paste_last()
+    assert says in told.get(timeout=5)
+
+
+@pytest.mark.parametrize("copied, says", [(True, "Ctrl+V"), (False, "voiceio doctor")])
+def test_paste_last_that_fails_says_where_the_text_is(told, monkeypatch, copied, says):
+    _dictate("hello again")
+    vio = _make_app("wtype")
+    vio._typers.type_with_fallback.side_effect = OSError
+    monkeypatch.setattr("voiceio.clipboard_read.copy_text", lambda text: copied)
+    vio.paste_last()
+    assert says in told.get(timeout=5)
 
 
 def test_a_damaged_history_does_not_keep_an_untyped_text_from_being_pasted(monkeypatch):

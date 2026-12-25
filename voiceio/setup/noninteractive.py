@@ -235,7 +235,8 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
             _progress("shortcut", status="manual", hint="bind 'voiceio toggle' in your WM")
 
     # ── Autostart service ───────────────────────────────────────────────
-    autostart = False
+    autostart, started = False, True
+    then = {}       # what is left for the user to do
     if wants_service and system_error is None and not model_ready:
         # Neither started nor enabled: the daemon would fetch the model.
         _progress("service", status="not-started",
@@ -255,8 +256,10 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
             if not app_ok:
                 _progress("permissions", status="missing", app=repr(str(macos_launcher.APP)),
                           missing=repr(", ".join(p.name for p in st.missing) or st.problem))
+                then["then"] = repr("allow voiceio in System Settings, Privacy & Security; "
+                                    "then voiceio service restart")
         if autostart and not checks["is_windows"] and app_ok:
-            restart_service()
+            started = restart_service()
 
     if system_error is not None:
         reason, code = system_error
@@ -266,5 +269,9 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
         return _fail("service", "the background service isn't installed, so the shortcut does "
                      f"nothing: {first}voiceio service install", 8)
 
-    _progress("done", status="ok", hotkey=hotkey, config=str(CONFIG_PATH))
+    if not started:
+        return _fail("service", "the background service is installed but did not start, so the "
+                     "shortcut does nothing; `voiceio doctor` shows why", 8)
+
+    _progress("done", status="ok", hotkey=hotkey, config=str(CONFIG_PATH), **then)
     return 0

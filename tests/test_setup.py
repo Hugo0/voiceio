@@ -237,6 +237,16 @@ def test_noninteractive_defaults_no_tty(cfg_paths, monkeypatch, capsys):
     assert loaded.hotkey.backend == "evdev"   # from evdev_access
 
 
+@pytest.mark.parametrize("starts, code", [(True, 0), (False, 8)])
+def test_noninteractive_is_only_done_when_the_service_runs(cfg_paths, monkeypatch, capsys, starts, code):
+    _patch_noninteractive(monkeypatch)
+    monkeypatch.setattr("voiceio.service.has_systemd", lambda: True)
+    monkeypatch.setattr("voiceio.service.install_service", lambda: True)
+    monkeypatch.setattr("voiceio.service.restart_service", lambda: starts)
+    assert noninteractive.run_setup_noninteractive({}) == code
+    assert ("step=done status=ok" in capsys.readouterr().out) is starts
+
+
 def test_noninteractive_answers_applied(cfg_paths, monkeypatch):
     _patch_noninteractive(monkeypatch)
     code = noninteractive.run_setup_noninteractive({

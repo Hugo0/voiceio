@@ -316,6 +316,18 @@ def test_setup_defaults_without_the_tools_fails_and_says_why(
     assert cfg_paths.exists()       # the rest of setup is done
 
 
+def test_setup_defaults_says_what_is_left_to_allow(cfg_paths, monkeypatch, capsys):  # noqa: F811
+    _patch_noninteractive(monkeypatch)
+    monkeypatch.setattr(noninteractive, "_check_system", lambda: dict(_MAC_CHECKS))
+    monkeypatch.setattr(service, "install_service", lambda: True)
+    monkeypatch.setattr(macos_launcher, "lacks_tools", lambda: False)
+    monkeypatch.setattr(macos_launcher, "status", lambda: _app(accessibility=False))
+    monkeypatch.setattr(macos_launcher, "ask_permissions", lambda st: None)
+    assert noninteractive.run_setup_noninteractive({}) == 0
+    done = capsys.readouterr().out.splitlines()[-1]
+    assert "step=done status=ok" in done and "then voiceio service restart" in done
+
+
 def test_setup_defaults_without_a_service_needs_no_tools(
         cfg_paths, no_tools, monkeypatch, capsys):  # noqa: F811
     _patch_noninteractive(monkeypatch)

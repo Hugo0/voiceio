@@ -714,28 +714,29 @@ class VoiceIO:
         """Abandon the current dictation: type nothing, keep nothing (no
         history, no retained audio), no commit chime. Only the stop chime
         says the mic is off."""
-        undone = None
+        undone, recording = None, False
         with self._hotkey_lock:
             self._held = None
             sm, session = self._get_sm(), self._finalizing
             if sm.state is DaemonState.RECORDING:
+                recording = True
                 rid, session, undone = self._cancel_recording()
             elif sm.state is DaemonState.FINALIZING and session is not None:
                 if not session.mark_cancelled():
                     log.info("Cancel: the text is already out")
                     return
-                rid = self._cancel_output()
+                rid, undone = self._cancel_output(), self._to_undo()
             elif not self._streaming and sm.has_cancellable_batch:
                 rid = self._cancel_output()   # batch decode in flight
             else:
                 return
-        self._undo(rid, session, undone)
+        self._undo(rid, session, undone, recording=recording)
 
     def _undo(self, rid: int, session: StreamingSession | None,
-              undone: threading.Event | None) -> None:
+              undone: threading.Event | None, *, recording: bool = True) -> None:
         """The rest of a cancel: what may wait for the disk or a typer. Never
-        with _hotkey_lock held. `undone`: of a cancelled recording, which no
-        finalizer ends."""
+        with _hotkey_lock held. `recording`: it was cancelled before its stop,
+        so no finalizer ends it."""
         def take_back() -> None:
             try:
                 if session is not None:
@@ -744,10 +745,11 @@ class VoiceIO:
             except Exception:
                 log.exception("Cancel: cleanup failed (the dictation is dropped anyway)")
             finally:
-                if undone is not None:
-                    try:
+                try:
+                    if recording:
                         self._end_recording(rid)
-                    finally:
+                finally:
+                    if undone is not None:
                         undone.set()
         # A typer that hangs must not keep the thread that reads the keys.
         thread = threading.Thread(target=take_back, daemon=True, name="cancel")
@@ -760,9 +762,15 @@ class VoiceIO:
         else:
             thread.join(_CANCEL_WAIT_SECS)
 
-    # Of the cancelled recordings: set once the words they had typed are deleted.
+    # Of the cancelled dictations: set once the words they had typed are deleted.
     # Nothing else is typed before that, or the deletion would hit it.
     _undoing: tuple[threading.Event, ...] = ()
+
+    def _to_undo(self) -> threading.Event:
+        """Under _hotkey_lock."""
+        undone = threading.Event()
+        self._undoing = (*(e for e in self._undoing if not e.is_set()), undone)
+        return undone
 
     def _cancel_recording(self) -> tuple[int, StreamingSession | None, threading.Event]:
         """Under _hotkey_lock; the result is for _undo, after it."""
@@ -791,9 +799,7 @@ class VoiceIO:
             self._context_titles_map().pop(rid, None)
             self._idle_audio.touch()
         log.info("Recording cancelled")
-        undone = threading.Event()
-        self._undoing = (*(e for e in self._undoing if not e.is_set()), undone)
-        return rid, session, undone
+        return rid, session, self._to_undo()
 
     def _cancel_output(self) -> int:
         """The newest stop's finalizer: its output is suppressed (generation)
@@ -843,6 +849,10 @@ class VoiceIO:
         text = text or history.last_text()
         if not text:
             log.info("paste-last: no dictation in history")
+            from voiceio import feedback
+            feedback.notify("VoiceIO: nothing to type", "There is no dictation in the history."
+                            if self.cfg.history.enabled else
+                            "The history is off, so no dictation is kept.")
             return
         with self._hotkey_lock:
             if self._state != _State.IDLE:
@@ -897,7 +907,12 @@ class VoiceIO:
                         del self._untyped[key]
         except Exception:
             log.exception("paste-last failed")
-            self._copy_untyped(text)
+            if self._copy_untyped(text):
+                self._notify_in_clipboard()
+            else:
+                from voiceio import feedback
+                feedback.notify("VoiceIO: your text could not be typed",
+                                "`voiceio doctor` shows what is wrong.", urgent=True)
         finally:
             self._typing.release()
             self._typers.end(rid)
@@ -1923,14 +1938,16 @@ class VoiceIO:
             self._copy_untyped(text)
             return False
 
-    def _copy_untyped(self, text: str) -> None:
+    def _copy_untyped(self, text: str) -> bool:
         """No typer worked: leave the text where Ctrl+V finds it, unless the
         user keeps dictations off the clipboard (history has it either way)."""
         if self.cfg.output.copy_to_clipboard == "off":
-            return
+            return False
         from voiceio import clipboard_read
-        if clipboard_read.copy_text(text):
-            log.info("Copied the text that could not be typed to the clipboard")
+        if not clipboard_read.copy_text(text):
+            return False
+        log.info("Copied the text that could not be typed to the clipboard")
+        return True
 
     def _save_trace(self, session: StreamingSession, extra: dict, secs: float) -> None:
         from voiceio import retention

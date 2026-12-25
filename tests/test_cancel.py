@@ -151,6 +151,33 @@ def test_cancel_while_finalizing_keeps_nothing(tmp_path):
     assert not vio._cancelled
 
 
+def test_paste_last_waits_for_the_words_of_a_cancelled_finalizer(tmp_path):
+    """Else the deletion of those words would hit the pasted ones."""
+    vio = _make_app()
+    deleting, delete, pasted = threading.Event(), threading.Event(), threading.Event()
+    in_stop, release, events = threading.Event(), threading.Event(), []
+    session = MagicMock()
+    session.mark_cancelled.return_value = True
+    session.stop.side_effect = lambda audio, speech=None: (in_stop.set(), release.wait(5), "words")[2]
+    session.cancel.side_effect = lambda: events.append("deleted")
+    _finalizing(vio, tmp_path, session)
+    assert in_stop.wait(5)
+    vio._spool = MagicMock()
+    vio._spool.cancel.side_effect = lambda rid: (deleting.set(), delete.wait(5))
+    canceller = threading.Thread(target=vio.cancel)
+    canceller.start()
+    assert deleting.wait(5)
+    vio._typers.typer.name = "wtype"
+    vio._typers.type_with_fallback.side_effect = lambda text: (events.append("pasted"), pasted.set())
+    vio._untyped = {(0, 1): "an earlier text"}
+    vio.paste_last()
+    assert not pasted.wait(0.1)
+    delete.set()
+    assert pasted.wait(5) and events == ["deleted", "pasted"]
+    release.set()
+    canceller.join(5)
+
+
 def test_cancel_too_late_changes_nothing(tmp_path):
     vio = _make_app()
     in_stop, release = threading.Event(), threading.Event()
