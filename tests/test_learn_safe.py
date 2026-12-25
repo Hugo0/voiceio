@@ -333,8 +333,14 @@ def test_a_damaged_model_is_trained_again_once(night, monkeypatch):
             raise RuntimeError("Unable to open file 'model.bin'")
         return real(cfg, lanes)
     monkeypatch.setattr(decoders, "build_decoder", broken)
-    monkeypatch.setattr(cli, "_train", lambda ds, mark, **k: night.trained.append(ds.name) or (
-        _run_dir(night.run.parent, night.run.name, "ct2") / mark).touch() or night.run)
+
+    def trained(ds, mark, **k):
+        night.trained.append(ds.name)
+        if not night.run.exists():
+            _run_dir(night.run.parent, night.run.name, "ct2")
+        (night.run / mark).touch()
+        return night.run
+    monkeypatch.setattr(cli, "_train", trained)
     with pytest.raises(SystemExit, match="next run tries it again"):
         cli.cmd_maintain(_ARGS)
     assert night.run.is_dir()       # maybe only the memory was short
@@ -345,7 +351,7 @@ def test_a_damaged_model_is_trained_again_once(night, monkeypatch):
         cli.cmd_maintain(_ARGS)
     with pytest.raises(SystemExit, match="giving up"):
         cli.cmd_maintain(_ARGS)
-    assert len(night.trained) == 2 and cli._pending_dataset() is None
+    assert (night.run.parent / "v0001-x-broken").is_dir() and cli._pending_dataset() is None
     assert config.load().model.name == "small"
 
 

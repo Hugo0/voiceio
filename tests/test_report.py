@@ -195,6 +195,12 @@ def test_post_refuses_test_runs_and_mock_text(monkeypatch):
     assert not ok and "mock" in why
 
 
+@pytest.mark.parametrize("text", ["", "${PATH}", "%s%s%s", "/tmp/pp-fuzz/probe", "voiceio 1.0"])
+def test_post_sends_nothing_but_reports(monkeypatch, outside_pytest, text):
+    monkeypatch.setattr(report, "_urlopen", lambda *a, **k: pytest.fail("sent"))
+    assert report.post(text) == (False, "not posted: this is not a report")
+
+
 def test_post_success_reads_receipt(monkeypatch, outside_pytest):
     seen = []
 
@@ -203,10 +209,10 @@ def test_post_success_reads_receipt(monkeypatch, outside_pytest):
         return _Resp(json.dumps({"ok": True, "receipt": {"id": "r123"}}).encode())
 
     monkeypatch.setattr(report, "_urlopen", fake)
-    assert report.post("hello world") == (True, "r123")
+    assert report.post("voiceio 1.0 report\nhello world") == (True, "r123")
     url, timeout = seen[0]
     assert url.startswith(report.POST_URL + "?")
-    assert "text=hello+world" in url and "format=json" in url and "request_id=voiceio-" in url
+    assert "hello+world" in url and "format=json" in url and "request_id=voiceio-" in url
     assert timeout <= 10
 
 
@@ -214,13 +220,13 @@ def test_post_success_reads_receipt(monkeypatch, outside_pytest):
                                   b'{"ok": true}'])
 def test_post_bad_response_is_failure(monkeypatch, outside_pytest, body):
     monkeypatch.setattr(report, "_urlopen", lambda url, timeout: _Resp(body))
-    ok, why = report.post("x")
+    ok, why = report.post("voiceio 1.0 report\nx")
     assert not ok and why
 
 
 def test_post_network_error_never_raises(outside_pytest):
     # conftest refuses every connection: this is the offline path.
-    ok, why = report.post("x")
+    ok, why = report.post("voiceio 1.0 report\nx")
     assert not ok and "ConnectionRefused" in why
 
 
