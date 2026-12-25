@@ -54,6 +54,7 @@ class Language:
     months: frozenset[str] = frozenset()
     number_words: dict[str, int] = field(default_factory=dict)
     not_prefix: str = ""                       # "nechci" is "chci" with a not in it
+    not_inside: str = ""                       # a pattern: every "not" within a word, or in unspaced text
     capital_is_name: bool = True               # not in German, where every noun has one
 
     @functools.cached_property
@@ -173,8 +174,32 @@ LANGUAGES = {
     "mt": Language(negations=_words("mhux ma mhix mingħajr qatt")),
     "ru": Language(negations=_words("не нет никогда никто ничего без ни")),
     "uk": Language(negations=_words("не ні немає ніколи ніхто нічого без")),
-    "tr": Language(negations=_words("değil hayır yok asla hiç")),
+    # "istemiyorum" is "istiyorum" with a not in it, "gelme" is "gel".
+    "tr": Language(negations=_words("değil hayır yok asla hiç"),
+                   not_inside=r"m[ıiuü]yor|m[ae](?:d[ıi]|z|y[ıiae]|m[ıi]ş|mal|mel|s[ıi]n)|\w\wm[ae]\b"),
+    "zh": Language(not_inside="[不没沒别別未无無非勿莫]"),
+    "yue": Language(not_inside="[唔冇咪不没沒别別未无無非勿莫]"),
+    "ja": Language(not_inside="ない|なかっ|なく|なけれ|なきゃ|ません|ずに|せず|[無不非未]"),
+    "ko": Language(not_inside=r"않|못|없|아니[에야었]|아닙|아닌|지 ?마|말아|\b안(?=\s)"),
+    "th": Language(not_inside="ไม่|อย่า|มิได้"),
+    "ar": Language(not_inside=r"\b[وف]?(?:لا|لم|لن|ليس\w*|لست\w*|ما|مش|مو|غير|بدون)\b"),
+    "fa": Language(not_inside=r"\bن(?:می|ه\b|یست|خواه|باید|دار|کن|شد)|\bبدون\b"),
+    "he": Language(not_inside=r"\b[ושה]?(?:לא|אין|אל|בלי|אף)\b"),
+    "hi": Language(negations=_words("नहीं नही मत ना न बिना")),
+    "vi": Language(negations=_words("không chưa chẳng chả đừng")),
+    "id": Language(negations=_words("tidak bukan jangan belum tanpa nggak enggak")),
+    "ms": Language(negations=_words("tidak bukan jangan belum tanpa")),
+    "ca": Language(negations=_words("no mai res sense tampoc ningú")),
+    "gl": Language(negations=_words("non nunca ninguén nin")),
+    "af": Language(negations=_words("nie geen nooit niks niemand sonder")),
+    "is": Language(negations=_words("ekki aldrei enginn engin ekkert án nei")),
+    "mk": Language(negations=_words("не нема немам никогаш никој ништо без")),
+    "be": Language(negations=_words("не ня няма ніколі ніхто нічога без")),
 }
+# As good as the same in this.
+LANGUAGES["bs"] = LANGUAGES["hr"]
+LANGUAGES["sr"] = Language(negations=LANGUAGES["hr"].negations | _words(
+    "не није нисам ниси нисмо нисте нису немам нема нећу неће никад никада нико ништа без ни нити немој немојте"))
 
 
 def language_of(text: str, language: str) -> Language:
@@ -610,6 +635,10 @@ def _not_prefix_changed(said: list[str], wrote: list[str], prefix: str) -> bool:
         said[m.a + k] != wrote[m.b + k] for m in same.get_matching_blocks() for k in range(m.size))
 
 
+def _not_inside_changed(said: Iterable[str], wrote: Iterable[str], pattern: str) -> bool:
+    return len(re.findall(pattern, " ".join(said))) != len(re.findall(pattern, " ".join(wrote)))
+
+
 def _unknown_not_changed(said: str, was: list[str], now: list[str]) -> bool:
     """With the language left to "auto" and no table that fits the text: did
     any language's "not" come or go?"""
@@ -617,6 +646,10 @@ def _unknown_not_changed(said: str, was: list[str], now: list[str]) -> bool:
     if reads_as_english(said):
         return False
     if _not_prefix_changed(was, now, "ne"):
+        return True
+    turkish = re.search("[ğış]", said.lower())      # in other languages its endings are whole words
+    if any(_not_inside_changed(was, now, lang.not_inside) for lang in LANGUAGES.values()
+           if lang.not_inside and (turkish or lang is not LANGUAGES["tr"])):
         return True
     best = language_of(said, "auto")
     code = next(c for c, lang in LANGUAGES.items() if lang is best)
@@ -799,6 +832,8 @@ def _changed_facts(said: list[Token], wrote: list[Token], items: int, lang: Lang
         return "reversed"
 
     if lang.not_prefix and _not_prefix_changed(words, [t.word for t in wrote], lang.not_prefix):
+        return "negation"
+    if lang.not_inside and _not_inside_changed(words, [t.word for t in wrote], lang.not_inside):
         return "negation"
     was, now = _negations(said, lang), _negations(wrote, lang)
     must_stay = sum(not (_negation_may_go(words, i, cues) or _said_twice(said, i, i + 1, lang)) for i in was)

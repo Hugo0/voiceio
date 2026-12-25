@@ -333,3 +333,58 @@ def test_both_llm_paths_use_it(monkeypatch):
     cfg.postcorrect.enabled, cfg.postcorrect.mode = True, "ramble"
     assert PostCorrector(cfg).correct(said) == said
     assert LLMProcessor(LLMConfig(mode="ramble")).process(said) == said
+
+
+# ── languages that put the "not" inside a word, or leave no spaces ───────
+
+@pytest.mark.parametrize("mode", ["clean", "polish"])
+@pytest.mark.parametrize("language,said,wrote", [
+    ("tr", "Sözleşmeyi müşteriye göndermek istemiyorum.", "Sözleşmeyi müşteriye göndermek istiyorum."),
+    ("tr", "Lütfen bugün gelme.", "Lütfen bugün gel."),
+    ("tr", "Yarın toplantıya gelmeyeceğim.", "Yarın toplantıya geleceğim."),
+    ("tr", "Dün raporu bitirmedim.", "Dün raporu bitirdim."),
+    ("tr", "Bu böyle olmaz.", "Bu böyle olur."),
+    ("ja", "契約書を顧客に送りたくない。", "契約書を顧客に送りたい。"),
+    ("ja", "明日は行きません。", "明日は行きます。"),
+    ("ja", "昨日は食べなかった。", "昨日は食べた。"),
+    ("zh", "我不想把合同发给客户。", "我想把合同发给客户。"),
+    ("zh", "我昨天没去公司。", "我昨天去公司。"),
+    ("zh", "别把文件发给他。", "把文件发给他。"),
+    ("yue", "我唔想去公司。", "我想去公司。"),
+    ("ko", "저는 내일 회의에 안 가요.", "저는 내일 회의에 가요."),
+    ("ko", "계약서를 보내지 마세요.", "계약서를 보내세요."),
+    ("ko", "저는 계약서를 보내고 싶지 않아요.", "저는 계약서를 보내고 싶어요."),
+    ("ko", "시간이 없어요.", "시간이 있어요."),
+    ("th", "ฉันไม่อยากส่งสัญญาให้ลูกค้า", "ฉันอยากส่งสัญญาให้ลูกค้า"),
+    ("ar", "لا أريد إرسال العقد إلى العميل.", "أريد إرسال العقد إلى العميل."),
+    ("ar", "لم أرسل العقد أمس.", "أرسل العقد أمس."),
+    ("fa", "من نمی‌خواهم قرارداد را بفرستم.", "من می‌خواهم قرارداد را بفرستم."),
+    ("he", "אני לא רוצה לשלוח את החוזה.", "אני רוצה לשלוח את החוזה."),
+    ("hi", "मैं अनुबंध नहीं भेजना चाहता।", "मैं अनुबंध भेजना चाहता।"),
+    ("vi", "Tôi không muốn gửi hợp đồng cho khách hàng.", "Tôi muốn gửi hợp đồng cho khách hàng."),
+    ("id", "Saya tidak ingin mengirim kontrak itu.", "Saya ingin mengirim kontrak itu."),
+    ("ca", "No vull enviar el contracte al client.", "Vull enviar el contracte al client."),
+    ("is", "Ég vil ekki senda samninginn.", "Ég vil senda samninginn."),
+    ("sr", "Не желим да пошаљем уговор.", "Желим да пошаљем уговор."),
+])
+def test_a_lost_or_added_not_in_more_languages(language, said, wrote, mode):
+    assert check(said, wrote, mode, language) == "negation"
+    assert check(wrote, said, mode, language)
+    if language != "tr" or set("ğış") & set(said):      # "gelme" alone could be anything
+        assert check(said, wrote, mode, "auto")
+
+
+@pytest.mark.parametrize("mode", ["clean", "polish"])
+@pytest.mark.parametrize("language,said,wrote", [
+    ("tr", "Yarın yarın toplantıya gelmeyeceğim.", "Yarın toplantıya gelmeyeceğim."),
+    ("tr", "Sözleşmeyi göndermek istiyorum", "Sözleşmeyi göndermek istiyorum."),
+    ("ja", "明日は行きません", "明日は行きません。"),
+    ("zh", "我不想去", "我不想去。"),
+    ("zh", "我昨天没去公司 他去了", "我昨天没去公司，他去了。"),
+    ("ko", "저는 저는 내일 회의에 안 가요", "저는 내일 회의에 안 가요."),
+    ("ar", "أنا أنا لا أريد ذلك", "أنا لا أريد ذلك."),
+    ("vi", "Tôi tôi không muốn đi", "Tôi không muốn đi."),
+])
+def test_the_same_not_is_no_reason_to_refuse(language, said, wrote, mode):
+    assert not check(said, wrote, mode, language)
+    assert not check(said, wrote, mode, "auto")
