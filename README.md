@@ -23,7 +23,8 @@ curl -fsSL https://voiceio.dev/install.sh | sh
 - 🔒 **Yours.** Your voice is decoded on your computer. No account, no upload, no word limit. Works offline.
 - ✂️ **As polished as you like.** `voiceio polish` goes from your exact words, through no ums, to "at 3, no wait, 4" typed as "at 4". `voiceio style on` drops the full stop from a one-line chat message.
 - 🧠 **Learns you.** Turn on learning and it trains its speech model on your own voice while you are away. When the new one is at least as good, one command switches.
-- ⚡ **Fast without a GPU.** 18 seconds of speech, decoded in 1.4 s on a laptop CPU with Parakeet, the packages' default for English. Cohere Transcribe does it in 1.1 s.
+- ⚡ **Fast without a GPU.** 18 seconds of speech, decoded in 1.4 s on a laptop CPU with Parakeet, the packages' default for English. Cohere Transcribe does it in 1.1 s. The last word is there about a second after you stop (median 0.9 to 1.2 s with Parakeet on 4-CPU machines, sway and X11).
+- 🌍 **Not only English.** Parakeet for 24 more European languages, Cohere Transcribe for 14, Whisper for 100. Dates, abbreviations and the French space before "?" stay the way you'd write them.
 
 ## The numbers
 
@@ -47,7 +48,7 @@ Names and technical terms it got right: **50 of 68 out of the box, 63 of 68 with
 | **Runs on** | Linux (Wayland, X11); macOS, best effort | macOS, Windows, Linux (x86-64), iOS, Android | macOS, Windows, Linux (Wayland), iOS, Android | Linux |
 | **Speech is decoded** | on your computer | in the cloud | on your computer or in the cloud | on your computer |
 | **Open source** | yes, MIT | no | no | yes, GPL-3.0 |
-| **Price** | free | free with a weekly limit; Pro $15/month | free with local Whisper models; Pro $8.49/month | free |
+| **Price** | free | free with a weekly limit; Pro $15/month | free with local Whisper models, on Linux with any offline model; Pro $8.49/month | free |
 | **Words appear as you speak** | yes, inside the app | no, inserted when you stop | in its own window (Pro), pasted when you stop | yes, typed as you speak |
 | **Learns from you** | fine-tunes the model on your recordings, opt-in | adds words you correct to its dictionary | learns corrected words (Linux app) | not stated |
 | **Better at** | privacy, live preview on Linux, your own names and jargon | AI cleanup, one account on every device | AI formatting modes, choice of cloud models | being tiny: one Python file, nothing in the background |
@@ -118,6 +119,6 @@ Config: `~/.config/voiceio/config.toml` ([config.example.toml](https://github.co
 
 ## Docs
 
-[Models](https://github.com/Hugo0/voiceio/blob/main/docs/models.md) · [Learning](https://github.com/Hugo0/voiceio/blob/main/docs/learning.md) · [Commands](https://github.com/Hugo0/voiceio/blob/main/docs/commands.md) · [Your data](https://github.com/Hugo0/voiceio/blob/main/docs/data.md) · [Phone server](https://github.com/Hugo0/voiceio/blob/main/docs/phone.md) · [Linux](https://github.com/Hugo0/voiceio/blob/main/docs/linux.md) · [Contributing](https://github.com/Hugo0/voiceio/blob/main/CONTRIBUTING.md)
+[Models](https://github.com/Hugo0/voiceio/blob/main/docs/models.md) · [Learning](https://github.com/Hugo0/voiceio/blob/main/docs/learning.md) · [Commands](https://github.com/Hugo0/voiceio/blob/main/docs/commands.md) · [Voices](https://github.com/Hugo0/voiceio/blob/main/docs/speech.md) · [Your data](https://github.com/Hugo0/voiceio/blob/main/docs/data.md) · [Phone server](https://github.com/Hugo0/voiceio/blob/main/docs/phone.md) · [Linux](https://github.com/Hugo0/voiceio/blob/main/docs/linux.md) · [Contributing](https://github.com/Hugo0/voiceio/blob/main/CONTRIBUTING.md)
 
 Questions and bugs: [GitHub issues](https://github.com/Hugo0/voiceio/issues). If voiceio saves you typing, [give it a star](https://github.com/Hugo0/voiceio): it helps others find it.

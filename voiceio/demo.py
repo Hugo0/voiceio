@@ -66,7 +66,7 @@ def run_demo() -> None:
     print(f"  {DIM}voiceio turns your speech into text at your cursor.{RESET}")
     print(f"  {DIM}Let's try it — say a sentence into your microphone.{RESET}\n")
 
-    with Spinner("Loading Whisper model...") as sp:
+    with Spinner("Loading the speech model...") as sp:
         model = _get_or_load_model(cfg.model.name)
         sp.ok("Model loaded")
 
@@ -160,7 +160,7 @@ def run_demo() -> None:
 
     print(f"\n  {BOLD}CLI commands:{RESET}")
     cli_commands = [
-        ("voiceio", "start the daemon"),
+        ("voiceio run", "start dictation by hand"),
         ("voiceio setup", "interactive setup wizard"),
         ("voiceio doctor", "system health check"),
         ("voiceio doctor --live", "mic + transcription test"),
@@ -194,5 +194,5 @@ def run_demo() -> None:
         print(f"  Run {BOLD}voiceio vocab suggest{RESET} to find names it keeps mishearing.")
     else:
         print(f"\n  {DIM}After a few dictations, run {BOLD}voiceio vocab suggest{RESET}{DIM} to")
-        print(f"  find and fix recurring Whisper mistakes.{RESET}")
+        print(f"  find and fix words it keeps mishearing.{RESET}")
     print(f"{GREEN}{'━' * 50}{RESET}\n")
