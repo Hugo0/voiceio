@@ -296,6 +296,8 @@ class StreamingSession:
         # a longer tail — a starvation spiral. Require at least as much NEW
         # audio as the last decode took before starting another interim.
         self._last_decode_end = 0     # samples covered by the last decode
+        self._any_words = False       # an interim found some
+        self._wordless_end = 0        # samples covered by the last interim, if none did
         self._shown_samples = 0       # samples covered by the interim text on screen
         self._last_decode_secs = 0.0  # how long that decode took
         # Raw (pre-pipeline) text + confidence of the final pass, for history
@@ -316,6 +318,12 @@ class StreamingSession:
     def interim_text(self) -> str:
         """Best-so-far text (post-pipeline). Safe to read while finalizing."""
         return self._display.latest or self._display.text
+
+    @property
+    def wordless_secs(self) -> float:
+        """How much of the recording was decoded without finding one word; 0
+        once a word was found (failed decodes don't count)."""
+        return self._wordless_end / self._sample_rate
 
     def set_is_current(self, is_current: Callable[[], bool]) -> None:
         """Install the output-ownership gate (see __init__).
@@ -922,6 +930,8 @@ class StreamingSession:
             raw = self._join(audio, self._frozen_samples, self._frozen_raw, tail_text, final)
         else:
             raw = _join_text(self._frozen_raw, tail_text)
+            self._any_words = self._any_words or bool(raw.strip())
+            self._wordless_end = 0 if self._any_words else len(audio)
 
         # A slow interim decode can complete AFTER the user pressed stop
         # (observed: 29s under CPU contention). Applying it would overwrite

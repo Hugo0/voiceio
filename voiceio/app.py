@@ -89,6 +89,8 @@ _MIC_QUIET_SECS = 2.0
 _MIC_RETRY_SECS = 3.0
 _MIC_GONE_SECS = 120.0
 _MIC_ALERT_EVERY_SECS = 60.0
+# A recording without one word for this long was started by accident.
+_NO_WORDS_SECS = 120.0
 
 # How long a finished dictation may wait for it.
 _APP_LOOKUP_SECS = 1.0
@@ -875,6 +877,12 @@ class VoiceIO:
                     gone_at = None
                     from voiceio import feedback
                     feedback.notify("VoiceIO: the microphone is back", "The recording goes on.")
+                if self._nobody_dictates():
+                    log.info("Auto-stopping: no words so far")
+                    from voiceio import feedback
+                    feedback.notify("VoiceIO stopped recording", "Nobody said anything.")
+                    self._request_stop(rid)
+                    return
                 continue
             if gone_at is None:
                 gone_at = now
@@ -892,6 +900,15 @@ class VoiceIO:
             except Exception as e:  # noqa: BLE001 — still gone
                 log.debug("Mic reopen failed (%s)", type(e).__name__)
             tried_at = time.monotonic()
+
+    def _nobody_dictates(self) -> bool:
+        """A hotkey left on in a room with some noise. Neither the voice
+        detector alone (it misses quiet speakers) nor the decoder alone may
+        say so; without drafts (batch) nothing does."""
+        limit, session = self.cfg.audio.auto_stop_no_speech_secs, self._session
+        return (limit > 0 and session is not None
+                and session.wordless_secs >= max(_NO_WORDS_SECS, limit)
+                and not self.recorder.speech_spans().heard)
 
     def _tell_missing(self) -> None:
         """After a stop: part of the recording never arrived. When nothing did,

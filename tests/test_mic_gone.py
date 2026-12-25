@@ -130,3 +130,41 @@ def test_the_end_says_how_much_is_missing(told):
     vio._request_stop()
     _wait(lambda: not vio._output_pending())
     assert told == ["VoiceIO: about 6 s of your dictation are missing"]
+
+
+# ── A hotkey left on ────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("wordless,heard,setting,stops", [
+    (125, False, 20.0, True), (110, False, 20.0, False), (125, True, 20.0, False),
+    (0, False, 20.0, False), (125, False, 0.0, False), (125, False, 300.0, False),
+])
+def test_a_recording_without_a_word_ends(told, wordless, heard, setting, stops):
+    vio, _, _ = _make_vio()
+    vio.cfg.audio.auto_stop_no_speech_secs = setting
+    _Mic(vio, fails=0)
+    vio.recorder.speech_spans = lambda: MagicMock(heard=heard)
+    vio.on_hotkey()
+    vio._session = MagicMock(wordless_secs=wordless)
+    if stops:
+        _wait(lambda: vio._state is not DaemonState.RECORDING)
+        assert told == ["VoiceIO stopped recording"]
+    else:
+        time.sleep(0.05)
+        assert vio._state is DaemonState.RECORDING and told == []
+        vio.cancel()
+
+
+def test_the_session_knows_how_long_no_word_was_found():
+    from fakes import FakeDecoder
+
+    from voiceio.streaming import StreamingSession
+    dec = FakeDecoder()
+    rec = MagicMock(sample_rate=SR)
+    s = StreamingSession(dec, MagicMock(), rec, generation=1)
+    for secs, text, wordless in ((2, "", 2), (4, OSError("died"), 2), (6, "", 6),
+                                 (8, "a word", 0), (10, "", 0)):
+        rec.get_audio_so_far.return_value = np.full(secs * SR, 0.01, np.float32)
+        dec.transcribe.side_effect = [text]
+        s._last_decode_secs = 0
+        s._transcribe_and_apply()
+        assert s.wordless_secs == wordless
