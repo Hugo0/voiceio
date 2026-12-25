@@ -176,9 +176,10 @@ def test_an_unknown_key_says_so(mac, combo):
 def test_a_slow_start_does_not_hold_up_the_listener(mac):
     """macOS switches off a listener whose callback is slow; the handler can
     wait 10 s for a Bluetooth microphone."""
-    go, edges = threading.Event(), []
+    held, go, edges = threading.Event(), threading.Event(), []
 
     def press(at):
+        held.set()
         go.wait(5)
         edges.append(("press", at))
     hotkey = pynput_backend.PynputHotkey()
@@ -186,7 +187,10 @@ def test_a_slow_start_does_not_hold_up_the_listener(mac):
     began = time.monotonic()
     _press(Key.alt_r)
     returned = time.monotonic()
-    time.sleep(0.1)     # the release comes out of its autorepeat window
+    assert held.wait(5)
+    end = time.monotonic() + 5      # the release comes out of its autorepeat window
+    while hotkey._handlers._queue.empty() and time.monotonic() < end:
+        time.sleep(0.005)
     go.set()
     hotkey._handlers._queue.put(None)
     hotkey._handlers._thread.join(2)
@@ -197,16 +201,15 @@ def test_a_slow_start_does_not_hold_up_the_listener(mac):
 def test_a_handler_that_fails_does_not_end_the_shortcut(mac, monkeypatch):
     monkeypatch.setattr(pynput_backend, "DEBOUNCE_SECS", 0)
     monkeypatch.setattr(pynput_backend, "_AUTOREPEAT_SECS", 0.01)
-    calls = queue.SimpleQueue()
+    calls, ups = queue.SimpleQueue(), queue.SimpleQueue()
 
     def fail():
         calls.put(1)
         raise ValueError
-    pynput_backend.PynputHotkey().start("alt_r", fail)
+    pynput_backend.PynputHotkey().start("alt_r", fail, lambda: ups.put(1))
     for _ in range(2):
         _press(Key.alt_r)
-        assert calls.get(timeout=2)
-        time.sleep(0.05)
+        assert calls.get(timeout=5) and ups.get(timeout=5)
 
 
 @pytest.fixture
@@ -231,15 +234,21 @@ def test_voiceios_own_typing_neither_lets_go_nor_presses(mac, quartz, monkeypatc
     def event(kind, key, mark=0):
         Listener.made[0]._handle_message(None, kind, {"key": key, "mark": mark}, None, True)
         time.sleep(0.03)
+
+    def heard(expected):
+        end = time.monotonic() + 5
+        while len(edges) < len(expected) and time.monotonic() < end:
+            time.sleep(0.005)
+        return edges == expected
     for key in (Key.ctrl, Key.alt):
         event("down", key)
     event("down", KeyCode(9), OURS)
-    assert edges == []
+    assert heard([])
     event("down", KeyCode(9))
     event("up", KeyCode(9), OURS)       # a dictated "v" while the V is held
-    assert edges == ["press"]
+    assert heard(["press"])
     event("up", KeyCode(9))
-    assert edges == ["press", "release"]
+    assert heard(["press", "release"])
 
 
 def test_a_listener_restarted_while_the_key_is_held_lets_go(mac, quartz):
