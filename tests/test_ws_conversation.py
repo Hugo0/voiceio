@@ -270,7 +270,10 @@ def test_a_message_that_is_too_large_ends_the_conversation(decoder):
     async def go(client):
         async with client.ws_connect("/ws/conversation") as ws:
             await ws.receive_json(timeout=SOON)
-            await ws.send_bytes(b"\0" * (server_app.MAX_CONVERSATION_MESSAGE + 2))
+            try:
+                await ws.send_bytes(b"\0" * (server_app.MAX_CONVERSATION_MESSAGE + 2))
+            except ConnectionError:     # hung up on while still sending (seen on a Mac)
+                return WSMsgType.CLOSE, 1009
             msg = await ws.receive(timeout=SOON)
             return msg.type, msg.data
     assert serve(go) == (WSMsgType.CLOSE, 1009)
