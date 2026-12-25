@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import logging
+import sys
 
 from voiceio.backends import ProbeResult
+from voiceio.typers import macos_keys
 from voiceio.typers.base import KeystrokeTyper
 
 log = logging.getLogger(__name__)
@@ -32,7 +34,6 @@ class PynputTyper(KeystrokeTyper):
                                fix_hint=desktop_dep_hint("pynput"))
 
         import os
-        import sys
         session = os.environ.get("XDG_SESSION_TYPE", "")
         if session == "wayland":
             return ProbeResult(ok=False, reason="pynput typing does not work on Wayland")
@@ -45,10 +46,19 @@ class PynputTyper(KeystrokeTyper):
 
         return ProbeResult(ok=True)
 
+    # On macOS not through pynput's Controller: it reads the keyboard layout
+    # once, outside TIS_LOCK, and types by key code from then on.
+
     def _type(self, text: str) -> None:
+        if sys.platform == "darwin":
+            macos_keys.type_text(text)
+            return
         self._get_controller().type(text)
 
     def _delete(self, n: int) -> None:
+        if sys.platform == "darwin":
+            macos_keys.backspace(n)
+            return
         from pynput.keyboard import Key
         kb = self._get_controller()
         for _ in range(n):

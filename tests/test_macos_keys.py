@@ -27,6 +27,7 @@ class FakeQuartz(types.ModuleType):
         super().__init__("Quartz")
         self.posted: list[tuple[int, bool, int]] = []
         self.taps: list[int] = []
+        self.typed: list[str | None] = []
 
     def CGEventSourceCreate(self, state):
         return ("source", state)
@@ -37,7 +38,12 @@ class FakeQuartz(types.ModuleType):
     def CGEventSetFlags(self, event, flags):
         event["flags"] = flags
 
+    def CGEventKeyboardSetUnicodeString(self, event, length, string):
+        units = string.encode("utf-16-le")[:2 * length]
+        event["char"] = units.decode("utf-16-le", "replace")
+
     def CGEventPost(self, tap, event):
+        self.typed.append(event.get("char"))
         self.taps.append(tap)
         self.posted.append((event["key"], event["down"], event["flags"]))
 
@@ -132,6 +138,48 @@ def test_backspace_posts_n_presses_with_no_flags(quartz, layout):
     macos_keys.backspace(3)
     assert quartz.posted == [(51, True, 0), (51, False, 0)] * 3
     assert fake.reads == []               # the same key on every layout
+
+
+GERMAN = {(0, 16): "z", (0, 6): "y", (0, 14): "e", (0, 1): "s"}
+
+
+def _type(monkeypatch, *texts):
+    from voiceio.typers.pynput_type import PynputTyper
+    monkeypatch.setattr(sys, "platform", "darwin")
+    typer = PynputTyper()
+    for text in texts:
+        typer.type_text(text)
+    return typer
+
+
+def test_typing_sends_the_characters_themselves(monkeypatch, quartz, layout):
+    layout({(0, 14): "e", (0, 49): " "})
+    _type(monkeypatch, "e É😀 \n")
+    assert quartz.typed[::2] == ["e", " ", "É", "😀", " ", None]
+    assert [p[0] for p in quartz.posted[::2]] == [14, 49, 0, 0, 49, 36]
+    assert {flags for _, _, flags in quartz.posted} == {0}
+
+
+def test_a_layout_picked_between_dictations_does_not_change_the_words(monkeypatch, quartz, layout):
+    layout({(0, 6): "z", (0, 16): "y", (0, 14): "e", (0, 1): "s"})
+    typer = _type(monkeypatch, "yes")
+    fake = layout(GERMAN)
+    typer.type_text("yes")
+    assert "".join(quartz.typed[::2]) == "yesyes"
+    assert [p[0] for p in quartz.posted[::2]] == [16, 14, 1, 6, 14, 1]
+    assert fake.reads == [True]         # under TIS_LOCK
+
+
+def test_typing_goes_on_while_the_layout_is_busy(monkeypatch, quartz, layout):
+    monkeypatch.setattr(macos_keys, "_LAYOUT_WAIT_SECS", 0.05)
+    with pynput_backend.TIS_LOCK:
+        _type(monkeypatch, "yes")
+    assert "".join(quartz.typed[::2]) == "yes"
+
+
+def test_the_mac_typer_deletes_by_key(monkeypatch, quartz, layout):
+    _type(monkeypatch).delete_chars(2)
+    assert quartz.posted == [(51, True, 0), (51, False, 0)] * 2
 
 
 def test_clipboard_typer_pastes_and_deletes_without_osascript(monkeypatch, quartz, layout):

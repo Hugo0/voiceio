@@ -7,27 +7,33 @@ pynput are imported inside the functions: they exist only on macOS.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 
 log = logging.getLogger(__name__)
 
 _KEY_V = 9               # V on ANSI QWERTY
 _KEY_BACKSPACE = 51      # the same key on every layout
+_CONTROL_KEYS = {"\n": 36, "\r": 36, "\t": 48}     # Return and Tab
 _COMMAND = 1             # cmdKey >> 8, the Command modifier as UCKeyTranslate takes it
 _LAYOUT_WAIT_SECS = 1.0
 
 
-def _tap(keycode: int, command: bool, count: int = 1) -> None:
-    """Press and release ``keycode`` ``count`` times. The flags are set
+def _tap(keys: Iterable[tuple[int, str]], command: bool = False) -> None:
+    """Press and release keys in turn: a key code and the character it is to
+    type, "" for whatever the key does. The flags are set
     explicitly: a modifier physically held (the hold-to-talk Option key) would
     otherwise turn Cmd+V into Opt+Cmd+V and Backspace into delete-word."""
     import Quartz
 
     source = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
     flags = Quartz.kCGEventFlagMaskCommand if command else 0
-    for _ in range(count):
+    for keycode, char in keys:
         for down in (True, False):
             event = Quartz.CGEventCreateKeyboardEvent(source, keycode, down)
             Quartz.CGEventSetFlags(event, flags)
+            if char:    # its length counts UTF-16 units: two for an emoji
+                Quartz.CGEventKeyboardSetUnicodeString(
+                    event, len(char.encode("utf-16-le")) // 2, char)
             Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
 
 
@@ -77,8 +83,17 @@ def key_code(char: str) -> int | None:
 
 
 def paste() -> None:
-    _tap(_command_v_key(), command=True)
+    _tap([(_command_v_key(), "")], command=True)
 
 
 def backspace(n: int) -> None:
-    _tap(_KEY_BACKSPACE, command=False, count=n)
+    _tap([(_KEY_BACKSPACE, "")] * n)
+
+
+def type_text(text: str) -> None:
+    """Every event carries its character, so a layout picked in between can't
+    turn it into another one. Its key code is right too where the layout has
+    the character on a plain key: some apps (virtual machines) go by that."""
+    codes = _key_codes()
+    _tap((_CONTROL_KEYS[char], "") if char in _CONTROL_KEYS else (codes.get(char, 0), char)
+         for char in text)
