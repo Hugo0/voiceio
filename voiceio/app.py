@@ -457,7 +457,7 @@ class VoiceIO:
         self._spool = Spool()
         self._kept: list[Path] = []     # decode failed: decoded again by _retry_failed
         self._untyped = {}
-        self._password_rids = set()
+        self._password_rids, self._pasted = set(), set()
         self._tts_hotkey = None
         if cfg.tts.enabled:
             from voiceio.tts import select as tts_select
@@ -819,6 +819,8 @@ class VoiceIO:
     # it is the "last" one then.
     _untyped: dict[tuple[float, int], str] = {}
     _untyped_at = 0.0
+    # What paste-last typed of them: a recovery that brings all of it says so.
+    _pasted: set[tuple[float, int]] = set()
     # The last one, if a password field refused it: perhaps a password, so
     # never typed together with others. Until the next dictation.
     _refused: str = ""
@@ -835,15 +837,16 @@ class VoiceIO:
         """Type the last dictation again (`voiceio paste-last`), or all that
         were not typed: the last one now, not when its turn comes."""
         from voiceio import history
-        last = history.last_text()
+        with self._hotkey_lock:
+            untyped = {} if self._refused else dict(self._untyped)
+            text = self._refused or "\n\n".join(untyped[k] for k in sorted(untyped))
+        text = text or history.last_text()
+        if not text:
+            log.info("paste-last: no dictation in history")
+            return
         with self._hotkey_lock:
             if self._state != _State.IDLE:
                 log.info("paste-last: ignored while dictating")
-                return
-            untyped = {} if self._refused else dict(self._untyped)
-            text = self._refused or "\n\n".join(untyped[k] for k in sorted(untyped)) or last
-            if not text:
-                log.info("paste-last: no dictation in history")
                 return
             self._output_thread(self._type_again, text, untyped)
 
@@ -867,7 +870,7 @@ class VoiceIO:
                 self._notify_refused()
                 return
             paste = self._typers.clipboard_fallback() if ibus and field != "focused" else None
-            if self._away_why[0]:       # the field took a while to answer
+            if self._away():    # again: the field took a while to answer
                 log.info("paste-last: ignored, the session was locked or left meanwhile")
                 return
             if field == "focused":
@@ -888,6 +891,7 @@ class VoiceIO:
                     self._refused = ""
                 if untyped:
                     self._withheld = False
+                    self._pasted.update(untyped)
                 for key, typed in untyped.items():
                     if self._untyped.get(key) == typed:     # else: recovered in full since
                         del self._untyped[key]
@@ -2065,8 +2069,9 @@ class VoiceIO:
                 history.append(text, raw=result.raw, duration=took,
                                extra={"recovered": True}, cfg=self.cfg.history)
                 texts.append(text)
-                self._keep_untyped(spool.spoken(path), text)
-                typed = typed or spool.was_typed(path)
+                spoken = spool.spoken(path)
+                self._keep_untyped(spoken, text)
+                typed = typed or spool.was_typed(path) or spoken in self._pasted
                 secs += took
             else:
                 empty += took

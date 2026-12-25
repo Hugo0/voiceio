@@ -315,6 +315,18 @@ def test_after_a_typed_draft_the_recovery_says_so(monkeypatch, tmp_path):
     assert "recovered" in told[-1] and "typed already" not in told[-1]
 
 
+def test_after_a_pasted_draft_the_recovery_says_so(monkeypatch, tmp_path):
+    r, told = _spooled(monkeypatch, tmp_path, True, "hello", fails=True, decode_failed=True)
+    (key,) = r.vio._untyped
+    r.vio._typers.typer = MagicMock(refused=False, unfinished=False, in_clipboard=False)
+    r.vio._typers.type_with_fallback = lambda text: None
+    r.vio._type_again("hello", dict(r.vio._untyped))
+    assert not r.vio._untyped and r.vio._pasted == {key}
+    r.vio.engine.transcribe = lambda *a, **k: Transcript("hello there", "raw")
+    _retry(r.vio)
+    assert list(r.vio._untyped.values()) == ["hello there"] and "The first part was typed already." in told[-1]
+
+
 @pytest.mark.parametrize("at", ["focus", "refused", "seen"])
 def test_a_failed_decode_for_a_password_field_keeps_nothing(monkeypatch, tmp_path, streaming, at):
     told = []

@@ -12,6 +12,7 @@ import re
 import subprocess
 import threading
 import time
+import unicodedata
 from typing import TYPE_CHECKING, Callable
 
 import numpy as np
@@ -20,7 +21,7 @@ from voiceio.audio_source import SpeechSpans, speech_of
 from voiceio.core.decoders.base import Bias, DecodeResult, transcribe_timeout
 from voiceio.core.decoders.catalog import runtime_of
 from voiceio.privacy import describe_transcript
-from voiceio.display import TypedText, _word_match_len
+from voiceio.display import TypedText
 from voiceio.typers.base import StreamingTyper, describe_error
 
 if TYPE_CHECKING:
@@ -171,6 +172,12 @@ class _Across:
     def __init__(self) -> None:
         self.text: str | None = None    # None: the decode failed
         self.done = threading.Event()
+
+
+def _letters(text: str) -> str:
+    """To compare two texts: no case, punctuation or spaces (which Chinese,
+    Japanese and Thai don't have)."""
+    return "".join(c for c in text.casefold() if unicodedata.category(c)[0] in "LMN")
 
 
 # stop() called without a snapshot: read the recorder once, at the stop.
@@ -996,9 +1003,9 @@ class StreamingSession:
         how many samples were understood by it and the freezes. One that says
         something else than the frozen text is the poorer of the two."""
         with self._pipeline_lock:
-            frozen = self._pipeline(self._frozen_raw).text.split() if self._frozen_raw else []
-        draft = self.interim_text.split()
-        if _word_match_len(frozen, draft) < len(frozen):
+            frozen = _letters(self._pipeline(self._frozen_raw).text) if self._frozen_raw else ""
+        draft = _letters(self.interim_text)
+        if not draft.startswith(frozen):
             return False, self._frozen_samples
         return (len(draft) > len(frozen) and self._shown_samples > self._frozen_samples,
                 max(self._shown_samples, self._frozen_samples))

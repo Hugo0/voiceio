@@ -185,7 +185,7 @@ def test_paste_last_looks_again_after_asking_the_field(rig, seat):  # noqa: F811
     vio, _, _, _ = rig
 
     def field():
-        vio._away_why = ("locked", time.monotonic())
+        seat.why = "locked"         # nobody else asks meanwhile
         return "focused"
     vio._typers.typer = typer = MagicMock(claimed_field=field, refused=False, unfinished=False)
     typer.name = "ibus"

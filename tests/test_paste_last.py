@@ -51,6 +51,15 @@ def test_paste_last_types_through_the_active_typer():
     vio._typers.type_with_fallback.assert_called_once_with("hello again")
 
 
+def test_a_damaged_history_does_not_keep_an_untyped_text_from_being_pasted(monkeypatch):
+    vio = _make_app("wtype")
+    vio._untyped[0, 1] = "hello again"
+    monkeypatch.setattr(history, "last_text", lambda: b"\xff".decode())
+    vio._typers.type_with_fallback.side_effect = lambda text: vio.typed.set()
+    vio.paste_last()
+    assert vio.typed.wait(5)
+
+
 def test_paste_last_with_ibus_pastes_from_the_clipboard():
     """Idle, voiceio's IBus engine holds no input source to commit through."""
     _dictate("hello again")

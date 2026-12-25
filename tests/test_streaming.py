@@ -1768,12 +1768,14 @@ def test_a_typer_that_fails_is_replaced_after_this_dictation(monkeypatch):
     ("One too three four", "One two three.", True),
     ("one two, three four", "one two, three four", False),
     ("One two three", "One two three.", False),     # nothing more was understood
+    ("明天开会带上文件", "明天开会带上文件", False),
+    ("明天去", "明天开会。", True),
 ])
 def test_a_draft_replaces_the_frozen_text_only_to_go_on(draft, typed, lost):
     screen = _Windows()
     s, stop = _empty_final(screen, spoken=2)
     s._process_and_display(draft, np.zeros(2 * 16000, np.float32), final=False)
-    s._frozen_raw, s._frozen_samples = "One two three.", 16000
+    s._frozen_raw, s._frozen_samples = "One two three." if draft.isascii() else "明天开会。", 16000
     assert stop() == typed == screen.windows["A"]
     assert (s.final_latency.get("decode_failed") is True) is lost
 
