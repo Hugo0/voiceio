@@ -101,6 +101,8 @@ _NO_WORDS_SECS = 120.0
 
 # How long a finished dictation may wait for it.
 _APP_LOOKUP_SECS = 1.0
+# How long texts that were not typed are what paste-last types.
+_UNTYPED_SECS = 600.0
 # How long a cancel may wait for the typer to take back what it showed.
 _CANCEL_WAIT_SECS = 0.25
 
@@ -795,7 +797,10 @@ class VoiceIO:
     # Texts that did not (all) reach the app, by when they were spoken (see
     # spool.spoken), until paste-last typed them: the notification promises
     # that. In memory only; the history file may not have them (off, disk full).
+    # Some time after the last one, a dictation that is typed takes their place:
+    # it is the "last" one then.
     _untyped: dict[tuple[float, int], str] = {}
+    _untyped_at = 0.0
     # The last one, if a password field refused it: perhaps a password, so
     # never typed together with others. Until the next dictation.
     _refused: str = ""
@@ -806,6 +811,7 @@ class VoiceIO:
         with self._hotkey_lock:
             self._refused = ""
             self._untyped[spoken] = text
+            self._untyped_at = time.monotonic()
 
     def paste_last(self) -> None:
         """Type the last dictation again (`voiceio paste-last`), or all that
@@ -1767,6 +1773,12 @@ class VoiceIO:
                         log.info("Dictation refused by a password field: not kept")
                         return
                     self._keep_untyped((math.inf, rid), text)
+                else:
+                    if getattr(self._typers.typer, "in_clipboard", False) is True:
+                        self._notify_in_clipboard()
+                    with self._hotkey_lock:
+                        if not self._withheld and time.monotonic() - self._untyped_at > _UNTYPED_SECS:
+                            self._untyped.clear()
                 if typed:
                     if is_last:   # else the next text is about to be pasted
                         self._copy_result_async(text)
@@ -1948,6 +1960,11 @@ class VoiceIO:
                             "It is saved — `voiceio paste-last` types it.", urgent=True)
         except Exception:  # noqa: BLE001
             log.debug("delivery-failed notification failed", exc_info=True)
+
+    def _notify_in_clipboard(self) -> None:
+        from voiceio import feedback
+        feedback.notify("VoiceIO: paste your dictation",
+                        "It is in the clipboard: Ctrl+V, in a terminal Ctrl+Shift+V.")
 
     def _notify_overtaken(self) -> None:
         from voiceio import feedback

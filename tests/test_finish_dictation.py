@@ -148,6 +148,26 @@ def test_text_that_could_not_be_typed_is_kept_and_told(monkeypatch, streaming):
     assert ("chime" in r.did) is streaming   # batch mode does not chime
 
 
+def test_a_text_only_in_the_clipboard_is_told(monkeypatch, streaming):
+    told = []
+    monkeypatch.setattr("voiceio.feedback.notify", lambda title, body, **k: told.append(body))
+
+    def in_clipboard(vio):
+        vio._typers.typer.in_clipboard = True
+    r = _Run(monkeypatch, streaming, during=in_clipboard)
+    assert len(told) == 1 and "Ctrl+V" in told[0] and "delivery_failed" not in r.kept[0]["extra"]
+
+
+@pytest.mark.parametrize("ago, withheld, left", [(30, False, 1), (700, False, 0), (700, True, 1)])
+def test_an_old_untyped_text_makes_room_for_a_typed_one(monkeypatch, streaming, ago, withheld, left):
+    import time
+
+    def older(vio):
+        vio._untyped, vio._withheld = {(0.0, 1): "an old one"}, withheld
+        vio._untyped_at = time.monotonic() - ago
+    assert len(_Run(monkeypatch, streaming, before=older).vio._untyped) == left
+
+
 def test_a_cancelled_dictation_keeps_nothing(monkeypatch, streaming):
     r = _Run(monkeypatch, streaming, during=_cancel)
     assert not r.kept and "discard a.wav" in r.did

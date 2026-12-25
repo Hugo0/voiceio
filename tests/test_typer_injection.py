@@ -493,9 +493,11 @@ def test_an_ibus_text_that_goes_nowhere_is_not_delivered(monkeypatch):
         typer.commit_text("hello")
 
 
-def test_without_a_paste_tool_nothing_is_delivered(monkeypatch):
-    from voiceio.typers import ibus
-    typer = ibus.IBusTyper()
+def test_without_a_paste_tool_the_text_waits_in_the_clipboard(monkeypatch):
+    typer, _ = _ibus(monkeypatch, focused=False, copied=True)
+    monkeypatch.setattr(typer, "_simulate_paste", type(typer)._simulate_paste.__get__(typer))
     monkeypatch.setattr(typer, "_paste_tool", lambda: None)
-    with pytest.raises(Undelivered):
-        typer._simulate_paste()
+    typer.commit_text("hello")
+    assert typer.in_clipboard
+    typer.prepare()
+    assert not typer.in_clipboard

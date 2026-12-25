@@ -37,6 +37,8 @@ class IBusTyper:
     refused = False
     # Of the last, long text only the start was typed: focus went away.
     unfinished = False
+    # The last text is only in the clipboard: the user has to paste it.
+    in_clipboard = False
     _unanswered = False     # the last question got no answer in time
 
     # A healthy IBus setup does not change under our feet, and the full probe
@@ -188,7 +190,7 @@ class IBusTyper:
     def prepare(self) -> None:
         """At the start of a dictation: tell the engine, which may be a new one,
         or an old one that was told otherwise."""
-        self.refused = self.unfinished = False
+        self.refused = self.unfinished = self.in_clipboard = False
         self._send(f"continue:{self._continue}")
 
     def update_preedit(self, text: str) -> None:
@@ -215,7 +217,7 @@ class IBusTyper:
         pastes whatever was on the clipboard before. A password field gets
         neither, whether focus was there already or moved there meanwhile.
         """
-        self.unfinished = False
+        self.unfinished = self.in_clipboard = False
         # An engine that just gave no answer (before the model) is not waited for again.
         field = "" if self._unanswered else self._field(FIELD_SECS - LAST_ASK_SECS)
         left = field == LEFT_PASSWORD
@@ -303,12 +305,16 @@ class IBusTyper:
         """Press the paste chord for an app IBus does not reach (terminals)."""
         tool = self._paste_tool()
         if tool is None:
-            raise Undelivered("no paste tool available (ydotoold not running, no wtype/xdotool)")
+            log.warning("No paste tool available (ydotoold not running, no wtype/xdotool)")
+            self.in_clipboard = True
+            return
         try:
             paste.press(tool, *self._keys.for_focus())
         except (subprocess.SubprocessError, OSError) as e:
-            raise Undelivered(f"the paste keys were not pressed: {describe_error(e)}") from None
-        log.debug("Pasted via %s", tool)
+            log.warning("Paste simulation failed: %s", describe_error(e))
+            self.in_clipboard = True
+        else:
+            log.debug("Pasted via %s", tool)
 
     def _copy_to_clipboard(self, text: str) -> bool:
         """Copy text to clipboard as backup for non-IBus apps (terminals).
