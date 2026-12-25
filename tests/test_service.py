@@ -243,6 +243,25 @@ def test_a_daemon_that_wedges_at_every_start_stops_being_restarted():
     assert "Restart=on-failure\n" in body and "StartLimit" not in body
 
 
+def test_the_user_is_told_when_systemd_gives_up(monkeypatch, tmp_path):
+    monkeypatch.setattr(service, "_IS_MAC", False)
+    monkeypatch.setattr(service, "has_systemd", lambda: True)
+    monkeypatch.setattr(service, "_systemctl", lambda *a: True)
+    monkeypatch.setattr(service.subprocess, "run", lambda *a, **k: None)
+    monkeypatch.setattr(service, "_find_voiceio_bin", lambda: "/opt/v/bin/voiceio")
+    for name in ("uninstall_correct_timer", "refresh_learn_timer", "install_symlinks"):
+        monkeypatch.setattr(service, name, lambda: None)
+    monkeypatch.setattr(service, "SERVICE_DIR", tmp_path)
+    monkeypatch.setattr(service, "SERVICE_PATH", tmp_path / service.SERVICE_NAME)
+    assert service.install_service()
+    head = service.SERVICE_PATH.read_text().partition("[Service]")[0]
+    assert f"\nOnFailure={service.FAILED_SERVICE_NAME}\n" in head
+    told = tmp_path / service.FAILED_SERVICE_NAME
+    assert "notify-send" in told.read_text() and "voiceio service restart" in told.read_text()
+    service.uninstall_service()
+    assert not told.exists() and not service.SERVICE_PATH.exists()
+
+
 def test_start_and_restart_clear_a_start_limit_hit(monkeypatch):
     import subprocess
     ran = []

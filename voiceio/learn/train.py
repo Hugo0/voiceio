@@ -93,7 +93,8 @@ def train_hint() -> str:
     if kind == "pipx":
         return "pipx install --force 'python-voiceio[desktop,sherpa,cohere,train]'"
     if kind == "uv-tool":
-        return ("uv tool install --force --python '>=3.11,<3.15' "
+        from voiceio.install_env import PYTHON_RANGE
+        return (f"uv tool install --force --python '{PYTHON_RANGE}' "
                 "'python-voiceio[desktop,sherpa,cohere,train]'")
     if kind in ("deb", "rpm", "aur", "nix"):
         return (f"the .{kind} package" if kind in ("deb", "rpm") else "this package") + (

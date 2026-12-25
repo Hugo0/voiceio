@@ -1,6 +1,7 @@
 """Test that VoiceIO app wires up correctly with mocked backends."""
 from __future__ import annotations
 
+import sys
 import threading
 import time
 from unittest.mock import MagicMock, patch
@@ -8,7 +9,9 @@ from unittest.mock import MagicMock, patch
 from fakes import FakeDecoder
 
 import numpy as np
+import pytest
 
+from voiceio.app import _State
 from voiceio.config import Config
 
 
@@ -348,9 +351,48 @@ class TestIBusWiring:
         vio._ibus.hijacked.assert_called_once()
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="logind")
+class TestSessionNotInUse:
+    @pytest.fixture
+    def told(self, monkeypatch):
+        told = []
+        monkeypatch.setattr("voiceio.feedback.notify", lambda title, body, **k: told.append(body))
+        return told
+
+    def _press(self, vio):
+        vio._last_hotkey = 0
+        vio.on_hotkey()
+        return vio._state
+
+    def test_a_locked_screen_starts_nothing(self, monkeypatch, told):
+        vio, _, _ = _make_vio()
+        opened = vio._idle_audio.ensure_open = MagicMock(return_value=False)
+        monkeypatch.setattr("voiceio.presence.SessionProbe.shut_out", lambda self: "locked")
+        assert self._press(vio) == self._press(vio) == _State.IDLE
+        assert told == ["The screen was locked."]       # once, not for each press
+        opened.assert_not_called()
+
+    def test_a_recording_can_be_stopped_there(self, monkeypatch, told):
+        vio, _, _ = _make_vio()
+        assert self._press(vio) == _State.RECORDING
+        monkeypatch.setattr("voiceio.presence.SessionProbe.shut_out", lambda self: "locked")
+        vio._request_stop()
+        assert vio._state != _State.RECORDING
+
+    def test_logind_that_does_not_answer_costs_nothing(self, monkeypatch, told):
+        monkeypatch.setattr("voiceio.app._SESSION_WAIT_SECS", 0.02)
+        hang = threading.Event()
+        monkeypatch.setattr("voiceio.presence.SessionProbe.shut_out", lambda self: hang.wait(5))
+        vio, _, _ = _make_vio()
+        t0 = time.monotonic()
+        assert self._press(vio) == _State.RECORDING
+        assert time.monotonic() - t0 < 1 and told == []
+        hang.set()
+
+
 class TestStartCue:
-    """The start chime plays before the pre-flight (stream health, zombie
-    reopen with its 0.4s settle) instead of after it."""
+    """The start chime plays once the mic is known to work: a stream reopened
+    in the pre-flight holds nothing that was said before."""
 
     def _events(self, vio, monkeypatch, slow=0.0):
         from voiceio import feedback
@@ -370,18 +412,27 @@ class TestStartCue:
         vio._quiet = MagicMock()
         return events
 
-    def test_cue_comes_first(self, monkeypatch):
+    def test_cue_comes_after_the_preflight(self, monkeypatch):
         vio, _, _ = _make_vio()
         events = self._events(vio, monkeypatch)
         vio.on_hotkey()
-        assert events == ["cue", "preflight", "record"]
+        assert events == ["preflight", "cue", "record"]
+
+    def test_cue_waits_for_a_dead_stream_to_be_reopened(self, monkeypatch):
+        vio, _, _ = _make_vio()
+        events = self._events(vio, monkeypatch)
+        monkeypatch.setattr("voiceio.app.time.sleep", lambda secs: None)
+        vio.recorder.is_zombie = lambda: True
+        vio.recorder.reopen_stream = lambda: events.append("reopen")
+        vio.on_hotkey()
+        assert events == ["preflight", "reopen", "cue", "record"]
 
     def test_duck_still_waits_for_the_cue_to_end(self, monkeypatch):
         vio, _, _ = _make_vio()
-        self._events(vio, monkeypatch, slow=0.2)
+        self._events(vio, monkeypatch, slow=0.1)
         vio.on_hotkey()
         duck_after = vio._quiet.start.call_args.kwargs["duck_after"]
-        assert 0.1 <= duck_after <= 0.31     # 0.5s cue, ~0.2s of it spent on the pre-flight (slow CI: up to ~0.4s)
+        assert 0.1 <= duck_after <= 0.5      # a 0.5s cue, minus what the start took since
 
     def test_aborted_start_stays_idle(self, monkeypatch):
         from voiceio.app import _State
@@ -390,7 +441,43 @@ class TestStartCue:
         vio.recorder.stream_health = lambda: (False, "dead")
         vio.recorder.reopen_stream = MagicMock(side_effect=OSError("gone"))
         vio.on_hotkey()
-        assert events == ["cue"] and vio._state == _State.IDLE
+        assert events == [] and vio._state == _State.IDLE
+
+
+class TestFailedStart:
+    """A press that records nothing says so, with a sound: the user speaks
+    a whole dictation otherwise."""
+
+    @pytest.fixture
+    def told(self, monkeypatch):
+        from voiceio import feedback
+        told = []
+        monkeypatch.setattr(feedback, "notify", lambda title, body, **k: told.append((title, body)))
+        monkeypatch.setattr(feedback, "_play", lambda name: told.append(name))
+        return told
+
+    def test_no_microphone(self, told):
+        vio, _, _ = _make_vio()
+        vio.recorder.stream_health = lambda: (False, "stream is None")
+        vio.recorder.reopen_stream = MagicMock(side_effect=OSError("gone"))
+        vio.on_hotkey()
+        assert told[-2] == "alert" and told[-1][0] == "VoiceIO is not recording"
+        assert "microphone" in told[-1][1]
+
+    def test_a_start_that_fails_halfway(self, told):
+        vio, _, _ = _make_vio()
+        vio.recorder.start = MagicMock(side_effect=RuntimeError("no"))
+        vio.on_hotkey()
+        assert told[-2] == "alert" and told[-1][0] == "VoiceIO is not recording"
+        assert vio._is_idle()
+
+    def test_a_model_that_does_not_come_back(self, told):
+        from voiceio.app import _State
+        vio, _, dec = _make_vio()
+        vio._state = _State.ERROR
+        dec.recover.side_effect = RuntimeError("no worker")
+        vio.on_hotkey()
+        assert told[0] == "alert" and "speech model" in told[1][1] and len(told) == 2
 
 
 class TestBubbleWiring:

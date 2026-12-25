@@ -90,3 +90,23 @@ def test_setup_answers_are_checked_too(cfg_paths, monkeypatch, capsys, answer, c
 def test_doctor_names_a_shortcut_that_cannot_work(cfg_paths, key, warned):  # noqa: F811
     config.secure_write(cfg_paths, f'[hotkey]\nkey = "{key}"\n')
     assert (key in health._shortcut_problem()) is warned
+
+
+@pytest.mark.parametrize("key", ["return", "esc", "page_up", ",", "f13"])
+def test_evdev_knows_every_key_setup_takes(key):
+    """Linux: setup accepted a key and the service then died of it."""
+    ecodes = pytest.importorskip("evdev").ecodes
+    from voiceio.hotkeys import evdev
+    for name in {*combo._KEYS, *combo._NOT_ON_A_MAC} - {*combo.MODIFIERS, *combo._SIDES}:
+        code = evdev._NAMED_KEYS.get(name, name.upper())
+        assert not combo.problem(f"ctrl+{name}", mac=False) and hasattr(ecodes, f"KEY_{code}")
+    assert combo.normalize(key) in {*evdev._NAMED_KEYS, "f13"}
+
+
+def test_evdev_refuses_a_modifier_it_does_not_know():
+    """"hyper+x" fired on every plain x."""
+    pytest.importorskip("evdev")
+    from voiceio.hotkeys.evdev import EvdevHotkey
+    with pytest.raises(ValueError, match="hyper"):
+        EvdevHotkey().start("hyper+x", lambda: None)
+    assert combo.problem("alt_r", mac=False) and not combo.problem("alt_r", mac=True)

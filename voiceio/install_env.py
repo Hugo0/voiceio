@@ -10,9 +10,13 @@ the ones already written.
 from __future__ import annotations
 
 import os
+import platform
 import sys
 from pathlib import Path
 
+# onnxruntime has no wheels for 3.15 yet, and on an Intel Mac none for 3.14
+# (as in site/install.sh).
+PYTHON_RANGE = ">=3.11,<3.14" if (sys.platform, platform.machine()) == ("darwin", "x86_64") else ">=3.11,<3.15"
 UV_TOOL_INSTALL = "uv tool install 'python-voiceio[desktop,sherpa]'"
 PIPX_INSTALL = "pipx install 'python-voiceio[desktop,sherpa]'"
 

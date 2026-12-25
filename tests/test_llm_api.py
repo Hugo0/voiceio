@@ -144,6 +144,20 @@ def test_chat_anthropic_null_content_array():
         assert chat(cfg, "sys", "msg") is None
 
 
+@pytest.mark.parametrize("url,reply,cut", [
+    ("https://api.anthropic.com/v1", {"content": [{"type": "text", "text": "Half a"}]},
+     {"stop_reason": "max_tokens"}),
+    ("https://openrouter.ai/api/v1", {"choices": [{"message": {"content": "Half a"}}]},
+     {"choices": [{"message": {"content": "Half a"}, "finish_reason": "length"}]}),
+])
+def test_an_answer_cut_at_the_token_limit_is_no_answer(url, reply, cut, caplog):
+    for data, answer in ((reply, "Half a"), ({**reply, **cut}, None)):
+        with patch("http.client.HTTPSConnection", return_value=_fake_conn(data)):
+            assert chat(_cfg(base_url=url), "sys", "msg") == answer
+        llm_api._CONN_POOL.clear()
+    assert "Half a" not in caplog.text
+
+
 # ── check_api_key ────────────────────────────────────────────────────────
 
 

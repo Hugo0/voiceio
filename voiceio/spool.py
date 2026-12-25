@@ -5,8 +5,9 @@ the daemon is killed in between (OOM, a frozen desktop, a SIGKILL), those
 words are gone. So while recording, the samples also go to a file in
 $XDG_RUNTIME_DIR (RAM, private to the user, cleared at logout), written by a
 thread of its own so the audio callback never touches the disk. The file is
-deleted once the dictation is done. One left behind by a dead daemon is an
-orphan: the next start decodes it into history and says so.
+deleted once the dictation is done. One whose decode failed is kept (`keep`)
+and decoded again. One left behind by a dead daemon is an orphan: the next
+start decodes it into history and says so.
 
 Bounded, since $XDG_RUNTIME_DIR is RAM (a tmpfs of ~10 % of it):
 
@@ -100,6 +101,15 @@ class Spool:
         """The dictation is decoded and delivered (or cancelled): forget it."""
         self._queue.put(("finish", rid, None))
 
+    def keep(self, rid: int, timeout: float = 2.0) -> Path | None:
+        """Its decode failed: leave the file for another try, and say where it
+        is (None: there is none). finish() no longer deletes it."""
+        kept: list[Path] = []
+        done = threading.Event()
+        self._queue.put(("keep", rid, (kept, done)))
+        done.wait(timeout)
+        return kept[0] if kept else None
+
     def flush(self, timeout: float = 2.0) -> None:
         done = threading.Event()
         self._queue.put(("flush", 0, done))
@@ -144,6 +154,15 @@ class Spool:
                     p = paths.pop(rid, None)
                     if p is not None:
                         p.unlink(missing_ok=True)
+                elif op == "keep":
+                    kept, done = arg
+                    f, p = self._files.pop(rid, None), paths.pop(rid, None)
+                    room.pop(rid, None)
+                    if f is not None:
+                        f.close()
+                    if p is not None and p.exists():
+                        kept.append(p)
+                    done.set()
                 elif op == "flush":
                     arg.set()
             except OSError as e:   # a full or missing runtime dir: recording goes on

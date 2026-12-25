@@ -306,22 +306,23 @@ def stream_in_use() -> Iterator[None]:
             _cond.notify_all()
 
 
-def refresh(close: Callable[[], None] | None = None, *,
+def refresh(close: Callable[[], None] | None = None, *, force: bool = False,
             clock: Callable[[], float] = time.monotonic) -> bool:
     """Close ``close``'s stream and the cue stream, then terminate and
     re-initialise PortAudio. True when it re-initialised. Raises only what
     ``close`` raises (then nothing is re-initialised).
 
     Skipped (False, after still calling ``close``) when the last one was less
-    than REFRESH_MIN_INTERVAL_SECS ago, another runs, a stream is in use, or
-    an abandoned stop is still stuck.
+    than REFRESH_MIN_INTERVAL_SECS ago (unless ``force``: the mic could not be
+    opened, so it may be one plugged in since), another runs, a stream is in
+    use, or an abandoned stop is still stuck.
     """
     global _refreshing, _last_refresh
     with _cond:
         now = clock()
         stuck_now = bool(_stuck_since())
         if (_refreshing or _users or stuck_now
-                or now - _last_refresh < REFRESH_MIN_INTERVAL_SECS):
+                or not force and now - _last_refresh < REFRESH_MIN_INTERVAL_SECS):
             skip = ("in use" if _users else "running" if _refreshing
                     else "a stream stop is stuck" if stuck_now else "backoff")
         else:

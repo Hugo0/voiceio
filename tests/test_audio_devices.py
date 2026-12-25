@@ -247,6 +247,21 @@ def test_refresh_backoff_with_a_clock(pa):
     assert pa.inits == 2
 
 
+def test_a_mic_plugged_in_right_after_a_failed_open_is_found(pa):
+    """The 30 s limit is for a dead mic that reopens, not for one that is
+    not in the list: a press seconds after plugging it in must work."""
+    rec = _recorder("HyperX")
+    for attempt in (rec.open_stream, rec.reopen_stream):
+        with pytest.raises(ValueError):
+            attempt()
+    pa.plug(HYPERX, default=2)
+    rec.wake_stream()
+    assert rec.is_open and rec._stream.device == 2
+    inits = pa.inits
+    rec.reopen_stream()                 # it opened: the limit counts again
+    assert pa.inits == inits
+
+
 def test_a_failed_reinit_does_not_raise_and_next_one_recovers(pa, monkeypatch):
     working = pa._initialize
     calls = []

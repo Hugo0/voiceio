@@ -124,6 +124,23 @@ class SessionProbe:
         v = _values(out)
         return bool(v) and v[0] == "true"
 
+    def shut_out(self) -> str | None:
+        """Why nobody can be dictating into this user's session: "locked", or
+        "inactive" (another user has the screen: the keyboards voiceio opened
+        still report their keys). None when neither, or when logind can't
+        say. Two calls of a few milliseconds; no idle or blank-screen test,
+        since the press that woke the screen is a real one."""
+        out = self._call("get-property", "org.freedesktop.login1",
+                         "/org/freedesktop/login1/user/self", "org.freedesktop.login1.User",
+                         "State", "Display")
+        if 's "online"' in (out or ""):    # logged in, but none of the sessions is active
+            return "inactive"
+        path = re.search(r'"(/org/[^"]*/session/[^"]*)"', out or "")
+        if path and _values(self._call("get-property", "org.freedesktop.login1", path[1],
+                                       "org.freedesktop.login1.Session", "LockedHint")) == ["true"]:
+            return "locked"
+        return None
+
     def seat_session(self) -> SeatSession | None:
         out = self._call("get-property", "org.freedesktop.login1",
                          "/org/freedesktop/login1/user/self", "org.freedesktop.login1.User",

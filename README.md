@@ -81,7 +81,7 @@ If something does not work, run `voiceio doctor`, or `voiceio doctor --fix`. Mor
 
 ### <a id="macos"></a>macOS (Apple Silicon, best effort)
 
-The one line above works here too. If it asks for `uv` first, it says how to get it. If macOS offers to install "Command Line Developer Tools", say yes. By hand, with [Homebrew](https://brew.sh):
+The one line above works here too. If it asks for `uv` first, it says how to get it. Setup asks to install Apple's free Command Line Tools if they are missing: say yes. By hand, with [Homebrew](https://brew.sh):
 
 ```bash
 brew install pipx && pipx ensurepath
@@ -89,7 +89,7 @@ pipx install 'python-voiceio[desktop,sherpa]'   # or [desktop,cohere]: 14 langua
 voiceio setup
 ```
 
-Grant `~/Applications/voiceio.app` Microphone, Accessibility, and Input Monitoring in System Settings (`voiceio doctor` checks each).
+macOS asks you to allow voiceio Accessibility and Input Monitoring during setup, and the Microphone when you first dictate. Then run `voiceio service restart`; `voiceio doctor` shows what is still missing.
 
 ## Make it yours
 

@@ -125,6 +125,14 @@ def resolve_api_key(cfg: CloudConfig) -> str:
     return ""
 
 
+def _cut_short(reason: object) -> bool:
+    """The answer hit max_tokens: half a text must not pass for all of it."""
+    if reason not in ("max_tokens", "length"):
+        return False
+    log.info("The model's answer was cut at its length limit; not used")
+    return True
+
+
 def _anthropic_request(
     base_url: str,
     model: str,
@@ -157,6 +165,8 @@ def _anthropic_request(
     blocks = data.get("content") or []
     if not isinstance(blocks, list):
         log.warning("Unexpected Anthropic response shape: %s", str(data)[:200])
+        return None
+    if _cut_short(data.get("stop_reason")):
         return None
     text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
     return text.strip() or None
@@ -195,9 +205,12 @@ def _openai_request(
     # return content=None when the answer is in `reasoning` / `reasoning_content`
     # instead. Also some malformed responses lack `choices` entirely.
     try:
-        msg = data["choices"][0]["message"]
+        choice = data["choices"][0]
+        msg = choice["message"]
     except (KeyError, IndexError, TypeError):
         log.warning("Unexpected response shape: %s", str(data)[:200])
+        return None
+    if _cut_short(choice.get("finish_reason")):
         return None
     text = (
         msg.get("content")

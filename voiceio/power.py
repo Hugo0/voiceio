@@ -1,9 +1,11 @@
-"""Is the machine running on battery? (Linux sysfs, macOS pmset; False elsewhere.)"""
+"""Is the machine running on battery (Linux sysfs, macOS pmset; False
+elsewhere), and how long has it slept?"""
 from __future__ import annotations
 
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 POWER_SUPPLY = Path("/sys/class/power_supply")
@@ -36,6 +38,17 @@ def _of_a_device(supply: Path) -> bool:
         return (supply / "scope").read_text().strip() == "Device"
     except OSError:
         return False
+
+
+def asleep_secs() -> float:
+    """How long this machine has slept since it booted: a value that grew says
+    that it was suspended in between. time.monotonic() stands still in a suspend
+    on Linux and macOS; the clock it is compared with does not. 0 where there
+    is no such clock (Windows, whose monotonic clock runs on)."""
+    # macOS has no CLOCK_BOOTTIME, but its CLOCK_MONOTONIC counts sleep:
+    # Python's time.monotonic() is another clock there (mach_absolute_time).
+    clock = getattr(time, "CLOCK_MONOTONIC" if _IS_MAC else "CLOCK_BOOTTIME", None)
+    return time.clock_gettime(clock) - time.monotonic() if clock is not None else 0.0
 
 
 def _pmset_batt() -> str | None:

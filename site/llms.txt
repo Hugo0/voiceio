@@ -21,7 +21,7 @@ Linux or macOS (Apple Silicon); needs a microphone and a graphical session.
    Then configure without prompts. Always pass `retain_audio`, true or false, exactly as the user answered:
    `voiceio setup --answers '{"hotkey":"ctrl+alt+v","language":"en","model":"parakeet-tdt-0.6b-v2","retain_audio":false,"install_service":true}'`
    It prints `[voiceio-setup] step=... status=...` lines and ends with `step=done status=ok`.
-4. Verify: `voiceio doctor` exits 0; `voiceio service status` says running. On macOS the user must first grant `~/Applications/voiceio.app` Microphone, Accessibility and Input Monitoring in System Settings; `voiceio doctor` checks each.
+4. Verify: `voiceio doctor` exits 0; `voiceio service status` says running. On macOS the user must first allow voiceio (`~/Applications/voiceio.app`) Accessibility and Input Monitoring: setup makes macOS ask, or turn both on in System Settings → Privacy & Security; then `voiceio service restart`. macOS asks for the microphone at the first dictation. `voiceio doctor` checks each.
 5. Optional, if they keep recordings and have the `train` extra: `voiceio learn schedule on` trains every week (Sunday 03:30; change it with `--at 02:00 --every day`), only while nobody is using the computer. Training on Colab (`--colab`) uploads the training recordings to a Colab machine: ask first.
 6. Tell the user: press the hotkey in any app, speak, press it again. Their data stays in `~/.config/voiceio`, `~/.local/state/voiceio` and `~/.local/share/voiceio`.
 

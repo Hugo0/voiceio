@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 
+from voiceio import power
 from voiceio.config import AudioConfig
 from voiceio.recorder import AudioRecorder
 
@@ -88,6 +89,44 @@ def test_revive_reopens_and_allows_at_most_two_attempts():
                 assert not fired.is_set()
         assert opened.call_count == 2
     assert rec.is_recording
+
+
+def test_a_source_with_a_noise_gate_is_neither_dead_nor_a_zombie(monkeypatch):
+    """It sends exact zeros whenever nobody speaks. Each start reopened it, and
+    so did the pauses of each dictation."""
+    asleep = [0.0]
+    monkeypatch.setattr(power, "asleep_secs", lambda: asleep[0])
+    rec = _recorder()
+    _feed(rec, 0.02, 1.0)
+    _feed(rec, 0.0, 2.0)
+    assert rec.is_zombie()              # sound, then zeros: a dead one looks the same
+    for _ in range(2):
+        _feed(rec, 0.02, 1.0)
+        _feed(rec, 0.0, 2.0)
+    assert rec.goes_silent and not rec.is_zombie()
+    rec.start()
+    fired = _armed(rec)
+    _feed(rec, 0.02, 1.0)
+    _feed(rec, 0.0, 3.0)
+    _drain_revive_threads()
+    assert not fired.is_set()
+    _feed(rec, 0.0, 8.0)                # no pause is that long
+    assert fired.wait(2)
+    rec.stop()
+    _feed(rec, 0.0, 1.0)
+    assert not rec.is_zombie()
+    asleep[0] = 60.0                    # a suspend may have killed it
+    assert rec.is_zombie()
+
+
+def test_a_muted_or_dying_mic_does_not_pass_for_a_noise_gate():
+    rec = _recorder()
+    _feed(rec, 0.02, 1.0)
+    for _ in range(5):                  # word gaps, and one long silence
+        _feed(rec, 0.0, 0.3)
+        _feed(rec, 0.02, 0.3)
+    _feed(rec, 0.0, 60.0)
+    assert not rec.goes_silent and rec.is_zombie()
 
 
 def test_daemon_revives_and_warns_only_when_still_dead():

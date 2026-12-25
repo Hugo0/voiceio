@@ -1007,6 +1007,7 @@ class TestZombieStreamRecovery:
         from voiceio import app as app_mod
 
         app = MagicMock()
+        app._shut_out.return_value = False
         app._idle_audio.ensure_open.return_value = False   # stream was warm
         app.recorder.stream_health.return_value = (True, "")
         app.recorder.is_zombie.return_value = True
@@ -1027,6 +1028,7 @@ class TestZombieStreamRecovery:
         from voiceio import app as app_mod
 
         app = MagicMock()
+        app._shut_out.return_value = False
         app._idle_audio.ensure_open.return_value = False   # stream was warm
         app.recorder.stream_health.return_value = (True, "")
         app.recorder.is_zombie.return_value = True

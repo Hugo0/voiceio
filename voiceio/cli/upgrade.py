@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from voiceio.config import PYPI_NAME, REPO_URL
+from voiceio.install_env import PYTHON_RANGE
 
 RELEASES_URL = f"{REPO_URL}/releases/latest"
 PYPI_JSON_URL = f"https://pypi.org/pypi/{PYPI_NAME}/json"
@@ -237,7 +238,7 @@ def cmd_upgrade(args: argparse.Namespace) -> None:
 
 # `uv tool upgrade` keeps the requirement the tool was installed with
 # (`python-voiceio[desktop,sherpa]==1.24.8`); installing again replaces it.
-UV_UNPIN = "uv tool install --python '>=3.11,<3.15' 'python-voiceio[desktop,sherpa]'"
+UV_UNPIN = f"uv tool install --python '{PYTHON_RANGE}' 'python-voiceio[desktop,sherpa]'"
 
 
 def installed_version() -> str | None:

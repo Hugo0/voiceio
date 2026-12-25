@@ -41,6 +41,8 @@ def problem(combo: str, *, mac: bool | None = None) -> str:
                 "Control, Option, Shift or Command." if mac else "ctrl, alt, shift or super.")
     if len(key) != 1 and key not in _KEYS and (mac or key not in _NOT_ON_A_MAC):
         return f"There is no key called '{key}'." if key else "The key to press is missing at the end."
+    if not mac and key in {*MODIFIERS, *_SIDES}:
+        return "Hold ctrl, alt, shift or super and press another key, or pick an F key."
     if mac and mods == ["super"] and len(key) == 1:
         return (f"{label(combo, mac=True)} belongs to the app you are in (Command+V is Paste). "
                 "Add Control or Option.")

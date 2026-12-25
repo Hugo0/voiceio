@@ -186,41 +186,26 @@ def _session(text="hello world", typer=None, recorder=None, pipeline=None, **kw)
 # ── F10: an old finalizer never edits the next dictation's text ────────
 
 def test_f10_next_session_shows_nothing_until_previous_is_done():
-    a = _session()
+    done = threading.Event()
     b_typer = MagicMock(spec=TyperBackend)
     b = _session("dog", typer=b_typer)
-    b.set_after(a)
+    b.set_after(done)
     b._process_and_display("dog", np.zeros(16000, np.float32), final=False)
     b_typer.type_text.assert_not_called()
-    a.finish_output()
+    done.set()
     for _ in range(2):      # two drafts that agree
         b._process_and_display("dog", np.zeros(16000, np.float32), final=False)
     b_typer.type_text.assert_called_once_with("dog")
 
 
-def test_f10_final_waits_for_previous(monkeypatch):
-    import voiceio.streaming as st
-    monkeypatch.setattr(st, "_PRIOR_OUTPUT_WAIT_SECS", 2.0)
-    a = _session()
-    b_typer = MagicMock(spec=TyperBackend)
-    b = _session("dog", typer=b_typer)
-    b.set_after(a)
-    threading.Timer(0.2, a.finish_output).start()
-    t0 = time.monotonic()
-    b._process_and_display("dog", np.zeros(16000, np.float32), final=True)
-    assert time.monotonic() - t0 >= 0.15
-    b_typer.type_text.assert_called_once_with("dog")
-
-
 def test_f10_app_chains_the_new_session_after_the_finalizing_one():
     vio = _vio(streaming=True)
-    prior = MagicMock()
-    vio._finalizing = prior
+    vio._last_output = MagicMock()
     vio._state = DaemonState.FINALIZING
     new = MagicMock()
     with patch.object(vio.engine, "session", return_value=new):
         vio._do_start()
-    new.set_after.assert_called_once_with(prior)
+    new.set_after.assert_called_once_with(vio._last_output.done)
 
 
 # ── F11: a stopped session never reads the live recorder ───────────────
@@ -292,7 +277,6 @@ def test_f13_session_cancel_survives_a_failing_clear():
     s = _session(typer=typer)
     s._display.text = "private words"
     assert s.cancel() is True
-    assert s.output_done.is_set()
 
 
 def test_f13_app_cancel_ends_the_recording_even_if_cleanup_raises():
@@ -572,7 +556,7 @@ def test_f35_superseded_batch_result_goes_to_history():
     sm = vio._get_sm()
     vio._state = DaemonState.RECORDING
     gen, rid, _ = sm.stop_recording(streaming=False)
-    sm.generation += 1                       # a newer stop
+    sm.overtake(gen + 1)                     # a newer one waits no longer
     vio.engine.transcribe = MagicMock(return_value=MagicMock(
         text="older words", raw="older words", segments=(), latency={}, abort=False))
     vio._typers.type_with_fallback = MagicMock()
@@ -640,8 +624,7 @@ def _vio(streaming: bool):
         cfg.feedback.sound_enabled = False
         cfg.audio.input_latency_ms = 0
         vio = VoiceIO(cfg)
-    vio.recorder = MagicMock()
-    vio.recorder.sample_rate = 16000
+    vio.recorder = MagicMock(sample_rate=16000, missing_secs=0.0)
     vio.recorder.stream_health.return_value = (True, "")
     vio.recorder.is_zombie.return_value = False
     vio.recorder.preflight_stalled.return_value = False

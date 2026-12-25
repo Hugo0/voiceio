@@ -16,9 +16,21 @@ from typing import Callable, ClassVar
 from voiceio.backends import ProbeResult
 from voiceio.hotkeys import activity
 from voiceio.hotkeys.base import DEBOUNCE_SECS
+from voiceio.hotkeys.combo import normalize
 from voiceio.safelog import SystemProblem
 
 log = logging.getLogger(__name__)
+
+# The kernel's names (KEY_…) for the keys a config calls otherwise.
+_NAMED_KEYS = {
+    "space": "SPACE", "escape": "ESC", "enter": "ENTER", "tab": "TAB", "backspace": "BACKSPACE",
+    "delete": "DELETE", "insert": "INSERT", "home": "HOME", "end": "END", "page_up": "PAGEUP",
+    "page_down": "PAGEDOWN", "left": "LEFT", "right": "RIGHT", "up": "UP", "down": "DOWN",
+    "pause": "PAUSE", "scroll_lock": "SCROLLLOCK", "num_lock": "NUMLOCK", "caps_lock": "CAPSLOCK",
+    "print_screen": "SYSRQ", "menu": "COMPOSE",
+    ",": "COMMA", ".": "DOT", "/": "SLASH", ";": "SEMICOLON", "'": "APOSTROPHE", "`": "GRAVE",
+    "-": "MINUS", "=": "EQUAL", "[": "LEFTBRACE", "]": "RIGHTBRACE", "\\": "BACKSLASH",
+}
 
 UACCESS_RULE_NAME = "60-voiceio-uaccess.rules"
 UACCESS_RULE_PATH = f"/etc/udev/rules.d/{UACCESS_RULE_NAME}"
@@ -247,6 +259,14 @@ class EvdevHotkey:
         with self._dev_lock:
             return list(self._watched.values())
 
+    def can_read(self) -> bool:
+        """probe().ok, cheap enough for a check that runs all the time."""
+        try:
+            import evdev  # noqa: F401
+        except ImportError:
+            return False
+        return any(os.access(path, os.R_OK) for path in self._input_dir.glob("event*"))
+
     def probe(self) -> ProbeResult:
         try:
             import evdev  # noqa: F401
@@ -304,25 +324,12 @@ class EvdevHotkey:
             "shift": {ecodes.KEY_LEFTSHIFT, ecodes.KEY_RIGHTSHIFT},
         }
 
-        KEY_MAP = {
-            **{chr(c): getattr(ecodes, f"KEY_{chr(c).upper()}") for c in range(ord("a"), ord("z") + 1)},
-            **{str(i): getattr(ecodes, f"KEY_{i}") for i in range(10)},
-            **{f"f{i}": getattr(ecodes, f"KEY_F{i}") for i in range(1, 13)},
-            "space": ecodes.KEY_SPACE,
-            "escape": ecodes.KEY_ESC,
-            "pause": ecodes.KEY_PAUSE,
-            "insert": ecodes.KEY_INSERT,
-            "scroll_lock": ecodes.KEY_SCROLLLOCK,
-            "print_screen": ecodes.KEY_SYSRQ,
-        }
-
-        parts = [p.strip().lower() for p in combo.split("+")]
-        required_mods: set[int] = set()
-        for mod in parts[:-1]:
-            required_mods.update(MODIFIER_MAP.get(mod, set()))
-        key_code = KEY_MAP.get(parts[-1])
-        if key_code is None:
-            raise ValueError(f"Unknown key: {parts[-1]}")
+        parts = normalize(combo).split("+")
+        unknown = [mod for mod in parts[:-1] if mod not in MODIFIER_MAP]
+        key_code = getattr(ecodes, f"KEY_{_NAMED_KEYS.get(parts[-1], parts[-1].upper())}", None)
+        if unknown or key_code is None:
+            raise ValueError(f"Unknown key: {(unknown or parts)[-1]}")
+        required_mods = {code for mod in parts[:-1] for code in MODIFIER_MAP[mod]}
 
         def _try_open_keyboard(path: Path):
             self._injectors.discard(str(path))      # the node may be another device now
@@ -479,8 +486,12 @@ class EvdevHotkey:
 
         initial_count = scan_devices(initial=True)
         if initial_count == 0:
-            self.stop()
-            raise SystemProblem("No keyboard devices accessible")
+            if self._rescan_secs <= 0:
+                self.stop()
+                raise SystemProblem("No keyboard devices accessible")
+            # A KVM switch points elsewhere, a Bluetooth keyboard sleeps: the
+            # rescan attaches it when it comes back.
+            log.warning("No keyboard found yet; waiting for one")
 
         def rescan_loop() -> None:
             while not self._stop_event.wait(self._rescan_secs):

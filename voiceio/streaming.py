@@ -174,9 +174,6 @@ class _Across:
 
 
 _TYPER_FAIL_THRESHOLD = 3 # consecutive failures before signalling re-probe
-# How long a final pass waits for the previous dictation's finalizer to
-# finish typing before it types its own text (see set_after).
-_PRIOR_OUTPUT_WAIT_SECS = 10.0
 # stop() called without a snapshot: read the recorder once, at the stop.
 _OMITTED = object()
 
@@ -266,12 +263,9 @@ class StreamingSession:
         # The text pipeline runs outside the apply lock (it can be slow: LLM
         # post-correction), so cancel() never waits behind it.
         self._pipeline_lock = threading.Lock()
-        # The previous dictation's session while it may still type (its
-        # final pass): this one shows nothing until that one is done, so the
-        # two never edit each other's text. See set_after().
-        self._after: StreamingSession | None = None
-        # Set once this session will type nothing more.
-        self.output_done = threading.Event()
+        # Set once the previous dictation types nothing more: until then this
+        # one shows nothing, so the two never edit each other's text.
+        self._after: threading.Event | None = None
         # The final text as decoded and processed, whether or not it reached
         # the screen (a failed injection must not lose it: history keeps it).
         self._result: str | None = None
@@ -302,6 +296,8 @@ class StreamingSession:
         # a longer tail — a starvation spiral. Require at least as much NEW
         # audio as the last decode took before starting another interim.
         self._last_decode_end = 0     # samples covered by the last decode
+        self._any_words = False       # an interim found some
+        self._wordless_end = 0        # samples covered by the last interim, if none did
         self._shown_samples = 0       # samples covered by the interim text on screen
         self._last_decode_secs = 0.0  # how long that decode took
         # Raw (pre-pipeline) text + confidence of the final pass, for history
@@ -323,46 +319,32 @@ class StreamingSession:
         """Best-so-far text (post-pipeline). Safe to read while finalizing."""
         return self._display.latest or self._display.text
 
+    @property
+    def wordless_secs(self) -> float:
+        """How much of the recording was decoded without finding one word; 0
+        once a word was found (failed decodes don't count)."""
+        return self._wordless_end / self._sample_rate
+
     def set_is_current(self, is_current: Callable[[], bool]) -> None:
         """Install the output-ownership gate (see __init__).
 
         Called by the app at stop time, once it knows the generation this
         finalizer owns, so the final path can bail out of typer output the
-        moment a newer recording supersedes this one.
+        moment a newer dictation overtakes this one.
         """
         self._is_current = is_current
 
-    def set_after(self, prior: StreamingSession | None) -> None:
-        """Show nothing until `prior` (the dictation stopped before this one,
-        still finalizing) has typed its final text: its char-level correction
-        deletes back from the end of what IT typed, so it must never run
-        after this session typed past that."""
-        self._after = prior
+    def set_after(self, prior_done: threading.Event | None) -> None:
+        """Show nothing until the dictation stopped before this one has typed
+        its final text: its char-level correction deletes back from the end of
+        what IT typed, so it must never run after this session typed past that.
+        (The final pass starts only after that: VoiceIO._in_turn.)"""
+        self._after = prior_done
 
     def set_final_context(self, factory) -> None:
         """`factory()` gives the context manager the final pipeline runs
         in: this recording's title and vocabulary, set atomically."""
         self._final_context = factory
-
-    def finish_output(self) -> None:
-        """This session types nothing more (stopped, cancelled, or its
-        finalizer is gone): a later session may show its text."""
-        self.output_done.set()
-
-    def _prior_busy(self, final: bool) -> bool:
-        """True while the previous session may still type (an interim then
-        skips the display; a final waits for it, bounded)."""
-        prior = self._after
-        if prior is None or prior.output_done.is_set():
-            self._after = None
-            return False
-        if not final:
-            return True
-        if not prior.output_done.wait(_PRIOR_OUTPUT_WAIT_SECS):
-            log.warning("Previous dictation still finalizing after %.0fs; typing anyway",
-                        _PRIOR_OUTPUT_WAIT_SECS)
-        self._after = None
-        return False
 
     def set_typer(self, typer: TyperBackend) -> None:
         """Swap the output backend mid-session (used when the user switches
@@ -463,7 +445,6 @@ class StreamingSession:
             self._final_audio = None  # release memory
             self._final_speech = None
             self._detach_recorder()
-            self.finish_output()
         log.debug("Streaming session stopped, typed: %s", describe_transcript(self._display.text))
         if self._result is not None and not self._cancelled:
             return self._result
@@ -498,8 +479,6 @@ class StreamingSession:
             except Exception as e:  # noqa: BLE001 — cancelled all the same
                 log.warning("Cancel: could not take back the typed text (%s)",
                             type(e).__name__)
-            finally:
-                self.finish_output()
         log.debug("Streaming session cancelled (gen=%d)", self._generation)
         return True
 
@@ -951,6 +930,8 @@ class StreamingSession:
             raw = self._join(audio, self._frozen_samples, self._frozen_raw, tail_text, final)
         else:
             raw = _join_text(self._frozen_raw, tail_text)
+            self._any_words = self._any_words or bool(raw.strip())
+            self._wordless_end = 0 if self._any_words else len(audio)
 
         # A slow interim decode can complete AFTER the user pressed stop
         # (observed: 29s under CPU contention). Applying it would overwrite
@@ -999,7 +980,7 @@ class StreamingSession:
             self.final_latency["pipeline"] = round(time.monotonic() - t1, 3)
             if "postcorrect" in processed.timings:
                 self.final_latency["postcorrect"] = processed.timings["postcorrect"]
-        prior_busy = self._prior_busy(final)
+        prior_busy = not final and self._after is not None and not self._after.is_set()
         with self._apply_lock:
             # Re-check under the lock: the final pass may have committed while
             # this interim was decoding, or the dictation was cancelled.

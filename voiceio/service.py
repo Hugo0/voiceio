@@ -31,6 +31,9 @@ SERVICE_NAME = "voiceio.service"
 SERVICE_DIR = Path.home() / ".config" / "systemd" / "user"
 SERVICE_PATH = SERVICE_DIR / SERVICE_NAME
 
+# Shows a notification once systemd gives up on SERVICE_NAME (its OnFailure=).
+FAILED_SERVICE_NAME = "voiceio-failed.service"
+
 # Nightly `voiceio learn maintain` (opt-in: `voiceio learn schedule on`)
 LEARN_SERVICE_NAME = "voiceio-learn.service"
 LEARN_TIMER_NAME = "voiceio-learn.timer"
@@ -91,6 +94,7 @@ PartOf=graphical-session.target
 # start` / `restart` reset the count.
 StartLimitIntervalSec=300
 StartLimitBurst=5
+OnFailure={FAILED_SERVICE_NAME}
 
 [Service]
 Type=simple
@@ -109,6 +113,23 @@ PassEnvironment=DISPLAY WAYLAND_DISPLAY XDG_SESSION_TYPE XDG_RUNTIME_DIR
 [Install]
 WantedBy=graphical-session.target
 """
+
+
+# notify-send, not voiceio: what keeps voiceio from starting would stop this too.
+_FAILED_UNIT = """\
+[Unit]
+Description=Tell the user that VoiceIO stopped
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/bin/env notify-send --app-name=VoiceIO -u critical \
+    "VoiceIO stopped" \
+    "It failed to start several times, so the shortcut does nothing now. To try again: voiceio service restart. To see why: voiceio doctor"
+"""
+
+
+def _failed_path() -> Path:
+    return SERVICE_PATH.with_name(FAILED_SERVICE_NAME)
 
 
 def _launch_agent(launcher: str, bin_path: str) -> dict:
@@ -604,6 +625,7 @@ def install_service() -> bool:
 
     SERVICE_DIR.mkdir(parents=True, exist_ok=True)
     SERVICE_PATH.write_text(_service_unit(bin_path))
+    _failed_path().write_text(_FAILED_UNIT)
     log.info("Installed systemd service to %s", SERVICE_PATH)
 
     # Each step on its own: a slow daemon-reload is worth a warning, not a
@@ -652,6 +674,7 @@ def uninstall_service() -> bool:
     if SERVICE_PATH.exists():
         SERVICE_PATH.unlink()
         log.info("Removed %s", SERVICE_PATH)
+    _failed_path().unlink(missing_ok=True)
 
     try:
         subprocess.run(

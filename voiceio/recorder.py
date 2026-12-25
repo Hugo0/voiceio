@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Callable
 
 import numpy as np
 
-from voiceio import config
+from voiceio import config, power
 from voiceio.audio_source import AudioBuffer, SpeechSpans
 from voiceio.platform import LazySounddevice
 
@@ -29,6 +29,13 @@ _SIGNAL_FLOOR = 1e-4
 # node mid-recording): reopen it rather than record silence to the end.
 _DEAD_STREAM_SECS = 1.0
 _MAX_REVIVES = 2
+# A noise gate, or the user muting, also turns sound into exact zeros. A source
+# seen to do that _GATED_AFTER times, for this long, since the machine last
+# slept is one that goes silent, not one that dies: it is not reopened for a
+# silent pre-buffer, and in a recording only after a far longer silence.
+_GATE_SECS = 0.5
+_GATED_AFTER = 3
+_DEAD_GATED_STREAM_SECS = 10.0
 # Without a pre-buffer ring (prebuffer_secs = 0) live signal is judged over
 # this window instead: the same second the default ring holds.
 _LIVE_SIGNAL_SECS = 1.0
@@ -137,6 +144,8 @@ class AudioRecorder:
         # An open in progress (a Bluetooth profile switch can take seconds):
         # not a dead stream for the watchdog to reopen.
         self._opening = False
+        # The last open raised: the device list may be too old (audio_devices.refresh).
+        self._open_failed = False
         self._lock = threading.Lock()
         # The VAD's state is reset by start() while the audio thread runs it.
         self._vad_lock = threading.Lock()
@@ -150,6 +159,11 @@ class AudioRecorder:
         self._stream_epoch = 0
         # When real signal (above _SIGNAL_FLOOR) last arrived, recording or not.
         self._last_signal_time = 0.0
+        # Exact zeros since then, how often sound turned into them, and
+        # power.asleep_secs() at the last time (see _GATE_SECS).
+        self._zero_secs = 0.0
+        self._gates = 0
+        self._gated_asleep = 0.0
         self._tap: Callable[[np.ndarray], None] | None = None
 
         # VAD backend (Silero or RMS fallback)
@@ -181,6 +195,9 @@ class AudioRecorder:
         self._heard_signal = False
         self._recording_callbacks = 0
         self._stream_was_stalled = False
+        self._started_at = 0.0
+        self._prebuffered = 0   # samples of the recording from before its start
+        self._missing_secs = 0.0
         self._silent_signal_secs = 0.0
         # A revive's start, and whether the new stream has delivered real
         # signal since: until it does, the mic counts as silent since then.
@@ -216,11 +233,14 @@ class AudioRecorder:
             # A heartbeat left over from before a close would read as a stale stream.
             self._last_callback_time = 0.0
             self._last_signal_time = 0.0
+            self._zero_secs = 0.0
             from voiceio import audio_devices
             with audio_devices.stream_in_use():
                 self._opening = True
+                self._open_failed = True
                 try:
                     self._stream = audio_devices.open_bounded(self._start_stream, "mic")
+                    self._open_failed = False
                     self._opened_at = time.monotonic()
                 except Exception:
                     # A stop stuck only briefly is a slow device: raise, and
@@ -243,7 +263,7 @@ class AudioRecorder:
         with self._stream_lock:
             if self._stream is None:
                 from voiceio import audio_devices
-                audio_devices.refresh()
+                audio_devices.refresh(force=self._open_failed)
             self.open_stream()
 
     def _start_stream(self) -> sd.InputStream:
@@ -284,8 +304,9 @@ class AudioRecorder:
     # stream_health() waits at most this for an open/close in progress.
     _HEALTH_LOCK_SECS = 1.0
 
-    def stream_health(self) -> tuple[bool, str]:
-        """Check audio stream health.  Returns (ok, reason).
+    def stream_health(self, quiet_secs: float | None = None) -> tuple[bool, str]:
+        """Check audio stream health.  Returns (ok, reason). ``quiet_secs``:
+        how long a stream that has delivered audio may deliver none.
 
         Failure modes detected:
         1. Stream object gone or closed     — device removed, close_stream() bug
@@ -323,7 +344,10 @@ class AudioRecorder:
             self._stream_lock.release()
         if ref_time > 0:
             stale = time.monotonic() - ref_time
-            if stale > self._HEARTBEAT_TIMEOUT:
+            limit = self._HEARTBEAT_TIMEOUT
+            if quiet_secs is not None and self._last_callback_time > 0:
+                limit = quiet_secs
+            if stale > limit:
                 if self._last_callback_time > 0:
                     return False, f"no audio callback for {stale:.1f}s"
                 return False, f"no audio callback since open ({stale:.1f}s)"
@@ -335,7 +359,11 @@ class AudioRecorder:
         The post-suspend PortAudio failure mode: the heartbeat stays healthy
         while the capture node is gone. Distinct from a merely-empty ring
         (fresh stream) or a muted mic (noise floor > 0 on real hardware).
+        Nor is it one that is known to go silent, unless the machine has
+        slept since.
         """
+        if self.goes_silent and power.asleep_secs() - self._gated_asleep < 1:
+            return False
         if self._ring._max == 0:
             # No ring (prebuffer_secs = 0): judge the live signal instead.
             now = time.monotonic()
@@ -347,6 +375,18 @@ class AudioRecorder:
         if self._ring._filled < self._ring._max:
             return False  # ring not yet full — can't judge
         return not self.has_signal()
+
+    @property
+    def goes_silent(self) -> bool:
+        """This source sends exact zeros between sounds (see _GATE_SECS)."""
+        return self._gates >= _GATED_AFTER
+
+    def _note_gate(self) -> None:
+        asleep = power.asleep_secs()
+        if asleep - self._gated_asleep >= 1:    # a suspend kills streams, too
+            self._gates = 0
+        self._gated_asleep = asleep
+        self._gates += 1
 
     @property
     def heard_signal(self) -> bool:
@@ -364,6 +404,13 @@ class AudioRecorder:
         """True if the recording just finished received zero audio callbacks or
         stalled mid-recording (dead hardware/PipeWire stream, not a muted mic)."""
         return self._stream_was_stalled
+
+    @property
+    def missing_secs(self) -> float:
+        """How much of the recording just finished never arrived (the mic went
+        away and came back, or not): time that passed minus audio received.
+        0 below what a start or a drifting device clock explains."""
+        return self._missing_secs
 
     @property
     def has_received_callback(self) -> bool:
@@ -426,7 +473,7 @@ class AudioRecorder:
                 # the refresh below skips the re-init and the open is fresh.
                 audio_devices.restart_daemon(
                     "the mic stream needs a reopen while an earlier stop is stuck")
-            audio_devices.refresh(close=self.close_stream)
+            audio_devices.refresh(close=self.close_stream, force=self._open_failed)
             self._last_callback_time = 0.0
             self.open_stream()
             self._reopen_gen += 1
@@ -491,7 +538,8 @@ class AudioRecorder:
             self._tap = tap
             if tap is not None and len(prebuf) > 0:
                 tap(prebuf)
-            self._total_samples = len(self._audio)
+            self._total_samples = self._prebuffered = len(self._audio)
+            self._started_at = time.monotonic()
             # The pre-buffer was never run through the VAD: counts as speech.
             self._speech = SpeechSpans(self.sample_rate, unchecked=len(self._audio))
             self._silent_chunks = 0.0
@@ -532,6 +580,9 @@ class AudioRecorder:
                 and (time.monotonic() - self._last_callback_time) > self._HEARTBEAT_TIMEOUT
             )
             self._stream_was_stalled = self._recording_callbacks == 0 or heartbeat_stale
+            took = time.monotonic() - self._started_at
+            missing = took - (self._total_samples - self._prebuffered) / self.sample_rate
+            self._missing_secs = missing if missing >= max(2.0, took * 0.002) else 0.0
 
             if not len(self._audio):
                 log.warning("No audio captured")
@@ -648,6 +699,12 @@ class AudioRecorder:
             self._last_callback_time = now
             if chunk_peak > _SIGNAL_FLOOR:
                 self._last_signal_time = now
+                self._zero_secs = 0.0
+            else:
+                before = self._zero_secs
+                self._zero_secs += frames / self.sample_rate
+                if before < _GATE_SECS <= self._zero_secs and self._last_signal_time > 0.0:
+                    self._note_gate()
             # Always feed ring buffer; under the lock start() snapshots it
             # under, so the hand-over to a recording loses and repeats nothing.
             self._ring.append(chunk)
@@ -682,7 +739,8 @@ class AudioRecorder:
                 self._silent_signal_secs = 0.0
             else:
                 self._silent_signal_secs += frames / self.sample_rate
-                if (self._heard_signal and self._silent_signal_secs >= _DEAD_STREAM_SECS
+                dead = _DEAD_GATED_STREAM_SECS if self.goes_silent else _DEAD_STREAM_SECS
+                if (self._heard_signal and self._silent_signal_secs >= dead
                         and self._on_dead_stream is not None and not self._reviving
                         and self._revives < _MAX_REVIVES):
                     self._reviving = True

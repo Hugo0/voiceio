@@ -3,12 +3,23 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 
 import numpy as np
+
+from voiceio import audio_devices
 
 log = logging.getLogger(__name__)
 
 _CHUNK_SIZE = 4096
+
+
+def _open(sample_rate: int):
+    from voiceio.feedback import open_output_stream
+    stream = open_output_stream(samplerate=sample_rate)
+    if stream is not None:
+        stream.start()
+    return stream
 
 
 class TTSPlayer:
@@ -35,31 +46,50 @@ class TTSPlayer:
         audio = audio.astype(np.int16).reshape(-1, 1)
 
         try:
-            from voiceio.audio_devices import stream_in_use
-            from voiceio.feedback import open_output_stream
-
             # Open to close: a PortAudio re-init meanwhile would free the stream.
-            with stream_in_use():
-                stream = open_output_stream(samplerate=sample_rate)
+            with audio_devices.stream_in_use():
+                stream = audio_devices.open_bounded(lambda: _open(sample_rate), "speech")
                 if stream is None:
                     log.warning("TTS: no audio output device")
                     return
-
-                stream.start()
-                try:
-                    offset = 0
-                    while offset < len(audio) and not (
-                            self._cancel.is_set() or stop is not None and stop.is_set()):
-                        end = min(offset + _CHUNK_SIZE, len(audio))
-                        stream.write(audio[offset:end])
-                        offset = end
-                finally:
-                    stream.stop()
-                    stream.close()
+                self._write(stream, audio, stop)
         except Exception:
             log.debug("TTS playback error", exc_info=True)
         finally:
             self._playing.clear()
+
+    def _write(self, stream, audio: np.ndarray, stop: threading.Event | None) -> None:
+        """Play it all and close the stream. On a thread of its own: when the
+        output device vanishes, a write may never return. The stream is then
+        left to that thread, and the caller goes on."""
+        done, given_up = threading.Event(), threading.Event()
+        errors: list[Exception] = []
+        began = time.monotonic()    # the write in progress
+
+        def run() -> None:
+            nonlocal began
+            try:
+                for offset in range(0, len(audio), _CHUNK_SIZE):
+                    if (self._cancel.is_set() or given_up.is_set()
+                            or stop is not None and stop.is_set()):
+                        break
+                    began = time.monotonic()
+                    with audio_devices.in_flight("speech write"):
+                        stream.write(audio[offset:offset + _CHUNK_SIZE])
+            except Exception as e:  # noqa: BLE001 — raised below
+                errors.append(e)
+            done.set()
+
+        threading.Thread(target=run, daemon=True, name="speech-write").start()
+        limit = audio_devices.CLOSE_TIMEOUT_SECS
+        while not done.wait(limit / 4):
+            if time.monotonic() - began > limit:
+                given_up.set()
+                log.warning("The sound output does not answer; stopped reading aloud")
+                return
+        audio_devices.stop_and_close(stream, "speech")
+        if errors:
+            raise errors[0]
 
     def cancel(self) -> None:
         """Cancel any ongoing playback."""

@@ -6,7 +6,7 @@ import threading
 import time
 from typing import TYPE_CHECKING, Callable
 
-from voiceio import bubble, tray
+from voiceio import bubble, power, tray
 from voiceio.hotkeys import pynput_backend
 
 if TYPE_CHECKING:
@@ -22,9 +22,8 @@ log = logging.getLogger("voiceio")
 
 _HEALTH_CHECK_INTERVAL = 10  # seconds between health checks
 
-# If the gap between health checks exceeds this, we probably resumed
-# from suspend/hibernate and should re-probe everything.
-_RESUME_THRESHOLD = 30  # seconds
+# Asleep for longer than this between two health checks: re-probe everything.
+_RESUME_THRESHOLD = 3  # seconds
 
 
 class Watchdog:
@@ -52,6 +51,8 @@ class Watchdog:
         on_hotkey: Callable[[], None],
         shutdown: threading.Event,
         idle_audio: IdleAudio | None = None,
+        retry_failed: Callable[[], None] = lambda: None,
+        find_keyboard: Callable[[], None] = lambda: None,
     ):
         self._cfg = cfg
         self._decoder = decoder
@@ -65,6 +66,8 @@ class Watchdog:
         self._on_hotkey = on_hotkey
         self._shutdown = shutdown
         self._idle_audio = idle_audio
+        self._retry_failed = retry_failed
+        self._find_keyboard = find_keyboard
 
         # Audio stream recovery backoff
         self._stream_fail_count = 0
@@ -77,19 +80,18 @@ class Watchdog:
 
     def _loop(self) -> None:
         """Periodic health check: decoder worker, IBus engine, audio stream."""
-        last_check = time.monotonic()
+        slept_before = power.asleep_secs()
         while not self._shutdown.is_set():
             self._shutdown.wait(_HEALTH_CHECK_INTERVAL)
             if self._shutdown.is_set():
                 break
 
-            now = time.monotonic()
-            gap = now - last_check
-            last_check = now
+            slept = power.asleep_secs()
+            nap, slept_before = slept - slept_before, slept
 
             try:
-                if gap > _RESUME_THRESHOLD:
-                    log.info("System resume detected (%.0fs gap), re-probing all backends", gap)
+                if nap > _RESUME_THRESHOLD:
+                    log.info("System resume detected (asleep for %.0fs), re-probing all backends", nap)
                     self.on_resume()
                 self.check()
             except Exception:
@@ -105,8 +107,12 @@ class Watchdog:
         self._typers.refresh_platform()
 
         # Audio: reopen stream (device may have changed or died). A stream
-        # closed by the idle policy opens fresh on the next hotkey.
-        if not self._recorder.is_parked:
+        # closed by the idle policy opens fresh on the next hotkey. A recording
+        # begun since the resume watches its own stream: reopening one that
+        # works would cost words.
+        self._stream_fail_count = 0
+        self._next_stream_retry = 0
+        if not self._recorder.is_parked and not self._is_recording():
             try:
                 self._recorder.reopen_stream()
                 log.info("Resume: audio stream reopened")
@@ -136,21 +142,27 @@ class Watchdog:
     def check(self) -> None:
         """Run one health check cycle."""
         # Check decoder worker
-        if not self._decoder.healthy():
+        usable = self._decoder.healthy()
+        if not usable:
             if self._is_recording():
                 log.warning("Transcriber worker died during recording")
             try:
                 self._decoder.recover()
+                usable = True
                 log.info("Transcriber worker recovered")
             except RuntimeError:
                 log.error("Transcriber worker permanently failed")
                 self._on_decoder_failed()
+        if usable and self._is_idle():
+            self._retry_failed()
+        self._find_keyboard()
 
         # Check audio stream (covers ALSA underrun, PulseAudio/PipeWire
         # restart, device disconnect, stale callback heartbeat). Backoff only
         # defers the reopen attempt — tray, idle audio, typer and IBus checks
-        # below must keep running.
-        ok, reason = self._recorder.stream_health()
+        # below must keep running. While recording, VoiceIO._watch_mic looks
+        # far more often, and without the backoff.
+        ok, reason = (True, "") if self._is_recording() else self._recorder.stream_health()
         if not ok:
             now = time.monotonic()
             if now >= self._next_stream_retry:

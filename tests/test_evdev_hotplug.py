@@ -229,3 +229,32 @@ def test_evdev_replug_same_event_node_reattaches(tmp_path: Path):
             assert triggered_ev.wait(timeout=1.5)
         finally:
             hk.stop()
+
+
+_can_read = EvdevHotkey.can_read    # conftest replaces it for each test
+
+
+def test_a_start_without_a_keyboard_waits_for_one(tmp_path: Path):
+    """A KVM switch points elsewhere, and only a power button is there."""
+    button = tmp_path / "event0"
+    button.write_text("power")
+    registry = {str(button): _FakeDevice(str(button), is_keyboard=False, name="Power Button")}
+    pressed = threading.Event()
+    hk = EvdevHotkey(rescan_secs=0.02, input_dir=tmp_path)
+    with patch.dict(sys.modules, {"evdev": _make_fake_evdev(registry, {})}):
+        assert _can_read(hk)
+        hk.start("ctrl+alt+v", pressed.set)
+        try:
+            node = tmp_path / "event3"
+            registry[str(node)] = back = _FakeDevice(str(node), is_keyboard=True)
+            node.write_text("kbd")
+            back.push(*(_FakeEvent(k, 1) for k in (_ECODES.KEY_LEFTCTRL, _ECODES.KEY_LEFTALT,
+                                                   _ECODES.KEY_V)))
+            assert pressed.wait(2)
+        finally:
+            hk.stop()
+
+
+def test_can_read_without_a_node(tmp_path: Path):
+    with patch.dict(sys.modules, {"evdev": _make_fake_evdev({}, {})}):
+        assert not _can_read(EvdevHotkey(input_dir=tmp_path))
