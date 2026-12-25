@@ -45,9 +45,11 @@ def test_a_hung_audio_stack_is_told_once_and_then_left_alone(started):
     app._note_restart()
     assert started() == (["VoiceIO restarted"], 0)      # tries the mic at once
     app._note_restart()
-    assert started() == ([], app._MIC_HOLD_SECS)
-    app._note_restart()
-    assert started() == ([], app._MIC_HOLD_SECS)
+    held = []
+    for _ in range(4):      # longer each time: 5 starts in 300 s would be the last
+        held.append(started()[1])
+        app._note_restart()
+    assert held == [60, 120, 180, 180]
     old = time.time() - app._RESTART_SERIES_SECS - 1
     os.utime(config.LOG_DIR / "restarts", (old, old))
     assert started() == ([], 0)

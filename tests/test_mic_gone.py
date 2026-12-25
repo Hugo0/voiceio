@@ -2,6 +2,7 @@
 again without a long wait, and what is missing is said at the end."""
 from __future__ import annotations
 
+import threading
 import time
 from unittest.mock import MagicMock
 
@@ -32,7 +33,7 @@ class _Mic:
         vio.recorder.stream_health = lambda quiet=None: (self.up, "" if self.up else "stream not active")
         vio.recorder.reopen_stream = self.reopen
 
-    def reopen(self):
+    def reopen(self, seen=None):
         self.tries += 1
         if self.tries <= self.fails:
             raise OSError("no such device")
@@ -46,6 +47,7 @@ def told(monkeypatch):
     monkeypatch.setattr(feedback, "_play", lambda name: told.append(name) if name == "alert" else None)
     monkeypatch.setattr(app, "_MIC_CHECK_SECS", 0.005)
     monkeypatch.setattr(app, "_MIC_RETRY_SECS", 0.01)
+    monkeypatch.setattr(app, "_MIC_STEADY_SECS", 0.02)
     return told
 
 
@@ -60,10 +62,38 @@ def test_it_is_opened_again_until_it_answers_and_told_once(told):
     assert told == ["alert", "VoiceIO: microphone stopped sending audio",
                     "VoiceIO: the microphone is back"]
     assert vio._state is DaemonState.RECORDING
-    mic.up = False                      # again, seconds later: no second alarm
-    _wait(lambda: mic.up and len(told) == 4)
-    assert told.count("alert") == 1
+    mic.up = False                      # again, seconds later: not said again
+    _wait(lambda: mic.tries == 6)
+    time.sleep(0.05)
+    assert len(told) == 3
     vio.cancel()
+
+
+def test_a_mic_that_comes_back_for_a_moment_only_is_still_gone(told, monkeypatch):
+    monkeypatch.setattr(app, "_MIC_GONE_SECS", 0.2)
+    monkeypatch.setattr(app, "_MIC_STEADY_SECS", 0.1)
+    vio, _, _ = _make_vio()
+    mic = _Mic(vio, fails=0)
+    vio.on_hotkey()
+    looks = iter(range(10**6))      # up at two looks of three, for good
+    vio.recorder.stream_health = lambda quiet=None: (next(looks) % 3 > 0, "no audio")
+    _wait(lambda: vio._state is not DaemonState.RECORDING)
+    assert mic.tries > 1 and "VoiceIO: the microphone is back" not in told
+    _wait(lambda: not vio._output_pending())
+
+
+def test_a_stop_that_is_withdrawn_leaves_the_mic_watched(told, monkeypatch):
+    monkeypatch.setattr(app, "_MIC_GONE_SECS", 0.02)
+    vio, _, _ = _make_vio()
+    mic = _Mic(vio, fails=10**6)
+    vio.on_hotkey()
+    vio._pending_stop = app._PendingStop(vio._recording, 60, lambda pending: None)
+    mic.up = False
+    time.sleep(0.1)
+    assert vio._state is DaemonState.RECORDING      # that stop is on its way
+    vio._resume()
+    _wait(lambda: vio._state is not DaemonState.RECORDING)
+    _wait(lambda: not vio._output_pending())
 
 
 def test_a_mic_that_stays_away_ends_the_recording(told, monkeypatch):
@@ -121,6 +151,46 @@ def test_silence_from_the_stream_counts_sooner_while_recording():
     assert rec.stream_health(app._MIC_QUIET_SECS)[0]     # opening a headset takes a while
 
 
+def test_a_watcher_does_not_reopen_what_a_later_recording_uses():
+    rec = _recording(5, 5)
+    rec._reopen = MagicMock()
+    seen = rec.seen
+    rec.stop()
+    rec.start()
+    rec.reopen_stream(seen)
+    assert not rec._reopen.called
+    rec.reopen_stream(rec.seen)
+    rec._reopen.assert_called_once()
+
+
+def test_words_from_before_the_shortcut_do_not_hide_a_dead_mic(told):
+    vio, _, dec = _make_vio()
+    dec.transcribe.return_value = "hello"
+    vio.recorder._callback(np.full((SR, 1), 0.3, np.float32), SR, None, None)
+    vio.on_hotkey()                     # and not one callback from here on
+    vio._request_stop()
+    _wait(lambda: not vio._output_pending())
+    assert [t for t in told if t != "alert"] == ["VoiceIO: the microphone sent no audio"]
+
+
+def test_a_silent_dictation_is_judged_by_its_own_audio(told, monkeypatch):
+    """The next recording had begun, with nothing heard so far."""
+    vio, _, dec = _make_vio()
+    go = threading.Event()
+    dec.transcribe.side_effect = lambda *a, **k: go.wait(5) and ""
+    monkeypatch.setattr("voiceio.streaming.StreamingSession._worker_loop", lambda self: None)
+    vio.on_hotkey()
+    vio.recorder._callback(np.full((SR, 1), 0.3, np.float32), SR, None, None)
+    vio._request_stop()
+    vio._last_hotkey = 0
+    vio.on_hotkey()
+    assert not vio.recorder.heard_signal
+    go.set()
+    _wait(lambda: not vio._output_pending())
+    assert told == []
+    vio.cancel()
+
+
 def test_the_end_says_how_much_is_missing(told):
     vio, _, dec = _make_vio()
     dec.transcribe.return_value = "hello"
@@ -146,8 +216,9 @@ def test_a_recording_without_a_word_ends(told, wordless, heard, setting, stops):
     vio.on_hotkey()
     vio._session = MagicMock(wordless_secs=wordless)
     if stops:
-        _wait(lambda: vio._state is not DaemonState.RECORDING)
-        assert told == ["VoiceIO stopped recording"]
+        _wait(lambda: "VoiceIO stopped recording" in told)
+        assert vio._state is not DaemonState.RECORDING
+        _wait(lambda: not vio._output_pending())
     else:
         time.sleep(0.05)
         assert vio._state is DaemonState.RECORDING and told == []

@@ -225,6 +225,8 @@ class StreamingSession:
         # typer output on the final path, which would otherwise corrupt the new
         # session's text on non-IBus typers. Defaults to "always current".
         self._is_current = is_current or (lambda: True)
+        # Held while the final text is typed. Taken before the apply lock.
+        self._typing: contextlib.AbstractContextManager = contextlib.nullcontext()
         self._cancelled = False
         self._final_shown = False
         self._recorder: AudioSource | None = recorder
@@ -325,14 +327,14 @@ class StreamingSession:
         once a word was found (failed decodes don't count)."""
         return self._wordless_end / self._sample_rate
 
-    def set_is_current(self, is_current: Callable[[], bool]) -> None:
-        """Install the output-ownership gate (see __init__).
-
-        Called by the app at stop time, once it knows the generation this
-        finalizer owns, so the final path can bail out of typer output the
-        moment a newer dictation overtakes this one.
+    def set_is_current(self, is_current: Callable[[], bool],
+                       typing: contextlib.AbstractContextManager | None = None) -> None:
+        """Install the output-ownership gate (see __init__), asked right before
+        the final text is typed, with `typing` held: the lock that keeps two
+        dictations from typing at the same time.
         """
         self._is_current = is_current
+        self._typing = typing or self._typing
 
     def set_after(self, prior_done: threading.Event | None) -> None:
         """Show nothing until the dictation stopped before this one has typed
@@ -958,8 +960,12 @@ class StreamingSession:
             if not raw:
                 # The final pass produced nothing. If we already have interim
                 # text (e.g. the final transcription timed out on a long
-                # dictation), commit that instead of silently dropping it —
-                # the audio WAV is retained separately, so no extra save here.
+                # dictation), commit that instead of silently dropping it.
+                # What was said after it is lost, unless decoded again.
+                speech = self._final_speech
+                if (self.interim_text and speech is not None and speech.heard
+                        and not speech.silent_after(self._shown_samples, len(audio))):
+                    self.final_latency["decode_failed"] = True
                 self._commit_interim_on_final()
                 return
 
@@ -981,7 +987,7 @@ class StreamingSession:
             if "postcorrect" in processed.timings:
                 self.final_latency["postcorrect"] = processed.timings["postcorrect"]
         prior_busy = not final and self._after is not None and not self._after.is_set()
-        with self._apply_lock:
+        with self._typing if final else contextlib.nullcontext(), self._apply_lock:
             # Re-check under the lock: the final pass may have committed while
             # this interim was decoding, or the dictation was cancelled.
             if self._cancelled or (not final and self._stop_event.is_set()):
@@ -1032,7 +1038,7 @@ class StreamingSession:
 
     def _commit_interim_on_final(self) -> None:
         """Commit whatever interim text we have when the final pass yields none."""
-        with self._apply_lock:
+        with self._typing, self._apply_lock:
             if self._cancelled:
                 return
             if self._display.best:      # all of it, for the history and paste-last

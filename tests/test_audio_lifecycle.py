@@ -170,7 +170,7 @@ def test_a_spool_file_stops_growing_at_its_cap(tmp_path, monkeypatch):
     assert len(np.fromfile(s.path(1, SR), dtype=np.float32)) == 160
 
 
-def test_orphans_keep_the_newest_within_count_and_bytes(tmp_path, monkeypatch):
+def test_the_spool_keeps_the_newest_within_count_and_bytes(tmp_path, monkeypatch):
     monkeypatch.setattr(spool, "_alive", lambda pid: False)
     monkeypatch.setattr(spool, "MAX_ORPHANS", 3)
     audio = np.zeros(SR * 2, np.float32).tobytes()
@@ -178,12 +178,15 @@ def test_orphans_keep_the_newest_within_count_and_bytes(tmp_path, monkeypatch):
         p = tmp_path / f"recording-99999{i}-1-16000.f32"
         p.write_bytes(audio)
         os.utime(p, (1000 + i, 1000 + i))
-    found = [p.name for p, _, _ in spool.orphans(tmp_path)]
-    assert found == [f"recording-99999{i}-1-16000.f32" for i in (2, 3, 4)]
-    assert sorted(p.name for p in tmp_path.iterdir()) == found
+    s = spool.Spool(tmp_path)
+    assert sorted(p.name[15] for p in s.over_cap()) == ["0", "1"]
+    s.begin(1, SR, np.ones(SR, np.float32))             # still in use: neither counted nor over
+    s.begin(2, SR, np.ones(SR, np.float32))
+    s.keep(2)
+    assert sorted(p.name[15] for p in s.over_cap()) == ["0", "1", "2"]
 
     monkeypatch.setattr(spool, "MAX_ORPHAN_BYTES", 1)   # the newest always stays
-    assert [p.name for p, _, _ in spool.orphans(tmp_path)] == ["recording-999994-1-16000.f32"]
+    assert sorted(p.name[15] for p in s.over_cap()) == ["0", "1", "2", "3", "4"]
 
 
 # ── F21 / F22: recording boundaries ─────────────────────────────────────────

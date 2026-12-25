@@ -217,7 +217,6 @@ class AudioRecorder:
         # Serializes stream open/close/reopen so watchdog and hotkey threads
         # never call PortAudio stop/close concurrently on the same stream.
         self._stream_lock = threading.RLock()
-        self._reopen_gen: int = 0
 
         # Level meter for the current/last recording (peak, flat-top clipping)
         self._meter_peak = 0.0
@@ -446,19 +445,26 @@ class AudioRecorder:
         # Even "silence" from a working mic has some noise > 1e-4.
         return float(np.max(np.abs(buf))) > _SIGNAL_FLOOR
 
-    def reopen_stream(self) -> None:
-        """Close and reopen the audio stream (recovery from audio errors).
+    @property
+    def seen(self) -> tuple[int, int]:
+        """The stream and the recording as of now (see reopen_stream)."""
+        return self._stream_epoch, self._session
+
+    def reopen_stream(self, seen: tuple[int, int] | None = None) -> None:
+        """Close and reopen the audio stream (recovery from audio errors),
+        unless another one was opened, or a recording began or ended, since the
+        caller looked at its health (`seen`; by default since this call).
         PortAudio is re-initialised in between (rate-limited), so the reopen
         lands on the current default input, or the configured name's current
         index, rather than the device list from daemon start."""
-        gen = self._reopen_gen
+        seen = seen or self.seen
         with self._stream_lock:
             if self._parked:
                 # The idle policy closed it after the caller saw it unhealthy.
                 log.debug("Audio stream parked meanwhile, not reopening it")
                 return
-            if self._reopen_gen != gen and self._stream is not None:
-                log.debug("Audio stream already reopened by another caller")
+            if self.seen != seen and self._stream is not None:
+                log.debug("Not reopening the audio stream: it is another one, or in other use")
                 return
             log.info("Reopening audio stream")
             self._reopen()
@@ -476,7 +482,6 @@ class AudioRecorder:
             audio_devices.refresh(close=self.close_stream, force=self._open_failed)
             self._last_callback_time = 0.0
             self.open_stream()
-            self._reopen_gen += 1
 
     def close_stream(self) -> None:
         """Stop the always-on audio stream. A stop that does not return in

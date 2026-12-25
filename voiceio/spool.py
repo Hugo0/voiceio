@@ -16,13 +16,15 @@ Bounded, since $XDG_RUNTIME_DIR is RAM (a tmpfs of ~10 % of it):
 - audio waiting for the writer thread is at most MAX_PENDING_BYTES: past it
   (a stalled disk) that recording is no longer spooled, the prefix written
   so far is kept, and the recording itself goes on in memory;
-- orphans: the newest MAX_ORPHANS, and of those only as many as fit in
-  MAX_ORPHAN_BYTES (always the newest one), are kept for recovery; older
-  ones are deleted. These are crash copies, not saved recordings: a
-  recovered dictation is in history, and retained WAVs live elsewhere.
+- orphans and kept ones together: the newest MAX_ORPHANS, and of those only
+  as many as fit in MAX_ORPHAN_BYTES (always the newest one), stay for
+  recovery; the daemon deletes the older ones (`over_cap`) and says so. These
+  are crash copies, not saved recordings: a recovered dictation is in history,
+  and retained WAVs live elsewhere.
 """
 from __future__ import annotations
 
+import contextlib
 import errno
 import logging
 import os
@@ -38,7 +40,7 @@ from voiceio import runtime_dir
 log = logging.getLogger(__name__)
 
 _NAME = re.compile(r"^recording-(\d+)-(\d+)-(\d+)\.f32$")   # pid, rid, sample rate
-MIN_SECS = 1.0   # shorter orphans aren't worth a notification
+MIN_SECS = 0.3   # what the recorder calls too short, too
 MAX_FILE_SECS = 31 * 60
 MAX_PENDING_BYTES = 32 * 1024 * 1024
 MAX_ORPHANS = 10
@@ -69,6 +71,7 @@ class Spool:
         self._pending = 0
         self._pending_lock = threading.Lock()
         self._overflowed: set[int] = set()
+        self._kept: list[Path] = []
         threading.Thread(target=self._run, name="spool", daemon=True).start()
 
     def path(self, rid: int, sample_rate: int) -> Path:
@@ -109,6 +112,22 @@ class Spool:
         self._queue.put(("keep", rid, (kept, done)))
         done.wait(timeout)
         return kept[0] if kept else None
+
+    def over_cap(self) -> list[Path]:
+        """The oldest recordings waiting for another try, past what the spool
+        may hold."""
+        waiting = []
+        for p in [*self._kept, *(p for p, _ in _dead(self._dir))]:
+            with contextlib.suppress(FileNotFoundError):    # decoded since
+                waiting.append((p.stat().st_mtime, p.stat().st_size, p))
+        waiting.sort(key=lambda e: e[0], reverse=True)
+        total, over = 0, []
+        for i, (_, size, p) in enumerate(waiting):
+            if i and (i >= MAX_ORPHANS or total + size > MAX_ORPHAN_BYTES):
+                over.append(p)
+            else:
+                total += size
+        return over
 
     def flush(self, timeout: float = 2.0) -> None:
         done = threading.Event()
@@ -162,6 +181,7 @@ class Spool:
                         f.close()
                     if p is not None and p.exists():
                         kept.append(p)
+                        self._kept.append(p)
                     done.set()
                 elif op == "flush":
                     arg.set()
@@ -170,38 +190,20 @@ class Spool:
                 self._files.pop(rid, None)
 
 
+def _dead(d: Path) -> list[tuple[Path, int]]:
+    """The files of daemons that are gone, and their sample rates."""
+    # Not ours alone: a file there may be someone else's, not a dictation.
+    names = [(p, _NAME.match(p.name)) for p in sorted(d.glob("recording-*.f32"))
+             ] if runtime_dir.is_private(d) else []
+    return [(p, int(m[3])) for p, m in names
+            if m and int(m[1]) != os.getpid() and not _alive(int(m[1]))]
+
+
 def orphans(directory: Path | None = None) -> list[tuple[Path, np.ndarray, int]]:
     """Recordings a dead daemon left behind: (path, audio, sample_rate).
     Files of a process still alive are not orphans."""
-    d = directory or spool_dir()
-    dead = []
-    # Not ours alone: a file there may be someone else's, not a dictation.
-    for p in sorted(d.glob("recording-*.f32")) if runtime_dir.is_private(d) else []:
-        m = _NAME.match(p.name)
-        if m is None:
-            continue
-        pid, rate = int(m.group(1)), int(m.group(3))
-        if pid == os.getpid() or _alive(pid):
-            continue
-        try:
-            st = p.stat()
-        except OSError:
-            continue
-        dead.append((st.st_mtime, st.st_size, p, rate))
-    # Retention: the newest first, within the count and the byte cap.
-    dead.sort(key=lambda e: e[0], reverse=True)
-    keep, total = [], 0
-    for i, (_, size, p, rate) in enumerate(dead):
-        if i and (len(keep) >= MAX_ORPHANS or total + size > MAX_ORPHAN_BYTES):
-            log.warning("spool: deleting an old orphaned recording (%.0fs): over the "
-                        "spool's %d-file / %d MB cap", size / 4 / rate, MAX_ORPHANS,
-                        MAX_ORPHAN_BYTES >> 20)
-            p.unlink(missing_ok=True)
-            continue
-        keep.append((p, rate))
-        total += size
     out = []
-    for p, rate in sorted(keep):
+    for p, rate in _dead(directory or spool_dir()):
         audio = np.fromfile(p, dtype=np.float32)
         if len(audio) < MIN_SECS * rate:
             p.unlink(missing_ok=True)

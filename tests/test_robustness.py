@@ -171,34 +171,23 @@ class TestNothingCapturedWarning:
 
     def test_warns_when_no_signal_and_no_text(self):
         vio, _, _ = _make_vio()
-        vio.recorder._heard_signal = False
         with patch("voiceio.feedback.notify") as notify:
-            vio._warn_if_nothing_captured("", vio._generation)
+            vio._warn_if_nothing_captured("", True)
         assert notify.called
         assert "mute" in " ".join(notify.call_args[0]).lower()
         assert notify.call_args.kwargs.get("urgent") is True  # must persist
 
     def test_quiet_when_text_was_produced(self):
         vio, _, _ = _make_vio()
-        vio.recorder._heard_signal = False
         with patch("voiceio.feedback.notify") as notify:
-            vio._warn_if_nothing_captured("[voice] hello there", vio._generation)
+            vio._warn_if_nothing_captured("[voice] hello there", True)
         assert not notify.called
 
     def test_quiet_when_mic_had_signal(self):
         """Mic works, user just said nothing — not a fault, stay quiet."""
         vio, _, _ = _make_vio()
-        vio.recorder._heard_signal = True
         with patch("voiceio.feedback.notify") as notify:
-            vio._warn_if_nothing_captured("", vio._generation)
-        assert not notify.called
-
-    def test_superseded_generation_does_not_warn(self):
-        """A newer recording owns the recorder — don't judge this take by it."""
-        vio, _, _ = _make_vio()
-        vio.recorder._heard_signal = False
-        with patch("voiceio.feedback.notify") as notify:
-            vio._warn_if_nothing_captured("", vio._generation - 1)
+            vio._warn_if_nothing_captured("", False)
         assert not notify.called
 
     def test_warns_stream_stalled_when_zero_callbacks_arrived(self):
@@ -210,10 +199,10 @@ class TestNothingCapturedWarning:
         vio.recorder.stop()  # zero _callback() calls during the recording
         assert vio.recorder.stream_was_stalled is True
         with patch("voiceio.feedback.notify") as notify:
-            vio._warn_if_nothing_captured("", vio._generation)
+            vio._tell_missing()
         assert notify.called
         msg = " ".join(notify.call_args[0]).lower()
-        assert "stalled" in msg
+        assert "sent no audio" in msg
         assert "muted" not in msg
         assert notify.call_args.kwargs.get("urgent") is True
 
@@ -228,10 +217,10 @@ class TestNothingCapturedWarning:
         vio.recorder.stop()
         assert vio.recorder.stream_was_stalled is True
         with patch("voiceio.feedback.notify") as notify:
-            vio._warn_if_nothing_captured("", vio._generation)
+            vio._tell_missing()
         assert notify.called
         msg = " ".join(notify.call_args[0]).lower()
-        assert "stalled" in msg
+        assert "sent no audio" in msg
         assert "muted" not in msg
 
     def test_preflight_stalled_detects_zero_callback_open_stream(self):

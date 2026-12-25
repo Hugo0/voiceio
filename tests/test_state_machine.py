@@ -182,6 +182,7 @@ def _make_vio(streaming: bool = True):
     vio._typers = MagicMock()
     vio._typers.pastes_from_clipboard = False
     vio._spool = MagicMock()
+    vio._spool.over_cap.return_value = []
     vio.engine = MagicMock()
     vio._play_feedback = MagicMock()
     return vio

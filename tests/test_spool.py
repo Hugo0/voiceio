@@ -45,6 +45,14 @@ def test_orphans_are_files_of_dead_processes(tmp_path, monkeypatch):
     assert (tmp_path / f"recording-{os.getpid()}-4-16000.f32").exists()
 
 
+def test_a_short_word_is_no_less_an_orphan(tmp_path, monkeypatch):
+    monkeypatch.setattr(spool, "_alive", lambda pid: False)
+    for rid, secs in ((1, 0.7), (2, 0.2)):
+        (tmp_path / f"recording-999999-{rid}-16000.f32").write_bytes(
+            np.zeros(int(16000 * secs), np.float32).tobytes())
+    assert [p.name for p, _, _ in spool.orphans(tmp_path)] == ["recording-999999-1-16000.f32"]
+
+
 def test_missing_dir_has_no_orphans(tmp_path):
     assert spool.orphans(tmp_path / "nope") == []
 
@@ -80,6 +88,7 @@ def test_daemon_recovers_an_orphan_into_history(tmp_path, monkeypatch):
     vio.engine = MagicMock()
     vio.engine.transcribe.return_value = SimpleNamespace(text="the words that were cut off", raw="r")
     vio.cfg = SimpleNamespace(history=None)
+    vio._spool = spool.Spool(tmp_path)
     vio._recover_orphans()
     assert saved[0][0] == "the words that were cut off"
     assert saved[0][1]["extra"] == {"recovered": True}
