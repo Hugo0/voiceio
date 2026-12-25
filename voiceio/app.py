@@ -17,7 +17,7 @@ import numpy as np
 from voiceio import bubble, config, memory, platform as plat, tray
 from voiceio.audio_source import SpeechSpans, speech_of
 from voiceio.commands import CommandProcessor
-from voiceio.core.decoders.base import Bias
+from voiceio.core.decoders.base import Bias, transcribe_timeout
 from voiceio.core.pipeline import Pipeline
 from voiceio.hotkeys import activity, chain as hotkey_chain
 from voiceio.hotkeys.base import DEBOUNCE_SECS as _DEBOUNCE_SECS
@@ -64,6 +64,17 @@ _MIC_ALERT_EVERY_SECS = 60.0
 
 # How long a finished dictation may wait for it.
 _APP_LOOKUP_SECS = 1.0
+
+
+@dataclasses.dataclass
+class _Output:
+    """A stopped dictation until its text is typed: the next one waits for it."""
+    until: float   # but no longer than this (monotonic): its decode or typer hangs
+    done: threading.Event = dataclasses.field(default_factory=threading.Event)
+
+
+# On top of what a decode may take: the text pipeline, and the typing.
+_OUTPUT_EXTRA_SECS = 30.0
 
 
 class _PendingStop:
@@ -450,6 +461,7 @@ class VoiceIO:
         # swap must also wait for output in flight (a mid-commit swap to IBus
         # would commit through a source never claimed for that recording).
         self._outputs = 0
+        self._last_output: _Output | None = None   # of the last stop
         self._outputs_lock = threading.Lock()
         self._typers = TyperManager(
             platform, typer,
@@ -689,8 +701,6 @@ class VoiceIO:
         except Exception:
             log.exception("Cancel: cleanup failed (the dictation is dropped anyway)")
         finally:
-            if session is not None:
-                session.finish_output()
             self._context_titles_map().pop(rid, None)
             # The spool file and the input-source claim go whatever failed
             # above: a cancelled take must never come back as an orphan.
@@ -969,8 +979,8 @@ class VoiceIO:
                 log.exception("Recovery failed")
                 self._start_failed("The speech model does not start. `voiceio doctor` shows why.")
         elif action is ToggleAction.START:
-            # Allow starting a new recording even while old one finalizes.
-            # The generation counter ensures the old finalizer exits cleanly.
+            # Allow starting a new recording even while old one finalizes:
+            # each types its own text, in order (_in_turn).
             self._do_start()
 
     def _on_decoder_failed(self) -> None:
@@ -1074,7 +1084,6 @@ class VoiceIO:
                 session.cancel()
             except Exception:  # noqa: BLE001
                 log.debug("Aborted start: session cancel failed", exc_info=True)
-            session.finish_output()
         for step in (
             lambda: self.recorder.set_on_auto_stop(None),
             lambda: self.recorder.set_on_dead_stream(None),
@@ -1141,7 +1150,7 @@ class VoiceIO:
             )
             # The previous dictation may still be typing its final text:
             # this one shows nothing until that is done.
-            self._session.set_after(self._finalizing)
+            self._session.set_after(self._last_output.done if self._last_output else None)
             self._session.start()
         if self._typers.typer.name == "ibus":
             threading.Thread(target=self._check_field, args=(rid, self._typers.typer),
@@ -1270,20 +1279,20 @@ class VoiceIO:
             session = self._session
             self._session = None
             self._finalizing = session
-            # Output-ownership gate: the moment a newer recording supersedes
+            # Output-ownership gate: the moment a newer dictation overtakes
             # this generation, the session must stop emitting typer output.
             # Lock-free read of the immutable int avoids AB-BA deadlock with
             # cancel() (which holds _hotkey_lock while calling session.cancel()
             # -> _apply_lock).
-            session.set_is_current(lambda g=gen: self._get_sm().generation == g)
+            session.set_is_current(lambda g=gen: self._get_sm().may_type(g))
             # Finalize in background. Pass audio snapshot — session no longer
-            # touches the recorder. Generation check cancels if superseded.
-            self._output_thread(self._finish, audio, gen, rid, elapsed, speech, session)
+            # touches the recorder.
+            self._output_thread(self._in_turn, *self._next_output(audio), audio, gen, rid, elapsed, speech, session)
         elif not self._streaming:
             log.info("Stopped recording (%.1fs)", elapsed)
             if audio is not None:
                 # _finish owns deactivation (its finally block).
-                self._output_thread(self._finish, audio, gen, rid,
+                self._output_thread(self._in_turn, *self._next_output(audio), audio, gen, rid,
                                     len(audio) / self.recorder.sample_rate, speech, None,
                                     self._recording_bias, self._recording_pipeline)
             else:
@@ -1400,6 +1409,30 @@ class VoiceIO:
 
     # ── Background work ─────────────────────────────────────────────────
 
+    def _next_output(self, audio: np.ndarray | None) -> tuple[_Output | None, _Output]:
+        """The output this stop has to wait for, and its own. Under _hotkey_lock."""
+        prior = self._last_output
+        if prior is not None and prior.done.is_set():
+            prior = None
+        secs = len(audio) / self.recorder.sample_rate if audio is not None else 0.0
+        start = max(time.monotonic(), prior.until if prior is not None else 0.0)
+        self._last_output = _Output(start + transcribe_timeout(secs) + _OUTPUT_EXTRA_SECS)
+        return prior, self._last_output
+
+    def _in_turn(self, prior: _Output | None, output: _Output,
+                 audio: np.ndarray | None, gen: int, *args) -> None:
+        """Finish a dictation after the one stopped before it, so that both are
+        typed, in order. Their final decodes share one decoder: waiting for the
+        whole of the first costs the second next to nothing."""
+        try:
+            if prior is not None and not prior.done.wait(max(0.0, prior.until - time.monotonic())):
+                log.warning("Previous dictation still not typed; typing this one")
+                with self._hotkey_lock:
+                    self._get_sm().overtake(gen)
+            self._finish(audio, gen, *args)
+        finally:
+            output.done.set()
+
     def _finish(
         self, audio: np.ndarray | None, gen: int, rid: int, secs: float,
         speech: SpeechSpans | None = None, session: StreamingSession | None = None,
@@ -1479,13 +1512,15 @@ class VoiceIO:
             if lost:
                 extra["partial"] = True
             if disposition is OutputDisposition.SUPERSEDED:
-                # A later recording has already stopped: this output is stale, but
-                # the user's words must not vanish. Kept, but never the one
-                # `paste-last` types.
-                log.info("Dictation superseded (gen %d, current %d): %s saved to history only",
+                # This one hung, and a later one was typed meanwhile: typed now,
+                # the words would land in the wrong place.
+                log.info("Dictation overtaken (gen %d, current %d): %s not typed",
                          gen, self._generation, describe_transcript(text))
                 if text:
                     extra["superseded"] = True
+                    self._undelivered = text
+                    if not lost:   # else _keep_failed says so
+                        self._notify_overtaken()
                     self.engine.commit(text, raw=result.raw, duration=secs, extra=extra, private=private or self._may_be_raw(rid),
                                        segments=() if session is not None else result.segments)
                 return
@@ -1504,7 +1539,8 @@ class VoiceIO:
                     log.info("Dictation refused by a password field: not kept")
                     return
                 if delivered or session is not None:
-                    self._copy_result_async(text)
+                    if gen == self._generation:   # else the next text is about to be pasted
+                        self._copy_result_async(text)
                     if not lost:
                         self._play_feedback(text)
                 extra["latency"] = latency = dict(result.latency)
@@ -1524,8 +1560,6 @@ class VoiceIO:
             # Whatever happened: consume a cancelled entry and its saved audio,
             # release IBus and the spool, and leave FINALIZING, so an exception
             # can never strand the daemon or leak cancelled data.
-            if session is not None:
-                session.finish_output()
             with self._hotkey_lock:
                 sm = self._get_sm()
                 if self._finalizing is session:
@@ -1655,6 +1689,12 @@ class VoiceIO:
                             "It is saved — `voiceio paste-last` types it.", urgent=True)
         except Exception:  # noqa: BLE001
             log.debug("delivery-failed notification failed", exc_info=True)
+
+    def _notify_overtaken(self) -> None:
+        from voiceio import feedback
+        feedback.notify("VoiceIO: a dictation was not typed",
+                        "It took too long, and the next one was typed first. "
+                        "`voiceio paste-last` types it.", urgent=True)
 
     def _notify_refused(self) -> None:
         from voiceio import feedback

@@ -93,7 +93,7 @@ class TestTransitionTable:
             for _step in range(80):
                 op = rng.choice([
                     "start", "stop_streaming", "stop_batch",
-                    "finalize_done", "cancel", "decoder_failed", "recover",
+                    "finalize_done", "cancel", "decoder_failed", "recover", "overtake",
                 ])
                 if op == "start" and sm.state in (DaemonState.IDLE, DaemonState.FINALIZING):
                     rid = sm.begin_recording()
@@ -117,7 +117,8 @@ class TestTransitionTable:
                         assert disp is OutputDisposition.CANCELLED
                         cancelled_gens.discard(gen)
                     else:
-                        assert disp in (OutputDisposition.CURRENT, OutputDisposition.SUPERSEDED)
+                        assert disp is (OutputDisposition.SUPERSEDED if gen <= sm.overtaken
+                                        else OutputDisposition.CURRENT)
                     sm.finish_finalizing(gen)
                     sm.end_batch(gen)
                 elif op == "cancel":
@@ -129,6 +130,11 @@ class TestTransitionTable:
                 elif op == "decoder_failed":
                     entered = sm.on_decoder_failed()
                     assert entered == (sm.state is DaemonState.ERROR)
+                elif op == "overtake" and in_flight_gens:
+                    gen = rng.choice(in_flight_gens)
+                    sm.overtake(gen)
+                    assert sm.may_type(gen) is (gen not in sm.cancelled and gen > sm.overtaken)
+                    assert not any(sm.may_type(g) for g in in_flight_gens if g < gen)
                 elif op == "recover" and sm.state is DaemonState.ERROR:
                     sm.on_recovered()
 

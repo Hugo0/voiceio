@@ -78,8 +78,10 @@ class DaemonStateMachine:
     """Authoritative owner of the daemon's state and ownership counters.
 
     Two monotonic counters prevent cross-recording races:
-    - ``generation`` (bumped on stop and output-cancel) decides which finalizer
-      may still write output, so a slow finalizer never stomps a newer take.
+    - ``generation`` (bumped on stop and output-cancel) numbers the finalizers.
+      They write their output one after the other, in that order. One that
+      hangs is overtaken: ``overtaken`` is the last generation that may write
+      nothing any more, so a slow finalizer never stomps a newer take.
     - ``recording_id`` (bumped on start) pairs each IBus input-source claim and
       spool file with its release, so an older finalizer never releases a newer
       recording's claim.
@@ -88,6 +90,7 @@ class DaemonStateMachine:
     def __init__(self) -> None:
         self.state: DaemonState = DaemonState.IDLE
         self.generation: int = 0
+        self.overtaken: int = -1
         self.recording_id: int = 0
         self.cancelled: set[int] = set()
         self.stop_announced: int = 0
@@ -183,6 +186,13 @@ class DaemonStateMachine:
             self._apply(DaemonEvent.CANCEL)
         return cancelled_gen
 
+    def overtake(self, gen: int) -> None:
+        """``gen`` waits no longer: whatever stopped before it types nothing."""
+        self.overtaken = max(self.overtaken, gen - 1)
+
+    def may_type(self, gen: int) -> bool:
+        return gen > self.overtaken and gen not in self.cancelled
+
     def classify_final_output(self, gen: int) -> OutputDisposition:
         """Atomically classify a finishing generation (call under hotkey lock).
 
@@ -192,7 +202,7 @@ class DaemonStateMachine:
         if gen in self.cancelled:
             self.cancelled.discard(gen)
             return OutputDisposition.CANCELLED
-        if self.generation != gen:
+        if gen <= self.overtaken:
             return OutputDisposition.SUPERSEDED
         return OutputDisposition.CURRENT
 

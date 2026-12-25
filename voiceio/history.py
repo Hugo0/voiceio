@@ -159,9 +159,8 @@ def read(path: Path | None = None, limit: int = 0) -> list[dict]:
 
 
 def last_text(path: Path | None = None) -> str | None:
-    """The most recent dictation, or None. A result kept only because a
-    newer dictation superseded it was written after that one, but it is
-    not the latest dictation."""
+    """The most recent dictation, or None. One that a newer dictation overtook
+    was written after that one, but it is not the latest dictation."""
     for entry in read(path, limit=_LAST_SCAN):
         if not entry.get("superseded"):
             return entry.get("text") or None

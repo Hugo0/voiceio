@@ -71,7 +71,6 @@ class _Run:
             session = MagicMock(interim_text="hel", raw_final_text="raw", final_segments=list(SEGMENTS),
                                 final_latency={"decode": 1.0, "decode_failed": decode_failed}, delivery_failed=fails, trace=[], stop=stop)
             session.cancel.return_value = True
-            session.finish_output = lambda: self.did.append("output over")
             vio._finalizing = session
         else:
             def transcribe(audio, bias=None):
@@ -104,7 +103,9 @@ class _Run:
 
 
 def _newer(vio):
-    vio._get_sm().generation += 1       # stopped, and one more begun
+    sm = vio._get_sm()
+    sm.generation += 1                  # stopped, waited for this one, gave up
+    sm.overtake(sm.generation)          # and one more begun
     vio._state = DaemonState.RECORDING
 
 
@@ -120,7 +121,7 @@ def streaming(request):
 def test_typed_copied_and_kept(monkeypatch, streaming):
     r = _Run(monkeypatch, streaming)
     assert r.did == (["copy hel", "wav", "typed", "copy hello there", "chime", "keep", "trace",
-                      "mic check", "output over", "end 7"] if streaming else
+                      "mic check", "end 7"] if streaming else
                      ["wav", "typed", "copy hello there", "chime", "keep", "end 7"])
     (kept,) = r.kept
     assert (kept["text"], kept["raw"], tuple(kept["segments"])) == ("hello there", "raw", SEGMENTS)
@@ -152,8 +153,12 @@ def test_a_cancelled_dictation_keeps_nothing(monkeypatch, streaming):
     assert "chime" not in r.did
 
 
-def test_a_newer_dictation_leaves_this_one_in_history_only(monkeypatch, streaming):
+def test_an_overtaken_dictation_is_kept_and_told(monkeypatch, streaming):
+    told = []
+    monkeypatch.setattr("voiceio.feedback.notify", lambda title, body, **k: told.append(body))
     r = _Run(monkeypatch, streaming, during=_newer)
+    assert r.vio._undelivered == "hello there"          # what paste-last types
+    assert len(told) == 1 and "paste-last" in told[0]
     (kept,) = r.kept
     assert kept["extra"]["superseded"] is True and "latency" not in kept["extra"]
     assert tuple(kept.get("segments", ())) == (() if streaming else SEGMENTS)
