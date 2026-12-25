@@ -10,6 +10,11 @@ from voiceio.typers import modifier_guard
 __all__ = ["ProbeResult", "TyperBackend", "StreamingTyper", "KeystrokeTyper",
            "HelperError", "describe_error", "run_helper"]
 
+# A helper that takes longer hangs (its daemon or the display is gone).
+# xdotool and ydotool need 12 to 25 ms for a character.
+HELPER_SECS = 10.0
+HELPER_CHAR_SECS = 0.05
+
 
 class HelperError(subprocess.CalledProcessError):
     """A typing helper failed. Names the tool, the operation and the exit
@@ -54,8 +59,7 @@ def _tool(cmd) -> str:
     return str(cmd).split(" ", 1)[0] if cmd else "helper"
 
 
-def run_helper(cmd: list[str], op: str, *, input: bytes | None = None,
-               timeout: float | None = None) -> None:
+def run_helper(cmd: list[str], op: str, *, input: bytes | None = None) -> None:
     """Run a typing helper; on failure raise a HelperError with nothing in
     it that came from ``cmd`` past the tool name, or from ``input``.
 
@@ -64,7 +68,7 @@ def run_helper(cmd: list[str], op: str, *, input: bytes | None = None,
     """
     try:
         subprocess.run(cmd, input=input, check=True, capture_output=True,
-                       timeout=timeout)
+                       timeout=HELPER_SECS + HELPER_CHAR_SECS * len(input or b""))
     except subprocess.CalledProcessError as e:
         raise HelperError(cmd[0], op, e.returncode) from None
     except subprocess.TimeoutExpired:

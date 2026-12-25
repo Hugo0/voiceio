@@ -54,6 +54,7 @@ class FcitxBridgeTyper:
     def _send(self, op: int, payload: bytes) -> None:
         if self._sock is None:
             self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            self._sock.settimeout(2)    # an fcitx5 that hangs reads nothing
         self._sock.sendto(bytes((_VERSION, op)) + payload, str(socket_path()))
 
     def type_text(self, text: str) -> None:

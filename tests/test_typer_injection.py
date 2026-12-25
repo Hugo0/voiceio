@@ -3,8 +3,11 @@ IBus no-focus fallback, and runtime fallback away from a broken typer."""
 from __future__ import annotations
 
 import logging
+import socket
 import subprocess
+import sys
 import threading
+import time
 import traceback
 from unittest.mock import MagicMock, patch
 
@@ -201,6 +204,44 @@ def test_timeout_is_sanitized_too():
         base.run_helper(["xdotool", "type", SECRET], "type")
     assert SECRET not in "".join(traceback.format_exception(info.value))
     assert "timed out" in str(info.value)
+
+
+def test_a_helper_that_hangs_is_given_up(monkeypatch):
+    """It held up every press of the shortcut, for as long as it hung."""
+    monkeypatch.setattr(base, "HELPER_SECS", 0.05)
+    monkeypatch.setattr(base, "HELPER_CHAR_SECS", 0.0)
+    began = time.monotonic()
+    with pytest.raises(HelperError, match="timed out"):
+        base.run_helper([sys.executable, "-c", "import time; time.sleep(3)"], "type", input=b"x")
+    assert time.monotonic() - began < 2
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="IBus and fcitx5")
+def test_an_input_method_that_hangs_is_given_up(monkeypatch, tmp_path):
+    from voiceio.typers import fcitx_bridge, ibus
+    path = tmp_path / "s"
+    engine = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    engine.bind(str(path))      # and never reads: its queue fills up
+    monkeypatch.setattr(ibus, "SOCKET_PATH", path)
+    monkeypatch.setattr(fcitx_bridge, "socket_path", lambda: path)
+    monkeypatch.setattr(socket.socket, "settimeout",
+                        lambda self, secs, real=socket.socket.settimeout: real(self, secs / 20))
+    done = []
+
+    def fill():
+        typer = ibus.IBusTyper()
+        while typer._send("x"):
+            pass
+        typer = fcitx_bridge.FcitxBridgeTyper()
+        with pytest.raises(OSError):
+            while True:
+                typer.type_text("x")
+        done.append(1)
+    thread = threading.Thread(target=fill, daemon=True)
+    thread.start()
+    thread.join(5)
+    engine.close()
+    assert done
 
 
 @pytest.mark.parametrize("error", [
