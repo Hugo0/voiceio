@@ -10,6 +10,7 @@ import signal
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 import numpy as np
 
@@ -382,6 +383,9 @@ class VoiceIO:
         self._announcer = None
         from voiceio.spool import Spool
         self._spool = Spool()
+        # Recordings whose decode failed, to decode again (_retry_failed), and
+        # whether no model may see their text.
+        self._kept: dict[Path, bool] = {}
         self._tts_hotkey = None
         if cfg.tts.enabled:
             from voiceio.tts import select as tts_select
@@ -460,6 +464,7 @@ class VoiceIO:
             on_hotkey=self.on_tray_click,
             shutdown=self._shutdown,
             idle_audio=self._idle_audio,
+            retry_failed=self._retry_failed,
         )
 
     @property
@@ -1334,6 +1339,7 @@ class VoiceIO:
         t_final = time.monotonic()
         extra: dict = {}
         classified = False
+        lost = True   # until all of it is decoded: words missing from the text
         # What no model may see, now or as context of a later dictation.
         private = getattr(session or pipeline or self.engine.pipeline, "raw", False) is True
 
@@ -1349,6 +1355,7 @@ class VoiceIO:
                     rid, getattr(self, "_context_title", None),
                 )
                 if gen in self._get_sm().cancelled:
+                    lost = False
                     return   # before its audio is saved; consumed below
             # Snappy clipboard: make the best-so-far text pasteable the moment
             # the user stops, instead of after the (possibly long) final decode.
@@ -1367,17 +1374,20 @@ class VoiceIO:
                 # final pipeline runs, never one a newer stop set meanwhile.
                 session.set_final_context(lambda: self.engine.final_pass(context_title, may_use_model))
                 text = session.stop(audio, speech)
+                lost = session.final_latency.get("decode_failed") is True
                 result = Transcript(text, session.raw_final_text, session.final_segments,
                                     session.final_latency)
             else:
                 # Trailing silence makes decoders hallucinate (see SpeechSpans).
                 voiced = audio[:speech.voiced_end(0, len(audio))] if speech else audio
                 if not len(voiced):
+                    lost = False
                     log.info("No speech heard: nothing typed")
                     return
                 with self.engine.final_pass(context_title, may_use_model):
                     result = self.engine.transcribe(
                         voiced, bias=bias, **({"pipeline": pipeline} if pipeline else {}))
+                lost = False
                 text = "" if result.abort else result.text   # a voice command dropped it
             with self._hotkey_lock:
                 if self._finalizing is session:
@@ -1390,9 +1400,12 @@ class VoiceIO:
                     # leave a cancelled entry nobody consumes).
                     sm.end_batch(gen)
             if disposition is OutputDisposition.CANCELLED:
+                lost = False
                 self._discard_cancelled_audio(extra)
                 log.info("Cancelled dictation discarded")
                 return
+            if lost:
+                extra["partial"] = True
             if disposition is OutputDisposition.SUPERSEDED:
                 # A later recording has already stopped: this output is stale, but
                 # the user's words must not vanish. Kept, but never the one
@@ -1409,16 +1422,19 @@ class VoiceIO:
                 self._undelivered = "" if delivered else text
                 if not delivered:
                     extra["delivery_failed"] = True
-                    self._notify_delivery_failed()
+                    if not lost:   # else _keep_failed says so
+                        self._notify_delivery_failed()
                 elif (self._not_all_typed(self._typers.typer, text)
                         and self._typers.typer.refused is True):
                     # Maybe a password: in memory only.
+                    lost = False
                     self._discard_cancelled_audio(extra)
                     log.info("Dictation refused by a password field: not kept")
                     return
                 if delivered or session is not None:
                     self._copy_result_async(text)
-                    self._play_feedback(text)
+                    if not lost:
+                        self._play_feedback(text)
                 extra["latency"] = latency = dict(result.latency)
                 if session is not None:
                     # stop-to-commit: what the user actually waits for
@@ -1428,7 +1444,7 @@ class VoiceIO:
                 if session is not None:
                     self._save_trace(session, extra, secs)
             log.info("Dictation done (%.1fs): %s", secs, describe_transcript(text))
-            if session is not None:
+            if session is not None and not lost:
                 self._warn_if_nothing_captured(text, gen)
         except Exception:
             log.exception("Finishing the dictation failed")
@@ -1449,11 +1465,41 @@ class VoiceIO:
                     self._show_bubble()   # streaming: with its state, below
             if cancelled:
                 self._discard_cancelled_audio(extra)
+            elif lost and audio is not None:
+                self._keep_failed(rid, private or self._may_be_raw(rid))
             self._end_recording(rid)
             with self._hotkey_lock:
                 if sm.finish_finalizing(gen):
                     self._publish_state(sm.state)
                     tray.set_processing(False)
+
+    def _keep_failed(self, rid: int, private: bool) -> None:
+        """Not all of a dictation could be decoded: keep its recording for
+        _retry_failed, and say so."""
+        path = self._spool.keep(rid)
+        if path is None:
+            body = "The recording could not be kept. Please say it again."
+        elif self._closing:
+            body = "The recording is kept. VoiceIO tries again when it next starts."
+        else:
+            body = "The recording is kept. VoiceIO tries again in a moment."
+            with self._hotkey_lock:
+                self._kept[path] = private
+        from voiceio import feedback
+        feedback.mic_alert("VoiceIO: not all of your words became text", body, hint="")
+
+    def _retry_failed(self) -> None:
+        """Watchdog, while idle and the decoder works: decode what _keep_failed
+        kept, once. What fails again waits for the next start."""
+        with self._hotkey_lock:
+            kept, self._kept = self._kept, {}
+
+        def run() -> None:
+            for path, private in kept.items():
+                audio = np.fromfile(path, dtype=np.float32)
+                self._recover(path, audio, self.recorder.sample_rate, retry=True, private=private)
+        if kept:
+            threading.Thread(target=run, daemon=True, name="spool-retry").start()
 
     def _type_batch(self, text: str) -> bool:
         try:
@@ -1553,29 +1599,45 @@ class VoiceIO:
 
     def _recover_orphans(self) -> None:
         """Decode recordings a killed daemon left in the spool into history."""
-        from voiceio import feedback, history, spool
+        from voiceio import spool
         for path, audio, rate in spool.orphans():
-            secs = len(audio) / rate
             if rate != self.recorder.sample_rate:
                 log.warning("spool: %s is at %d Hz, not %d; left as is", path.name, rate,
                             self.recorder.sample_rate)
                 continue
-            try:
+            self._recover(path, audio, rate)
+
+    def _recover(self, path: Path, audio: np.ndarray, rate: int, *, retry: bool = False,
+                 private: bool = False) -> None:
+        """Decode a spooled recording into history and delete it. ``retry``: its
+        first decode failed in this daemon, and the user was told so."""
+        from voiceio import feedback, history
+        secs = len(audio) / rate
+        try:
+            with self.engine.final_pass(None, lambda: not private):
                 result = self.engine.transcribe(audio, bias=self.engine.bias())
-            except Exception:
-                log.exception("spool: could not decode %s (%.0fs); left for the next start",
-                              path.name, secs)
-                continue
-            text = (result.text or "").strip()
-            if text:
-                if not history.append(text, raw=result.raw, duration=secs,
-                                      extra={"recovered": True}, cfg=self.cfg.history):
-                    self._undelivered = text   # history off or unwritable
-                feedback.notify("VoiceIO recovered a dictation",
-                                f"{secs:.0f}s cut off when voiceio stopped, {feedback.words(text)} "
-                                "— `voiceio paste-last` types it", urgent=True)
-                log.info("spool: recovered %.0fs into history", secs)
-            path.unlink(missing_ok=True)
+        except Exception:
+            log.exception("spool: could not decode %s (%.0fs); left for the next start",
+                          path.name, secs)
+            if retry and not self._closing:
+                feedback.notify("VoiceIO: the second try failed too",
+                                f"The recording ({secs:.0f}s) is kept. "
+                                "VoiceIO tries again when it next starts.", urgent=True)
+            return
+        text = (result.text or "").strip()
+        if text:
+            history.append(text, raw=result.raw, duration=secs,
+                           extra={"recovered": True}, cfg=self.cfg.history)
+            self._undelivered = text   # what paste-last types, history on or off
+            why = "failed at first" if retry else "cut off when voiceio stopped"
+            feedback.notify("VoiceIO recovered a dictation",
+                            f"{secs:.0f}s {why}, {feedback.words(text)} "
+                            "— `voiceio paste-last` types it", urgent=True)
+            log.info("spool: recovered %.0fs into history", secs)
+        elif retry:
+            feedback.notify("VoiceIO: the second try found no words",
+                            f"The recording ({secs:.0f}s) holds no speech.")
+        path.unlink(missing_ok=True)
 
     # ── Announcements (`voiceio say`) ───────────────────────────────────
 

@@ -2,6 +2,7 @@
 kept and told, in which order, and what is left behind."""
 from __future__ import annotations
 
+import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -10,6 +11,7 @@ import pytest
 from test_robustness import _make_vio
 
 from voiceio.core.engine import Transcript
+from voiceio.spool import Spool
 from voiceio.state import DaemonState
 
 SR = 16000
@@ -20,7 +22,7 @@ class _Run:
     """One dictation from its stop to its end, every outside effect in `did`."""
 
     def __init__(self, monkeypatch, streaming, text="hello there", *, fails=False, abort=False,
-                 during=None, before=None, clipboard="live", voiced=True):
+                 decode_failed=False, during=None, before=None, clipboard="live", voiced=True):
         self.did: list = []
         vio, _, _ = _make_vio()
         self.vio, sm = vio, vio._get_sm()
@@ -67,7 +69,7 @@ class _Run:
                 self.did.append("typed" if not fails else "not typed")
                 return "" if abort else text
             session = MagicMock(interim_text="hel", raw_final_text="raw", final_segments=list(SEGMENTS),
-                                final_latency={"decode": 1.0}, delivery_failed=fails, trace=[], stop=stop)
+                                final_latency={"decode": 1.0, "decode_failed": decode_failed}, delivery_failed=fails, trace=[], stop=stop)
             session.cancel.return_value = True
             session.finish_output = lambda: self.did.append("output over")
             vio._finalizing = session
@@ -166,14 +168,74 @@ def test_no_text_keeps_nothing_and_checks_the_microphone(monkeypatch, streaming,
     assert ("mic check" in r.did) is streaming
 
 
-def test_a_failing_decode_ends_the_dictation(monkeypatch, streaming):
-    r = _Run(monkeypatch, streaming, None)
+def _spooled(monkeypatch, tmp_path, streaming, *args, **kw):
+    """A _Run whose recording 7 is in the crash spool; what the user was told."""
+    told = []
+    monkeypatch.setattr("voiceio.feedback.notify", lambda title, body, **k: told.append(title + body))
+
+    def spool_it(vio):
+        vio._spool = Spool(tmp_path)
+        vio._spool.begin(7, SR, prebuffer=np.ones(2 * SR, np.float32))
+    return _Run(monkeypatch, streaming, *args, before=spool_it, **kw), told
+
+
+def test_a_failing_decode_ends_the_dictation_keeps_the_recording_and_says_so(monkeypatch, tmp_path, streaming):
+    r, told = _spooled(monkeypatch, tmp_path, streaming, None)
     assert not r.kept and r.did[-1] == "end 7" and "discard a.wav" not in r.did
+    assert "chime" not in r.did
+    r.vio._spool.finish(7)              # the end of the dictation deletes it no more
+    r.vio._spool.flush()
+    (path,) = tmp_path.glob("*.f32")
+    assert r.vio._kept == {path: False}
+    assert len(told) == 1 and "tries again" in told[0]
 
     def cancel_then_fail(vio):
         vio.cancel()
-    r = _Run(monkeypatch, streaming, None, during=cancel_then_fail)
-    assert not r.kept and "discard a.wav" in r.did
+    r, told = _spooled(monkeypatch, tmp_path / "2", streaming, None, during=cancel_then_fail)
+    assert not r.kept and "discard a.wav" in r.did and not r.vio._kept and not told
+
+
+def test_a_failed_decode_whose_recording_is_gone_says_that(monkeypatch):
+    told = []
+    monkeypatch.setattr("voiceio.feedback.notify", lambda title, body, **k: told.append(body))
+    r = _Run(monkeypatch, False, None)      # no runtime folder: nothing was spooled
+    assert not r.vio._kept and told == ["The recording could not be kept. Please say it again."]
+
+
+def test_a_draft_typed_for_a_failed_decode_is_kept_as_partial(monkeypatch, tmp_path):
+    r, told = _spooled(monkeypatch, tmp_path, True, "hello", decode_failed=True)
+    assert r.kept[0]["extra"]["partial"] is True
+    assert "chime" not in r.did and len(told) == 1 and len(r.vio._kept) == 1
+    assert "partial" not in _Run(monkeypatch, True).kept[0]["extra"]
+
+
+@pytest.mark.parametrize("again", ["the words", None, ""])
+def test_a_kept_recording_is_decoded_once_more_when_the_decoder_is_back(
+        monkeypatch, tmp_path, again):
+    r, told = _spooled(monkeypatch, tmp_path, False, None)
+    vio, history = r.vio, []
+    monkeypatch.setattr("voiceio.history.append", lambda t, **k: history.append((t, k["extra"])))
+    result = Transcript(again, "raw") if again is not None else RuntimeError("still broken")
+    vio.engine.transcribe = MagicMock(side_effect=[result])
+    (path,) = vio._kept
+    vio._watchdog._typers = MagicMock()
+    vio.decoder.healthy.return_value = False
+    vio.decoder.recover.side_effect = [RuntimeError("no worker"), None]
+    monkeypatch.setattr(vio._watchdog, "_on_decoder_failed", lambda: None)
+    vio._watchdog.check()
+    assert vio._kept                                # not while the decoder is down
+    vio._watchdog.check()
+    vio.decoder.healthy.return_value = True
+    for t in threading.enumerate():
+        if t.name == "spool-retry":
+            t.join(5)
+    vio._watchdog.check()                           # once: nothing is left to retry
+    assert vio.engine.transcribe.call_count == 1 and len(told) == 2
+    assert path.exists() is (again is None)
+    assert history == ([("the words", {"recovered": True})] if again else [])
+    if again:
+        assert "paste-last" in told[1] and "words" in told[1] and "the words" not in told[1]
+        assert vio._undelivered == "the words"
 
 
 def test_batch_decodes_only_up_to_the_end_of_speech(monkeypatch):

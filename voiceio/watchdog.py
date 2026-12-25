@@ -51,6 +51,7 @@ class Watchdog:
         on_hotkey: Callable[[], None],
         shutdown: threading.Event,
         idle_audio: IdleAudio | None = None,
+        retry_failed: Callable[[], None] = lambda: None,
     ):
         self._cfg = cfg
         self._decoder = decoder
@@ -64,6 +65,7 @@ class Watchdog:
         self._on_hotkey = on_hotkey
         self._shutdown = shutdown
         self._idle_audio = idle_audio
+        self._retry_failed = retry_failed
 
         # Audio stream recovery backoff
         self._stream_fail_count = 0
@@ -135,15 +137,19 @@ class Watchdog:
     def check(self) -> None:
         """Run one health check cycle."""
         # Check decoder worker
-        if not self._decoder.healthy():
+        usable = self._decoder.healthy()
+        if not usable:
             if self._is_recording():
                 log.warning("Transcriber worker died during recording")
             try:
                 self._decoder.recover()
+                usable = True
                 log.info("Transcriber worker recovered")
             except RuntimeError:
                 log.error("Transcriber worker permanently failed")
                 self._on_decoder_failed()
+        if usable and self._is_idle():
+            self._retry_failed()
 
         # Check audio stream (covers ALSA underrun, PulseAudio/PipeWire
         # restart, device disconnect, stale callback heartbeat). Backoff only
