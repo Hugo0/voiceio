@@ -74,6 +74,7 @@ def test_the_users_own_entry_wins_and_may_name_a_level():
 
 @pytest.mark.parametrize("name,said,written", [
     ("casual", "See you at eight.", "See you at eight"),
+    ("casual", "The answer is no.", "The answer is no"),
     ("lowercase", "See you at eight.", "see you at eight"),
     ("technical", "Git push origin main.", "git push origin main"),
     ("technical", "Run “make test” — it’s quick.", 'Run "make test" - it\'s quick'),
@@ -85,7 +86,7 @@ def test_what_changes(name, said, written):
 @pytest.mark.parametrize("name", ["neutral", "formal", "casual", "technical"])
 @pytest.mark.parametrize("text", [
     "", "Is it done?", "No!", "Wait...", "It works. Ship it.", "First.\nSecond.",
-    "Bring pens, paper, etc.", "Docker is down", "Git is a version control system",
+    "Bring pens, paper, etc.", "Vi ses kl.", "Äpfel, Birnen usw.", "Pane, vino ecc.", "Docker is down", "Git is a version control system",
     "Do not merge 3 of the 12 branches", "Ich komme nicht", "No vengas a las 5",
 ])
 def test_what_does_not(name, text):

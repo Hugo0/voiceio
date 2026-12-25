@@ -60,6 +60,11 @@ def _not_an_ending(word: str) -> bool:
     return "." in word or word.lower() in _ABBREVIATIONS
 
 
+def _is_command(text: str) -> bool:
+    from voiceio.style import is_command    # loads this module in turn
+    return is_command(text)
+
+
 def is_english(text: str, language: str) -> bool:
     """Do the rules made for English apply to it?"""
     if language not in ("", "auto"):
@@ -195,9 +200,11 @@ def cleanup(text: str, language: str = "en") -> str:
             text,
         )
 
-        # Capitalize first character ("ijs" is one letter less in Dutch: "IJs")
-        first = 2 if language == "nl" and text.startswith("ij") else 1
-        text = text[:first].upper() + text[first:]
+        # Capitalize first character ("ijs" is one letter less in Dutch: "IJs"),
+        # but a command the model wrote as one stays one: "cd voiceio"
+        if text[0].islower() and not _is_command(text):
+            first = 2 if language == "nl" and text.startswith("ij") else 1
+            text = text[:first].upper() + text[first:]
 
         # Capitalize after sentence-ending punctuation (an ellipsis is a
         # pause, not an ending, and so is the dot of "etc.", "e.g." or a name

@@ -192,6 +192,12 @@ def apply(style: str, text: str, *, final: bool) -> str:
     return text
 
 
+# Their "." is part of the word where a message ends, too. Not "no", which is
+# one of postprocess's abbreviations: "The answer is no."
+_KEEP_THEIR_DOT = frozenset(
+    "usw usf bzw inkl kl osv enz ecc itd itp atd apod jne stb".split())
+
+
 def _without_full_stop(text: str) -> str:
     """A message of one sentence ends without its "."."""
     from voiceio.postprocess import _not_an_ending
@@ -199,7 +205,9 @@ def _without_full_stop(text: str) -> str:
     if not body.endswith(".") or body.endswith("..") or re.search(r"[.!?…]\s|\n", body):
         return text
     last = body.rsplit(None, 1)[-1][:-1]
-    return text if not last or _not_an_ending(last) else body[:-1]     # "git add ."
+    keeps = not last or last.lower() in _KEEP_THEIR_DOT \
+        or last.lower() != "no" and _not_an_ending(last)     # "git add ."
+    return text if keeps else body[:-1]
 
 
 def is_command(text: str) -> bool:

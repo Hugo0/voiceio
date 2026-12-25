@@ -313,3 +313,10 @@ class TestVoiceInputPrefix:
             final=True,
         )
         assert text == "[voice] Hello world"
+
+
+def test_a_command_the_model_wrote_small_stays_small():
+    assert cleanup("cd voiceio") == "cd voiceio"
+    assert cleanup("git push origin main") == "git push origin main"
+    assert cleanup("git is a version control system") == "Git is a version control system"
+    assert cleanup("see you at eight") == "See you at eight"
