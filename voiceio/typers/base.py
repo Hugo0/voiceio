@@ -5,15 +5,21 @@ import subprocess
 from typing import Protocol, runtime_checkable
 
 from voiceio.backends import ProbeResult
+from voiceio.safelog import SystemProblem
 from voiceio.typers import modifier_guard
 
 __all__ = ["ProbeResult", "TyperBackend", "StreamingTyper", "KeystrokeTyper",
-           "HelperError", "describe_error", "run_helper"]
+           "HelperError", "Undelivered", "describe_error", "maybe_typed", "run_helper"]
 
 # A helper that takes longer hangs (its daemon or the display is gone).
 # xdotool and ydotool need 12 to 25 ms for a character.
 HELPER_SECS = 10.0
 HELPER_CHAR_SECS = 0.05
+
+
+class Undelivered(SystemProblem):
+    """The text did not arrive, or perhaps not all of it, and another typer
+    must not try: it would do no better, or type the start of it again."""
 
 
 class HelperError(subprocess.CalledProcessError):
@@ -36,13 +42,19 @@ class HelperError(subprocess.CalledProcessError):
         return f"{self.tool} {self.op} failed (exit status {self.returncode})"
 
 
+def maybe_typed(e: Exception) -> bool:
+    """A helper reached its time limit: part of the text may have arrived."""
+    return (isinstance(e, subprocess.TimeoutExpired)
+            or isinstance(e, HelperError) and e.returncode is None and e.op != "copy")
+
+
 def describe_error(e: BaseException) -> str:
     """An exception from a typer, safe to log: no argv, input or output.
 
     A raw CalledProcessError or TimeoutExpired prints its whole argv, which
     is the dictated text for a helper that takes it as an argument.
     """
-    if isinstance(e, HelperError):
+    if isinstance(e, (HelperError, SystemProblem)):
         return str(e)
     if isinstance(e, subprocess.CalledProcessError):
         return f"{_tool(e.cmd)} failed (exit status {e.returncode})"

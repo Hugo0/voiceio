@@ -20,6 +20,7 @@ from voiceio.backends import ProbeResult
 # Same per-commit budget as IBus: fcitx5 relays a commit to the app as one
 # Wayland message, and Wayland drops the client past 4096 bytes.
 from voiceio.ibus.textlimit import MAX_TEXT_BYTES as _MAX_PAYLOAD
+from voiceio.typers.base import Undelivered
 
 _VERSION = 1
 _COMMIT, _DELETE = 1, 2
@@ -58,12 +59,17 @@ class FcitxBridgeTyper:
         self._sock.sendto(bytes((_VERSION, op)) + payload, str(socket_path()))
 
     def type_text(self, text: str) -> None:
-        data = text.encode("utf-8")
+        data = whole = text.encode("utf-8")
         while data:
             cut = min(len(data), _MAX_PAYLOAD)
             while cut < len(data) and (data[cut] & 0xC0) == 0x80:
                 cut -= 1  # never split a UTF-8 sequence across datagrams
-            self._send(_COMMIT, data[:cut])
+            try:
+                self._send(_COMMIT, data[:cut])
+            except OSError:
+                if data is whole:
+                    raise       # nothing arrived
+                raise Undelivered("fcitx5 took only the start of the text") from None
             data = data[cut:]
 
     def delete_chars(self, n: int) -> None:

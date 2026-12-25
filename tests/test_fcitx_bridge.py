@@ -1,11 +1,12 @@
 import socket
 import struct
 import tempfile
+from unittest.mock import MagicMock
 
 import pytest
 
 from voiceio.typers import fcitx_bridge
-from voiceio.typers.base import TyperBackend
+from voiceio.typers.base import TyperBackend, Undelivered
 
 
 @pytest.fixture
@@ -54,3 +55,12 @@ def test_stale_socket_file_does_not_probe_ok(run_dir):
     srv.close()  # file remains, nobody listening
     assert fcitx_bridge.socket_path().exists()
     assert not fcitx_bridge.FcitxBridgeTyper().probe().ok
+
+
+@pytest.mark.parametrize("sent", [0, 1])
+def test_a_text_sent_halfway_is_not_for_another_typer(monkeypatch, sent):
+    monkeypatch.setattr(fcitx_bridge, "_MAX_PAYLOAD", 5)
+    typer = fcitx_bridge.FcitxBridgeTyper()
+    monkeypatch.setattr(typer, "_send", MagicMock(side_effect=[None] * sent + [OSError("gone")]))
+    with pytest.raises(Undelivered if sent else OSError):
+        typer.type_text("one two three")

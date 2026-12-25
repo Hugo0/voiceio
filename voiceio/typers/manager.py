@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Callable
 from voiceio import platform as plat
 from voiceio.safelog import SystemProblem
 from voiceio.typers import chain as typer_chain
-from voiceio.typers.base import describe_error
+from voiceio.typers.base import Undelivered, describe_error, maybe_typed
 
 if TYPE_CHECKING:
     from voiceio.ibus.session import IBusSession
@@ -195,11 +195,15 @@ class TyperManager:
 
     def type_with_fallback(self, text: str) -> None:
         """Type ``text``, with the next working typer if this one fails. Raises
-        when none could: the caller keeps the text and tells the user."""
+        when none could, or part of it may be typed already: the caller keeps
+        the text and tells the user."""
         try:
             self.typer.type_text(text)
         except Exception as e:
-            if not self._auto_fallback:
+            if maybe_typed(e):
+                self.on_broken()    # another one for the next text, not for this
+                raise
+            if not self._auto_fallback or isinstance(e, Undelivered):
                 raise
             failed = self.typer
             log.warning("Typer '%s' failed: %s, trying fallback",
