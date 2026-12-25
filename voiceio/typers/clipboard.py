@@ -34,6 +34,8 @@ class ClipboardTyper(KeystrokeTyper):
     """
 
     name = "clipboard"
+    # The last text was not pasted, only copied: the user has to paste it.
+    in_clipboard = False
 
     def __init__(self, platform=None, paste_keys: str = "ctrl+v",
                  terminal_paste_keys: str = "", restore_clipboard: bool = False,
@@ -135,7 +137,9 @@ class ClipboardTyper(KeystrokeTyper):
         return ProbeResult(ok=True)
 
     def _type(self, text: str) -> None:
-        if not self._restore_clipboard:
+        self._resolve_tools()
+        self.in_clipboard = sys.platform not in ("darwin", "win32") and self._paste_tool is None
+        if not self._restore_clipboard or self.in_clipboard:
             self._paste(text)
             return
         with self._restore_lock:

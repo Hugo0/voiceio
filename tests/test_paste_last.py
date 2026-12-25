@@ -81,7 +81,7 @@ def test_paste_last_asks_the_text_field(monkeypatch, answers, typed, notes):
     monkeypatch.setattr(typer, "_send", lambda msg: msg.startswith("commit:") and sent.append(msg[7:]) or True)
     monkeypatch.setattr("voiceio.feedback.notify", lambda title, body, **k: told.append(body))
     vio._untyped[0, 1] = "hello again"
-    vio._type_again()
+    vio._type_again("hello again", dict(vio._untyped))
     assert (sent, len(told)) == (typed, notes)
     assert bool(vio._untyped) is not bool(typed)
     vio._typers.clipboard_fallback.assert_not_called()
@@ -101,8 +101,9 @@ def test_paste_last_waits_out_a_dictation(state):
 
 def test_paste_last_without_history_does_nothing():
     vio = _make_app()
-    vio._type_again()
-    vio._typers.type_with_fallback.assert_not_called()
+    with patch.object(vio, "_output_thread") as spawn:
+        vio.paste_last()
+    spawn.assert_not_called()
 
 
 def test_paste_last_is_a_control_socket_command():
@@ -156,3 +157,16 @@ def test_paste_last_asks_the_daemon_with_an_empty_history(monkeypatch, capsys):
     monkeypatch.setattr(cli, "_send", sent.append)
     cmd_paste_last(argparse.Namespace())
     assert sent == ["paste-last"] and "history is empty" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("field", ["focused", "unfocused"])
+def test_a_text_that_is_only_copied_is_told_and_kept(monkeypatch, field):
+    vio, told = _make_app("ibus"), []
+    typer = vio._typers.typer
+    typer.claimed_field.return_value, typer.refused, typer.unfinished = field, False, False
+    typer.in_clipboard = field == "focused"
+    vio._typers.clipboard_fallback.return_value = MagicMock(in_clipboard=True)
+    monkeypatch.setattr("voiceio.feedback.notify", lambda title, body, **k: told.append(body))
+    vio._untyped[0, 1] = "hello again"
+    vio._type_again("hello again", dict(vio._untyped))
+    assert len(told) == 1 and "Ctrl+V" in told[0] and vio._untyped

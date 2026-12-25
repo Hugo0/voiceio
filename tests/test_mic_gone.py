@@ -289,3 +289,19 @@ def test_a_revive_leaves_a_later_recording_alone(monkeypatch):
     assert not reopened
     rec.revive_stream(rec.seen)
     assert reopened
+
+
+def test_the_watcher_of_an_ended_recording_touches_no_other(told, monkeypatch):
+    monkeypatch.setattr(app, "_SESSION_CHECK_SECS", 0.0)
+    vio, _, _ = _make_vio()
+    mic, asked = _Mic(vio, fails=0), []
+    vio._state, vio._recording = DaemonState.RECORDING, 1
+
+    def away(wait=None):
+        asked.append(1)
+        if len(asked) == 2:             # slow: another recording began meanwhile
+            vio._recording, mic.up = 2, False
+        return ""
+    monkeypatch.setattr(vio, "_away", away)
+    vio._watch_mic(1)
+    assert mic.tries == 0 and told == []

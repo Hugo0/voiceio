@@ -140,10 +140,10 @@ class TypedText:
     focus now. So the window that had focus when the first word was typed
     is remembered (where the session can tell, see focus.focused_identity),
     and an edit that deletes is only sent while that window still has
-    focus. Once focus moved, or can no longer be told, or a typer call
-    failed halfway (how much reached the screen is unknown), what is
-    already typed is left as is: only words past it are typed. The same once
-    the user pressed a key of their own, where voiceio can see that.
+    focus. Once focus moved, or can no longer be told, or the user pressed a
+    key of their own (where voiceio can see that), what is already typed is
+    left as is: only words past it are typed. After a typer call that failed
+    halfway (how much reached the screen is unknown), nothing more is typed.
     """
 
     def __init__(self, typer: TyperBackend, focus_probe=None, *, hold: bool = False):
@@ -294,6 +294,8 @@ class TypedText:
         """
         old, before = self.text, self.latest
         self.latest = new_text
+        if self.uncertain:
+            return      # typed again, the start of it could be there twice
 
         # Preedit path: trivial, just replace the preview text
         if isinstance(self.typer, StreamingTyper):

@@ -94,7 +94,7 @@ def test_with_history_off_the_recovered_words_can_still_be_pasted(watch, tmp_pat
     vio.engine.transcribe.return_value = _result()
     typed = []
     jobs = []
-    vio._output_thread = jobs.append
+    vio._output_thread = lambda again, *a: jobs.append(lambda: again(*a))
     vio._typers.type_with_fallback = typed.append
     with patch("voiceio.spool.orphans", return_value=_orphan(tmp_path)), \
             patch("voiceio.history.last_text", return_value=None):
@@ -113,7 +113,7 @@ def test_dictations_that_could_not_be_typed_can_all_be_pasted_once(watch, histor
     vio.engine.transcribe.return_value = _result()
     typed = []
     jobs = []
-    vio._output_thread = jobs.append
+    vio._output_thread = lambda again, *a: jobs.append(lambda: again(*a))
     vio._typers.type_with_fallback.side_effect = subprocess.CalledProcessError(1, ["x", TEXT])
     for rid in (10, 9):
         vio._finish(np.ones(16000, np.float32), vio._generation, rid, 1.0)
@@ -123,7 +123,7 @@ def test_dictations_that_could_not_be_typed_can_all_be_pasted_once(watch, histor
         vio.paste_last()                    # one typed since changes nothing
         jobs.pop()()
         vio.paste_last()                    # none is left
-        jobs.pop()()
+    assert not jobs
     assert typed == [TEXT, f"{TEXT}\n\n{TEXT}"]
     watch.assert_clean(spawned="could not type")
 

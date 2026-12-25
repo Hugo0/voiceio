@@ -39,7 +39,7 @@ class _Run:
         vio._typers.typer = SimpleNamespace(name="xdotool")
         vio._copy_result_async = lambda t: self.did.append(f"copy {t}")
         vio._play_feedback = lambda t: self.did.append("chime")
-        vio._notify_delivery_failed = lambda: self.did.append("notify")
+        vio._notify_delivery_failed = lambda part=False: self.did.append("notify")
         vio._warn_if_nothing_captured = lambda t, g: self.did.append("mic check")
         vio._end_recording = lambda rid: self.did.append(f"end {rid}")
         vio.engine.commit = self.commit
@@ -383,8 +383,12 @@ def test_a_text_typed_in_part_is_kept_and_told(monkeypatch, streaming):
 def _pasted(vio, n):
     typed = []
     vio._typers.type_with_fallback = typed.append
+    vio._output_thread = lambda again, *a: jobs.append((again, a))
     for _ in range(n):
-        vio._type_again()
+        jobs = []
+        vio.paste_last()
+        for again, a in jobs:
+            again(*a)
     return typed
 
 
@@ -421,3 +425,12 @@ def test_the_note_on_a_typed_part_is_about_the_texts_that_came_back(monkeypatch,
     vio.engine.transcribe = lambda *a, **k: Transcript("hello there", "raw")
     vio._recover_orphans()
     assert "recovered" in told[-1] and "may have been typed already" in told[-1]
+
+
+@pytest.mark.parametrize("again, left", [("hello there", "hello there"), ("", "hello")])
+def test_an_untyped_draft_waits_until_the_recovery_has_more(monkeypatch, tmp_path, again, left):
+    r, _ = _spooled(monkeypatch, tmp_path, True, "hello", decode_failed=True, fails=True)
+    assert list(r.vio._untyped.values()) == ["hello"]
+    r.vio.engine.transcribe = lambda *a, **k: Transcript(again, "raw")
+    _retry(r.vio)
+    assert not r.vio._kept and list(r.vio._untyped.values()) == [left]

@@ -20,8 +20,8 @@ from voiceio.audio_source import SpeechSpans, speech_of
 from voiceio.core.decoders.base import Bias, DecodeResult, transcribe_timeout
 from voiceio.core.decoders.catalog import runtime_of
 from voiceio.privacy import describe_transcript
-from voiceio.display import TypedText
-from voiceio.typers.base import StreamingTyper
+from voiceio.display import TypedText, _word_match_len
+from voiceio.typers.base import StreamingTyper, describe_error
 
 if TYPE_CHECKING:
     from voiceio.audio_source import AudioSource
@@ -173,7 +173,6 @@ class _Across:
         self.done = threading.Event()
 
 
-_TYPER_FAIL_THRESHOLD = 3 # consecutive failures before signalling re-probe
 # stop() called without a snapshot: read the recorder once, at the stop.
 _OMITTED = object()
 
@@ -249,8 +248,6 @@ class StreamingSession:
         self._on_settled = on_settled
         self._pause_taken: int | None = None    # the pause this pass answers
         self._pause_backoff_secs = pause_backoff_secs
-        self._typer_fail_count = 0
-        self._typer_broken_signalled = False
         self._pending = threading.Event()
         self._stop_event = threading.Event()
         # The final pass runs in stop()'s thread, concurrently with whatever
@@ -320,9 +317,9 @@ class StreamingSession:
 
     @property
     def typed_some(self) -> bool:
-        """After a failed final decode: some of the text reached the app, or may have."""
+        """At the end: some of the text reached the app, or may have."""
         if isinstance(self._display.typer, StreamingTyper):     # all of it or nothing
-            return bool(self._display.text) and not self.delivery_failed
+            return bool(self._display.text) and self._final_shown and not self.delivery_failed
         return bool(self._display.text) or self._display.uncertain
 
     @property
@@ -376,6 +373,7 @@ class StreamingSession:
         self._display = TypedText(typer, hold=self._hold)
         if isinstance(old.typer, StreamingTyper) or not old.text:
             self._display.latest = old.latest
+        self._display.uncertain = old.uncertain
 
     def _detach_recorder(self) -> None:
         """Release the recorder reference without clobbering a newer session's
@@ -556,20 +554,13 @@ class StreamingSession:
                 self._transcribe_and_apply()
                 if self._on_settled is None:    # there, the next pause must not wait
                     self._prepare_join()
-            except (subprocess.CalledProcessError, OSError):
-                self._typer_fail_count += 1
-                if (self._typer_fail_count >= _TYPER_FAIL_THRESHOLD
-                        and not self._typer_broken_signalled):
-                    self._typer_broken_signalled = True
-                    log.warning(
-                        "Typer '%s' failed %d times in streaming, requesting re-probe",
-                        self._display.typer.name, self._typer_fail_count,
-                    )
-                    if self._on_typer_broken:
-                        self._on_typer_broken()
-                elif self._typer_fail_count < _TYPER_FAIL_THRESHOLD:
-                    log.exception("Streaming typer error (%d/%d)",
-                                  self._typer_fail_count, _TYPER_FAIL_THRESHOLD)
+            except (subprocess.SubprocessError, OSError) as e:
+                # This session types nothing more (TypedText.uncertain): another
+                # typer for the next one.
+                log.warning("Typer '%s' failed in streaming (%s), requesting re-probe",
+                            self._display.typer.name, describe_error(e))
+                if self._on_typer_broken:
+                    self._on_typer_broken()
             except Exception:
                 log.exception("Streaming transcribe/apply error (non-fatal)")
             if self._on_settled is not None:
@@ -983,14 +974,14 @@ class StreamingSession:
                 "transcribe": round(t_transcribe, 3),
             }
             speech = self._final_speech
-            known = max(self._shown_samples, self._frozen_samples)
+            more, known = self._draft_goes_on() if not tail_text else (False, 0)
             if (not tail_text and len(voiced) and (raw or self.interim_text)
                     and speech is not None and speech.heard
                     and not speech.silent_after(known, len(audio))):
                 # Something was said after all that was understood so far: lost,
                 # unless decoded again.
                 self.final_latency["decode_failed"] = True
-            if not raw or not tail_text and len(voiced) and self._shown_samples > self._frozen_samples:
+            if not raw or more and len(voiced):
                 # The final pass produced nothing (for what follows the last
                 # freeze). If we already have interim text (e.g. the final
                 # transcription timed out on a long dictation), commit that
@@ -999,6 +990,18 @@ class StreamingSession:
                 return
 
         self._process_and_display(raw, audio, final)
+
+    def _draft_goes_on(self) -> tuple[bool, int]:
+        """Whether the last draft has the frozen words and more after them, and
+        how many samples were understood by it and the freezes. One that says
+        something else than the frozen text is the poorer of the two."""
+        with self._pipeline_lock:
+            frozen = self._pipeline(self._frozen_raw).text.split() if self._frozen_raw else []
+        draft = self.interim_text.split()
+        if _word_match_len(frozen, draft) < len(frozen):
+            return False, self._frozen_samples
+        return (len(draft) > len(frozen) and self._shown_samples > self._frozen_samples,
+                max(self._shown_samples, self._frozen_samples))
 
     def _process_and_display(self, raw: str, audio: np.ndarray, final: bool) -> None:
         if not raw:
@@ -1021,16 +1024,6 @@ class StreamingSession:
             # this interim was decoding, or the dictation was cancelled.
             if self._cancelled or (not final and self._stop_event.is_set()):
                 return
-            if prior_busy:
-                # The previous dictation is still typing: show nothing yet.
-                if text and not abort:
-                    self._display.latest, self._shown_samples = text, len(audio)
-                if self._on_interim and text and not abort:
-                    try:
-                        self._on_interim(text)
-                    except Exception:
-                        log.debug("on_interim callback failed", exc_info=True)
-                return
             if abort:
                 # A voice command wiped the utterance — discard frozen text
                 # too, or the next pass would resurrect it.
@@ -1039,12 +1032,24 @@ class StreamingSession:
                 self._frozen_samples = len(audio)
                 # A superseded session must not touch the typer on the final
                 # path (would corrupt the newer session's output).
-                if final and not self._claim_final():
-                    self._display.text = self._display.latest = ""
-                    return
                 if final:
                     self._result = ""
-                self._display.clear()
+                    if not self._claim_final():
+                        return
+                if prior_busy:      # nothing of this one is shown yet
+                    self._display.latest = ""
+                else:
+                    self._display.clear()
+                return
+            if prior_busy:
+                # The previous dictation is still typing: show nothing yet.
+                if text:
+                    self._display.latest, self._shown_samples = text, len(audio)
+                if self._on_interim and text:
+                    try:
+                        self._on_interim(text)
+                    except Exception:
+                        log.debug("on_interim callback failed", exc_info=True)
                 return
 
             if text:
@@ -1078,7 +1083,8 @@ class StreamingSession:
                 except Exception as e:  # noqa: BLE001 — the text is kept: _result
                     self.delivery_failed = True
                     log.error("Could not type the last draft (%s)", type(e).__name__)
-                if self._display.text != self._display.best or self._display.incomplete:
+                if (self._display.text != self._display.best or self._display.incomplete
+                        or self._display.uncertain):
                     self.delivery_failed = True     # not all of it is on screen
 
     def _apply_correction(self, new_text: str, final: bool = False) -> None:
@@ -1088,7 +1094,6 @@ class StreamingSession:
             log.debug("Final output suppressed: session superseded or cancelled")
             if not self._cancelled:
                 self._result = new_text
-                self._display.text = self._display.latest = new_text
             return
         if final:
             self._result = new_text
@@ -1099,7 +1104,7 @@ class StreamingSession:
                 # paste-last); nothing replays it on its own.
                 self.delivery_failed = True
                 raise
-            if self._display.incomplete:
+            if self._display.incomplete or self._display.uncertain:
                 self.delivery_failed = True
             return
         self._display.apply(new_text, final=final)

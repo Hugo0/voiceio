@@ -145,8 +145,8 @@ def test_f5_failed_type_after_delete_never_deletes_user_text():
         _drafts(d, "xyz")                 # deletes abc, then typing fails
     assert screen.windows["A"] == "123456"
     screen.fail_type = False
-    d.apply("ghi", final=True)
-    assert screen.windows["A"] == "123456ghi"
+    d.apply("ghi", final=True)            # may be there in part: for paste-last
+    assert screen.windows["A"] == "123456" and d.uncertain
 
 
 def test_f5_partial_type_blocks_later_deletes():

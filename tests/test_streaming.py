@@ -17,7 +17,7 @@ import pytest
 
 from voiceio.display import _common_prefix_len, _word_match_len
 from voiceio.streaming import StreamingSession
-from voiceio.typers.base import StreamingTyper
+from voiceio.typers.base import HelperError, StreamingTyper
 
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
@@ -429,8 +429,9 @@ class TestOutputOwnershipGate:
         s._apply_correction("Hello world corrected", final=True)
         s._display.typer.type_text.assert_not_called()
         s._display.typer.delete_chars.assert_not_called()
-        # Internal state still advances so history reflects the real text.
-        assert s._display.text == "Hello world corrected"
+        assert s._result == "Hello world corrected"     # for the history
+        # A cancel deletes what is on screen, not what was only decoded.
+        assert s._display.text == "Hello world"
 
     def test_current_final_still_emits(self):
         s = self._session(is_current=lambda: True)
@@ -1725,3 +1726,75 @@ def test_a_draft_that_ibus_did_not_take_is_not_typed():
     s._process_and_display("one two", np.zeros(16000, np.float32), final=False)
     typer.commit_text.side_effect = RuntimeError("gone")
     assert stop() == "one two" and s.delivery_failed and not s.typed_some
+
+
+def test_a_draft_typed_in_part_is_not_typed_again():
+    screen = _Windows()
+    s = _failing_session(screen, [])
+    keys = screen.type_text
+
+    def times_out(text):
+        keys("One t")
+        raise HelperError("xdotool", "type", None)
+    screen.type_text = times_out
+    with contextlib.suppress(HelperError):
+        s._apply_correction("One two three")
+    screen.type_text = keys
+    s.set_pipeline(MagicMock(rewrites=False))       # the app's style is known now
+    for draft in ("One two three four", "One two three four five"):
+        s._apply_correction(draft)
+    s._apply_correction("One two three four five.", final=True)
+    assert screen.windows["A"] == "One t" and s._result == "One two three four five."
+    assert s.delivery_failed and s.typed_some
+
+
+def test_a_typer_that_fails_is_replaced_after_this_dictation(monkeypatch):
+    broken = []
+    s = StreamingSession(decoder=FakeDecoder(), typer=MagicMock(spec=TyperBackend),
+                         recorder=MagicMock(sample_rate=16000), on_typer_broken=lambda: broken.append(1))
+    s._display.typer.name = "xdotool"
+
+    def once():
+        s._stop_event.set()
+        raise HelperError("xdotool", "type", None)
+    monkeypatch.setattr(s, "_transcribe_and_apply", once)
+    s._pending.set()
+    s._worker_loop()
+    assert broken == [1]
+
+
+@pytest.mark.parametrize("draft,typed,lost", [
+    ("one too", "One two three.", True),            # older and poorer than the freeze
+    ("One too three four", "One two three.", True),
+    ("one two, three four", "one two, three four", False),
+    ("One two three", "One two three.", False),     # nothing more was understood
+])
+def test_a_draft_replaces_the_frozen_text_only_to_go_on(draft, typed, lost):
+    screen = _Windows()
+    s, stop = _empty_final(screen, spoken=2)
+    s._process_and_display(draft, np.zeros(2 * 16000, np.float32), final=False)
+    s._frozen_raw, s._frozen_samples = "One two three.", 16000
+    assert stop() == typed == screen.windows["A"]
+    assert (s.final_latency.get("decode_failed") is True) is lost
+
+
+def test_words_scratched_while_the_one_before_is_typed_stay_scratched():
+    typer = MagicMock(spec=StreamingTyper)
+    s, stop = _empty_final(typer, spoken=2)
+    s._pipeline = lambda raw, final=False: MagicMock(
+        text="" if "scratch" in raw else raw, abort="scratch" in raw, timings={})
+    s.set_after(threading.Event())
+    for raw in ("one two", "one two scratch that"):
+        s._process_and_display(raw, np.zeros(16000, np.float32), final=False)
+    typer.clear_preedit.assert_not_called()         # that would be the other one's
+    assert stop() == ""
+    typer.type_text.assert_not_called()
+    typer.commit_text.assert_not_called()
+
+
+def test_a_withheld_preview_is_not_typed_in_part():
+    s, stop = _empty_final(MagicMock(spec=StreamingTyper), spoken=1)
+    s.set_is_current(lambda: False)
+    s._process_and_display("one two", np.zeros(16000, np.float32), final=False)
+    stop()
+    assert not s.typed_some

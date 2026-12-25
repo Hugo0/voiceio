@@ -7,9 +7,10 @@ import threading
 import time
 from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
 from test_mic_gone import _wait
-from test_two_dictations import _dictate, _settle, rig  # noqa: F401 — a fixture
+from test_two_dictations import _dictate, _settle, _words, rig  # noqa: F401 — a fixture
 
 from voiceio import app, history
 from voiceio.presence import MacSessionProbe, SessionProbe
@@ -164,3 +165,48 @@ def test_a_mac_is_asked_too(rig, monkeypatch):  # noqa: F811
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(MacSessionProbe, "shut_out", lambda self: "locked")
     assert rig[0]._away() == "locked"
+
+
+def test_a_newer_answer_counts_when_the_text_is_typed(rig, seat, monkeypatch):  # noqa: F811
+    vio, dec, typed, _ = rig
+
+    def asked(wait=None):       # and a press asked again meanwhile
+        vio._away_why = ("inactive", time.monotonic())
+        return ""
+    _dictate(vio)
+    assert dec.waiting.wait(5)
+    monkeypatch.setattr(vio, "_away", asked)
+    dec.go.set()
+    _settle(vio)
+    assert typed == [] and len(vio._untyped) == 1
+
+
+def test_paste_last_looks_again_after_asking_the_field(rig, seat):  # noqa: F811
+    vio, _, _, _ = rig
+
+    def field():
+        vio._away_why = ("locked", time.monotonic())
+        return "focused"
+    vio._typers.typer = typer = MagicMock(claimed_field=field, refused=False, unfinished=False)
+    typer.name = "ibus"
+    vio._type_again("some words", {})
+    typer.type_text.assert_not_called()
+
+
+def test_the_notice_says_that_the_start_is_there(rig, seat, monkeypatch):  # noqa: F811
+    vio, dec, typed, _ = rig
+    told = []
+    monkeypatch.setattr("voiceio.feedback.notify", lambda title, body, **k: told.append(body))
+    vio.on_hotkey()
+    if vio._streaming:
+        vio._session._process_and_display("first second third", np.zeros(9, np.float32), final=False)
+        assert _words(typed) == "first second"
+    vio.recorder._callback(np.full((16000, 1), 0.3, np.float32), 16000, None, None)
+    vio._request_stop()
+    assert dec.waiting.wait(5)
+    seat.why = "locked"
+    dec.go.set()
+    _settle(vio)
+    seat.why = ""
+    vio._on_decoder_ok()
+    assert len(told) == 1 and ("Part of it may be there already." in told[0]) is vio._streaming

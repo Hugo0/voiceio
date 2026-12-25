@@ -296,3 +296,53 @@ def test_a_cancel_waits_for_no_typer(rig, monkeypatch, stopped):
     dec.go.set()
     _settle(vio)
     assert typed == []
+
+
+@pytest.mark.parametrize("rig", [True], indirect=True, ids=["streamed"])
+@pytest.mark.parametrize("then", ["dictate", "paste-last"])
+def test_nothing_is_typed_until_a_cancelled_one_is_taken_back(rig, monkeypatch, then):
+    vio, dec, typed, _ = rig
+    dec.go.set()
+    monkeypatch.setattr(app, "_CANCEL_WAIT_SECS", 0.02)
+    disk, forget = threading.Event(), vio._spool.cancel
+    monkeypatch.setattr(vio._spool, "cancel", lambda rid: (disk.wait(5), forget(rid)))
+    vio.on_hotkey()
+    session = vio._session
+    take_back = session.cancel
+    session.cancel = lambda: typed.append("taken back") or take_back()
+    cancel = threading.Thread(target=vio.cancel, daemon=True)
+    cancel.start()
+    end = time.monotonic() + 5
+    while vio._state is not DaemonState.IDLE and time.monotonic() < end:
+        time.sleep(0.005)
+    vio._hotkey_lock.acquire()          # its part under the lock is over
+    vio._hotkey_lock.release()
+    assert session._cancelled and session._stop_event.is_set()
+    if then == "dictate":
+        _dictate(vio)
+    else:
+        vio._untyped[0, 1] = "first words"
+        vio.paste_last()
+    time.sleep(0.05)
+    assert typed == []
+    disk.set()
+    _settle(vio)
+    assert typed[0] == "taken back" and _words(typed[1:]) == "first words"
+
+
+def test_a_cancel_that_fails_blocks_nothing(rig, monkeypatch):
+    vio, _, _, _ = rig
+    monkeypatch.setattr(vio._spool, "cancel", MagicMock(side_effect=RuntimeError("no")))
+    vio.on_hotkey()
+    vio.cancel()
+    assert vio._undoing and all(e.is_set() for e in vio._undoing)
+
+
+def test_paste_last_types_what_was_the_last_when_asked(rig):
+    vio, _, typed, _ = rig
+    history.append("old words")
+    with vio._typing:                   # another one is typed at the moment
+        vio.paste_last()
+        history.append("new words")
+    _settle(vio)
+    assert typed == ["old words"]
