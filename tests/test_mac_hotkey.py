@@ -53,6 +53,9 @@ class Listener(threading.Thread):
         self._ready, self._halt = threading.Event(), threading.Event()
         self.made.append(self)
 
+    def _handle_message(self, proxy, kind, event, refcon, injected):
+        (self.on_press if kind == "down" else self.on_release)(event["key"])
+
     def _create_event_tap(self):
         return types.SimpleNamespace(enabled=True) if self.allowed else None
 
@@ -74,7 +77,7 @@ class Listener(threading.Thread):
 QWERTY = {(0, 9): "v", (0, 47): ".", (0, 18): "1", (0, 83): "1"}
 DVORAK = {(0, 47): "v", (0, 9): "k"}
 RUSSIAN = {(0, 9): "м", (1, 9): "v"}
-AZERTY = {(0, 9): "v", (0, 18): "&"}
+AZERTY = {(0, 9): "v", (0, 18): "&", (0, 83): "1", (1, 83): "1"}    # 83: on the keypad
 
 
 def _use_layout(monkeypatch, keys):
@@ -210,10 +213,54 @@ def test_a_handler_that_fails_does_not_end_the_shortcut(mac, monkeypatch):
 def quartz(monkeypatch):
     module = types.ModuleType("Quartz")
     module.CGEventTapIsEnabled = lambda tap: tap.enabled
+    module.kCGEventSourceUserData = "mark"
+    module.CGEventGetIntegerValueField = lambda event, field: event.get(field, 0)
     monkeypatch.setitem(sys.modules, "Quartz", module)
     told = []
     monkeypatch.setattr("voiceio.feedback.notify", lambda title, body, **k: told.append(title))
     return told
+
+
+def test_voiceios_own_typing_neither_lets_go_nor_presses(mac, quartz, monkeypatch):
+    from voiceio.typers.macos_keys import OURS
+    monkeypatch.setattr(pynput_backend, "_AUTOREPEAT_SECS", 0.01)
+    edges = []
+    pynput_backend.PynputHotkey().start("ctrl+alt+v", lambda: edges.append("press"),
+                                        lambda: edges.append("release"))
+
+    def event(kind, key, mark=0):
+        Listener.made[0]._handle_message(None, kind, {"key": key, "mark": mark}, None, True)
+        time.sleep(0.03)
+    for key in (Key.ctrl, Key.alt):
+        event("down", key)
+    event("down", KeyCode(9), OURS)
+    assert edges == []
+    event("down", KeyCode(9))
+    event("up", KeyCode(9), OURS)       # a dictated "v" while the V is held
+    assert edges == ["press"]
+    event("up", KeyCode(9))
+    assert edges == ["press", "release"]
+
+
+def test_a_listener_restarted_while_the_key_is_held_lets_go(mac, quartz):
+    edges = queue.SimpleQueue()
+    pynput_backend.PynputHotkey().start("ctrl+alt+v", lambda: edges.put("press"),
+                                        lambda: edges.put("release"))
+    for key in (Key.ctrl, Key.alt, KeyCode(9)):
+        Listener.made[0].on_press(key)
+    Listener.made[0].tap.enabled = False
+    pynput_backend.restart_dead_listeners()
+    assert [edges.get(timeout=2), edges.get(timeout=2)] == ["press", "release"] and edges.empty()
+
+
+def test_x11_sees_through_the_shift_of_a_shortcut(mac, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(pynput_backend, "_mac_listener", None)
+    monkeypatch.setattr(pynput_backend.x11_keys, "follow", lambda *a: None)
+    fired = threading.Event()
+    pynput_backend.PynputHotkey().start("ctrl+shift+v", fired.set)
+    _press(Key.ctrl, Key.shift, KeyCode(char="V"))
+    assert fired.wait(2)
 
 
 def test_a_listener_that_works_is_left_alone(mac, quartz):

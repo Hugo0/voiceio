@@ -100,8 +100,10 @@ def _cmd_service(args: argparse.Namespace) -> None:
 def _forget_old_socket() -> None:
     """A socket left by a daemon that crashed would look like a started one."""
     from voiceio import service
+    from voiceio.config import PID_PATH
     from voiceio.hotkeys.socket_backend import SOCKET_PATH
-    if service._IS_MAC and not service.is_running():
+    from voiceio.pidlock import daemon_alive
+    if service._IS_MAC and not daemon_alive(PID_PATH):      # `voiceio run` in a terminal counts too
         SOCKET_PATH.unlink(missing_ok=True)
 
 
@@ -142,7 +144,7 @@ def wait_until_started(timeout: float = 30.0, poll: float = 0.5, grace: float = 
         elif time.monotonic() - last_up >= grace:
             return False
         time.sleep(poll)
-    return True
+    return service._launch_agent_state() == "running"
 
 
 def wait_until_idle(timeout: float = 300.0, poll: float = 0.25,

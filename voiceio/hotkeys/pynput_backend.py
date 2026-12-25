@@ -88,12 +88,30 @@ def _position(key):
     return key if vk is None else vk
 
 
+def _lower(key):
+    """X11: the key without Shift, which turns the V of Ctrl+Shift+V into "V"."""
+    char = getattr(key, "char", None)
+    return key if not char or char == char.lower() else type(key).from_char(char.lower())
+
+
 def _mac_listener(base: type) -> type:
     """pynput's listener, with its event tap kept: pynput drops the handle,
-    and when macOS refuses the tap, it ends its thread without a word."""
+    and when macOS refuses the tap, it ends its thread without a word. It
+    doesn't see voiceio's own typing: a typed "v" would let go of a held V."""
     class MacListener(base):
         tap = None
         refused = False
+
+        def _run(self):
+            self._log.setLevel(logging.ERROR)   # voiceio says itself what isn't permitted
+            super()._run()
+
+        def _handle_message(self, proxy, kind, event, *rest):
+            from Quartz import CGEventGetIntegerValueField, kCGEventSourceUserData
+
+            from voiceio.typers.macos_keys import OURS
+            if CGEventGetIntegerValueField(event, kCGEventSourceUserData) != OURS:
+                super()._handle_message(proxy, kind, event, *rest)
 
         def _create_event_tap(self):
             self.tap = super()._create_event_tap()
@@ -220,6 +238,7 @@ class PynputHotkey:
         combo = normalize(combo)
         *required_mods, key_name = combo.split("+")
         mac = sys.platform == "darwin"
+        plain = _position if mac else _lower
         if len(key_name) != 1:
             target_key = getattr(keyboard.Key, {"escape": "esc", "super": "cmd"}.get(key_name, key_name), None)
         elif mac:
@@ -257,7 +276,7 @@ class PynputHotkey:
             with lock:
                 if stopped[0]:
                     return
-                _on_press(_position(key) if mac else key)
+                _on_press(plain(key))
                 if mac and injected is False:
                     self._report_key(key, pressed_mods, MOD_MAP)
 
@@ -287,7 +306,7 @@ class PynputHotkey:
             with lock:
                 if stopped[0]:
                     return
-                _on_release_key(_position(key) if mac else key)
+                _on_release_key(plain(key))
 
         def _on_release_key(key):
             for mod_keys in MOD_MAP.values():
@@ -299,14 +318,17 @@ class PynputHotkey:
                 pending[0].daemon = True
                 pending[0].start()
 
-        def cancel_pending() -> None:
+        def cancel_pending() -> bool:
+            """True when a press is out whose release will now never come."""
             with lock:
+                held = fired[0]
                 stopped[0] = True
                 timer, pending[0] = pending[0], None
                 if timer is not None:
                     timer.cancel()
                 down[0] = False
                 fired[0] = False
+                return held
 
         handlers = self._handlers = _Handlers(on_trigger, on_release)
         self._cancel_pending = cancel_pending
@@ -335,6 +357,8 @@ class PynputHotkey:
     def restart(self) -> None:
         if not self._told:
             log.warning("The keyboard listener stopped, starting it again")
+        if self._cancel_pending():
+            self._handlers.put("release", time.monotonic())
         self.stop()
         try:
             self.start(*self._args)

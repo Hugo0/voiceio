@@ -210,7 +210,7 @@ def build_report(
     unavailable = [b.name for chosen, chain in ((hotkey, health.hotkey_backends),
                                                 (typer, health.typer_backends))
                    if chosen is not None for b in chain if not b.ok]
-    warned += [_short(w) for w in health.warnings]
+    warned += [_short(health.public_wording.get(w, w)) for w in health.warnings]
 
     lines = [
         f"voiceio {__version__} report",

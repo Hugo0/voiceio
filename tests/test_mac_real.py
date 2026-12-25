@@ -200,6 +200,23 @@ def test_the_default_shortcut_fires_when_its_keys_are_pressed(keys, heard):
         hotkey.stop()
 
 
+def test_voiceios_typing_does_not_let_go_of_the_held_shortcut(keys, heard):
+    released = threading.Event()
+    hotkey = pynput_backend.PynputHotkey()
+    hotkey.start("ctrl+alt+v", lambda: None, released.set)
+    try:
+        for keycode, flags in ((59, CONTROL), (58, CONTROL | OPTION), (_KEY_V, CONTROL | OPTION)):
+            keys(keycode, flags, True)
+        macos_keys.type_text("vV")
+        time.sleep(0.5)
+        assert "".join(heard).endswith("vV") and not released.is_set()
+        for keycode, flags in ((_KEY_V, CONTROL | OPTION), (58, CONTROL), (59, 0)):
+            keys(keycode, flags, False)
+        assert released.wait(2)
+    finally:
+        hotkey.stop()
+
+
 def _pick_layout(name: str) -> str:
     """Switch this Mac to a keyboard layout; the one it had."""
     import objc

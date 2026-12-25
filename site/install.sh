@@ -298,13 +298,15 @@ python_route() {
     # uv fetches a usable Python if needed.
     run uv tool install --python "$pyrange" "$PYPKG"
   elif command -v pipx >/dev/null 2>&1; then
-    py=$(command -v python3 || true)
+    # The Python pipx would take: its own, which may be newer than python3.
+    py=$(pipx environment --value PIPX_DEFAULT_PYTHON 2>/dev/null || true)
+    [ -x "$py" ] || py=$(command -v python3 || true)
     if [ -n "$py" ] && "$py" -c "import sys; sys.exit(sys.version_info < (3, $py_below))" 2>/dev/null; then
       best=python3.$((py_below - 1))
       if [ "$OS" = Darwin ]; then how="brew install python@${best#python}"
       else how="Fedora: sudo dnf install $best $best-devel"; fi
       command -v "$best" >/dev/null 2>&1 \
-        || die "python3 is 3.$py_below+, which onnxruntime has no wheels for yet$on_intel. Install $best ($how), then run this again."
+        || die "pipx uses Python 3.$py_below+, which onnxruntime has no wheels for yet$on_intel. Install $best ($how), then run this again."
       run pipx install --python "$best" "$PYPKG"
     else
       run pipx install "$PYPKG"
@@ -399,7 +401,7 @@ if [ "$DRY" = 1 ]; then say "then: voiceio setup"; exit 0; fi
 voiceio=
 if command -v voiceio >/dev/null 2>&1; then voiceio=voiceio
 else
-  for dir in "$(uv tool dir --bin 2>/dev/null || true)" "$HOME/.local/bin"; do
+  for dir in "$(uv tool dir --bin 2>/dev/null || true)" "${HOME:-}/.local/bin"; do
     if [ -n "$dir" ] && [ -x "$dir/voiceio" ]; then voiceio=$dir/voiceio; break; fi
   done
 fi

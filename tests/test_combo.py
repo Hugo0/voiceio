@@ -12,7 +12,7 @@ from voiceio.setup import noninteractive, steps
 @pytest.mark.parametrize("typed, stored", [
     ("cmd+shift+d", "super+shift+d"), ("Command + D", "super+d"), ("option+space", "alt+space"),
     ("control+opt+v", "ctrl+alt+v"), ("ctrl+shift+return", "ctrl+shift+enter"),
-    ("right  option", "alt_r"), ("esc", "escape"), ("ctrl+alt+v", "ctrl+alt+v"),
+    ("right  option", "alt_r"), (1, "1"), ("esc", "escape"), ("ctrl+alt+v", "ctrl+alt+v"),
 ])
 def test_mac_words_become_the_configs(typed, stored):
     assert combo.normalize(typed) == stored

@@ -52,6 +52,8 @@ class HealthReport:
     tray_fix_hint: str = ""
     features: FeatureGroups = field(default_factory=FeatureGroups)
     warnings: list[str] = field(default_factory=list)
+    # What a public report says for a warning that names the user's programs or keys.
+    public_wording: dict[str, str] = field(default_factory=dict)
     # Where Whisper decodes: "cuda", or "cpu (why)". "" for other backends.
     whisper_device: str = ""
     # macOS: the permissions of voiceio.app, which the launchd agent runs
@@ -138,8 +140,10 @@ def check_health(p: plat.Platform | None = None) -> HealthReport:
 
     if report.platform.is_mac and (why := _shortcut_problem()):
         report.warnings.append(why)
+        report.public_wording[why] = "the shortcut can't work on a Mac"
     if report.platform.is_mac and (taken := _keyboard_taken()):
         report.warnings.append(taken)
+        report.public_wording[taken] = "a program keeps the keyboard to itself"
 
     report.whisper_device, gpu = _whisper_gpu()
     if gpu:

@@ -42,7 +42,6 @@ _HOTKEY_OPTIONS = [
 _MAC_HOTKEY_OPTIONS = [
     ("ctrl+alt+v", "Control + Option + V (recommended)"),
     ("ctrl+alt+d", "Control + Option + D"),
-    ("alt_r", "Right Option, on its own (hold it to talk)"),
     ("Custom",),
 ]
 
@@ -480,9 +479,19 @@ def _choose_hotkey(options: list[tuple], default: int, custom_default: str) -> s
     while True:
         typed = combo.normalize(_ask(f"Enter combo (e.g. {'control+option+r' if mac else 'ctrl+shift+r'})",
                                      custom_default))
-        if not (why := combo.problem(typed, mac=mac)):
+        if not (why := combo.problem(typed, mac=mac) or _missing_on_this_mac(typed)):
             return typed
         print(f"  {YELLOW}⚠{RESET}  {why}")
+
+
+def _missing_on_this_mac(shortcut: str) -> str:
+    """The layout decides which characters have a key of their own."""
+    key = shortcut.split("+")[-1]
+    if not combo.is_mac() or len(key) != 1:
+        return ""
+    from voiceio.typers import macos_keys
+    return "" if macos_keys.key_code(key) is not None else (
+        f"Your keyboard has no key for '{key}' alone. Pick a letter, a digit or an F key.")
 
 
 def _select_output_backend(state: SetupState) -> None:

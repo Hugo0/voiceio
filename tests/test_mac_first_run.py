@@ -68,6 +68,26 @@ def test_doctor_still_reports_a_missing_pynput(doctor):
     assert not report.all_ok and report.hotkey_backends[0].reason == "pynput package not installed"
 
 
+def test_a_public_report_names_neither_programs_nor_keys(doctor, monkeypatch):
+    from voiceio import report
+    from voiceio.config import Config
+    monkeypatch.setattr("voiceio.typers.macos_keys.keyboard_taken_by", lambda: "1Password")
+    monkeypatch.setattr("voiceio.config.load", lambda: SimpleNamespace(
+        hotkey=SimpleNamespace(key="cmd+k", backend="auto")))
+    health = doctor(True, _app())
+    assert any("1Password" in w for w in health.warnings)
+    text = report.build_report(health, cfg=Config()).lower()
+    assert "1password" not in text and "cmd+k" not in text and "command+k" not in text
+    assert "a program keeps the keyboard to itself" in text and "shortcut can't work" in text
+
+
+@pytest.mark.parametrize("key, known", [("ctrl+shift+!", False), ("ctrl+alt+d", True), ("f5", True)])
+def test_setup_refuses_a_character_without_a_key_of_its_own(monkeypatch, key, known):
+    monkeypatch.setattr("voiceio.hotkeys.combo.is_mac", lambda: True)
+    monkeypatch.setattr("voiceio.typers.macos_keys.key_code", {"d": 2}.get)
+    assert (steps._missing_on_this_mac(key) == "") == known
+
+
 @pytest.mark.parametrize("program, said", [
     ("Terminal", "Terminal keeps the keyboard"), ("", "Another program keeps the keyboard"), (None, "")])
 def test_doctor_names_the_program_that_protects_the_keyboard(doctor, monkeypatch, program, said):
@@ -164,6 +184,24 @@ def test_a_service_that_runs_without_the_microphone_still_says_so(launchd, capsy
     assert _service("restart") == 0
     out = capsys.readouterr().out
     assert "Service restarted." in out and "✗ Microphone" in out
+
+
+def test_stopping_the_service_leaves_a_daemon_in_a_terminal_its_socket(launchd, monkeypatch):
+    launchd.states = ["not running"]
+    launchd.socket.touch()
+    monkeypatch.setattr("voiceio.pidlock.daemon_alive", lambda path: True)
+    servicecmd._forget_old_socket()
+    assert launchd.socket.exists()
+    monkeypatch.setattr("voiceio.pidlock.daemon_alive", lambda path: False)
+    servicecmd._forget_old_socket()
+    assert not launchd.socket.exists()
+
+
+def test_a_service_that_stops_at_the_last_moment_did_not_start(launchd, monkeypatch):
+    monkeypatch.setattr(service, "restart_service", lambda: True)
+    monkeypatch.setattr(service, "_launch_agent_state",
+                        lambda *_: "running" if launchd.now < 29.5 else "not running")
+    assert _service("restart") == 1
 
 
 def test_a_service_still_loading_its_model_counts_as_started(launchd, monkeypatch):

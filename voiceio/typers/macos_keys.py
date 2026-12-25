@@ -16,6 +16,8 @@ _KEY_BACKSPACE = 51      # the same key on every layout
 _CONTROL_KEYS = {"\n": 36, "\r": 36, "\t": 48}     # Return and Tab
 _COMMAND = 1             # cmdKey >> 8, the Command modifier as UCKeyTranslate takes it
 _LAYOUT_WAIT_SECS = 1.0
+_KEYPAD = range(65, 93)
+OURS = 0x766F696F        # marks voiceio's own key events, for its listeners
 
 
 def _tap(keys: Iterable[tuple[int, str]], command: bool = False) -> None:
@@ -31,6 +33,7 @@ def _tap(keys: Iterable[tuple[int, str]], command: bool = False) -> None:
         for down in (True, False):
             event = Quartz.CGEventCreateKeyboardEvent(source, keycode, down)
             Quartz.CGEventSetFlags(event, flags)
+            Quartz.CGEventSetIntegerValueField(event, Quartz.kCGEventSourceUserData, OURS)
             if char:    # its length counts UTF-16 units: two for an emoji
                 Quartz.CGEventKeyboardSetUnicodeString(
                     event, len(char.encode("utf-16-le")) // 2, char)
@@ -73,11 +76,12 @@ def _command_v_key() -> int:
 def key_code(char: str) -> int | None:
     """The key labelled ``char``: the one that types it, or types it with
     Command held (Latin letters on a Cyrillic layout), else the one a US
-    keyboard has it on (the digits of a French one). None: no such key."""
+    keyboard has it on (the digits of a French one, which has them plain only
+    on the keypad). None: no such key."""
     from pynput._util.darwin_vks import SYMBOLS
 
     for modifiers in (0, _COMMAND):
-        if (code := _key_codes(modifiers).get(char)) is not None:
+        if (code := _key_codes(modifiers).get(char)) is not None and code not in _KEYPAD:
             return code
     return next((code for code, symbol in SYMBOLS.items() if symbol == char), None)
 

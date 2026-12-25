@@ -25,9 +25,10 @@ def is_mac() -> bool:
     return sys.platform == "darwin"
 
 
-def normalize(combo: str) -> str:
-    """The config's spelling: "Cmd + Option + D" is "super+alt+d"."""
-    parts = [" ".join(part.split()) for part in combo.lower().split("+")]
+def normalize(combo: str | int) -> str:
+    """The config's spelling: "Cmd + Option + D" is "super+alt+d". An unquoted
+    `key = 1` in the config is a number."""
+    parts = [" ".join(part.split()) for part in str(combo).lower().split("+")]
     return "+".join(_ALIASES.get(part, part) for part in parts)
 
 

@@ -154,6 +154,15 @@ def test_macos_uses_uv(env):
     assert "uv tool install" in r.stdout and "note: this builds evdev" not in r.stdout
 
 
+def test_the_way_to_voiceio_is_found_without_a_home(env):
+    # cloud-init and some containers run it without HOME, voiceio not on PATH
+    script = SCRIPT.read_text()
+    block = script[script.index("voiceio=\n"):script.index("if [ -t 1 ] && ( true")]
+    r = subprocess.run(["sh", "-euc", block + "echo done"], env={"PATH": "/usr/bin:/bin"},
+                       capture_output=True, text=True)
+    assert r.returncode == 0 and "done" in r.stdout, r.stderr
+
+
 def test_an_intel_mac_gets_a_python_that_onnxruntime_supports(env):
     """onnxruntime's last Intel Mac release, 1.23.2, has no wheels for 3.14."""
     mac = {"VOICEIO_UNAME_S": "Darwin", "VOICEIO_UNAME_M": "x86_64"}
@@ -161,6 +170,11 @@ def test_an_intel_mac_gets_a_python_that_onnxruntime_supports(env):
     r = env(stubs=["pipx"], extra=mac)
     assert r.returncode == 1 and "Intel Mac" in r.stderr and "brew install python@3.13" in r.stderr
     r = env(stubs=["python3.13"], extra=mac)
+    assert "pipx install --python python3.13" in r.stdout
+    _script(env.tmp / "bin" / "python3", "exit 1\n")        # 3.13, but pipx runs on 3.14
+    _script(env.tmp / "bin" / "python3.14", "exit 0\n")
+    _script(env.tmp / "bin" / "pipx", f'echo "{env.tmp}/bin/python3.14"\n')
+    r = env(extra=mac)
     assert "pipx install --python python3.13" in r.stdout
     r = env(stubs=["uv"], extra=mac)
     assert "uv tool install --python '>=3.11,<3.14'" in r.stdout

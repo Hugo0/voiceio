@@ -22,12 +22,14 @@ class FakeQuartz(types.ModuleType):
     kCGEventSourceStateHIDSystemState = 1
     kCGEventFlagMaskCommand = COMMAND
     kCGHIDEventTap = 0
+    kCGEventSourceUserData = 42
 
     def __init__(self):
         super().__init__("Quartz")
         self.posted: list[tuple[int, bool, int]] = []
         self.taps: list[int] = []
         self.typed: list[str | None] = []
+        self.marks: set = set()
 
     def CGEventSourceCreate(self, state):
         return ("source", state)
@@ -38,12 +40,16 @@ class FakeQuartz(types.ModuleType):
     def CGEventSetFlags(self, event, flags):
         event["flags"] = flags
 
+    def CGEventSetIntegerValueField(self, event, field, value):
+        event[field] = value
+
     def CGEventKeyboardSetUnicodeString(self, event, length, string):
         units = string.encode("utf-16-le")[:2 * length]
         event["char"] = units.decode("utf-16-le", "replace")
 
     def CGEventPost(self, tap, event):
         self.typed.append(event.get("char"))
+        self.marks.add(event.get(self.kCGEventSourceUserData))
         self.taps.append(tap)
         self.posted.append((event["key"], event["down"], event["flags"]))
 
@@ -94,6 +100,7 @@ def test_paste_is_command_v_with_only_the_command_flag(quartz, layout):
     macos_keys.paste()
     assert quartz.posted == [(9, True, COMMAND), (9, False, COMMAND)]
     assert set(quartz.taps) == {quartz.kCGHIDEventTap}
+    assert quartz.marks == {macos_keys.OURS}
 
 
 @pytest.mark.parametrize(("keys", "keycode"), [
