@@ -24,7 +24,7 @@ def _app(mode="toggle", latency_ms=0, tail_ms=0):
     vio._play_record_cue = MagicMock()
     vio._quiet = MagicMock()
     vio._quiet.stop.side_effect = lambda then=None: then and then()
-    vio.recorder = MagicMock()
+    vio.recorder = vio._mic.recorder = MagicMock()
     vio._typers = MagicMock()
     vio._spool = MagicMock()
     return vio

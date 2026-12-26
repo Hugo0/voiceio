@@ -180,7 +180,7 @@ def _make_vio(streaming: bool = True):
         detect.return_value = MagicMock(display_server="wayland", desktop="gnome", is_gnome=True)
         from voiceio.app import VoiceIO
         vio = VoiceIO(cfg)
-    vio.recorder = MagicMock(sample_rate=16000)
+    vio.recorder = vio._mic.recorder = MagicMock(sample_rate=16000)
     vio.recorder.get_meter.return_value = {"clip_ratio": 0.0, "peak": 0.0}
     vio._quiet = MagicMock()
     vio._typers = MagicMock()

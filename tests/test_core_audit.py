@@ -624,7 +624,7 @@ def _vio(streaming: bool):
         cfg.feedback.sound_enabled = False
         cfg.audio.input_latency_ms = 0
         vio = VoiceIO(cfg)
-    vio.recorder = MagicMock(sample_rate=16000, missing_secs=0.0)
+    vio.recorder = vio._mic.recorder = MagicMock(sample_rate=16000, missing_secs=0.0)
     vio.recorder.stream_health.return_value = (True, "")
     vio.recorder.is_zombie.return_value = False
     vio.recorder.preflight_stalled.return_value = False

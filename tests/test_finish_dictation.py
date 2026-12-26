@@ -41,7 +41,7 @@ class _Run:
         vio._copy_result_async = lambda t: self.did.append(f"copy {t}")
         vio._play_feedback = lambda t: self.did.append("chime")
         vio._notify_delivery_failed = lambda part=False: self.did.append("notify")
-        vio._warn_if_nothing_captured = lambda t, g: self.did.append("mic check")
+        vio._mic.tell_nothing_captured = lambda t, g: self.did.append("mic check")
         vio._end_recording = lambda rid: self.did.append(f"end {rid}")
         vio.engine.commit = self.commit
         self.kept: list[dict] = []

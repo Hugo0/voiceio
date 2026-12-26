@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from test_robustness import _make_vio
 
-from voiceio import app, feedback
+from voiceio import app, feedback, mic_watch
 from voiceio.config import AudioConfig
 from voiceio.recorder import AudioRecorder
 from voiceio.state import DaemonState
@@ -45,9 +45,9 @@ def told(monkeypatch):
     told = []
     monkeypatch.setattr(feedback, "notify", lambda title, body, **k: told.append(title))
     monkeypatch.setattr(feedback, "_play", lambda name: told.append(name) if name == "alert" else None)
-    monkeypatch.setattr(app, "_MIC_CHECK_SECS", 0.005)
-    monkeypatch.setattr(app, "_MIC_RETRY_SECS", 0.01)
-    monkeypatch.setattr(app, "_MIC_STEADY_SECS", 0.02)
+    monkeypatch.setattr(mic_watch, "CHECK_SECS", 0.005)
+    monkeypatch.setattr(mic_watch, "RETRY_SECS", 0.01)
+    monkeypatch.setattr(mic_watch, "STEADY_SECS", 0.02)
     return told
 
 
@@ -70,8 +70,8 @@ def test_it_is_opened_again_until_it_answers_and_told_once(told):
 
 
 def test_a_mic_that_comes_back_for_a_moment_only_is_still_gone(told, monkeypatch):
-    monkeypatch.setattr(app, "_MIC_GONE_SECS", 0.2)
-    monkeypatch.setattr(app, "_MIC_STEADY_SECS", 0.1)
+    monkeypatch.setattr(mic_watch, "GONE_SECS", 0.2)
+    monkeypatch.setattr(mic_watch, "STEADY_SECS", 0.1)
     vio, _, _ = _make_vio()
     mic = _Mic(vio, fails=0)
     vio.on_hotkey()
@@ -83,7 +83,7 @@ def test_a_mic_that_comes_back_for_a_moment_only_is_still_gone(told, monkeypatch
 
 
 def test_a_stop_that_is_withdrawn_leaves_the_mic_watched(told, monkeypatch):
-    monkeypatch.setattr(app, "_MIC_GONE_SECS", 0.02)
+    monkeypatch.setattr(mic_watch, "GONE_SECS", 0.02)
     vio, _, _ = _make_vio()
     mic = _Mic(vio, fails=10**6)
     vio.on_hotkey()
@@ -97,7 +97,7 @@ def test_a_stop_that_is_withdrawn_leaves_the_mic_watched(told, monkeypatch):
 
 
 def test_a_mic_that_stays_away_ends_the_recording(told, monkeypatch):
-    monkeypatch.setattr(app, "_MIC_GONE_SECS", 0.05)
+    monkeypatch.setattr(mic_watch, "GONE_SECS", 0.05)
     vio, _, _ = _make_vio()
     mic = _Mic(vio, fails=10**6)
     vio.on_hotkey()
@@ -146,9 +146,9 @@ def test_silence_from_the_stream_counts_sooner_while_recording():
     rec = _recording(5, 5)
     rec._last_callback_time -= 3
     assert rec.stream_health()[0]
-    assert not rec.stream_health(app._MIC_QUIET_SECS)[0]
+    assert not rec.stream_health(mic_watch.QUIET_SECS)[0]
     rec._last_callback_time, rec._opened_at = 0.0, time.monotonic() - 3
-    assert rec.stream_health(app._MIC_QUIET_SECS)[0]     # opening a headset takes a while
+    assert rec.stream_health(mic_watch.QUIET_SECS)[0]     # opening a headset takes a while
 
 
 def test_a_watcher_does_not_reopen_what_a_later_recording_uses():
@@ -274,7 +274,7 @@ def test_a_dead_mic_is_reopened_without_the_state_lock(monkeypatch):
     monkeypatch.setattr(app.time, "sleep", lambda secs: None)
     monkeypatch.setattr(vio.recorder, "revive_stream",
                         lambda s: locked.append((s, vio._hotkey_lock.locked())))
-    vio._revive_mic(vio._recording)
+    vio._mic.revive(vio._recording)
     assert locked == [(seen, False)]
     vio.cancel()
 
@@ -292,7 +292,7 @@ def test_a_revive_leaves_a_later_recording_alone(monkeypatch):
 
 
 def test_the_watcher_of_an_ended_recording_touches_no_other(told, monkeypatch):
-    monkeypatch.setattr(app, "_SESSION_CHECK_SECS", 0.0)
+    monkeypatch.setattr(mic_watch, "SESSION_CHECK_SECS", 0.0)
     vio, _, _ = _make_vio()
     mic, asked = _Mic(vio, fails=0), []
     vio._state, vio._recording = DaemonState.RECORDING, 1
@@ -303,5 +303,5 @@ def test_the_watcher_of_an_ended_recording_touches_no_other(told, monkeypatch):
             vio._recording, mic.up = 2, False
         return ""
     monkeypatch.setattr(vio, "_away", away)
-    vio._watch_mic(1)
+    vio._mic.watch(1)
     assert mic.tries == 0 and told == []

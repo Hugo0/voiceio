@@ -12,7 +12,7 @@ import pytest
 from test_mic_gone import _wait
 from test_two_dictations import _dictate, _settle, _words, rig  # noqa: F401 — a fixture
 
-from voiceio import app, history
+from voiceio import app, history, mic_watch
 from voiceio.presence import MacSessionProbe, SessionProbe, SessionWatch
 from voiceio.state import DaemonState
 
@@ -31,8 +31,8 @@ def seat(monkeypatch):
 def test_a_recording_ends_when_the_session_is_left(rig, seat, monkeypatch, why):  # noqa: F811
     vio, dec, _, _ = rig
     dec.go.set()
-    monkeypatch.setattr(app, "_MIC_CHECK_SECS", 0.005)
-    monkeypatch.setattr(app, "_SESSION_CHECK_SECS", 0.01)
+    monkeypatch.setattr(mic_watch, "CHECK_SECS", 0.005)
+    monkeypatch.setattr(mic_watch, "SESSION_CHECK_SECS", 0.01)
     vio.on_hotkey()
     time.sleep(0.05)
     assert vio._state is DaemonState.RECORDING

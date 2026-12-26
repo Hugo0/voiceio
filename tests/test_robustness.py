@@ -172,7 +172,7 @@ class TestNothingCapturedWarning:
     def test_warns_when_no_signal_and_no_text(self):
         vio, _, _ = _make_vio()
         with patch("voiceio.feedback.notify") as notify:
-            vio._warn_if_nothing_captured("", True)
+            vio._mic.tell_nothing_captured("", True)
         assert notify.called
         assert "mute" in " ".join(notify.call_args[0]).lower()
         assert notify.call_args.kwargs.get("urgent") is True  # must persist
@@ -180,14 +180,14 @@ class TestNothingCapturedWarning:
     def test_quiet_when_text_was_produced(self):
         vio, _, _ = _make_vio()
         with patch("voiceio.feedback.notify") as notify:
-            vio._warn_if_nothing_captured("[voice] hello there", True)
+            vio._mic.tell_nothing_captured("[voice] hello there", True)
         assert not notify.called
 
     def test_quiet_when_mic_had_signal(self):
         """Mic works, user just said nothing — not a fault, stay quiet."""
         vio, _, _ = _make_vio()
         with patch("voiceio.feedback.notify") as notify:
-            vio._warn_if_nothing_captured("", False)
+            vio._mic.tell_nothing_captured("", False)
         assert not notify.called
 
     def test_warns_stream_stalled_when_zero_callbacks_arrived(self):
@@ -199,7 +199,7 @@ class TestNothingCapturedWarning:
         vio.recorder.stop()  # zero _callback() calls during the recording
         assert vio.recorder.stream_was_stalled is True
         with patch("voiceio.feedback.notify") as notify:
-            vio._tell_missing()
+            vio._mic.tell_missing()
         assert notify.called
         msg = " ".join(notify.call_args[0]).lower()
         assert "sent no audio" in msg
@@ -217,7 +217,7 @@ class TestNothingCapturedWarning:
         vio.recorder.stop()
         assert vio.recorder.stream_was_stalled is True
         with patch("voiceio.feedback.notify") as notify:
-            vio._tell_missing()
+            vio._mic.tell_missing()
         assert notify.called
         msg = " ".join(notify.call_args[0]).lower()
         assert "sent no audio" in msg
@@ -994,10 +994,13 @@ class TestZombieStreamRecovery:
     def test_zombie_stream_triggers_reopen(self):
         from unittest.mock import MagicMock, patch
         from voiceio import app as app_mod
+        from voiceio.mic_watch import MicWatch
 
         app = MagicMock()
         app._shut_out.return_value = False
         app._idle_audio.ensure_open.return_value = False   # stream was warm
+        app._mic = MicWatch(app.recorder, *[MagicMock()] * 2, **dict.fromkeys(
+            ("recording", "stop", "away", "wordless", "closing")))
         app.recorder.stream_health.return_value = (True, "")
         app.recorder.is_zombie.return_value = True
         app.recorder.has_signal.return_value = True  # healthy after reopen
@@ -1015,10 +1018,13 @@ class TestZombieStreamRecovery:
     def test_zombie_reopen_failure_aborts_recording(self):
         from unittest.mock import MagicMock, patch
         from voiceio import app as app_mod
+        from voiceio.mic_watch import MicWatch
 
         app = MagicMock()
         app._shut_out.return_value = False
         app._idle_audio.ensure_open.return_value = False   # stream was warm
+        app._mic = MicWatch(app.recorder, *[MagicMock()] * 2, **dict.fromkeys(
+            ("recording", "stop", "away", "wordless", "closing")))
         app.recorder.stream_health.return_value = (True, "")
         app.recorder.is_zombie.return_value = True
         app.recorder.reopen_stream.side_effect = OSError("no device")

@@ -12,6 +12,7 @@ import numpy as np
 
 from voiceio import power
 from voiceio.config import AudioConfig
+from voiceio.mic_watch import MicWatch
 from voiceio.recorder import AudioRecorder
 
 
@@ -130,18 +131,15 @@ def test_a_muted_or_dying_mic_does_not_pass_for_a_noise_gate():
 
 
 def test_daemon_revives_and_warns_only_when_still_dead():
-    from voiceio.app import VoiceIO, _State
-    vio = VoiceIO.__new__(VoiceIO)
-    vio._hotkey_lock = threading.Lock()
-    vio._state = _State.RECORDING
-    vio._recording = 7
-    vio.recorder = MagicMock(silent_signal_secs=0.0)
-    with patch("voiceio.app.time.sleep"), patch("voiceio.feedback.notify") as notify:
-        vio._revive_mic(7)
-        vio.recorder.revive_stream.assert_called_once()
+    recorder = MagicMock(silent_signal_secs=0.0)
+    mic = MicWatch(recorder, MagicMock(), MagicMock(), recording=lambda rid: rid == 7, stop=MagicMock(),
+                   away=lambda: "", wordless=lambda: None, closing=threading.Event())
+    with patch("voiceio.mic_watch.time.sleep"), patch("voiceio.feedback.notify") as notify:
+        mic.revive(7)
+        recorder.revive_stream.assert_called_once()
         notify.assert_not_called()
-        vio.recorder.silent_signal_secs = 1.5
-        vio._revive_mic(7)
+        recorder.silent_signal_secs = 1.5
+        mic.revive(7)
         notify.assert_called_once()
-        vio._revive_mic(8)              # a later recording: not ours to touch
-        assert vio.recorder.revive_stream.call_count == 2
+        mic.revive(8)              # a later recording: not ours to touch
+        assert recorder.revive_stream.call_count == 2
