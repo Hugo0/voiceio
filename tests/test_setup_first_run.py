@@ -123,8 +123,14 @@ def test_a_config_that_says_socket_keeps_it(cfg_paths):  # noqa: F811
     assert state.config_kwargs()["backend"] == "socket"
 
 
-def test_testing_a_shortcut_gives_the_daemon_its_socket_back(monkeypatch, tmp_path):
+@pytest.mark.parametrize("backend", ["socket", "auto"])
+@pytest.mark.parametrize("word", [b"toggle", b"press"])
+def test_testing_a_shortcut_gives_the_daemon_its_socket_back(monkeypatch, tmp_path, backend, word):
+    """With "auto" in the config, too: the test cut the running daemon off."""
     import socket
+
+    from voiceio.hotkeys.socket_backend import SocketHotkey
+    monkeypatch.setattr("voiceio.hotkeys.chain.select", lambda *a, **k: SocketHotkey())
 
     from voiceio.setup import hotkey
     path = tmp_path / "v.sock"
@@ -136,13 +142,64 @@ def test_testing_a_shortcut_gives_the_daemon_its_socket_back(monkeypatch, tmp_pa
 
     def press(*a, **kw):        # printed "Press … now": the test's own socket listens
         if "Press" in str(a):
-            client.sendto(b"toggle", str(path))
+            client.sendto(b"release", str(path))
+            client.sendto(word, str(path))
     monkeypatch.setattr("builtins.print", press)
-    assert hotkey._test_hotkey("ctrl+alt+v", "socket") is True
+    assert hotkey._test_hotkey("ctrl+alt+v", backend) is True
     client.sendto(b"after", str(path))
     assert daemon.recv(64) == b"after"
     daemon.close()
     client.close()
+
+
+@pytest.mark.parametrize("heard, sent", [(True, ["cancel"]), (False, [])])
+def test_testing_a_native_shortcut_leaves_no_recording_running(monkeypatch, heard, sent):
+    """The running daemon hears the same keys."""
+    from voiceio.setup import hotkey
+
+    class Keys:
+        name = "evdev"
+
+        def start(self, combo, on_trigger):
+            if heard:
+                on_trigger()
+
+        def stop(self):
+            pass
+    monkeypatch.setattr("voiceio.hotkeys.chain.select", lambda *a, **k: Keys())
+    monkeypatch.setattr(hotkey, "_DAEMON_STARTS_SECS", 0)
+    if not heard:
+        monkeypatch.setattr(hotkey.threading.Event, "wait", lambda self, timeout: False)
+    told = []
+    monkeypatch.setattr("voiceio.control.send", told.append)
+    assert hotkey._test_hotkey("ctrl+alt+v", "auto") is heard
+    assert told == sent
+
+
+from voiceio.hotkeys.evdev import EvdevHotkey  # noqa: E402
+
+_can_read = EvdevHotkey.can_read    # conftest replaces it for each test
+
+
+def test_a_gamepad_anyone_may_read_is_no_keyboard(monkeypatch, tmp_path):
+    from voiceio.hotkeys import evdev as backend
+    (tmp_path / "event0").touch()
+    (tmp_path / "event1").touch()
+    monkeypatch.setattr(backend, "_may_be_a_keyboard", lambda path: path.name == "event1")
+    hk = backend.EvdevHotkey(input_dir=tmp_path)
+    assert hk.probe().ok and _can_read(hk)
+    real_open = open
+
+    def denied(path, *a, **k):
+        if str(path).endswith("event1"):
+            raise PermissionError
+        return real_open(path, *a, **k)
+    monkeypatch.setattr("builtins.open", denied)
+    monkeypatch.setattr(backend.os, "access", lambda p, mode: not str(p).endswith("event1"))
+    monkeypatch.setattr("voiceio.platform.is_nixos", lambda: False)
+    monkeypatch.setattr(backend, "_pynput_covers_hotkey", lambda: False)
+    probe = hk.probe()
+    assert not probe.ok and probe.fix_cmd and not _can_read(hk)
 
 
 def test_on_a_mac_the_terminal_cannot_test_the_shortcut(monkeypatch):

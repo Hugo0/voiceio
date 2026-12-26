@@ -1,10 +1,13 @@
 """Hotkey wiring: GNOME custom shortcut, tiling-WM bind lines, live hotkey test."""
 from __future__ import annotations
 
+import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 from voiceio.ui import BOLD, CYAN, DIM, GREEN, RED, RESET, YELLOW
@@ -32,9 +35,9 @@ def _toggle_command() -> str | None:
     """Absolute `voiceio toggle` command: GNOME doesn't know about venvs."""
     venv_path = Path(sys.prefix) / "bin" / "voiceio"
     if venv_path.exists():
-        return f"{venv_path.resolve()} toggle"
+        return f"{shlex.quote(str(venv_path.resolve()))} toggle"
     found = shutil.which("voiceio")
-    return f"{Path(found).resolve()} toggle" if found else None
+    return f"{shlex.quote(str(Path(found).resolve()))} toggle" if found else None
 
 
 def _setup_gnome_shortcut(hotkey: str) -> bool:
@@ -87,17 +90,31 @@ def _setup_gnome_shortcut(hotkey: str) -> bool:
 
 
 def _test_hotkey(hotkey: str, backend: str) -> bool:
-    """Start voiceio daemon briefly and test that the hotkey triggers."""
+    """Does pressing the shortcut reach voiceio?"""
+    from voiceio import platform as plat
+    from voiceio.hotkeys import chain
     from voiceio.hotkeys.socket_backend import SOCKET_PATH
+    print(f"\n  {CYAN}Testing hotkey: {BOLD}{hotkey}{RESET}")
+    try:
+        listener = None
+        if backend != "socket":
+            listener = chain.select(plat.detect(), override=backend)
+            backend = listener.name     # "auto" may well be the socket
+    except Exception as e:  # noqa: BLE001
+        print(f"\n  {RED}✗{RESET} Backend failed: {e}")
+        return False
+    print(f"  {DIM}Backend: {backend}{RESET}")
     if backend != "socket":
-        return _listen_for(hotkey, backend)
+        return _hears_the_keys(hotkey, listener)
+    if sys.platform == "win32":
+        return _hears_the_keys(hotkey, listener or chain.select(plat.detect(), override=backend))
     # A running daemon keeps its socket: it goes aside and comes back, unless
     # the daemon started again meanwhile and has a new one.
     aside = SOCKET_PATH.with_name(SOCKET_PATH.name + ".aside")
     if SOCKET_PATH.exists():
         SOCKET_PATH.replace(aside)
     try:
-        return _listen_for(hotkey, backend)
+        return _hears_the_command(hotkey)
     finally:
         if SOCKET_PATH.exists():
             aside.unlink(missing_ok=True)
@@ -105,88 +122,77 @@ def _test_hotkey(hotkey: str, backend: str) -> bool:
             aside.replace(SOCKET_PATH)
 
 
-def _listen_for(hotkey: str, backend: str) -> bool:
+def _hears_the_keys(hotkey: str, listener) -> bool:
+    """With evdev or pynput: listen as the daemon does."""
+    pressed = threading.Event()
+    try:
+        listener.start(hotkey, pressed.set)
+    except Exception as e:  # noqa: BLE001
+        print(f"\n  {RED}✗{RESET} Backend failed: {e}")
+        return False
+    print(f"\n  {YELLOW}Press {BOLD}{hotkey}{RESET}{YELLOW} now...{RESET}", end="", flush=True)
+    ok = pressed.wait(timeout=10.0)
+    listener.stop()
+    if ok:
+        _undo_in_the_daemon()
+        print(f"\r  {GREEN}✓{RESET} Hotkey works!                    ")
+    else:
+        print(f"\r  {RED}✗{RESET} No hotkey detected after 10s      ")
+    return ok
+
+
+# How long the daemon may take from the press to a recording it can cancel.
+_DAEMON_STARTS_SECS = 0.7
+
+
+def _undo_in_the_daemon() -> None:
+    """A running voiceio heard the same keys and is recording now."""
+    from voiceio import control
+    time.sleep(_DAEMON_STARTS_SECS)
+    try:
+        control.send("cancel")
+    except OSError:
+        pass        # none is running
+
+
+def _hears_the_command(hotkey: str) -> bool:
+    """With a shortcut of the desktop: does it run `voiceio toggle`?"""
     from voiceio.hotkeys.socket_backend import SOCKET_PATH
 
-    print(f"\n  {CYAN}Testing hotkey: {BOLD}{hotkey}{RESET}")
-    print(f"  {DIM}Backend: {backend}{RESET}")
-
-    if backend == "socket":
-        # For socket backend, we test if the GNOME shortcut triggers voiceio toggle
-        # Start a temporary socket listener
-        import socket as sock
-
+    def message(timeout: float, before=lambda: None) -> str:
+        """The first word a shortcut sends within `timeout`, or ""."""
         SOCKET_PATH.unlink(missing_ok=True)
-
-        s = sock.socket(sock.AF_UNIX, sock.SOCK_DGRAM)
-        s.bind(str(SOCKET_PATH))
-        s.settimeout(10.0)
-
-        print(f"\n  {YELLOW}Press {BOLD}{hotkey}{RESET}{YELLOW} now (in any window)...{RESET}", end="", flush=True)
-
-        try:
-            data = s.recv(64)
-            if data == b"toggle":
-                print(f"\r  {GREEN}✓{RESET} Hotkey works!                    ")
-                s.close()
-                SOCKET_PATH.unlink(missing_ok=True)
-                return True
-        except sock.timeout:
-            print(f"\r  {RED}✗{RESET} No hotkey detected after 10s      ")
-            s.close()
-            SOCKET_PATH.unlink(missing_ok=True)
-
-            # Diagnostic: test if voiceio toggle itself works
-            print(f"\n  {DIM}Diagnosing...{RESET}")
-            venv_toggle = Path(sys.prefix) / "bin" / "voiceio"
-            print(f"  {DIM}Running voiceio toggle directly...{RESET}", end="", flush=True)
-
-            # Re-bind socket for the direct test
-            s2 = sock.socket(sock.AF_UNIX, sock.SOCK_DGRAM)
-            s2.bind(str(SOCKET_PATH))
-            s2.settimeout(3.0)
-
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
             try:
-                subprocess.run([str(venv_toggle), "toggle"], capture_output=True, timeout=3)
-                data = s2.recv(64)
-                if data == b"toggle":
-                    print(f" {GREEN}OK{RESET}")
-                    print(f"\n  {YELLOW}ℹ{RESET}  voiceio toggle works, but the shortcut didn't fire.")
-                    print("    The shortcut may need a moment to register, or")
-                    print(f"    {BOLD}{hotkey}{RESET} may conflict with an existing shortcut.")
-            except Exception:
-                print(f" {RED}FAIL{RESET}")
-                print(f"\n  {YELLOW}ℹ{RESET}  voiceio toggle itself failed. This is unexpected.")
+                s.bind(str(SOCKET_PATH))
+                before()
+                end = time.monotonic() + timeout
+                while (left := end - time.monotonic()) > 0:
+                    s.settimeout(left)
+                    word = s.recv(64).decode(errors="replace")
+                    if word in ("toggle", "press"):     # "press": a hold-to-talk binding
+                        return word
+            except (OSError, subprocess.SubprocessError):
+                pass
+            finally:
+                SOCKET_PATH.unlink(missing_ok=True)
+        return ""
 
-            s2.close()
-            SOCKET_PATH.unlink(missing_ok=True)
-            return False
+    if message(10.0, lambda: print(f"\n  {YELLOW}Press {BOLD}{hotkey}{RESET}{YELLOW} now (in any window)...{RESET}",
+                                   end="", flush=True)):
+        print(f"\r  {GREEN}✓{RESET} Hotkey works!                    ")
+        return True
+    print(f"\r  {RED}✗{RESET} No hotkey detected after 10s      ")
+
+    print(f"\n  {DIM}Diagnosing...{RESET}")
+    command = _toggle_command()
+    print(f"  {DIM}Running voiceio toggle directly...{RESET}", end="", flush=True)
+    if command and message(3.0, lambda: subprocess.run(shlex.split(command), capture_output=True, timeout=3)):
+        print(f" {GREEN}OK{RESET}")
+        print(f"\n  {YELLOW}ℹ{RESET}  voiceio toggle works, but the shortcut didn't fire.")
+        print("    The shortcut may need a moment to register, or")
+        print(f"    {BOLD}{hotkey}{RESET} may conflict with an existing shortcut.")
     else:
-        # For evdev/x11 backends, use the native listener
-        triggered = threading.Event()
-
-        def on_trigger():
-            triggered.set()
-
-        try:
-            from voiceio.hotkeys import chain as hotkey_chain
-            from voiceio import platform as plat
-            platform = plat.detect()
-            hk = hotkey_chain.select(platform, override=backend)
-            hk.start(hotkey, on_trigger)
-            stop = hk.stop
-        except Exception as e:
-            print(f"\n  {RED}✗{RESET} Backend failed: {e}")
-            return False
-
-        print(f"\n  {YELLOW}Press {BOLD}{hotkey}{RESET}{YELLOW} now...{RESET}", end="", flush=True)
-
-        ok = triggered.wait(timeout=10.0)
-        stop()
-
-        if ok:
-            print(f"\r  {GREEN}✓{RESET} Hotkey works!                    ")
-            return True
-        else:
-            print(f"\r  {RED}✗{RESET} No hotkey detected after 10s      ")
-            return False
+        print(f" {RED}FAIL{RESET}")
+        print(f"\n  {YELLOW}ℹ{RESET}  voiceio toggle itself failed. This is unexpected.")
+    return False

@@ -116,6 +116,23 @@ def _is_injector(dev) -> bool:
     return any(n in name for n in INJECTOR_NAMES)
 
 
+def _may_be_a_keyboard(path: Path) -> bool:
+    """False for what start() would not listen to: a gamepad, an injector."""
+    import evdev
+    from evdev import ecodes
+    try:
+        dev = evdev.InputDevice(str(path))
+    except OSError:
+        return True     # can't tell
+    try:
+        keys = dev.capabilities(verbose=False).get(ecodes.EV_KEY, ())
+        return ecodes.KEY_A in keys and ecodes.KEY_Z in keys and not _is_injector(dev)
+    except OSError:
+        return True
+    finally:
+        dev.close()
+
+
 def _accepts_at(fn) -> bool:
     """Whether a hotkey callback takes the event's arrival time (`at=`)."""
     try:
@@ -265,7 +282,9 @@ class EvdevHotkey:
             import evdev  # noqa: F401
         except ImportError:
             return False
-        return any(os.access(path, os.R_OK) for path in self._input_dir.glob("event*"))
+        nodes = list(self._input_dir.glob("event*"))
+        readable = [path for path in nodes if os.access(path, os.R_OK)]
+        return bool(readable) and (readable == nodes or any(map(_may_be_a_keyboard, readable)))
 
     def probe(self) -> ProbeResult:
         try:
@@ -275,13 +294,15 @@ class EvdevHotkey:
             return ProbeResult(ok=False, reason="evdev package not installed",
                                fix_hint=desktop_dep_hint("evdev"))
 
-        # OK if *any* device is readable. A per-device ACL (udev `uaccess`)
+        # OK if any keyboard is readable. A per-device ACL (udev `uaccess`)
         # grants keyboards only, so the first node being unreadable proves
-        # nothing.
-        denied = False
+        # nothing, and nor does a gamepad everyone may read.
+        denied = readable = False
         for path in sorted(self._input_dir.glob("event*")):
             try:
                 with open(path, "rb"):
+                    readable = True
+                if _may_be_a_keyboard(path):
                     return ProbeResult(ok=True)
             except PermissionError:
                 denied = True
@@ -308,6 +329,8 @@ class EvdevHotkey:
                 ),
                 fix_cmd=uaccess_install_cmd(),
             )
+        if readable:    # nothing is refused: the keyboard is away, start() waits for it
+            return ProbeResult(ok=True)
         return ProbeResult(ok=False, reason="No input devices found")
 
     def start(self, combo: str, on_trigger: Callable[[], None],
