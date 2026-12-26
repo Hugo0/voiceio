@@ -75,7 +75,7 @@ def reads_as_english(text: str) -> bool:
 # English commands and numbers that are everyday words elsewhere: "ten dom" is
 # "this house" in Polish, "eleven" "the pupil" in Swedish, "colon" the bowel.
 _ALSO_A_WORD_IN = {
-    "ten": ("pl", "cs", "sk", "nl"), "eleven": ("sv", "da", "nb"), "period": ("sv", "sh", "sl"),
+    "ten": ("pl", "cs", "sk", "nl", "es"), "eleven": ("sv", "da", "nb"), "period": ("sv", "sh", "sl"),
     "comma": ("it",), "colon": ("fr", "es", "it", "ro"),
 }
 

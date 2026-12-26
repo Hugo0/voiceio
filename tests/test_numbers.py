@@ -4,6 +4,8 @@ from __future__ import annotations
 import random
 from decimal import Decimal
 
+import pytest
+
 from voiceio.numbers import convert_numbers
 
 
@@ -289,3 +291,76 @@ def test_random_number_words_are_never_half_converted():
             beside = [w for w in out[max(k - 1, 0):k] if w != "oh"] + after
             assert not any(w in number_words or w[0].isdigit() for w in beside), (said, out)
             assert out[max(k - 1, 0):k] != ["point"] or k == 1 or out[k - 2] == "and", (said, out)
+
+
+@pytest.mark.parametrize("said, written", [
+    ("I need between one hundred and two hundred dollars.", "I need between 100 and 200 dollars."),
+    ("We sold between five thousand and ten thousand tickets.", "We sold between 5000 and 10,000 tickets."),
+    ("one hundred two hundred", "100 200"),
+    ("between one hundred and nineteen ninety", "between 100 and 1990"),
+    ("one hundred and two people", "102 people"),
+    ("three hundred and forty five and two hundred", "345 and 200"),
+    ("two million three hundred thousand and fifty", "2,300,050"),
+    ("a hundred and fifty", "150"),
+    ("five hundred thousand", "500,000"),
+    ("one hundred and twenty first", "121st"),
+    ("She paid twenty-five thousand five hundred dollars.", "She paid 25,500 dollars."),
+    ("I need 2 hundred and fifty dollars.", "I need 250 dollars."),
+    ("The project costs 1.5 thousand dollars.", "The project costs 1500 dollars."),
+    ("It costs 1.5 million dollars.", "It costs 1.5 million dollars."),
+    ("2 million five hundred thousand people", "2,500,000 people"),
+    ("2 million people", "2 million people"),
+    ("25 thousand 5 hundred", "25,500"),
+    ("$2 hundred", "$2 hundred"),
+    ("a twenty-five point plan", "a twenty-five point plan"),
+    ("I have twenty-five cats", "I have twenty-five cats"),
+    ("twenty-five percent", "25%"),
+    ("one hundred twenty-five", "125"),
+    ("my twenty-five-year-old car", "my twenty-five-year-old car"),
+    ("The score was forty fifteen.", "The score was 40 15."),
+    ("The score was twenty zero.", "The score was 20 zero."),
+    ("the score was twenty ten", "the score was 20 10"),
+    ("in twenty ten we", "in 2010 we"),
+    ("There were thirty first graders on the bus.", "There were 30 first graders on the bus."),
+    ("I have twenty first cousins.", "I have 20 first cousins."),
+    ("the twenty first century", "the 21st century"),
+    ("the twenty first class of the year", "the 21st class of the year"),
+    ("we bought twenty first class tickets", "we bought 20 first class tickets"),
+    ("At one point five, maybe six, people were waiting.", "At one point five, maybe six, people were waiting."),
+    ("It grew at one point five.", "It grew at 1.5."),
+    ("Room twenty\nFive guests arrived.", "Room 20\nFive guests arrived."),
+    ("Dinner for twenty.\nFive guests arrived.", "Dinner for 20.\nFive guests arrived."),
+    ("Ten cuidado con el perro.", "Ten cuidado con el perro."),
+    ("Ten paciencia.", "Ten paciencia."),
+    ("Ten un buen día.", "Ten un buen día."),
+    ("Ten people came.", "10 people came."),
+    ("Ten patients came in.", "10 patients came in."),
+    ("ten percent", "10%"),
+    ("a few hundred people", "a few hundred people"),
+    ("several thousand", "several thousand"),
+    ("page 5 hundred words", "page 5 hundred words"),
+    ("twenty twenty five", "2025"),
+])
+def test_two_numbers_never_become_one_and_half_of_one_is_none(said, written):
+    language = "auto" if said.startswith("Ten") else "en"
+    assert convert_numbers(said, language) == written
+
+
+@pytest.mark.parametrize("between", ["and", "to", "or", "plus"])
+def test_a_pair_of_amounts_comes_out_as_each_does_alone(between):
+    """It was 10,200 for "one hundred and two hundred"."""
+    from voiceio.numbers import _cardinal, _in_words
+    rng = random.Random(7)
+    for _ in range(1500):
+        pair = []
+        for _ in range(2):
+            n, scale = rng.randint(10, 999), rng.choice(["", "", "thousand", "hundred"])
+            if scale == "hundred":
+                n = n % 90 + 10
+            pair.append([*_in_words(n), *([scale] if scale else [])])
+        if between == "and" and _cardinal([*pair[0], "and", *pair[1]]) is not None:
+            continue            # "one hundred and twenty five" is one
+        if any(w == "hundred" for w in pair[0][:-1]) and pair[0][-1] == "hundred":
+            continue
+        alone = [convert_numbers(" ".join(p)) for p in pair]
+        assert convert_numbers(" ".join([*pair[0], between, *pair[1]])) == f" {between} ".join(alone), pair

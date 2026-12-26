@@ -5,6 +5,8 @@ percentages, and basic ordinals. Zero external dependencies.
 """
 from __future__ import annotations
 
+import re
+
 _ONES = {
     "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4,
     "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
@@ -133,6 +135,8 @@ def _match_year(words: list[str], i: int) -> tuple[int, int] | None:
         return words[k][-1:] in _PUNCT
 
     century = _CENTURIES.get(clean(i))
+    if "score" in (clean(k) for k in range(max(0, i - 4), i)):
+        return None     # "the score was twenty ten"
     if century is None or ends(i) or i + 1 >= len(words):
         return None
     nxt = clean(i + 1)
@@ -171,6 +175,91 @@ def _cardinal(words: list[str]) -> int | None:
     if not words or words == ["a"] or (part or 0) >= below:
         return None
     return total + (part or 0)
+
+
+def _one_number(words: list[str]) -> list[str]:
+    """The first of the numbers in `words`: "one hundred and two hundred" is a
+    hundred and then two hundred, not 10,200. [] if they can't be told apart."""
+    def valid(part: list[str]) -> bool:
+        return _cardinal(["one", *part] if part[0] in _SCALES else part) is not None
+
+    if valid(words):
+        return words
+    for k in (k for k, w in enumerate(words) if w == "and" and k):
+        if words[k + 1:k + 2] and words[k + 1] not in _SCALES and valid(words[:k]) and valid(words[k + 1:]):
+            return words[:k]
+    for k in range(len(words) - 1, 0, -1):
+        rest = words[k + 1:] if words[k] == "and" else words[k:]
+        if rest and words[k - 1] != "and" and rest[0] not in _SCALES and valid(words[:k]) and (
+                _one_number(rest)):
+            return words[:k]
+    return []
+
+
+def _in_words(n: int) -> list[str]:
+    """25 → ["twenty", "five"], for 1 to 999."""
+    out = [_NAMES[n // 100], "hundred"] if n >= 100 else []
+    n %= 100
+    if n >= 20:
+        out.append(_NAMES[n - n % 10])
+        n %= 10
+    return out + ([_NAMES[n]] if n else [])
+
+
+_NAMES = {n: w for w, n in (*_ONES.items(), *_TENS.items())}
+_DIGITS = re.compile(r"\d{1,3}(?:\.\d+)?")
+
+
+def _match_mixed(words: list[str], i: int) -> tuple[str, int] | None:
+    """A number that begins in digits and goes on in words ("2 hundred and
+    fifty", "1.5 thousand"): (what to write, words consumed). As said if it is
+    unclear, since half of it is another number: "2 150"."""
+    if i + 1 >= len(words) or not words[i][-1:].isdigit():
+        return None
+    said: list[str] = []
+    j = i
+    while j < len(words) and (j == i or words[j - 1][-1:] not in _PUNCT):
+        w = words[j].lower().rstrip(_PUNCT)
+        if j == i or _DIGITS.fullmatch(w):
+            if j > i and said[-1] not in _SCALES:
+                break
+            whole = w.isdigit() and 0 < int(w) < 1000
+            said += _in_words(int(w)) if whole else [w]
+        elif w in _SCALES or w in _ONES or w in _TENS:
+            said.append(w)
+        elif w == "and" and said[-1] in _SCALES and j + 1 < len(words) and (
+                words[j + 1].lower().rstrip(_PUNCT) in (*_ONES, *_TENS)):
+            said.append(w)
+        else:
+            break
+        j += 1
+    scales = [w for w in said if w in _SCALES]
+    if words[i + 1].lower().rstrip(_PUNCT) not in _SCALES:
+        return None
+    end = words[j - 1][len(words[j - 1].rstrip(_PUNCT)):]
+    as_said = " ".join(words[i:j]), j - i
+    if j == i + 2 and (scales[0] in _WORDY_SCALES or _bare_hundred(words, i)):
+        return as_said      # "2 million"; "page 5 hundred words"
+    if j == i + 2 and _DIGITS.fullmatch(words[i]) and "." in words[i]:
+        whole, _, part = words[i].partition(".")
+        zeros = len(str(_SCALES[scales[0]])) - 1
+        if len(part) > zeros:
+            return as_said
+        n = int(whole + part.ljust(zeros, "0"))
+    else:
+        first = _one_number(said)
+        n = _cardinal(said) if first == said else None
+        if n is None:
+            return as_said
+    return (f"{n:,}" if n >= 10_000 else str(n)) + end, j - i
+
+
+def _bare_hundred(words: list[str], i: int) -> bool:
+    """"page 5 hundred words": the digits belong to the word before them."""
+    return i > 0 and words[i - 1].lower() in _LABELS
+
+
+_LABELS = {"page", "chapter", "room", "number", "step", "section", "line", "version", "part"}
 
 
 def _digit_string(words: list[str]) -> str:
@@ -253,8 +342,10 @@ def _match_decimal(words: list[str], i: int) -> tuple[str, int] | None:
     # follows ("at one point five percent"), the sentence ends there, or it
     # can't be a count ("the one point zero release").
     whole, rest = groups
+    # "At one point five, maybe six, people were waiting": so is this.
+    aside = before == "at" and end == "," and j < len(words)
     moment = (before in ("at", "this", "that", "the") and whole == ["one"]
-              and rest[0] not in ("zero", "oh", "o") and goes_on and not percent)
+              and rest[0] not in ("zero", "oh", "o") and (goes_on or aside) and not percent)
     scale = rest[-1] if rest[-1] in _SCALES and rest[-1] != "hundred" else ""
     spoken = rest[:-1] if scale else rest
     digits = _digit_string(spoken)
@@ -300,6 +391,41 @@ def convert_numbers(text: str, language: str = "en") -> str:
         from voiceio.wordfreq import is_the_english_word
         if not is_the_english_word(word, text, language):
             return text
+    return "".join(_convert_line(line) for line in re.split(r"(\n+)", text))
+
+
+_HYPHENED = re.compile(rf"\b({'|'.join(_TENS)})-({'|'.join(list(_ONES)[1:10])})(?![\w-])", re.I)
+
+
+def _convert_line(text: str) -> str:
+    # "twenty-five thousand" is one number. By itself "twenty-five" stays.
+    apart = text
+    for m in reversed(list(_HYPHENED.finditer(text))):
+        after = text[m.end():].split()
+        ahead = text[:m.start()].split()[-2:]
+        if ahead[-1:] == ["and"]:       # "one hundred and twenty-five"
+            ahead = ahead[:1]
+        around = ahead[-1:] + after[:1]
+        if after[:1] == ["point"] and after[1:2] and after[1].lower().rstrip(_PUNCT) not in _ONES:
+            continue        # "a twenty-five point plan"
+        if any(w.lower().rstrip(_PUNCT) in _NEAR_A_NUMBER for w in around):
+            apart = f"{apart[:m.start()]}{m[1]} {m[2]}{apart[m.end():]}"
+    out = _convert(apart)
+    if apart == text or out == apart:
+        return text if out == apart else out
+    for m in _HYPHENED.finditer(text):      # one that stayed in words
+        out = out.replace(f"{m[1]} {m[2]}", m[0])
+    return out
+
+
+_NEAR_A_NUMBER = {*_ONES, *_TENS, *_SCALES, "point", "percent"} - {"one"}
+
+
+_SOME = {"few", "several", "many", "couple", "some", "of", "half"}
+
+
+def _convert(text: str) -> str:
+    words = text.split()
     result: list[str] = []
     i = 0
 
@@ -309,6 +435,12 @@ def convert_numbers(text: str, language: str = "en") -> str:
             digits, used = decimal
             result.append(digits)
             i += used
+            continue
+
+        mixed = _match_mixed(words, i)
+        if mixed is not None:
+            result.append(mixed[0])
+            i += mixed[1]
             continue
 
         year = _match_year(words, i)
@@ -335,6 +467,13 @@ def convert_numbers(text: str, language: str = "en") -> str:
             if next_w in _SCALES:
                 low = next_w  # fall through to number collection
 
+        # "a few hundred", "$2 hundred": part of a number, or of none.
+        if low in ("hundred", "thousand") and i and words[i][:1] != "a" and (
+                words[i - 1].lower() in _SOME or words[i - 1][-1:].isdigit()):
+            result.append(words[i])
+            i += 1
+            continue
+
         # Collect consecutive number words
         if _is_number_word(low) and low != "a" and low != "and":
             num_words = []
@@ -359,8 +498,8 @@ def convert_numbers(text: str, language: str = "en") -> str:
                         nxt = words[j + 1].lower().rstrip(".,;:?!") if j + 1 < len(words) else ""
                         # …and only after a scale: "hundred and forty", never
                         # "fifteen and twenty" (two numbers, not 35).
-                        if last_category == "scale" and (
-                                _is_number_word(nxt) or _ends_compound_ordinal(nxt, last_category)):
+                        if last_category == "scale" and not _match_year(words, j + 1) and (
+                                _is_number_word(nxt) or _ends_compound_ordinal(words, j + 1, last_category)):
                             num_words.append(w)
                             j += 1
                             continue
@@ -378,14 +517,15 @@ def convert_numbers(text: str, language: str = "en") -> str:
                             and _SCALES[w] > _SCALES[num_words[-1]]):
                         break
                     if cat in ("ones", "tens") and last_category in ("ones", "tens") \
-                            and not (cat == "ones" and last_category == "tens"):
-                        break
+                            and not (cat == "ones" and last_category == "tens"
+                                     and 0 < _ONES[w] < 10):
+                        break       # "forty fifteen" is a score
                     num_words.append(w)
                     last_category = cat
                     j += 1
                     if words[j - 1][-1:] in ".,;:?!":
                         break  # punctuation ends the number: "twenty. Thirty…"
-                elif _ends_compound_ordinal(w, last_category):
+                elif _ends_compound_ordinal(words, j, last_category, i):
                     # "twenty fifth", "hundred and first": the ordinal ends it
                     num_words.append(w)
                     j += 1
@@ -398,6 +538,16 @@ def convert_numbers(text: str, language: str = "en") -> str:
             while num_words and num_words[-1] == "and":
                 num_words.pop()
                 j -= 1
+
+            plain = [w for w in num_words if w not in _ORDINAL_WORDS]
+            if plain and plain[-1] == "and":
+                plain.pop()
+            if plain and (first := _one_number(plain)) != plain:
+                if not first:       # half of it would be a wrong number
+                    result.extend(words[i:j])
+                    i = j
+                    continue
+                num_words, j = first, i + len(first)
 
             if num_words:
                 # Check for trailing "percent"
@@ -472,11 +622,22 @@ def convert_numbers(text: str, language: str = "en") -> str:
     return " ".join(result)
 
 
-def _ends_compound_ordinal(word: str, last_category: str | None) -> bool:
+_COUNTED = {"graders", "cousins", "responders", "timers", "parties"}
+_KIND = {"class", "aid", "party", "degree", "grade", "grader", "cousin"}
+
+
+def _ends_compound_ordinal(words: list[str], k: int, last_category: str | None,
+                           start: int | None = None) -> bool:
     """An ordinal that can close a compound after tens/scale ("twenty fifth").
-    Not "second": "a thirty second clip" is a duration far more often."""
-    return (word in _ORDINAL_WORDS and word != "second"
-            and last_category in ("tens", "scale") and _ORDINAL_WORDS[word][0] < 10)
+    Not "second": "a thirty second clip" is a duration far more often. Nor in
+    "thirty first graders", "twenty first class tickets"."""
+    word = words[k].lower().rstrip(_PUNCT) if k < len(words) else ""
+    if (word not in _ORDINAL_WORDS or word == "second"
+            or last_category not in ("tens", "scale") or _ORDINAL_WORDS[word][0] >= 10):
+        return False
+    noun = words[k + 1].lower().rstrip(_PUNCT) if k + 1 < len(words) else ""
+    the = start and words[start - 1].lower() in ("the", "this", "that", "our", "my", "your", "a")
+    return words[k][-1:] in _PUNCT or not (noun in _COUNTED or (noun in _KIND and not the))
 
 
 def _is_number_word_at(words: list[str], idx: int) -> bool:
