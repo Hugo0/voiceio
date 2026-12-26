@@ -183,8 +183,13 @@ def download(name: str, *, progress: Callable[[int, int], None] | None = None) -
     if m is None or not m.url:
         raise OSError(f"{name} is not a model voiceio downloads itself")
     complete, what = _completeness(name)
-    return download_archive(name, m.url, m.sha256, m.size_mb, complete,
+    here = complete(model_path(name))
+    path = download_archive(name, m.url, m.sha256, m.size_mb, complete,
                             what=what, hub=m.hub, progress=progress)
+    if not here:
+        from voiceio.core.decoders.sherpa import lighten
+        lighten(path)
+    return path
 
 
 ISSUES = "https://github.com/Hugo0/voiceio/issues"

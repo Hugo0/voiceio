@@ -187,6 +187,22 @@ def _find(model_dir: Path, stem: str) -> str:
     return str(hits[0])
 
 
+def lighten(model_dir: Path, *, later: bool = False) -> None:
+    """Have the transducer in `model_dir` take less memory the next time it is
+    loaded (weights.py). Once per model; it takes seconds, so `later` does it in
+    the background. Only for an upstream sherpa-onnx tried with such models."""
+    from voiceio.core.decoders import weights
+    feats = features()
+    if not feats.length_reward or feats.length_reward_kwarg:
+        return
+    for encoder in filter(weights.worth_it, model_dir.glob("encoder*.onnx")):
+        if later:
+            threading.Thread(target=weights.separate, args=(encoder,), daemon=True,
+                             name="model-weights").start()
+        else:
+            weights.separate(encoder)
+
+
 def _special(piece: str) -> bool:
     return piece.startswith("<") and piece.endswith(">")
 

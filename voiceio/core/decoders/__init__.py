@@ -170,6 +170,7 @@ def _sherpa(model_cfg) -> Decoder:
         SherpaCohere,
         SherpaTransducer,
         default_threads,
+        lighten,
     )
     name = model_cfg.name
     cohere = is_sherpa_cohere(name)
@@ -181,7 +182,8 @@ def _sherpa(model_cfg) -> Decoder:
         if not model_dir.is_absolute():
             model_dir = fetch.models_dir() / model_dir
         label = sherpa_label(name)
-        if (model_dir.parent / "train.json").is_file():
+        ours = (model_dir.parent / "train.json").is_file()   # from `voiceio learn`
+        if ours:
             hotwords_score = FINETUNE_HOTWORDS_SCORE
     else:  # a catalog model: fetched on first use, like Whisper's
         if _LOCAL_ONLY and not fetch.is_downloaded(name):
@@ -190,13 +192,16 @@ def _sherpa(model_cfg) -> Decoder:
             model_dir = fetch.download(name)
         except OSError as e:
             raise DecodeError(f"could not get model {name}: {e}") from e
-        label = name
+        label, ours = name, True
     threads = model_cfg.cpu_threads or default_threads()
     if cohere:
         return SherpaCohere(model_dir, threads=threads, language=model_cfg.language, label=label)
-    return SherpaTransducer(model_dir, threads=threads,
-                            method=model_cfg.decoding, hotwords_score=hotwords_score,
-                            label=label)
+    decoder = SherpaTransducer(model_dir, threads=threads,
+                               method=model_cfg.decoding, hotwords_score=hotwords_score,
+                               label=label)
+    if ours:   # nobody else's files are touched
+        lighten(model_dir, later=True)
+    return decoder
 
 
 def _cohere(model_cfg) -> Decoder:
