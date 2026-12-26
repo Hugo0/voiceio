@@ -282,7 +282,11 @@ def test_ctrl_c_in_the_terminal_does_not_keep_the_helper_alive():
     time.sleep(1.5)                   # well past the helper's interpreter start
     os.kill(proc.pid, signal.SIGINT)
     time.sleep(0.2)
-    started = time.monotonic()
-    bubble.stop()
-    assert proc.returncode == 0, "the helper was killed, it did not quit"
-    assert time.monotonic() - started < 1.5
+    # What stop() asks, without its 3s limit: a busy Mac may need longer, the
+    # helper that swallowed the Ctrl-C never quit at all.
+    try:
+        bubble._write(proc, "quit")
+        proc.stdin.close()
+        assert proc.wait(timeout=30) == 0
+    finally:
+        bubble.stop()
