@@ -66,6 +66,7 @@ def test_kde_without_the_setting_is_not_healthy(on, monkeypatch):
 
 
 def test_wtype_does_not_paste_where_it_cannot_press_keys(monkeypatch):
+    monkeypatch.setattr(clipboard.sys, "platform", "linux")
     monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
     monkeypatch.setattr(clipboard.shutil, "which", lambda n: f"/usr/bin/{n}" if n in ("wl-copy", "wtype") else None)
     for desktop, works in (("ubuntu:GNOME", False), ("KDE", False), ("Hyprland", True), ("sway", True)):
