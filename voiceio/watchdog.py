@@ -53,6 +53,7 @@ class Watchdog:
         idle_audio: IdleAudio | None = None,
         on_decoder_ok: Callable[[], None] = lambda: None,
         find_keyboard: Callable[[], None] = lambda: None,
+        run_unstarted: Callable[[], None] = lambda: None,
     ):
         self._cfg = cfg
         self._decoder = decoder
@@ -68,6 +69,7 @@ class Watchdog:
         self._idle_audio = idle_audio
         self._on_decoder_ok = on_decoder_ok
         self._find_keyboard = find_keyboard
+        self._run_unstarted = run_unstarted
 
         # Audio stream recovery backoff
         self._stream_fail_count = 0
@@ -90,6 +92,7 @@ class Watchdog:
             nap, slept_before = slept - slept_before, slept
 
             try:
+                self._run_unstarted()
                 if nap > _RESUME_THRESHOLD:
                     log.info("System resume detected (asleep for %.0fs), re-probing all backends", nap)
                     self.on_resume()

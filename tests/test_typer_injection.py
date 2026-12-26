@@ -499,5 +499,8 @@ def test_without_a_paste_tool_the_text_waits_in_the_clipboard(monkeypatch):
     monkeypatch.setattr(typer, "_paste_tool", lambda: None)
     typer.commit_text("hello")
     assert typer.in_clipboard
-    typer.prepare()
+    typer.prepare()     # the next recording: the end of this one may still ask
+    assert typer.in_clipboard
+    monkeypatch.setattr(typer, "_simulate_paste", lambda: None)
+    typer.commit_text("again")
     assert not typer.in_clipboard

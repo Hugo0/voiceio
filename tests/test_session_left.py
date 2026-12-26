@@ -189,7 +189,7 @@ def test_paste_last_looks_again_after_asking_the_field(rig, seat):  # noqa: F811
         return "focused"
     vio._typers.typer = typer = MagicMock(claimed_field=field, refused=False, unfinished=False)
     typer.name = "ibus"
-    vio._type_again("some words", {})
+    vio._paste_now("some words", {}, vio._recording)
     typer.type_text.assert_not_called()
 
 

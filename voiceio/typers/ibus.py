@@ -189,8 +189,8 @@ class IBusTyper:
 
     def prepare(self) -> None:
         """At the start of a dictation: tell the engine, which may be a new one,
-        or an old one that was told otherwise."""
-        self.refused = self.unfinished = self.in_clipboard = False
+        or an old one that was told otherwise. What became of the last text
+        stays: it may still be asked for."""
         self._send(f"continue:{self._continue}")
 
     def update_preedit(self, text: str) -> None:

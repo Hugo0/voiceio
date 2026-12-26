@@ -247,7 +247,7 @@ def test_the_app_says_so_and_leaves_the_text_on_the_clipboard(monkeypatch, daemo
     monkeypatch.setattr(vio.engine, "commit", lambda t, **k: kept.append(k["extra"]))
     if again:
         vio._untyped[0, 1] = "one"
-        vio._type_again("one", dict(vio._untyped))
+        vio._paste_now("one", dict(vio._untyped), vio._recording)
         assert vio._untyped == {(0, 1): "one"}      # until it is typed
     else:
         sm = vio._get_sm()

@@ -68,7 +68,12 @@ class _Run:
             def stop(audio, speech):
                 make = session.set_final_context.call_args.args[0]
                 make()
-                result()
+                ask, lock = session.set_is_current.call_args.args
+                try:
+                    result()
+                finally:        # if nothing was decoded, its last draft
+                    with lock:
+                        ask()
                 self.did.append("typed" if not fails else "not typed")
                 return "" if abort else text
             session = MagicMock(interim_text="hel", raw_final_text="raw", final_segments=list(SEGMENTS),
@@ -320,7 +325,7 @@ def test_after_a_pasted_draft_the_recovery_says_so(monkeypatch, tmp_path):
     (key,) = r.vio._untyped
     r.vio._typers.typer = MagicMock(refused=False, unfinished=False, in_clipboard=False)
     r.vio._typers.type_with_fallback = lambda text: None
-    r.vio._type_again("hello", dict(r.vio._untyped))
+    r.vio._paste_now("hello", dict(r.vio._untyped), 0)
     assert not r.vio._untyped and r.vio._pasted == {key}
     r.vio.engine.transcribe = lambda *a, **k: Transcript("hello there", "raw")
     _retry(r.vio)
@@ -329,6 +334,8 @@ def test_after_a_pasted_draft_the_recovery_says_so(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("at", ["focus", "refused", "seen"])
 def test_a_failed_decode_for_a_password_field_keeps_nothing(monkeypatch, tmp_path, streaming, at):
+    if at == "refused" and not streaming:
+        pytest.skip("without a draft, no text that a field could refuse")
     told = []
     monkeypatch.setattr("voiceio.feedback.notify", lambda title, body, **k: told.append(title))
 

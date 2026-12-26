@@ -125,6 +125,25 @@ def _paste_last(part: bool) -> str:
             else "`voiceio paste-last` types it.")
 
 
+class _Delivery:
+    """The lock held while a text is typed. When it is let go, this keeps what
+    the typer says about the text: the next dictation uses the same typer."""
+
+    begun = refused = unfinished = in_clipboard = False
+
+    def __init__(self, lock: threading.Lock, typers: TyperManager) -> None:
+        self._lock, self._typers = lock, typers
+
+    def __enter__(self) -> None:
+        self._lock.acquire()
+
+    def __exit__(self, *exc) -> None:
+        if self.begun:
+            for name in ("refused", "unfinished", "in_clipboard"):
+                setattr(self, name, getattr(self._typers.typer, name, False) is True)
+        self._lock.release()
+
+
 class _PendingStop:
     """A stop that waits out a tail: the words still on their way when the
     user let go or pressed stop (release_tail_ms, audio.input_latency_ms)."""
@@ -514,6 +533,7 @@ class VoiceIO:
         self._last_output: _Output | None = None   # of the last stop
         # Held while a finished text is typed. Before _hotkey_lock, never in it.
         self._typing = threading.Lock()
+        self._unstarted: list = []      # see _output_thread
         self._outputs_lock = threading.Lock()
         self._typers = TyperManager(
             platform, typer,
@@ -541,6 +561,7 @@ class VoiceIO:
             shutdown=self._shutdown,
             idle_audio=self._idle_audio,
             find_keyboard=self._find_keyboard,
+            run_unstarted=self._run_unstarted,
         )
 
     @property
@@ -573,7 +594,20 @@ class VoiceIO:
                 self._idle_audio.touch()
                 if done:
                     self._republish_idle()
-        threading.Thread(target=run, daemon=True).start()
+        try:
+            threading.Thread(target=run, daemon=True).start()
+        except RuntimeError:    # out of threads: the words must not be lost with it
+            log.exception("No thread for finishing a dictation: the health check does it")
+            self._unstarted.append(run)
+
+    def _run_unstarted(self) -> None:
+        """What found no thread to run on, on this one."""
+        while True:
+            with self._outputs_lock:
+                if not self._unstarted:
+                    return
+                run = self._unstarted.pop(0)
+            run()
 
     def request_shutdown(self) -> None:
         """Request graceful shutdown from an external signal handler."""
@@ -658,9 +692,14 @@ class VoiceIO:
         pending = _PendingStop(self._recording, tail_ms / 1000, self._stop_due)
         self._pending_stop = pending
         self.recorder.mark_stop_press()
-        if announce:
-            self._announce_stop()
-        pending.timer.start()
+        try:
+            if announce:
+                self._announce_stop()
+            pending.timer.start()
+        except Exception:
+            log.exception("Could not wait for the last words: stopping now")
+            self._do_stop()
+            return
         log.debug("Stopping in %d ms (audio still on its way)", tail_ms)
 
     def _stop_pending_for(self) -> _PendingStop | None:
@@ -686,9 +725,17 @@ class VoiceIO:
             if self._state == _State.RECORDING and self._recording == pending.rid:
                 self._do_stop()
 
+    def _stop_cue(self) -> None:
+        """Volume back, then the stop chime. Never in the way of the stop: a
+        chime without a thread to play it left the microphone on."""
+        try:
+            self._quiet.stop(then=lambda: self._play_record_cue(start=False))
+        except Exception:
+            log.exception("The stop chime failed (stopping anyway)")
+
     def _announce_stop(self) -> None:
         """What a stop shows and sounds like: volume back, stop chime, tray."""
-        self._quiet.stop(then=lambda: self._play_record_cue(start=False))
+        self._stop_cue()
         tray.set_recording(False)
         if self._streaming:
             tray.set_processing(True)
@@ -762,8 +809,9 @@ class VoiceIO:
         else:
             thread.join(_CANCEL_WAIT_SECS)
 
-    # Of the cancelled dictations: set once the words they had typed are deleted.
-    # Nothing else is typed before that, or the deletion would hit it.
+    # Of the cancelled dictations, set once the words they had typed are deleted,
+    # and of a paste-last, set once it is typed. No dictation types anything
+    # before that, or the deletion of its own or their drafts would hit it.
     _undoing: tuple[threading.Event, ...] = ()
 
     def _to_undo(self) -> threading.Event:
@@ -787,7 +835,10 @@ class VoiceIO:
                 if self._streaming:
                     tray.set_processing(False)
             else:
-                self._quiet.stop(then=lambda: self._play_record_cue(start=False))
+                self._stop_cue()
+        except Exception:
+            log.exception("Cancel: the tray failed (the dictation is dropped anyway)")
+        try:
             self.recorder.set_on_auto_stop(None)
             self.recorder.set_on_dead_stream(None)
             self.recorder.set_on_speech_pause(None)
@@ -858,18 +909,29 @@ class VoiceIO:
             if self._state != _State.IDLE:
                 log.info("paste-last: ignored while dictating")
                 return
-            self._output_thread(self._type_again, text, untyped)
+            before = self._undoing
+            self._output_thread(self._type_again, text, untyped, self._recording, before,
+                                self._to_undo())
 
-    def _type_again(self, text: str, untyped: dict[tuple[float, int], str]) -> None:
-        """`untyped`: the entries of _untyped that `text` consists of, if it does."""
+    def _type_again(self, text: str, untyped: dict[tuple[float, int], str], rid: int,
+                    before: tuple[threading.Event, ...], done: threading.Event) -> None:
+        """`untyped`: the entries of _untyped that `text` consists of, if it does.
+        Typed after `before`, and before anything of a later dictation: that
+        could delete it with its own drafts."""
+        try:
+            for undone in before:
+                undone.wait()
+            self._paste_now(text, untyped, rid)
+        finally:
+            done.set()
+
+    def _paste_now(self, text: str, untyped: dict[tuple[float, int], str], rid: int) -> None:
         # The IBus engine knows the text field only while it has the input
         # source. A password field gets nothing; what the engine does not
         # reach gets a paste (clipboard copy + the paste chord).
-        typer, rid = self._typers.typer, self._recording
+        typer = self._typers.typer
         ibus = typer.name == "ibus"
         self._typers.begin(rid)
-        for undone in self._undoing:
-            undone.wait()
         self._typing.acquire()
         try:
             if self._away():
@@ -1450,12 +1512,12 @@ class VoiceIO:
         """Asked when a finished dictation is about to be given to a model.
         Not into a password field, wherever focus was before; and where some app
         is set to "raw", only once it is known not to be this one."""
-        typer = self._typers.typer
-        if rid in self._password_rids or typer.name == "ibus" and typer.into_password_field():
-            log.info("Password field: no model gets this dictation")
-            return False
         if self._may_be_raw(rid, _APP_LOOKUP_SECS):
             log.info("Set to raw for some app, and this may be it: no model gets this dictation")
+            return False
+        typer = self._typers.typer      # last: the wait above is long enough to change the field
+        if rid in self._password_rids or typer.name == "ibus" and typer.into_password_field():
+            log.info("Password field: no model gets this dictation")
             return False
         return True
 
@@ -1483,7 +1545,7 @@ class VoiceIO:
         audio = speech = None
         try:
             if not was_announced:
-                self._quiet.stop(then=lambda: self._play_record_cue(start=False))
+                self._stop_cue()
             self.recorder.set_on_auto_stop(None)
             self.recorder.set_on_dead_stream(None)
             self.recorder.set_on_speech_pause(None)
@@ -1699,12 +1761,16 @@ class VoiceIO:
         claimed = delivered = False     # may be typed; was, all of it
         part = False  # some of it was typed, or may have been
         away = ""     # why it was not typed, if the session was locked or left
+        delivery = _Delivery(self._typing, self._typers)
         # What no model may see, now or as context of a later dictation.
         private = getattr(session or pipeline or self.engine.pipeline, "raw", False) is True
 
         def may_use_model() -> bool:
             nonlocal private
-            allowed = gen not in self._get_sm().cancelled and self._may_use_model(rid)
+            cancelled = self._get_sm().cancelled
+            # Again after the answer, which can take a second.
+            allowed = gen not in cancelled and self._may_use_model(rid) and (
+                gen not in cancelled and rid not in self._password_rids)
             private = private or not allowed
             return allowed
 
@@ -1716,7 +1782,10 @@ class VoiceIO:
                 self._away()
                 with self._hotkey_lock:
                     away = self._away_why[0]    # a press may have had a newer answer
-                    claimed = not away and sm.claim(gen)
+                    claimed = not away and rid not in self._password_rids and sm.claim(gen)
+                    if claimed:
+                        sm.end_batch(gen)   # from here on a cancel is too late
+                        delivery.begun = True
             return claimed
 
         try:
@@ -1743,7 +1812,7 @@ class VoiceIO:
                 # This recording's context for its post-processing, set when its
                 # final pipeline runs, never one a newer stop set meanwhile.
                 session.set_final_context(lambda: self.engine.final_pass(context_title, may_use_model))
-                session.set_is_current(may_type, self._typing)
+                session.set_is_current(may_type, delivery)
                 text = session.stop(audio, speech)
                 part = session.typed_some
                 lost = session.final_latency.get("decode_failed") is True
@@ -1761,7 +1830,7 @@ class VoiceIO:
                         voiced, bias=bias, **({"pipeline": pipeline} if pipeline else {}))
                 lost = False
                 text = "" if result.abort else result.text   # a voice command dropped it
-            with self._typing:
+            with delivery:
                 with self._hotkey_lock:
                     if self._finalizing is session:
                         self._finalizing = None
@@ -1770,15 +1839,20 @@ class VoiceIO:
                     classified = True
                     if claimed and disposition is OutputDisposition.SUPERSEDED:
                         disposition = OutputDisposition.CURRENT     # but typed before that
-                    if disposition is OutputDisposition.CURRENT:
-                        # Claimed: from here on a cancel is too late (it would
-                        # leave a cancelled entry nobody consumes).
+                    if session is not None or not text:
+                        # A cancel is too late (it would leave a cancelled
+                        # entry nobody consumes). Else once it may be typed.
                         sm.end_batch(gen)
                     is_last = not any(g > gen for g in sm.waiting)
                 if session is not None:
                     delivered = not away and not session.delivery_failed
-                elif text and disposition is OutputDisposition.CURRENT and may_type():
-                    delivered = self._type_batch(text)
+                elif text and disposition is OutputDisposition.CURRENT:
+                    if may_type():
+                        delivered = self._type_batch(text)
+                    else:
+                        with self._hotkey_lock:     # cancelled while the session was asked
+                            sm.end_batch(gen)
+                            disposition = sm.classify_final_output(gen)
             if disposition is OutputDisposition.CANCELLED:
                 lost = False
                 self._discard_cancelled_audio(extra)
@@ -1816,8 +1890,8 @@ class VoiceIO:
                         self._withheld, self._withheld_part = True, self._withheld_part or part
                     else:
                         self._notify_delivery_failed(part)
-                elif self._not_all_typed(self._typers.typer):
-                    if self._typers.typer.refused is True:
+                elif self._not_all_typed(delivery):
+                    if delivery.refused:
                         # Maybe a password: in memory only.
                         self._refused, lost = text, False
                         self._discard_cancelled_audio(extra)
@@ -1825,7 +1899,7 @@ class VoiceIO:
                         return
                     self._keep_untyped((math.inf, rid), text)
                 else:
-                    if getattr(self._typers.typer, "in_clipboard", False) is True:
+                    if delivery.in_clipboard:
                         self._notify_in_clipboard()
                     with self._hotkey_lock:
                         if not self._withheld and time.monotonic() - self._untyped_at > _UNTYPED_SECS:
@@ -1862,7 +1936,7 @@ class VoiceIO:
                 if session is None:
                     self._show_bubble()   # streaming: with its state, below
             try:
-                if cancelled or lost and self._at_password(rid):
+                if cancelled or lost and self._at_password(rid, delivery.refused):
                     self._discard_cancelled_audio(extra)
                     with self._hotkey_lock:
                         self._untyped.pop((math.inf, rid), None)
@@ -1876,12 +1950,12 @@ class VoiceIO:
                     self._publish_state(sm.state)
                     tray.set_processing(False)
 
-    def _at_password(self, rid: int) -> bool:
+    def _at_password(self, rid: int, refused: bool) -> bool:
         """A dictation that could not be decoded was for a password field, as far
         as anyone can tell (the one of a locked screen doesn't count): nothing of
         it may be kept."""
         typer = self._typers.typer
-        if not (rid in self._password_rids or getattr(typer, "refused", False) is True
+        if not (rid in self._password_rids or refused
                 or typer.name == "ibus" and not self._away() and typer.into_password_field()):
             return False
         self._notify_password()
@@ -2372,6 +2446,7 @@ class VoiceIO:
                 self._hotkey_lock.release()
         deadline = time.monotonic() + _SHUTDOWN_DRAIN_SECS
         while time.monotonic() < deadline:
+            self._run_unstarted()
             with self._outputs_lock:
                 if not self._outputs:
                     return
