@@ -206,7 +206,7 @@ def test_one_that_hangs_is_overtaken_and_told(rig, monkeypatch):
     _settle(vio)
     assert _words(typed) == "second words"
     assert told == ["VoiceIO: a dictation was not typed"]
-    assert [t.lower() for t in vio._untyped.values()] == ["first words"]
+    assert [t.lower() for t in vio._untyped.texts.values()] == ["first words"]
 
 
 @pytest.mark.parametrize("rig", [False], indirect=True, ids=["batch"])
@@ -241,7 +241,7 @@ def test_a_password_field_seen_late_still_counts(rig):
     assert not vio._may_use_model(1) and vio._may_use_model(2)
     dec.go.set()                        # the focus is elsewhere by now
     _settle(vio)
-    assert typed == [] == history.read() and not vio._untyped and not vio._password_rids
+    assert typed == [] == history.read() and not vio._untyped.texts and not vio._password_rids
     assert told == ["VoiceIO: that is a password field"]
 
 
@@ -322,7 +322,7 @@ def test_nothing_is_typed_until_a_cancelled_one_is_taken_back(rig, monkeypatch, 
     if then == "dictate":
         _dictate(vio)
     else:
-        vio._untyped[0, 1] = "first words"
+        vio._untyped.texts[0, 1] = "first words"
         vio.paste_last()
     time.sleep(0.05)
     assert typed == []

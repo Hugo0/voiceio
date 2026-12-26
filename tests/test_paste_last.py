@@ -79,7 +79,7 @@ def test_paste_last_that_fails_says_where_the_text_is(told, monkeypatch, copied,
 
 def test_a_damaged_history_does_not_keep_an_untyped_text_from_being_pasted(monkeypatch):
     vio = _make_app("wtype")
-    vio._untyped[0, 1] = "hello again"
+    vio._untyped.texts[0, 1] = "hello again"
     monkeypatch.setattr(history, "last_text", lambda: b"\xff".decode())
     vio._typers.type_with_fallback.side_effect = lambda text: vio.typed.set()
     vio.paste_last()
@@ -115,10 +115,10 @@ def test_paste_last_asks_the_text_field(monkeypatch, answers, typed, notes):
     monkeypatch.setattr(typer, "_copy_to_clipboard", lambda text: True)
     monkeypatch.setattr(typer, "_send", lambda msg: msg.startswith("commit:") and sent.append(msg[7:]) or True)
     monkeypatch.setattr("voiceio.feedback.notify", lambda title, body, **k: told.append(body))
-    vio._untyped[0, 1] = "hello again"
-    vio._paste_now("hello again", dict(vio._untyped))
+    vio._untyped.texts[0, 1] = "hello again"
+    vio._paste_now("hello again", dict(vio._untyped.texts))
     assert (sent, len(told)) == (typed, notes)
-    assert bool(vio._untyped) is not bool(typed)
+    assert bool(vio._untyped.texts) is not bool(typed)
     vio._typers.clipboard_fallback.assert_not_called()
     vio._typers.begin.assert_called_once()      # the engine hears of the field only with the input source
     vio._typers.end.assert_called_once()
@@ -202,6 +202,6 @@ def test_a_text_that_is_only_copied_is_told_and_kept(monkeypatch, field):
     typer.in_clipboard = field == "focused"
     vio._typers.clipboard_fallback.return_value = MagicMock(in_clipboard=True)
     monkeypatch.setattr("voiceio.feedback.notify", lambda title, body, **k: told.append(body))
-    vio._untyped[0, 1] = "hello again"
-    vio._paste_now("hello again", dict(vio._untyped))
-    assert len(told) == 1 and "Ctrl+V" in told[0] and vio._untyped
+    vio._untyped.texts[0, 1] = "hello again"
+    vio._paste_now("hello again", dict(vio._untyped.texts))
+    assert len(told) == 1 and "Ctrl+V" in told[0] and vio._untyped.texts

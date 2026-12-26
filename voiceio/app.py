@@ -36,6 +36,7 @@ from voiceio.core.decoders import build_decoder
 from voiceio.privacy import describe_transcript
 from voiceio.typers import chain as typer_chain, typer_options
 from voiceio.typers.manager import TyperManager
+from voiceio.untyped import Untyped
 from voiceio.vad import load_vad
 from voiceio.watchdog import Watchdog
 
@@ -55,10 +56,9 @@ class _AppLookup:
 
 _NO_MIC = "No microphone answers. Connect one, then press the shortcut again."
 
-# How long a press, and a text to be typed, waits for the system to say whether
-# the session is in use, and how often it is asked during a recording.
+# How long a press waits for the system to say whether the session is in use,
+# and how often it is asked during a recording.
 _SESSION_WAIT_SECS = 0.25
-_SESSION_ANSWER_SECS = 2.0
 _SESSION_CHECK_SECS = 2.0
 
 # Restarts this close together are one problem that goes on. From the second on,
@@ -101,8 +101,6 @@ _NO_WORDS_SECS = 120.0
 
 # How long a finished dictation may wait for it.
 _APP_LOOKUP_SECS = 1.0
-# How long texts that were not typed are what paste-last types.
-_UNTYPED_SECS = 600.0
 # How long a cancel may wait for the typer to take back what it showed.
 _CANCEL_WAIT_SECS = 0.25
 
@@ -487,8 +485,8 @@ class VoiceIO:
         from voiceio.spool import Spool
         self._spool = Spool()
         self._kept: list[Path] = []     # decode failed: decoded again by _retry_failed
-        self._untyped = {}
-        self._password_rids, self._pasted = set(), set()
+        self._password_rids = set()
+        self._untyped, self._seat = Untyped(), presence.SessionWatch()
         self._tts_hotkey = None
         if cfg.tts.enabled:
             from voiceio.tts import select as tts_select
@@ -881,34 +879,16 @@ class VoiceIO:
             from voiceio import retention
             retention.discard_audio(extra["audio"])
 
-    # Texts that did not (all) reach the app, by when they were spoken (see
-    # spool.spoken), until paste-last typed them: the notification promises
-    # that. In memory only; the history file may not have them (off, disk full).
-    # Some time after the last one, a dictation that is typed takes their place:
-    # it is the "last" one then.
-    _untyped: dict[tuple[float, int], str] = {}
-    _untyped_at = 0.0
-    # What paste-last typed of them: a recovery that brings all of it says so.
-    _pasted: set[tuple[float, int]] = set()
-    # The last one, if a password field refused it: perhaps a password, so
-    # never typed together with others. Until the next dictation.
-    _refused: str = ""
+    # Set in __init__: two threads could make one each. This is for tests without it.
+    _untyped = functools.cached_property(lambda self: Untyped())
     _password_rids: set[int] = set()    # recordings begun in a password field
     _app_lookups: dict = {}
-
-    def _keep_untyped(self, spoken: tuple[float, int], text: str) -> None:
-        with self._hotkey_lock:
-            self._refused = ""
-            self._untyped[spoken] = text
-            self._untyped_at = time.monotonic()
 
     def paste_last(self) -> None:
         """Type the last dictation again (`voiceio paste-last`), or all that
         were not typed: the last one now, not when its turn comes."""
         from voiceio import history
-        with self._hotkey_lock:
-            untyped = {} if self._refused else dict(self._untyped)
-            text = self._refused or "\n\n".join(untyped[k] for k in sorted(untyped))
+        text, untyped = self._untyped.waiting()
         text = text or history.last_text()
         if not text:
             log.info("paste-last: no dictation in history")
@@ -926,7 +906,7 @@ class VoiceIO:
 
     def _type_again(self, text: str, untyped: dict[tuple[float, int], str],
                     before: tuple[threading.Event, ...], done: threading.Event) -> None:
-        """`untyped`: the entries of _untyped that `text` consists of, if it does.
+        """`untyped`: the untyped texts that `text` consists of, if it does.
         Typed after `before`, and before anything of a later dictation: that
         could delete it with its own drafts."""
         try:
@@ -970,15 +950,7 @@ class VoiceIO:
                 self._notify_in_clipboard()
                 return
             log.info("paste-last: typed %s", describe_transcript(text))
-            with self._hotkey_lock:
-                if self._refused == text:
-                    self._refused = ""
-                if untyped:
-                    self._withheld = False
-                    self._pasted.update(untyped)
-                for key, typed in untyped.items():
-                    if self._untyped.get(key) == typed:     # else: recovered in full since
-                        del self._untyped[key]
+            self._untyped.was_pasted(text, untyped)
         except Exception:
             log.exception("paste-last failed")
             if self._copy_untyped(text):
@@ -1262,8 +1234,7 @@ class VoiceIO:
                 self._leave_error()
         if not self._is_idle():
             return
-        if self._withheld and not self._away():
-            part, self._withheld, self._withheld_part = self._withheld_part, False, False
+        if self._untyped.withheld and not self._away() and (part := self._untyped.tell()) is not None:
             from voiceio import feedback
             feedback.notify("VoiceIO: a dictation was not typed",
                             "The screen was locked, or in use by someone else. "
@@ -1351,33 +1322,11 @@ class VoiceIO:
             return
         log.info("Recording... press [%s] again to stop", self.cfg.hotkey.key)
 
-    # Why nobody can dictate into this session, as logind last said, and when it
-    # was asked. "" until it says something else.
-    _away_why: tuple[str, float] = ("", 0.0)
-    _withheld = False   # a text was not typed for that, and the user not told yet
-    _withheld_part = False      # its start was typed
+    _seat = functools.cached_property(lambda self: presence.SessionWatch())
 
     def _away(self, wait: float | None = None) -> str:
-        """"locked" or "inactive" (someone else has the screen) when nothing may
-        be typed or recorded in this session now, else "". When the system does
-        not answer, or not within `wait`, what it said last still holds."""
-        if sys.platform not in ("linux", "darwin"):
-            return ""
-        probe = presence.MacSessionProbe if sys.platform == "darwin" else presence.SessionProbe
-        asked_at = time.monotonic()
-
-        def ask() -> None:
-            why = probe().shut_out()
-            if why is not None and asked_at >= self._away_why[1]:
-                self._away_why = why, asked_at
-        asking = threading.Thread(target=ask, daemon=True, name="ask-session")
-        try:
-            asking.start()
-        except RuntimeError:    # out of threads: no answer
-            log.warning("No thread to ask whether the session is locked")
-        else:
-            asking.join(_SESSION_ANSWER_SECS if wait is None else wait)
-        return self._away_why[0]
+        """Why nothing may be typed or recorded in this session now, or ""."""
+        return self._seat.away(wait)
 
     def _shut_out(self) -> bool:
         """True when a press can't be meant for this session (see _away). A slow
@@ -1799,7 +1748,7 @@ class VoiceIO:
             if sm.may_type(gen) and rid not in self._password_rids:
                 self._away()
                 with self._hotkey_lock:
-                    away = self._away_why[0]    # a press may have had a newer answer
+                    away = self._seat.last    # a press may have had a newer answer
                     claimed = not away and rid not in self._password_rids and sm.claim(gen)
                     if claimed:
                         sm.end_batch(gen)   # from here on a cancel is too late
@@ -1894,35 +1843,34 @@ class VoiceIO:
                 if text:
                     extra["superseded"] = True
                     # If not all was decoded: until the recovery has all of it.
-                    self._keep_untyped((math.inf, rid), text)
+                    self._untyped.keep((math.inf, rid), text)
                     self._notify_overtaken(part)
                     self.engine.commit(text, raw=result.raw, duration=secs, extra=extra, private=private or self._may_be_raw(rid),
                                        segments=() if session is not None else result.segments)
                 return
             if text:
                 typed = delivered or session is not None and not away
-                self._refused = ""
+                self._untyped.refuse("")
                 if not delivered:
                     extra["delivery_failed"] = True
-                    self._keep_untyped((math.inf, rid), text)   # as above
+                    self._untyped.keep((math.inf, rid), text)   # as above
                     if away:    # told once the user is back
-                        self._withheld, self._withheld_part = True, self._withheld_part or part
+                        self._untyped.withhold(part)
                     else:
                         self._notify_delivery_failed(part)
                 elif self._not_all_typed(delivery):
                     if delivery.refused:
                         # Maybe a password: in memory only.
-                        self._refused, lost = text, False
+                        self._untyped.refuse(text)
+                        lost = False
                         self._discard_cancelled_audio(extra)
                         log.info("Dictation refused by a password field: not kept")
                         return
-                    self._keep_untyped((math.inf, rid), text)
+                    self._untyped.keep((math.inf, rid), text)
                 else:
                     if delivery.in_clipboard:
                         self._notify_in_clipboard()
-                    with self._hotkey_lock:
-                        if not self._withheld and time.monotonic() - self._untyped_at > _UNTYPED_SECS:
-                            self._untyped.clear()
+                    self._untyped.another_was_typed()
                 if typed:
                     if is_last:   # else the next text is about to be pasted
                         self._copy_result_async(text)
@@ -1957,8 +1905,7 @@ class VoiceIO:
             try:
                 if cancelled or lost and self._at_password(rid, delivery.refused):
                     self._discard_cancelled_audio(extra)
-                    with self._hotkey_lock:
-                        self._untyped.pop((math.inf, rid), None)
+                    self._untyped.drop((math.inf, rid))
                 elif lost and audio is not None:
                     self._keep_failed(rid, part)
             except Exception:
@@ -2180,8 +2127,8 @@ class VoiceIO:
                                extra={"recovered": True}, cfg=self.cfg.history)
                 texts.append(text)
                 spoken = spool.spoken(path)
-                self._keep_untyped(spoken, text)
-                typed = typed or spool.was_typed(path) or spoken in self._pasted
+                self._untyped.keep(spoken, text)
+                typed = typed or spool.was_typed(path) or spoken in self._untyped.pasted
                 secs += took
             else:
                 empty += took

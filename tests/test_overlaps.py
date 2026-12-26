@@ -119,7 +119,7 @@ def test_the_next_recording_does_not_hide_that_a_password_field_refused(monkeypa
         vio._typers.type_with_fallback = typer.type_text
         vio._notify_refused = lambda: None
     r = _Run(monkeypatch, False, before=before)
-    assert r.vio._refused == "hello there" and not r.kept
+    assert r.vio._untyped.refused == "hello there" and not r.kept
 
 
 # ── paste-last ───────────────────────────────────────────────────────────
@@ -127,7 +127,7 @@ def test_the_next_recording_does_not_hide_that_a_password_field_refused(monkeypa
 def test_a_new_dictation_types_nothing_before_paste_last_has(rig, monkeypatch):  # noqa: F811
     vio, dec, typed, _ = rig
     dec.go.set()
-    vio._untyped[0, 1] = "the last one"
+    vio._untyped.texts[0, 1] = "the last one"
     asked, answer = threading.Event(), threading.Event()
     away = vio._away
 
@@ -158,7 +158,7 @@ def test_paste_last_keeps_to_its_own_input_source(monkeypatch):
     vio = _make_app("ibus")
     kept = []
     vio._output_thread = lambda target, *args: kept.append((target, args))
-    vio._untyped[0, 1] = "again"
+    vio._untyped.texts[0, 1] = "again"
     vio.paste_last()
     vio._get_sm().recording_id += 1        # a recording begins before the thread runs
     (target, args), = kept
@@ -193,7 +193,7 @@ def test_without_threads_paste_last_and_a_dictation_do_not_wait_for_each_other(r
     dec.go.set()
     go, done = threading.Event(), threading.Event()
     threading.Thread(target=lambda: go.wait(5) and (vio._run_unstarted(), done.set()), daemon=True).start()
-    vio._untyped[0, 1] = "the last one"
+    vio._untyped.texts[0, 1] = "the last one"
     _begin(vio)
     monkeypatch.setattr(threading.Thread, "start", MagicMock(side_effect=RuntimeError("can't start new thread")))
     vio._last_hotkey = 0

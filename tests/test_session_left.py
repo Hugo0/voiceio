@@ -13,7 +13,7 @@ from test_mic_gone import _wait
 from test_two_dictations import _dictate, _settle, _words, rig  # noqa: F401 — a fixture
 
 from voiceio import app, history
-from voiceio.presence import MacSessionProbe, SessionProbe
+from voiceio.presence import MacSessionProbe, SessionProbe, SessionWatch
 from voiceio.state import DaemonState
 
 
@@ -50,7 +50,7 @@ def test_a_text_finished_meanwhile_waits_for_the_user(rig, seat):  # noqa: F811
     _settle(vio)
     vio._on_decoder_ok()
     assert typed == [] and told == []
-    assert [t.lower() for t in vio._untyped.values()] == ["first words"]
+    assert [t.lower() for t in vio._untyped.texts.values()] == ["first words"]
     assert history.last_text().lower() == "first words"
     seat.why = ""
     vio._on_decoder_ok()
@@ -68,7 +68,7 @@ def test_a_text_finished_meanwhile_waits_for_the_user(rig, seat):  # noqa: F811
 
 def test_without_an_answer_the_last_one_holds(rig, seat, monkeypatch):  # noqa: F811
     vio, _, _, _ = rig
-    monkeypatch.setattr(app, "_SESSION_ANSWER_SECS", 0.02)
+    monkeypatch.setattr(SessionWatch, "ANSWER_SECS", 0.02)
     hangs = threading.Event()
     seat.why = hangs.wait
     assert vio._away() == ""                # never known otherwise
@@ -121,7 +121,7 @@ def test_a_text_waits_for_a_slow_answer(rig, seat, monkeypatch):  # noqa: F811
     seat.why = _slowly("locked")
     dec.go.set()
     _settle(vio)
-    assert typed == [] and len(vio._untyped) == 1
+    assert typed == [] and len(vio._untyped.texts) == 1
 
 
 def test_a_press_does_not_wait_for_it_but_the_recording_ends_at_once(rig, seat, monkeypatch):  # noqa: F811
@@ -137,13 +137,13 @@ def test_a_press_does_not_wait_for_it_but_the_recording_ends_at_once(rig, seat, 
 
 def test_paste_last_looks_again_after_waiting_its_turn(rig, seat):  # noqa: F811
     vio, _, typed, _ = rig
-    vio._untyped[0, 1] = "some words"
+    vio._untyped.texts[0, 1] = "some words"
     with vio._typing:
         vio.paste_last()
         time.sleep(0.05)
         seat.why = "locked"
     _settle(vio)
-    assert typed == [] and vio._untyped
+    assert typed == [] and vio._untyped.texts
 
 
 def test_nothing_is_read_aloud_to_the_next_user(rig, seat):  # noqa: F811
@@ -171,14 +171,14 @@ def test_a_newer_answer_counts_when_the_text_is_typed(rig, seat, monkeypatch):  
     vio, dec, typed, _ = rig
 
     def asked(wait=None):       # and a press asked again meanwhile
-        vio._away_why = ("inactive", time.monotonic())
+        vio._seat._said = ("inactive", time.monotonic())
         return ""
     _dictate(vio)
     assert dec.waiting.wait(5)
     monkeypatch.setattr(vio, "_away", asked)
     dec.go.set()
     _settle(vio)
-    assert typed == [] and len(vio._untyped) == 1
+    assert typed == [] and len(vio._untyped.texts) == 1
 
 
 def test_paste_last_looks_again_after_asking_the_field(rig, seat):  # noqa: F811

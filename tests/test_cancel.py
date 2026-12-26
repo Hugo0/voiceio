@@ -169,7 +169,7 @@ def test_paste_last_waits_for_the_words_of_a_cancelled_finalizer(tmp_path):
     assert deleting.wait(5)
     vio._typers.typer.name = "wtype"
     vio._typers.type_with_fallback.side_effect = lambda text: (events.append("pasted"), pasted.set())
-    vio._untyped = {(0, 1): "an earlier text"}
+    vio._untyped.texts = {(0, 1): "an earlier text"}
     vio.paste_last()
     assert not pasted.wait(0.1)
     delete.set()

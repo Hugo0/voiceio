@@ -90,7 +90,7 @@ def test_daemon_recovers_an_orphan_into_history(tmp_path, monkeypatch):
     vio.engine.transcribe.return_value = SimpleNamespace(text="the words that were cut off", raw="r")
     vio.cfg = SimpleNamespace(history=None)
     vio._spool = spool.Spool(tmp_path)
-    vio._hotkey_lock, vio._untyped = threading.Lock(), {}
+    vio._hotkey_lock = threading.Lock()
     vio._recover_orphans()
     assert saved[0][0] == "the words that were cut off"
     assert saved[0][1]["extra"] == {"recovered": True}

@@ -43,6 +43,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -214,6 +215,42 @@ class MacSessionProbe:
 
     def seat_session(self) -> SeatSession | None:
         return None   # no logind: without the HID idle time, nothing can tell
+
+
+class SessionWatch:
+    """Whether someone may dictate into this session now, and what the system
+    said last: it can be slow to answer, or not answer at all."""
+
+    ANSWER_SECS = 2.0   # how long a text to be typed waits for the answer
+
+    def __init__(self) -> None:
+        self._said: tuple[str, float] = ("", 0.0)   # and when it was asked
+
+    @property
+    def last(self) -> str:
+        return self._said[0]
+
+    def away(self, wait: float | None = None) -> str:
+        """"locked" or "inactive" (someone else has the screen) when nothing may
+        be typed or recorded in this session now, else "". When the system does
+        not answer, or not within `wait`, what it said last still holds."""
+        if sys.platform not in ("linux", "darwin"):
+            return ""
+        probe = MacSessionProbe if sys.platform == "darwin" else SessionProbe
+        asked_at = time.monotonic()
+
+        def ask() -> None:
+            why = probe().shut_out()
+            if why is not None and asked_at >= self._said[1]:
+                self._said = why, asked_at
+        asking = threading.Thread(target=ask, daemon=True, name="ask-session")
+        try:
+            asking.start()
+        except RuntimeError:    # out of threads: no answer
+            log.warning("No thread to ask whether the session is locked")
+        else:
+            asking.join(self.ANSWER_SECS if wait is None else wait)
+        return self.last
 
 
 def _minutes(secs: float) -> str:

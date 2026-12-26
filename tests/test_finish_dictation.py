@@ -148,12 +148,12 @@ def test_typed_copied_and_kept(monkeypatch, streaming):
     assert ("finalize_total" in extra["latency"]) is streaming
     assert not {"superseded", "delivery_failed"} & set(extra)
     assert r.titles == ["Mail"]
-    assert not r.vio._untyped
+    assert not r.vio._untyped.texts
 
 
 def test_text_that_could_not_be_typed_is_kept_and_told(monkeypatch, streaming):
     r = _Run(monkeypatch, streaming, fails=True)
-    assert list(r.vio._untyped.values()) == ["hello there"]
+    assert list(r.vio._untyped.texts.values()) == ["hello there"]
     assert r.kept[0]["extra"]["delivery_failed"] is True
     assert "notify" in r.did and "keep" in r.did
     assert "copy hello there" in r.did
@@ -172,9 +172,9 @@ def test_an_old_untyped_text_makes_room_for_a_typed_one(monkeypatch, streaming, 
     import time
 
     def older(vio):
-        vio._untyped, vio._withheld = {(0.0, 1): "an old one"}, withheld
-        vio._untyped_at = time.monotonic() - ago
-    assert len(_Run(monkeypatch, streaming, before=older).vio._untyped) == left
+        vio._untyped.texts, vio._untyped.withheld = {(0.0, 1): "an old one"}, withheld
+        vio._untyped.kept_at = time.monotonic() - ago
+    assert len(_Run(monkeypatch, streaming, before=older).vio._untyped.texts) == left
 
 
 def test_a_cancelled_dictation_keeps_nothing(monkeypatch, streaming):
@@ -190,7 +190,7 @@ def test_an_overtaken_dictation_is_kept_and_told(monkeypatch, streaming):
     told = []
     monkeypatch.setattr("voiceio.feedback.notify", lambda title, body, **k: told.append(body))
     r = _Run(monkeypatch, streaming, during=_newer)
-    assert list(r.vio._untyped.values()) == ["hello there"]          # what paste-last types
+    assert list(r.vio._untyped.texts.values()) == ["hello there"]          # what paste-last types
     assert len(told) == 1 and "paste-last" in told[0]
     (kept,) = r.kept
     assert kept["extra"]["superseded"] is True and "latency" not in kept["extra"]
@@ -273,7 +273,7 @@ def test_a_kept_recording_is_decoded_once_more_when_the_decoder_is_back(
     assert history == ([("the words", {"recovered": True})] if again else [])
     if again:
         assert "paste-last" in told[1] and "words" in told[1] and "the words" not in told[1]
-        assert list(vio._untyped.values()) == ["the words"]
+        assert list(vio._untyped.texts.values()) == ["the words"]
 
 
 def _retry(vio):
@@ -309,7 +309,7 @@ def test_several_recovered_texts_can_all_be_pasted(monkeypatch, tmp_path):
                         lambda: [(p, np.ones(SR, np.float32), SR) for p in files])
     told.clear()
     r.vio._recover_orphans()
-    assert list(r.vio._untyped.values()) == ["one two", "three"]
+    assert list(r.vio._untyped.texts.values()) == ["one two", "three"]
     assert len(told) == 1 and "2 dictations" in told[0] and "3 words" in told[0]
 
 
@@ -326,14 +326,14 @@ def test_after_a_typed_draft_the_recovery_says_so(monkeypatch, tmp_path):
 
 def test_after_a_pasted_draft_the_recovery_says_so(monkeypatch, tmp_path):
     r, told = _spooled(monkeypatch, tmp_path, True, "hello", fails=True, decode_failed=True)
-    (key,) = r.vio._untyped
+    (key,) = r.vio._untyped.texts
     r.vio._typers.typer = MagicMock(refused=False, unfinished=False, in_clipboard=False)
     r.vio._typers.type_with_fallback = lambda text: None
-    r.vio._paste_now("hello", dict(r.vio._untyped))
-    assert not r.vio._untyped and r.vio._pasted == {key}
+    r.vio._paste_now("hello", dict(r.vio._untyped.texts))
+    assert not r.vio._untyped.texts and r.vio._untyped.pasted == {key}
     r.vio.engine.transcribe = lambda *a, **k: Transcript("hello there", "raw")
     _retry(r.vio)
-    assert list(r.vio._untyped.values()) == ["hello there"] and "The first part was typed already." in told[-1]
+    assert list(r.vio._untyped.texts.values()) == ["hello there"] and "The first part was typed already." in told[-1]
 
 
 @pytest.mark.parametrize("at", ["focus", "refused", "seen"])
@@ -385,7 +385,7 @@ def test_a_refused_text_is_kept_in_memory_only(monkeypatch, streaming):
     notes = []
     monkeypatch.setattr("voiceio.feedback.notify", lambda *a, **k: notes.append(a))
     r = _Run(monkeypatch, streaming, clipboard="final", says="refused")
-    assert r.vio._refused == "hello there" and not r.vio._untyped and not r.kept
+    assert r.vio._untyped.refused == "hello there" and not r.vio._untyped.texts and not r.kept
     assert "discard a.wav" in r.did and not {"copy hello there", "notify", "trace"} & set(r.did)
     ((title, body),) = notes
     assert "password" in title and "until your next dictation" in body and "paste-last" in body
@@ -396,7 +396,7 @@ def test_a_text_typed_in_part_is_kept_and_told(monkeypatch, streaming):
     notes = []
     monkeypatch.setattr("voiceio.feedback.notify", lambda *a, **k: notes.append(a))
     r = _Run(monkeypatch, streaming, says="unfinished")
-    assert list(r.vio._untyped.values()) == ["hello there"] and len(r.kept) == 1
+    assert list(r.vio._untyped.texts.values()) == ["hello there"] and len(r.kept) == 1
     assert [body for _, body in notes] == ["Only part of your text was typed; `voiceio paste-last` types all of it."]
 
 
@@ -425,7 +425,7 @@ def test_a_refused_text_is_never_pasted_with_another(monkeypatch, tmp_path, reco
         vio._recover([(path, np.ones(SR, np.float32))])
         assert _pasted(vio, 2) == ["other words"]
     else:
-        vio._untyped[0, 1] = "other words"
+        vio._untyped.texts[0, 1] = "other words"
         assert _pasted(vio, 3) == ["hello there", "other words"]
 
 
@@ -450,7 +450,7 @@ def test_the_note_on_a_typed_part_is_about_the_texts_that_came_back(monkeypatch,
 @pytest.mark.parametrize("again, left", [("hello there", "hello there"), ("", "hello")])
 def test_an_untyped_draft_waits_until_the_recovery_has_more(monkeypatch, tmp_path, again, left):
     r, _ = _spooled(monkeypatch, tmp_path, True, "hello", decode_failed=True, fails=True)
-    assert list(r.vio._untyped.values()) == ["hello"]
+    assert list(r.vio._untyped.texts.values()) == ["hello"]
     r.vio.engine.transcribe = lambda *a, **k: Transcript(again, "raw")
     _retry(r.vio)
-    assert not r.vio._kept and list(r.vio._untyped.values()) == [left]
+    assert not r.vio._kept and list(r.vio._untyped.texts.values()) == [left]
