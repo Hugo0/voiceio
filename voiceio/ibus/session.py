@@ -402,7 +402,10 @@ class IBusSession:
             if self._needed():
                 return
             sources = self._claimer
-        threading.Thread(target=self._restore, args=(sources,), daemon=True).start()
+        try:
+            threading.Thread(target=self._restore, args=(sources,), daemon=True).start()
+        except RuntimeError:    # out of threads: the user's input source must come back
+            self._restore(sources)
 
     def _restore(self, sources: InputSources) -> None:
         with self._source_lock:

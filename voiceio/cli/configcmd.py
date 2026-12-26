@@ -89,7 +89,8 @@ def cmd_set(args: argparse.Namespace) -> None:
     set_value(section, key, value)
     print(f"[{section}] {key} = {value!r}")
     from voiceio.config import LIVE_SECTIONS
-    if section.split(".")[0] in LIVE_SECTIONS:
+    more_is_kept = section in ("data", "history") and value is True
+    if section.split(".")[0] in LIVE_SECTIONS and not more_is_kept:
         print("Applies from the next dictation.")
     elif section not in ("learn", "telemetry"):     # each run reads those anew
         print("Applies after: voiceio service restart")

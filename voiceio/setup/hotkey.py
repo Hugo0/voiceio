@@ -171,8 +171,9 @@ def _hears_the_keys(hotkey: str, listener) -> bool:
 
 
 _PRESS_SECS = 10.0
-# How long the daemon may take from the press to a recording it can cancel.
-_DAEMON_STARTS_SECS = 3.0
+# How long the daemon may take from the press to say that it is recording, which
+# it does before it opens the microphone. A later one is the user's.
+_DAEMON_STARTS_SECS = 1.0
 
 
 def _daemon_state() -> str:

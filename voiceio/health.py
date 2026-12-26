@@ -685,7 +685,7 @@ def _accuracy_tips(accuracy: dict[str, str]) -> list[str]:
     if accuracy.get("Recordings", "").startswith("off"):
         tips.append("voiceio config set data.retain_audio true  — keep recordings so voiceio can learn your voice")
     elif accuracy.get("Scheduled learning") == "off":
-        tips.append("voiceio learn schedule on  — retrain on your voice every night")
+        tips.append("voiceio learn schedule on  — retrain on your voice every week")
     return tips
 
 

@@ -264,7 +264,6 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
             pass
 
     session, source, _typer = runtime.new_streaming_session(on_interim=on_interim)
-    retain = runtime.retains    # as it was when this was said
 
     async def pump() -> None:
         """Forward interim text to the client as it appears."""
@@ -388,7 +387,7 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
             except (ConnectionError, RuntimeError):
                 pass
         if text:   # after the reply: retention must not add to the user's wait
-            kept = _keep(app, audio, text, session.raw_final_text or "", failed, retain)
+            kept = _keep(app, audio, text, session.raw_final_text or "", failed)
             if len(app[COMMITS]) > MAX_COMMITS:     # a slow disk: the next dictation waits
                 await asyncio.wait([asyncio.wrap_future(kept)])
         log.info("streaming %.1fs audio → %s%s%s", secs, describe_transcript(text),
@@ -490,17 +489,15 @@ async def _converse(ws: web.WebSocketResponse, runtime: ServerRuntime, app) -> N
                 conversation.check()
             unheard -= len(msg.data) + MESSAGE_BYTES
 
-    retain = runtime.retains    # as it was when this began
-
     def commit(*turn) -> None:      # on the thread that finishes the turns
-        kept = _keep(app, *turn, retain)
+        kept = _keep(app, *turn)
         if len(app[COMMITS]) > MAX_COMMITS:
             wait_for_all([kept])
 
     conversation = Conversation(
         new_session, await loop.run_in_executor(None, runtime.new_vad),
         outbox.put_nowait, post=post, run=app[TURN_EXECUTOR].submit,
-        commit=commit, finish_ended=retain,
+        commit=commit, finish_ended=runtime.retains,
         voice=runtime.new_turn_voice, language=runtime.model_cfg.language,
         max_secs=cfg.max_audio_secs)
     runtime.new_turn_voice()    # load it now, not at the first word

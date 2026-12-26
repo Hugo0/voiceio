@@ -49,7 +49,22 @@ def test_keep_no_more_recordings_means_now(tmp_path):
     assert cfg.data.retain_audio is False and cfg.history.enabled is False
 
 
+def test_keeping_more_waits_for_a_restart(tmp_path):
+    """Else a dictation still being finished is kept, though it was spoken when
+    nothing was to be kept."""
+    path = tmp_path / "config.toml"
+    path.write_text("[history]\nenabled = false\n")
+    cfg = config.load(path)
+    path.write_text("[data]\nretain_audio = true\ncapture_context = true\nmax_audio_mb = 9\n")
+    cfg.stamp = 0
+    assert config.refresh_polish(cfg)
+    assert not (cfg.data.retain_audio or cfg.data.capture_context or cfg.history.enabled)
+    assert cfg.data.max_audio_mb == 9 and config.load(path).data.retain_audio
+
+
 @pytest.mark.parametrize("key, value, says", [
+    ("data.retain_audio", "true", "service restart"), ("history.enabled", "true", "service restart"),
+    ("style.enabled", "true", "from the next dictation"),
     ("data.retain_audio", "false", "from the next dictation"), ("polish.level", "clean", "from the next dictation"),
     ("output.continue_sentence", "true", "service restart"), ("learn.min_new", "40", ""),
 ])

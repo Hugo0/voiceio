@@ -533,7 +533,6 @@ class VoiceIO:
         self._pid_release_lock = threading.Lock()
         # IBus engine process + input-source claim (only while recording).
         from voiceio.ibus.session import IBusSession
-        self._consents = {}
         self._ibus = IBusSession(
             lambda: self.platform,
             is_idle=self._is_idle,
@@ -896,8 +895,6 @@ class VoiceIO:
     _refused: str = ""
     _password_rids: set[int] = set()    # recordings begun in a password field
     _app_lookups: dict = {}
-    # What the settings said when each recording began (see _finish).
-    _consents: dict[int, tuple] = {}
 
     def _keep_untyped(self, spoken: tuple[float, int], text: str) -> None:
         with self._hotkey_lock:
@@ -945,10 +942,10 @@ class VoiceIO:
         # reach gets a paste (clipboard copy + the paste chord).
         typer = self._typers.typer
         ibus = typer.name == "ibus"
-        if ibus:
-            self._typers.begin(None)
         self._typing.acquire()
         try:
+            if ibus:
+                self._typers.begin(None)
             if self._away():
                 log.info("paste-last: ignored, the session is locked or left")
                 return
@@ -1445,7 +1442,6 @@ class VoiceIO:
         self._recording_bias = bias
         # Its own to the end: a later recording may give the engine another one.
         self._recording_pipeline = self.engine.pipeline
-        self._consents[rid] = self.cfg.data, self.cfg.history
         self._context_title = None
         if self.cfg.data.capture_context or self.cfg.model.screen_vocabulary:
             # Snapshot the dictation target now — focus may change by finalize.
@@ -1784,9 +1780,6 @@ class VoiceIO:
         part = False  # some of it was typed, or may have been
         away = ""     # why it was not typed, if the session was locked or left
         delivery = _Delivery(self._typing, self._typers)
-        # The settings may have been read again since. Something is kept only if
-        # they allowed it when this was said, and still do.
-        data, history = self._consents.get(rid, (self.cfg.data, self.cfg.history))
         # What no model may see, now or as context of a later dictation.
         private = getattr(session or pipeline or self.engine.pipeline, "raw", False) is True
 
@@ -1821,7 +1814,7 @@ class VoiceIO:
                 if gen in self._get_sm().cancelled:
                     lost = False
                     return   # before its audio is saved; consumed below
-            if not (data.capture_context and self.cfg.data.capture_context):
+            if not self.cfg.data.capture_context:
                 context_title = None
             # Snappy clipboard: make the best-so-far text pasteable the moment
             # the user stops, instead of after the (possibly long) final decode.
@@ -1829,7 +1822,7 @@ class VoiceIO:
                     and not self._typers.pastes_from_clipboard and session.interim_text):
                 from voiceio import clipboard_read
                 clipboard_read.copy_text(session.interim_text)
-            extra = self._retention_extra(audio if data.retain_audio else None, context_title)
+            extra = self._retention_extra(audio, context_title)
             if speech is not None and speech.press is not None:
                 extra["stop_press_sample"] = speech.press
             if session is not None:
@@ -1904,7 +1897,6 @@ class VoiceIO:
                     self._keep_untyped((math.inf, rid), text)
                     self._notify_overtaken(part)
                     self.engine.commit(text, raw=result.raw, duration=secs, extra=extra, private=private or self._may_be_raw(rid),
-                                       persist=history.enabled,
                                        segments=() if session is not None else result.segments)
                 return
             if text:
@@ -1941,9 +1933,8 @@ class VoiceIO:
                     # stop-to-commit: what the user actually waits for
                     latency["finalize_total"] = round(time.monotonic() - t_final, 3)
                 self.engine.commit(text, raw=result.raw, segments=result.segments,
-                                   duration=secs, extra=extra, private=private or self._may_be_raw(rid),
-                                   persist=history.enabled)
-                if session is not None and data.capture_intermediates:
+                                   duration=secs, extra=extra, private=private or self._may_be_raw(rid))
+                if session is not None:
                     self._save_trace(session, extra, secs)
             log.info("Dictation done (%.1fs): %s", secs, describe_transcript(text))
             if session is not None and not lost:
@@ -2144,7 +2135,6 @@ class VoiceIO:
         Exactly one call per recording."""
         self._spool.finish(rid)
         self._app_lookups.pop(rid, None)
-        self._consents.pop(rid, None)
         self._password_rids.discard(rid)
         prior = self._last_output
         if prior is None or prior.rid >= rid or prior.done.is_set():

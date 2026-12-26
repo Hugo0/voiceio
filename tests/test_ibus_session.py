@@ -121,6 +121,15 @@ class TestClaimRelease:
         _join_threads()
         sources.restore.assert_called_once()
 
+    def test_without_threads_the_users_source_comes_back_all_the_same(self):
+        s, sources, gen = self._with_mock_sources(5)
+        with patch("voiceio.ibus.session.threading.Thread.start", side_effect=RuntimeError("no thread")):
+            with pytest.raises(RuntimeError):
+                s.claim(None)
+            s.release(None)
+        sources.restore.assert_called_once()
+        assert not s._needed()
+
     def test_release_without_claim_is_noop(self):
         s, sources, gen = self._with_mock_sources()
         with patch("voiceio.ibus.session.threading.Thread") as MockThread:

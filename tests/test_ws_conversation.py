@@ -360,7 +360,7 @@ def test_nothing_past_the_limit_reaches_the_decoder(decoder):
 def test_the_next_dictation_does_not_wait_until_the_last_is_kept(decoder, monkeypatch, fails):
     go_on, kept = threading.Event(), []
 
-    def commit(self, audio, text, raw, failed=False, retain=True):
+    def commit(self, audio, text, raw, failed=False):
         go_on.wait(SOON)
         kept.append((text, failed))
     monkeypatch.setattr(ServerRuntime, "commit", commit)
@@ -407,31 +407,6 @@ def test_a_disk_that_keeps_up_with_nothing_does_not_fill_the_memory(decoder, mon
             await asyncio.sleep(0.01)
         assert await one(client) == "ready"
     serve(go)
-
-
-@pytest.mark.parametrize("before, after", [(False, True), (True, False)])
-def test_what_is_kept_was_allowed_when_it_was_said(decoder, monkeypatch, before, after):
-    """Another request reads the changed settings while this one is spoken."""
-    now, said = [before], []
-    monkeypatch.setattr(ServerRuntime, "retains", property(lambda self: now[0]))
-    monkeypatch.setattr(ServerRuntime, "commit", lambda self, *args: said.append(args[-1]))
-
-    async def go(client):
-        async with client.ws_connect("/ws/transcribe") as ws:
-            assert (await ws.receive_json(timeout=SOON))["type"] == "ready"
-            now[0] = after
-            await ws.send_bytes(SPEECH)
-            await ws.send_json({"type": "stop"})
-            await until(ws, "final")
-        now[0] = before
-        async with client.ws_connect("/ws/conversation") as ws:
-            assert (await ws.receive_json(timeout=SOON))["type"] == "ready"
-            now[0] = after
-            await turn(ws)
-        while len(said) < 2:
-            await asyncio.sleep(0.01)
-    serve(go)
-    assert said == [before, before]
 
 
 def test_audio_of_exactly_the_limit_is_not_cut_short(decoder):

@@ -1,6 +1,6 @@
 # Phone dictation (`voiceio.server`)
 
-`python -m voiceio.server` (`[server]` extra) (with `ffmpeg` on the PATH) exposes `POST /transcribe`, `WS /ws/transcribe`, `WS /ws/conversation` and `POST /tts` on `127.0.0.1` by default. Behind a VPN/reverse proxy, set `VOICE_TOKEN` and `VOICE_ALLOWED_ORIGINS` (`VOICE_MODEL`, `VOICE_LANES`, `VOICE_HOST`, `VOICE_PORT` override config). It starts from the `config.toml` of the account it runs under: with `[data] retain_audio = true` there, what phones say is kept too.
+`python -m voiceio.server` (`[server]` extra, and `ffmpeg` on the PATH) exposes `POST /transcribe`, `WS /ws/transcribe`, `WS /ws/conversation` and `POST /tts` on `127.0.0.1` by default. Behind a VPN/reverse proxy, set `VOICE_TOKEN` and `VOICE_ALLOWED_ORIGINS` (`VOICE_MODEL`, `VOICE_LANES`, `VOICE_HOST`, `VOICE_PORT` override config). It starts from the `config.toml` of the account it runs under: with `[data] retain_audio = true` there, what phones say is kept too.
 
 Sync personalization and recordings with your desktop:
 

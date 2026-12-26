@@ -225,30 +225,15 @@ def test_an_old_refusal_does_not_delete_a_new_recording(monkeypatch, streaming):
     assert kept == [7]
 
 
-@pytest.mark.parametrize("then", [True, False])
-def test_what_is_kept_was_allowed_when_it_was_said(monkeypatch, streaming, then):
-    """The settings are read again when the next recording begins."""
-    from types import SimpleNamespace
-
-    def before(vio):
-        vio._consents = {7: (SimpleNamespace(retain_audio=then, capture_context=then, capture_intermediates=then),
-                             SimpleNamespace(enabled=then))}
-    r = _Run(monkeypatch, streaming, before=before)
-    assert ("wav" in r.did) is then and r.titles == ["Mail" if then else None]
-    assert ("trace" in r.did) is (then and streaming)
-    assert r.kept[0]["persist"] is then and r.kept[0]["extra"]["context"] == ("Mail" if then else None)
-
-
 def test_the_last_window_title_is_forgotten_when_it_is_not_captured(rig):  # noqa: F811
     vio, dec, _, _ = rig
     dec.go.set()
     vio.cfg.data.capture_context = vio.cfg.model.screen_vocabulary = False
     vio._context_title = "Bank"
     _begin(vio)
-    assert vio._context_title is None and vio._consents
+    assert vio._context_title is None
     vio.cancel()
     _settle(vio)
-    assert not vio._consents
 
 
 def test_the_health_check_does_that():

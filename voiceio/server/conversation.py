@@ -256,7 +256,8 @@ class Conversation:
 
     def close(self, unread: Iterable[str] = ()) -> None:
         """The client is gone: no finals for nobody. `unread`: its messages that
-        control() has not had yet. What it wanted dropped is dropped."""
+        control() has not had yet. What it wanted dropped is dropped: the last
+        turn, though it may have meant words after that, which nobody judges now."""
         for message in unread:
             if (_fields(message) or {}).get("type") == "discard":
                 self._discard()

@@ -547,8 +547,10 @@ LIVE_SECTIONS = ("polish", "style", "data", "history")
 def refresh_polish(cfg: Config) -> bool:
     """Re-read what applies without a restart (LIVE_SECTIONS) when the config
     file changed since; True if it did. How you want the next dictation
-    written, and what is kept of it: "keep no more recordings" means now. A
-    file that does not parse (an editor halfway through saving) changes nothing."""
+    written, and what is kept of it: "keep no more recordings" means now.
+    Keeping more takes a restart: a dictation still being finished was spoken
+    when nothing was to be kept. A file that does not parse (an editor halfway
+    through saving) changes nothing."""
     if cfg.path is None or (stamp := _stamp(cfg.path)) == cfg.stamp:
         return False
     try:
@@ -558,8 +560,10 @@ def refresh_polish(cfg: Config) -> bool:
         return False
     cfg.polish = _build(PolishConfig, raw.get("polish", {}))
     cfg.style = _build(StyleConfig, raw.get("style", {}))
-    cfg.data = _build(DataConfig, raw.get("data", {}))
-    cfg.history = _build(HistoryConfig, raw.get("history", {}))
+    for name, cls in (("data", DataConfig), ("history", HistoryConfig)):
+        now, new = getattr(cfg, name), _build(cls, raw.get(name, {}))
+        off = {f.name: False for f in dataclasses.fields(cls) if getattr(now, f.name) is False}
+        setattr(cfg, name, dataclasses.replace(new, **off))
     cfg.stamp = stamp
     return True
 
