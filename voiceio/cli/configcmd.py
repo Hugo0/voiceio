@@ -31,7 +31,8 @@ def register(sub: argparse._SubParsersAction) -> None:
     s.set_defaults(func=cmd_set)
     pr = cs.add_parser(
         "prompt",
-        help="Show the active LLM post-processing prompt or print a built-in preset (fix, clean, ramble)",
+        help="Show the LLM prompt you configured (the levels clean and polish bring their own), "
+             "or print a built-in one (fix, clean, ramble)",
     )
     pr.add_argument("preset", nargs="?", choices=("fix", "clean", "ramble"), default=None,
                     help="Print a built-in preset prompt to stdout (great for redirecting to a prompt_file)")
@@ -87,6 +88,11 @@ def cmd_set(args: argparse.Namespace) -> None:
         value = args.value
     set_value(section, key, value)
     print(f"[{section}] {key} = {value!r}")
+    from voiceio.config import LIVE_SECTIONS
+    if section.split(".")[0] in LIVE_SECTIONS:
+        print("Applies from the next dictation.")
+    elif section not in ("learn", "telemetry"):     # each run reads those anew
+        print("Applies after: voiceio service restart")
     if section == "model" and key in ("language", "name"):
         from voiceio.core.decoders.catalog import language_problem
         cfg = load()

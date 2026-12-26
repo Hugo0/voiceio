@@ -14,6 +14,7 @@ from __future__ import annotations
 import io
 import json
 import time
+import urllib.parse
 import urllib.request
 import uuid
 import wave
@@ -59,6 +60,9 @@ class WhisperCppServer:
         self.name = f"whispercpp:{self._url}"
         self._language = language
         self._timeout = timeout
+        host = urllib.parse.urlsplit(self._url).hostname or ""
+        self.capabilities = Capabilities(bias=BiasMode.PROMPT, remote=not (
+            host in ("localhost", "::1") or host.startswith("127.")))
 
     def decode(self, audio: np.ndarray, *, final: bool = False,
                bias: Bias = Bias()) -> DecodeResult:

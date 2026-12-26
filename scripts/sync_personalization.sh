@@ -13,10 +13,12 @@ set -euo pipefail
 host="${1:?usage: $0 HOST [--model]}"
 with_model="${2:-}"
 src="${XDG_CONFIG_HOME:-$HOME/.config}/voiceio"
-ssh "$host" 'umask 077; mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/voiceio"'
+# The server's folder, which its own XDG_CONFIG_HOME may put elsewhere.
+dest="$(ssh "$host" 'umask 077; d="${XDG_CONFIG_HOME:-$HOME/.config}/voiceio"; mkdir -p "$d" && printf %s "$d"')"
+dest="${dest:-.config/voiceio}"
 for f in vocabulary.txt corrections.json; do
   [ -f "$src/$f" ] || continue
-  scp -q -p "$src/$f" "$host:.config/voiceio/$f"
+  scp -q -p "$src/$f" "$host:$dest/$f"
   echo "synced $f"
 done
 echo "The server reloads both on the next request (mtime-cached); no restart needed."

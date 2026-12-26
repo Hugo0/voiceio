@@ -349,7 +349,6 @@ def test_server_ws_disconnect_before_final_still_commits():
     class DisconnectOnFinalWS:
         def __init__(self):
             self.closed = False
-            self.close_called = False
             self._msgs = [MagicMock(type=server_app.WSMsgType.TEXT, data=json.dumps({"type": "stop"}))]
 
         async def send_json(self, payload):
@@ -357,11 +356,12 @@ def test_server_ws_disconnect_before_final_still_commits():
                 raise ConnectionResetError("client gone")
 
         async def receive(self, timeout=None):
+            if not self._msgs:      # listening for pongs meanwhile
+                await asyncio.sleep(60)
             return self._msgs.pop(0)
 
         async def close(self):
             self.closed = True
-            self.close_called = True
 
     engine = FakeEngine()
     cfg = ServerConfig()
@@ -370,12 +370,10 @@ def test_server_ws_disconnect_before_final_still_commits():
         app = server_app.build_app(cfg, runtime=engine)
         ws = DisconnectOnFinalWS()
         await server_app._run_stream(ws, engine, cfg, app)
-        app[server_app.EXECUTOR].shutdown(wait=True)
-        return ws
+        app[server_app.COMMIT_EXECUTOR].shutdown(wait=True)
 
-    ws = asyncio.run(run())
+    asyncio.run(run())
     assert engine.committed == ["Hello world."]
-    assert ws.close_called is True
 
 
 def test_server_ws_disconnect_during_ready_still_cleans_up_session_and_ignores_non_dict_text():

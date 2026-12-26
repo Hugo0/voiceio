@@ -48,16 +48,17 @@ def main() -> None:
     edge.add_argument("--release", dest="edge", action="store_const", const="release",
                       help="key up: ends a held push-to-talk recording")
     p_toggle.set_defaults(func=lambda a: _send(a.edge or "toggle"))
-    sub.add_parser("speak", help="Read the selected text aloud, or stop reading "
+    sub.add_parser("speak", help="Read the selected text (without one: the copied text) aloud, or stop reading "
                    "(bind it to a shortcut; same as the TTS hotkey)"
                    ).set_defaults(func=lambda a: _send("speak"))
-    sub.add_parser("cancel", help="Abandon the current dictation: nothing is typed or kept"
+    sub.add_parser("cancel", help="Abandon the current dictation: nothing more is typed, nothing is kept"
                    ).set_defaults(func=lambda a: _send("cancel"))
 
     p_say = sub.add_parser(
         "say", help="Speak to the user: chime, notification, then the text read aloud",
         description="For agents and scripts: `voiceio say --from build-bot 'tests are green'`. "
-                    "The daemon waits until you stop dictating; without one, it speaks here.")
+                    "The daemon waits until you stop dictating (up to ten minutes); without one, "
+                    "it speaks here, with a local voice.")
     p_say.add_argument("text", nargs="+", help="what to say")
     p_say.add_argument("--from", dest="sender", default="",
                        help="who is talking, said first and shown as the notification title")
@@ -71,7 +72,7 @@ def main() -> None:
     p_setup.add_argument("--answers", type=str, default=None, metavar="JSON",
                          help="Non-interactive: JSON object of explicit answers")
     p_setup.add_argument("--yes", "-y", action="store_true",
-                         help="Run the system-dependency install command without prompting")
+                         help="With --defaults or --answers: also install missing system packages")
     p_setup.set_defaults(func=_cmd_setup)
 
     doctor.register(sub)
@@ -142,10 +143,8 @@ def _cmd_run(args: argparse.Namespace) -> None:
     cfg = config.load(path=Path(args.config) if args.config else None)
     if args.verbose:
         cfg.daemon.log_level = "DEBUG"
-    if args.model:
-        cfg.model.name = args.model
-    if args.language:
-        cfg.model.language = args.language
+    if args.model or args.language:
+        cfg.model.choose(args.model or "", args.language or "")
     if args.method:
         cfg.output.method = args.method
     if args.no_streaming:

@@ -114,8 +114,15 @@ class ModelConfig:
     protect_languages: list[str] = field(default_factory=list)
 
     def __post_init__(self):
-        # Not a setting: the server asks again if its language is another one.
-        self.automatic = self.name.strip() in ("", "auto")
+        self.automatic = self.name.strip() in ("", "auto")      # not a setting
+        self.choose()
+
+    def choose(self, name: str = "", language: str = "") -> None:
+        """Another model or language than the config's (command line, server).
+        An automatic model is chosen for the language it will hear."""
+        self.language = language or self.language
+        if name:
+            self.name, self.automatic = name, name == "auto"
         if self.automatic:
             from voiceio.core.decoders.catalog import default_model
             self.name = default_model(self.language)
@@ -535,12 +542,14 @@ def _stamp(path: Path) -> int:
         return 0
 
 
-def refresh_polish(cfg: Config) -> bool:
-    """Re-read [polish] and [style] when the config file changed since; True
-    if it did.
+LIVE_SECTIONS = ("polish", "style", "data", "history")
 
-    They apply without a restart: something you change between two dictations. A file that does not parse (an editor
-    halfway through saving) changes nothing."""
+
+def refresh_polish(cfg: Config) -> bool:
+    """Re-read what applies without a restart (LIVE_SECTIONS) when the config
+    file changed since; True if it did. How you want the next dictation
+    written, and what is kept of it: "keep no more recordings" means now. A
+    file that does not parse (an editor halfway through saving) changes nothing."""
     if cfg.path is None or (stamp := _stamp(cfg.path)) == cfg.stamp:
         return False
     try:
@@ -550,6 +559,8 @@ def refresh_polish(cfg: Config) -> bool:
         return False
     cfg.polish = _build(PolishConfig, raw.get("polish", {}))
     cfg.style = _build(StyleConfig, raw.get("style", {}))
+    cfg.data = _build(DataConfig, raw.get("data", {}))
+    cfg.history = _build(HistoryConfig, raw.get("history", {}))
     cfg.stamp = stamp
     return True
 

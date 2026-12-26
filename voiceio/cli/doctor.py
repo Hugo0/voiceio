@@ -15,8 +15,8 @@ def register(sub: argparse._SubParsersAction) -> None:
                    help="Headless first-dictation check, no mic or desktop needed: load the "
                         "model, transcribe a bundled clip, probe the typers")
     p.add_argument("--report", action="store_true",
-                   help="Post a short anonymous report to the public feedback board "
-                        "(shows it and asks first)")
+                   help="Post a short report without names, addresses or paths to the public "
+                        "feedback board (shows it and asks first: read it)")
     p.add_argument("--comment", type=str, default="",
                    help="With --report: one line about how it went")
     p.add_argument("--yes", "-y", action="store_true",

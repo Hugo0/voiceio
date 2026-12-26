@@ -156,6 +156,10 @@ def _cmd_uninstall() -> None:
         except (FileNotFoundError, subprocess.TimeoutExpired, ValueError, SyntaxError):
             pass
 
+        from voiceio.setup.hotkey import remove_gnome_shortcut
+        if remove_gnome_shortcut():
+            removed.append("GNOME keyboard shortcut (voiceio toggle)")
+
         # 4. Remove environment.d file
         env_file = home / ".config" / "environment.d" / "voiceio.conf"
         if env_file.exists():

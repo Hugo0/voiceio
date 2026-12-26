@@ -37,6 +37,8 @@ class Capabilities:
     max_bias_tokens: int | None = None
     # Decodes audio incrementally itself (no re-decoding of a growing tail).
     native_streaming: bool = False
+    # What it is given leaves this computer.
+    remote: bool = False
 
 
 @dataclass(frozen=True)

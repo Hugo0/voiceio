@@ -83,7 +83,7 @@ class BiasProvider:
                 log.debug("hotword selection failed", exc_info=True)
         prompt = None
         if caps.bias & BiasMode.PROMPT and self._prompts is not None:
-            prompt = self._prompts.build()
+            prompt = self._prompts.build(private=not caps.remote)
         return Bias(hotwords=hotwords, prompt=prompt)
 
     def record_usage(self, text: str, *, private: bool = False) -> None:

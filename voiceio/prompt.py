@@ -24,7 +24,8 @@ class PromptBuilder:
     ):
         self._vocabulary = vocabulary
         self._max_chars = max_chars
-        self._history: collections.deque[str] = collections.deque(maxlen=max_segments)
+        # (text, private)
+        self._history: collections.deque[tuple[str, bool]] = collections.deque(maxlen=max_segments)
         self._shareable: collections.deque[str] = collections.deque(maxlen=max_segments)
         self._lock = threading.Lock()
 
@@ -39,20 +40,22 @@ class PromptBuilder:
             return
         with self._lock:
             if text.rstrip("\"')»”’ \n").endswith(_ENDINGS) and not text[0].islower():
-                self._history.append(text)
+                self._history.append((text, private))
             if not private:
                 self._shareable.append(text)
 
-    def build(self) -> str | None:
-        """Compose the full prompt. Returns None if empty."""
+    def build(self, *, private: bool = True) -> str | None:
+        """Compose the full prompt. Returns None if empty. `private`: with the
+        private ones, for a decoder on this computer."""
         with self._lock:
+            history = [text for text, hidden in self._history if private or not hidden]
             parts: list[str] = []
 
             if self._vocabulary:
                 parts.append(self._vocabulary)
 
-            if self._history:
-                history_text = " ".join(self._history)
+            if history:
+                history_text = " ".join(history)
                 parts.append(history_text)
 
             if not parts:
@@ -61,10 +64,10 @@ class PromptBuilder:
             result = " | ".join(parts) if len(parts) > 1 else parts[0]
 
             # Truncate history from the front if over budget
-            if len(result) > self._max_chars and self._history:
+            if len(result) > self._max_chars and history:
                 vocab_budget = len(self._vocabulary) + 3 if self._vocabulary else 0  # " | "
                 remaining = self._max_chars - vocab_budget
-                history_text = " ".join(self._history)
+                history_text = " ".join(history)
                 if remaining > 0 and len(history_text) > remaining:
                     history_text = history_text[-remaining:]
                     # Snap to word boundary

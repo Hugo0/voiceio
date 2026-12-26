@@ -14,14 +14,16 @@ def main(argv: list[str] | None = None) -> int:
     if "-h" in argv or "--help" in argv:
         print(__doc__)
         print(
-            "\nConfiguration is environment-only ($VOICE_*):\n"
+            "\nIt starts from your config.toml (model, language, vocabulary, and whether\n"
+            "recordings are kept). $VOICE_* overrides it:\n"
             "  VOICE_HOST, VOICE_PORT           bind address "
             f"(default {cfg.host}:{cfg.port})\n"
             "  VOICE_MODEL, VOICE_LANGUAGE      whisper model / language\n"
             "  VOICE_COMPUTE, VOICE_DEVICE      compute type / device\n"
             "  VOICE_THREADS                    CPU threads (default: about half the cores)\n"
             "  VOICE_MAX_BYTES, VOICE_MAX_SECS  request limits\n"
-            "  VOICE_STALL_SECS                 end a stream silent this long (30 s; 0 never)\n"
+            "  VOICE_STALL_SECS                 end a dictation that sends no audio this long\n"
+            "                                   (30 s; 0 never)\n"
             "  VOICE_MAX_QUEUE                  requests that may wait for /transcribe\n"
             "                                   (default no limit; over it: 503)\n"
             "  VOICE_SHARED                     1 when several people use this server:\n"

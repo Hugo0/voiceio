@@ -40,6 +40,28 @@ def _toggle_command() -> str | None:
     return f"{shlex.quote(str(Path(found).resolve()))} toggle" if found else None
 
 
+_GNOME_KEYS = "org.gnome.settings-daemon.plugins.media-keys"
+_GNOME_PATH = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/voiceio/"
+
+
+def remove_gnome_shortcut() -> bool:
+    """Take back what _setup_gnome_shortcut added. True if there was one."""
+    import ast
+    try:
+        listed = subprocess.run(["gsettings", "get", _GNOME_KEYS, "custom-keybindings"],
+                                capture_output=True, text=True, timeout=3)
+        if listed.returncode != 0 or _GNOME_PATH not in listed.stdout:
+            return False
+        rest = [p for p in ast.literal_eval(listed.stdout.strip()) if p != _GNOME_PATH]
+        done = subprocess.run(["gsettings", "set", _GNOME_KEYS, "custom-keybindings", str(rest)],
+                              capture_output=True, timeout=3)
+        subprocess.run(["gsettings", "reset-recursively", f"{_GNOME_KEYS}.custom-keybinding:{_GNOME_PATH}"],
+                       capture_output=True, timeout=3)
+        return done.returncode == 0
+    except (OSError, subprocess.TimeoutExpired, ValueError, SyntaxError):
+        return False
+
+
 def _setup_gnome_shortcut(hotkey: str) -> bool:
     toggle_path = _toggle_command()
     if not toggle_path:
@@ -48,8 +70,7 @@ def _setup_gnome_shortcut(hotkey: str) -> bool:
 
     print(f"  {DIM}Command: {toggle_path}{RESET}")
 
-    schema = "org.gnome.settings-daemon.plugins.media-keys"
-    path = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/voiceio/"
+    schema, path = _GNOME_KEYS, _GNOME_PATH
 
     # Convert "super+v" -> "<Super>v"
     parts = hotkey.split("+")

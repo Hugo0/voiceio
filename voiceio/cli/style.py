@@ -22,7 +22,7 @@ def cmd_style(args: argparse.Namespace) -> None:
         set_value("style", "enabled", args.switch == "on")
     cfg = load()
     print(f"Style per app is {'on' if cfg.style.enabled else 'off (turn it on: voiceio style on)'}")
-    if args.switch:
+    if args.switch and not args.secs:
         return
     time.sleep(max(args.secs, 0.0))
     window = focus.focused_app()

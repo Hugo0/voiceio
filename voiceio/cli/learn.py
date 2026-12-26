@@ -69,12 +69,12 @@ def register(sub: argparse._SubParsersAction) -> None:
     e.add_argument("--streaming", action="store_true",
                    help="replay clips in real time through the dictation path; "
                         "also measures stop→text latency")
-    e.add_argument("--lanes", type=int, default=None, help="decode lanes (default: config)")
+    e.add_argument("--lanes", type=int, default=None, help="decode lanes (default: 1; with --streaming the config's)")
     e.add_argument("--freeze", type=float, default=None,
                    help="streaming freeze seconds (default: config)")
     e.add_argument("--pipeline", action="store_true",
                    help="no decoding: score what each text stage (corrections, numbers, "
-                        "cloud postcorrect…) did to past dictations")
+                        "what a model wrote then…) did to past dictations")
     e.add_argument("--beam", type=int, default=None,
                    help="beam width of the passes you keep (default: [model] beam_size)")
     e.add_argument("--speed", type=float, default=1.0,
@@ -84,20 +84,20 @@ def register(sub: argparse._SubParsersAction) -> None:
     t = lsub.add_parser("train", help="Fine-tune on the latest dataset (LoRA)")
     t.add_argument("--base", default="small",
                    help="model to fine-tune (default: small; pass parakeet-tdt-0.6b-v2 "
-                        "with --remote for Parakeet on a GPU)")
+                        "with --remote for Parakeet on a GPU, or cohere-transcribe-2.0-nano)")
     t.add_argument("--epochs", type=int, default=None,
                    help="training epochs (default: 4 for Whisper, 8 for Parakeet)")
     t.add_argument("--synthetic-share", type=float, default=0.3)
     t.add_argument("--lora-r", type=int, default=None,
-                   help="LoRA rank for Parakeet (default: 16; 0 = full fine-tune)")
+                   help="LoRA rank for Parakeet and Cohere (default: 16; for Parakeet 0 = full fine-tune)")
     t.add_argument("--no-device-augment", action="store_true",
-                   help="disable multi-device (home/laptop/phone) audio augmentation for Parakeet")
+                   help="disable multi-device (home/laptop/phone) audio augmentation for Parakeet and Cohere")
     t.add_argument("--full", action="store_true",
                    help="also adapt the encoder to your voice/mic (slow on CPU; default on a CUDA GPU)")
     t.add_argument("--remote", action="store_true",
                    help="only export, and print the commands for a GPU box")
     t.add_argument("--colab", action="store_true",
-                   help="run full GPU LoRA fine-tuning on Google Colab via `colab` CLI "
+                   help="with a Cohere --base: train on a Google Colab GPU via the `colab` CLI "
                         "(downloads the adapter and wipes/stops the VM automatically)")
     t.add_argument("--colab-gpu", default="T4", choices=("T4", "L4", "A100", "H100"),
                    help="Colab GPU type when using --colab (default: T4)")
@@ -106,7 +106,8 @@ def register(sub: argparse._SubParsersAction) -> None:
     mt = lsub.add_parser("maintain", help="Label new clips; retrain and compare once enough piled up")
     mt.add_argument("--min-new", type=int, default=None,
                     help="new labeled clips needed before retraining (default: [learn] min_new)")
-    mt.add_argument("--base", default=None, help="model to fine-tune (default: [learn] base)")
+    mt.add_argument("--base", default=None, help="Whisper model to fine-tune (default: [learn] base). While Parakeet or Cohere "
+                         "dictates, that one is retrained instead")
     mt.add_argument("--epochs", type=int, default=None, help="default: [learn] epochs")
     mt.add_argument("--auto-promote", action="store_true",
                     help="switch to the fine-tune when it wins, and restart the daemon")
@@ -118,7 +119,7 @@ def register(sub: argparse._SubParsersAction) -> None:
 
     sc = lsub.add_parser("schedule", help="Run `maintain` on a schedule (systemd timer, "
                          "launchd agent on macOS)")
-    sc.add_argument("state", nargs="?", choices=("on", "off"), help="omit to show")
+    sc.add_argument("state", nargs="?", choices=("on", "off"), help="omit to show (--at and --every are saved all the same)")
     sc.add_argument("--at", help="time of day, e.g. 02:00 (saved as [learn] at; default 03:30)")
     sc.add_argument("--every", choices=("day", "week"),
                     help="daily, or weekly on Sunday (saved as [learn] every)")

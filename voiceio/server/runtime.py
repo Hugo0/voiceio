@@ -130,12 +130,7 @@ class ServerRuntime:
         self.vio_cfg = vio_config.load()
         model_cfg = self.vio_cfg.model
         model_cfg.compute_type = self.cfg.compute_type or model_cfg.compute_type
-        model_cfg.language = self.cfg.language or model_cfg.language
-        if self.cfg.model not in ("", "auto"):
-            model_cfg.name = self.cfg.model
-        elif self.cfg.model or model_cfg.automatic:
-            from voiceio.core.decoders.catalog import default_model
-            model_cfg.name = default_model(model_cfg.language)      # of the server's language
+        model_cfg.choose(self.cfg.model, self.cfg.language)
         # "auto" stays "auto": only then does Whisper fall back to the CPU.
         model_cfg.device = self.cfg.device or model_cfg.device
         self.model_cfg = model_cfg
