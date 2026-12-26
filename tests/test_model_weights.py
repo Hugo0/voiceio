@@ -16,7 +16,8 @@ def _int(number: int, value: int) -> bytes:
 
 
 def _tensor(name: str, a: np.ndarray, extra: bytes = b"") -> bytes:
-    return _int(1, len(a)) + _int(2, 1) + _field(8, name.encode()) + _field(9, a.tobytes()) + extra
+    kind = {"float32": 1, "int64": 7}[str(a.dtype)]
+    return _int(1, len(a)) + _int(2, kind) + _field(8, name.encode()) + _field(9, a.tobytes()) + extra
 
 
 def _model(extra: bytes = b"", big: np.ndarray = BIG) -> bytes:
@@ -136,6 +137,61 @@ def test_weights_that_did_not_reach_the_disk_are_not_used(encoder, monkeypatch):
     assert encoder.read_bytes() == before
 
 
+def test_integers_stay_in_the_model(tmp_path):
+    """They may be shapes, and ONNX Runtime looks for those in the .onnx."""
+    path = tmp_path / "encoder.onnx"
+    path.write_bytes(_model(big=np.arange(4096, dtype=np.int64)))
+    assert not separate(path) and not path.with_suffix(".weights").exists()
+
+
+def test_weights_left_by_an_interrupted_try_are_used_even_with_little_room(encoder, monkeypatch):
+    one_file = encoder.read_bytes()
+    assert separate(encoder)
+    encoder.write_bytes(one_file)       # stopped before the new .onnx was in place
+    monkeypatch.setattr(weights, "_SPARE", 1 << 60)
+    assert separate(encoder)
+    assert np.array_equal(_run(encoder), BIG + 2)
+
+
+def test_another_file_of_that_name_is_never_overwritten(encoder):
+    before, other = encoder.read_bytes(), encoder.with_suffix(".weights")
+    other.write_bytes(b"something else")
+    assert not separate(encoder)
+    assert other.read_bytes() == b"something else" and encoder.read_bytes() == before
+
+
+def test_a_leftover_that_is_a_link_costs_nothing_else(encoder, tmp_path):
+    precious = tmp_path / "precious"
+    precious.write_text("mine")
+    encoder.with_name("encoder.int8.weights.part").symlink_to(precious)
+    assert separate(encoder)
+    assert precious.read_text() == "mine"
+
+
+def test_a_model_replaced_meanwhile_stays_the_new_one(encoder, monkeypatch, tmp_path):
+    new, real = _model(big=BIG * 2), weights._write_head
+
+    def replaced(*args):
+        real(*args)
+        other = tmp_path / "other"
+        other.write_bytes(new)
+        os.replace(other, encoder)
+    monkeypatch.setattr(weights, "_write_head", replaced)
+    assert not separate(encoder)
+    assert encoder.read_bytes() == new and [p.name for p in tmp_path.iterdir()] == [encoder.name]
+
+
+def test_no_thread_for_it_does_not_cost_the_decoder(encoder, monkeypatch):
+    monkeypatch.setattr(weights, "_MIN_MODEL", 1000)
+    monkeypatch.setattr(sherpa, "features", lambda: sherpa.SherpaFeatures(True, True, True, False))
+
+    def none_left(self):
+        raise RuntimeError("can't start new thread")
+    monkeypatch.setattr(sherpa.threading.Thread, "start", none_left)
+    sherpa.lighten(encoder.parent, later=True)
+    assert not encoder.with_suffix(".weights").exists()
+
+
 def test_a_second_voiceio_leaves_it_to_the_first(encoder):
     import fcntl
     folder = os.open(encoder.parent, os.O_RDONLY)
@@ -154,6 +210,9 @@ def test_only_large_files_of_our_own(encoder, monkeypatch, tmp_path):
     link = tmp_path / "encoder.link.onnx"
     link.symlink_to(encoder)
     assert not weights.worth_it(link) and not weights.worth_it(tmp_path / "none.onnx")
+    folder = tmp_path / "linked"
+    folder.symlink_to(tmp_path)
+    assert not weights.worth_it(folder / encoder.name)
 
 
 @pytest.mark.parametrize("feats, done", [
@@ -180,16 +239,17 @@ def test_a_download_is_separated_and_a_model_already_here_is_not(monkeypatch, tm
     assert asked == [tmp_path]
 
 
-@pytest.mark.parametrize("trained_here", [True, False])
+@pytest.mark.parametrize("meta, trained_here", [
+    ('{"base": "parakeet-tdt-0.6b-v3"}', True), ("{}", False), (None, False)])
 def test_a_folder_the_user_named_is_only_touched_if_voiceio_trained_it(
-        monkeypatch, tmp_path, trained_here):
+        monkeypatch, tmp_path, meta, trained_here):
     from voiceio.config import ModelConfig
     from voiceio.core import decoders
     model = tmp_path / "run" / "sherpa"
     model.mkdir(parents=True)
     (model / "tokens.txt").write_text("a 0\n")
-    if trained_here:
-        (tmp_path / "run" / "train.json").write_text("{}")
+    if meta is not None:
+        (tmp_path / "run" / "train.json").write_text(meta)
     asked = []
     monkeypatch.setattr(decoders, "check_runtime", lambda name: None)
     monkeypatch.setattr(sherpa, "SherpaTransducer", lambda path, **k: object())

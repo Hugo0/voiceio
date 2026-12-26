@@ -286,7 +286,7 @@ def sherpa_label(name: str) -> str:
     return path.name
 
 
-def _finetune_is_parakeet(name: str) -> bool:
+def finetune_is_parakeet(name: str) -> bool:
     """True when `name` is a local voiceio Parakeet fine-tune (`<run>/sherpa`
     whose sibling `train.json` records a Parakeet base). Never inspects the
     user's directory name, so telemetry family cannot leak custom names."""
@@ -341,7 +341,7 @@ def family(name: str) -> str:
     m = info(name)
     if m is not None and m.name.startswith("parakeet"):
         return "parakeet"
-    if _finetune_is_parakeet(name):
+    if finetune_is_parakeet(name):
         return "parakeet"
     return "sherpa-onnx"
 

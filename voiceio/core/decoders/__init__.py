@@ -177,13 +177,13 @@ def _sherpa(model_cfg) -> Decoder:
     check_runtime(name)
     hotwords_score = HOTWORDS_SCORE
     if name.startswith("sherpa:"):
-        from voiceio.core.decoders.catalog import sherpa_label
+        from voiceio.core.decoders.catalog import finetune_is_parakeet, sherpa_label
         model_dir = Path(name.split(":", 1)[1]).expanduser()
         if not model_dir.is_absolute():
             model_dir = fetch.models_dir() / model_dir
         label = sherpa_label(name)
-        ours = (model_dir.parent / "train.json").is_file()   # from `voiceio learn`
-        if ours:
+        ours = finetune_is_parakeet(name)      # from `voiceio learn`
+        if (model_dir.parent / "train.json").is_file():
             hotwords_score = FINETUNE_HOTWORDS_SCORE
     else:  # a catalog model: fetched on first use, like Whisper's
         if _LOCAL_ONLY and not fetch.is_downloaded(name):

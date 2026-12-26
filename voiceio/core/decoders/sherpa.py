@@ -195,12 +195,17 @@ def lighten(model_dir: Path, *, later: bool = False) -> None:
     feats = features()
     if not feats.length_reward or feats.length_reward_kwarg:
         return
-    for encoder in filter(weights.worth_it, model_dir.glob("encoder*.onnx")):
-        if later:
-            threading.Thread(target=weights.separate, args=(encoder,), daemon=True,
-                             name="model-weights").start()
-        else:
-            weights.separate(encoder)
+    encoder = Path(_find(model_dir, "encoder"))
+    if not weights.worth_it(encoder):
+        return
+    if not later:
+        weights.separate(encoder)
+        return
+    try:
+        threading.Thread(target=weights.separate, args=(encoder,), daemon=True,
+                         name="model-weights").start()
+    except RuntimeError as e:       # no thread to be had: at the next start, then
+        log.info("The model keeps its weights for now: %s", e)
 
 
 def _special(piece: str) -> bool:

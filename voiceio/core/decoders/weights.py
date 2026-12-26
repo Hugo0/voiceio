@@ -13,6 +13,7 @@ in `raw_data` (field 9). So this needs no `onnx` package.
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import mmap
 import os
@@ -24,7 +25,10 @@ from typing import BinaryIO
 log = logging.getLogger(__name__)
 
 _GRAPH, _INITIALIZER = 7, 5                      # ModelProto.graph, GraphProto.initializer
-_RAW, _EXTERNAL, _LOCATION = 9, 13, 14   # TensorProto
+_TYPE, _RAW, _EXTERNAL, _LOCATION = 2, 9, 13, 14   # TensorProto
+# FLOAT, UINT8, INT8, FLOAT16: the weights. Integers may be shapes, which ONNX
+# Runtime wants to find in the .onnx.
+_WEIGHT_TYPES = (1, 2, 3, 10)
 _VARINT, _I64, _BYTES, _I32 = 0, 1, 2, 5         # wire types
 _MIN_TENSOR = 1024          # smaller ones stay in the .onnx, as onnx itself does it
 _MIN_MODEL = 100_000_000    # below this there is too little to win
@@ -109,17 +113,19 @@ class _Plan:
 
     def _tensor(self, buf, start: int, end: int) -> bytes | None:
         """The tensor without its bytes, or None: it stays as it is."""
-        rest, raw = [], None
+        rest, raw, kind = [], None, 0
         for number, at, value, stop in _fields(buf, start, end):
             if number == _EXTERNAL or number == _LOCATION and _varint(buf, value)[0]:
                 raise ValueError("some of its weights are in another file already")
             if number == _LOCATION:
                 continue   # 0, "in here": written out by some exporters
+            if number == _TYPE:
+                kind = _varint(buf, value)[0]
             if number == _RAW:
                 raw = value, stop
             else:
                 rest.append(buf[at:stop])
-        if raw is None or raw[1] - raw[0] < _MIN_TENSOR:
+        if raw is None or raw[1] - raw[0] < _MIN_TENSOR or kind not in _WEIGHT_TYPES:
             return None
         offset, size = self._offset, raw[1] - raw[0]
         self.moved.append((*raw, offset))
@@ -130,27 +136,42 @@ class _Plan:
 
 def _sync(f: BinaryIO) -> None:
     f.flush()
-    os.fsync(f.fileno())
+    _to_disk(f.fileno())
+
+
+def _to_disk(fd: int) -> None:
+    import fcntl
+    os.fsync(fd)
+    if (full := getattr(fcntl, "F_FULLFSYNC", None)) is not None:
+        with contextlib.suppress(OSError):      # not every file system has it
+            fcntl.fcntl(fd, full)   # a Mac's fsync leaves it in the drive's cache
 
 
 def _write_weights(buf, plan: _Plan, path: Path) -> None:
-    with open(path, "wb") as out:
+    with open(path, "xb") as out:
         for start, end, offset in plan.moved:
             out.seek(offset)
             for i in range(start, end, _COPY):
                 out.write(buf[i:min(i + _COPY, end)])
         _sync(out)
+    if not _holds(path, buf, plan):
+        raise OSError(f"{path.name} did not reach the disk as written")
+
+
+def _holds(path: Path, buf, plan: _Plan) -> bool:
+    """Whether `path` has every weight of the plan in its place."""
     with open(path, "rb") as f:
         for start, end, offset in plan.moved:
             f.seek(offset)
             for i in range(start, end, _COPY):
                 want = buf[i:min(i + _COPY, end)]
                 if f.read(len(want)) != want:
-                    raise OSError(f"{path.name} did not reach the disk as written")
+                    return False
+    return True
 
 
 def _write_head(buf, plan: _Plan, path: Path) -> None:
-    with open(path, "wb") as out:
+    with open(path, "xb") as out:
         for part in plan.head:
             if isinstance(part, bytes):
                 out.write(part)
@@ -164,7 +185,8 @@ def worth_it(encoder: Path) -> bool:
     """Whether `encoder` is a large model with its weights in it. Not through a
     link: that leads to someone else's file."""
     try:
-        return not encoder.is_symlink() and encoder.stat().st_size >= _MIN_MODEL
+        return (not encoder.is_symlink() and not encoder.parent.is_symlink()
+                and encoder.stat().st_size >= _MIN_MODEL)
     except OSError:
         return False
 
@@ -188,21 +210,30 @@ def _separate(encoder: Path) -> bool:
     try:
         # Another voiceio doing the same has the lock; it is let go on exit.
         fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        for part in (new_head, new_weights):
+            part.unlink(missing_ok=True)    # of one that was stopped halfway
         try:
             with open(encoder, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as buf:
                 plan = _Plan(buf, weights.name)
                 if not plan.moved:
                     return False
-                if shutil.disk_usage(encoder.parent).free < len(buf) + _SPARE:
-                    raise OSError("too little room on the disk for a second copy")
-                _write_weights(buf, plan, new_weights)
+                there = os.path.lexists(weights)
+                if there and not _holds(weights, buf, plan):
+                    raise OSError(f"there is another {weights.name} already")
+                if not there:
+                    if shutil.disk_usage(encoder.parent).free < len(buf) + _SPARE:
+                        raise OSError("too little room on the disk for a second copy")
+                    _write_weights(buf, plan, new_weights)
+                    shutil.copymode(encoder, new_weights)
                 _write_head(buf, plan, new_head)
-            shutil.copymode(encoder, new_weights)
-            shutil.copymode(encoder, new_head)
-            os.replace(new_weights, weights)
-            os.fsync(folder)
+                shutil.copymode(encoder, new_head)
+                if not os.path.samestat(os.stat(encoder), os.fstat(f.fileno())):
+                    raise OSError("the model was replaced meanwhile")
+            if not there:
+                os.replace(new_weights, weights)
+            _to_disk(folder)
             os.replace(new_head, encoder)
-            os.fsync(folder)
+            _to_disk(folder)
         finally:
             for part in (new_head, new_weights):
                 part.unlink(missing_ok=True)
