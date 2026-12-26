@@ -129,14 +129,14 @@ def test_paste_last_waits_out_a_dictation(state):
     _dictate("hello again")
     vio = _make_app()
     vio._state = state
-    with patch.object(vio, "_output_thread") as spawn:
+    with patch.object(vio._outputs, "run") as spawn:
         vio.paste_last()
     spawn.assert_not_called()
 
 
 def test_paste_last_without_history_does_nothing():
     vio = _make_app()
-    with patch.object(vio, "_output_thread") as spawn:
+    with patch.object(vio._outputs, "run") as spawn:
         vio.paste_last()
     spawn.assert_not_called()
 

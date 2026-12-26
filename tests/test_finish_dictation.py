@@ -11,7 +11,8 @@ import numpy as np
 import pytest
 from test_robustness import _make_vio
 
-from voiceio.app import _Output, _Take
+from voiceio.app import _Take
+from voiceio.outputs import Output
 from voiceio.core.engine import Transcript
 from voiceio.spool import Spool
 from voiceio.state import DaemonState
@@ -52,7 +53,7 @@ class _Run:
         vio._state = DaemonState.RECORDING
         sm.recording_id = 7
         vio._takes[7] = _Take(title="Mail")
-        vio._last_output = _Output(0.0, 7)
+        vio._outputs.last = Output(0.0, 7)
         gen, rid, _ = sm.stop_recording(streaming=streaming)
         self.gen = gen
         if not streaming:
@@ -402,7 +403,7 @@ def test_a_text_typed_in_part_is_kept_and_told(monkeypatch, streaming):
 def _pasted(vio, n):
     typed = []
     vio._typers.type_with_fallback = typed.append
-    vio._output_thread = lambda again, *a: jobs.append((again, a))
+    vio._outputs.run = lambda again, *a: jobs.append((again, a))
     for _ in range(n):
         jobs = []
         vio.paste_last()

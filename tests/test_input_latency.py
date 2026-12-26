@@ -199,7 +199,7 @@ def test_real_stop_after_the_tail_does_not_chime_twice(tray):
     vio._play_record_cue = MagicMock()
     vio._quiet.stop.side_effect = lambda then=None: then and then()
     vio._state, vio._recording = _State.RECORDING, 3
-    with patch.object(vio, "_output_thread") as spawn:
+    with patch.object(vio._outputs, "run") as spawn:
         vio.on_hotkey()                      # stop press: chime now
         assert vio._state == _State.RECORDING
         deadline = time.monotonic() + 20

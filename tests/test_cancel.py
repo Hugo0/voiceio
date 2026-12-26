@@ -96,7 +96,7 @@ def test_cancel_while_recording():
     session = MagicMock()
     vio._state, vio._recording, vio._session = _State.RECORDING, 4, session
     gen = vio._generation
-    with patch.object(vio, "_output_thread") as spawn:
+    with patch.object(vio._outputs, "run") as spawn:
         vio.cancel()
     assert vio._state == _State.IDLE and vio._session is None
     session.cancel.assert_called_once()
@@ -194,7 +194,7 @@ def test_cancel_too_late_changes_nothing(tmp_path):
     assert vio._state == _State.FINALIZING and vio._generation == gen
     release.set()
     for _ in range(500):
-        if vio._state == _State.IDLE and not vio._outputs:
+        if vio._state == _State.IDLE and not vio._outputs.running:
             break
         time.sleep(0.01)
     vio.engine.commit.assert_called_once()

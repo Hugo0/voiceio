@@ -266,7 +266,7 @@ def test_output_counts_from_the_moment_it_is_handed_over(monkeypatch):
     vio, _, _ = _make_vio()
     monkeypatch.setattr(threading.Thread, "start", lambda self: None)   # not run yet
     with vio._hotkey_lock:
-        vio._output_thread(lambda: None)
+        vio._outputs.run(lambda: None)
     ibus = MagicMock(spec=TyperBackend)
     ibus.name = "ibus"
     assert vio._typers.swap_typer(ibus, "ibus-ready") is False

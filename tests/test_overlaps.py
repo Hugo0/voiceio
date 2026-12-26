@@ -148,7 +148,7 @@ def test_a_new_dictation_types_nothing_before_paste_last_has(rig, monkeypatch): 
                         lambda self, *events: waits_for.extend(events) or after(self, *events))
     _dictate(vio)
     if vio._streaming:
-        assert vio._undoing[-1] in waits_for and not vio._undoing[-1].is_set()
+        assert vio._outputs.undoing[-1] in waits_for and not vio._outputs.undoing[-1].is_set()
     time.sleep(0.1)
     assert typed == []
     answer.set()
@@ -160,7 +160,7 @@ def test_paste_last_keeps_to_its_own_input_source(monkeypatch):
     from test_paste_last import _make_app
     vio = _make_app("ibus")
     kept = []
-    vio._output_thread = lambda target, *args: kept.append((target, args))
+    vio._outputs.run = lambda target, *args: kept.append((target, args))
     vio._untyped.texts[0, 1] = "again"
     vio.paste_last()
     vio._get_sm().recording_id += 1        # a recording begins before the thread runs
@@ -169,7 +169,7 @@ def test_paste_last_keeps_to_its_own_input_source(monkeypatch):
     target(*args)
     vio._typers.begin.assert_called_once_with(None)
     vio._typers.end.assert_called_once_with(None)
-    assert all(e.is_set() for e in vio._undoing)
+    assert all(e.is_set() for e in vio._outputs.undoing)
 
 
 # ── no thread to finish on ───────────────────────────────────────────────
@@ -184,9 +184,9 @@ def test_a_dictation_that_gets_no_thread_is_finished_by_the_health_check(rig, mo
     vio.on_hotkey()
     monkeypatch.setattr(threading.Thread, "start", start)
     assert typed == [] and vio._output_pending()
-    vio._run_unstarted()
+    vio._outputs.run_unstarted()
     assert typed == ["First words"] and not vio._output_pending()
-    assert vio._state is DaemonState.IDLE and vio._last_output.done.is_set()
+    assert vio._state is DaemonState.IDLE and vio._outputs.last.done.is_set()
 
 
 def test_without_threads_paste_last_and_a_dictation_do_not_wait_for_each_other(rig, monkeypatch):  # noqa: F811
@@ -195,7 +195,7 @@ def test_without_threads_paste_last_and_a_dictation_do_not_wait_for_each_other(r
     vio, dec, typed, _ = rig
     dec.go.set()
     go, done = threading.Event(), threading.Event()
-    threading.Thread(target=lambda: go.wait(5) and (vio._run_unstarted(), done.set()), daemon=True).start()
+    threading.Thread(target=lambda: go.wait(5) and (vio._outputs.run_unstarted(), done.set()), daemon=True).start()
     vio._untyped.texts[0, 1] = "the last one"
     _begin(vio)
     monkeypatch.setattr(threading.Thread, "start", MagicMock(side_effect=RuntimeError("can't start new thread")))

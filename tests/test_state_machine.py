@@ -10,7 +10,8 @@ import numpy as np
 import pytest
 from fakes import FakeDecoder
 
-from voiceio.app import _Output, _Take
+from voiceio.app import _Take
+from voiceio.outputs import Output
 from voiceio.config import AudioConfig, Config
 from voiceio.ibus.session import IBusSession
 from voiceio.platform import Platform
@@ -207,7 +208,7 @@ class TestFinalizeExceptionSafety:
         vio.recorder.stop.return_value = np.zeros(16000, dtype=np.float32)
 
         with patch("voiceio.app.tray") as mock_tray, \
-             patch.object(vio, "_output_thread", side_effect=lambda fn, *a: fn(*a)):
+             patch.object(vio._outputs, "run", side_effect=lambda fn, *a: fn(*a)):
             vio._do_stop()
 
         assert vio._state is DaemonState.IDLE
@@ -220,7 +221,7 @@ class TestFinalizeExceptionSafety:
         """Non-streaming cancel must ignore paste_last() outputs."""
         vio = _make_vio(streaming=False)
         vio._state = DaemonState.IDLE
-        vio._outputs = 1  # e.g. paste_last() running, NOT a batch decode
+        vio._outputs._running = 1  # e.g. paste_last() running, NOT a batch decode
         gen_before = vio._generation
         vio.cancel()
         assert vio._generation == gen_before
@@ -250,7 +251,7 @@ class TestFinalizeExceptionSafety:
         vio._session = session
         vio.recorder.stop.return_value = np.zeros(16000, dtype=np.float32)
 
-        with patch.object(vio, "_output_thread", side_effect=lambda fn, *a: fn(*a)):
+        with patch.object(vio._outputs, "run", side_effect=lambda fn, *a: fn(*a)):
             vio._do_stop()
 
         commit_extra = vio.engine.commit.call_args.kwargs["extra"]
@@ -683,7 +684,7 @@ class TestAdversarialConcurrencyRegressions:
                 def fake_stop():
                     vio._take_pending_stop()
                     gen, rid, _ = vio._get_sm().stop_recording(streaming=True)
-                    vio._last_output = _Output(0.0, rid)
+                    vio._outputs.last = Output(0.0, rid)
                     vio._finalizing = vio._session
                     vio._session = None
                     return gen

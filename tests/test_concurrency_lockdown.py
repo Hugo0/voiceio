@@ -80,12 +80,12 @@ class TestGuardedSwaps:
         new.name = "ibus"
         vio._state = _State.IDLE
         started, release = threading.Event(), threading.Event()
-        vio._output_thread(lambda: (started.set(), release.wait(5)))
+        vio._outputs.run(lambda: (started.set(), release.wait(5)))
         assert started.wait(5)
         assert vio._typers.swap_typer(new, "test") is False
         release.set()
         for _ in range(100):
-            if not vio._outputs:
+            if not vio._outputs.running:
                 break
             time.sleep(0.01)
         assert vio._typers.swap_typer(new, "test") is True

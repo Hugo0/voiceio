@@ -353,7 +353,7 @@ class StreamingSession:
         """Show nothing until the dictation stopped before this one has typed
         its final text, and a cancelled one has taken back its own: its char-level correction deletes back from the end of
         what IT typed, so it must never run after this session typed past that.
-        (The final pass starts only after that: VoiceIO._in_turn.)"""
+        (The final pass starts only after that: outputs.py.)"""
         self._after = prior_done
 
     def set_final_context(self, factory) -> None:

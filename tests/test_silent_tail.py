@@ -377,7 +377,7 @@ def test_stop_passes_the_speech_spans_to_the_finalizer():
     vio._state, vio._session, vio._streaming = _State.RECORDING, MagicMock(), True
     calls = []
     vio._finish = lambda *args: calls.append(args)
-    vio._output_thread = lambda target, *args: target(*args)
+    vio._outputs.run = lambda target, *args: target(*args)
     vio._do_stop()
     assert calls[0][4] is spans
 

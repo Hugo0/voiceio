@@ -12,7 +12,7 @@ import pytest
 from fakes import FakeDecoder
 from test_robustness import _make_vio
 
-from voiceio import app, feedback, history
+from voiceio import app, feedback, history, outputs
 from voiceio.state import DaemonState
 
 
@@ -120,7 +120,7 @@ def test_cancelling_the_second_deletes_its_recording_at_once(rig):
 def test_a_cancelled_dictation_overtakes_nobody(rig, monkeypatch):
     vio, dec, typed, told = rig
     monkeypatch.setattr(app, "transcribe_timeout", lambda secs: 0.05)
-    monkeypatch.setattr(app, "_OUTPUT_EXTRA_SECS", 0.0)
+    monkeypatch.setattr(outputs, "EXTRA_SECS", 0.0)
     _dictate(vio)
     assert dec.waiting.wait(5)
     _dictate(vio)
@@ -168,7 +168,7 @@ def test_a_cancelled_recording_leaves_the_text_field_to_the_one_before(rig):
 def test_the_second_waits_for_a_text_that_is_being_typed(rig, monkeypatch):
     vio, dec, typed, told = rig
     monkeypatch.setattr(app, "transcribe_timeout", lambda secs: 0.05)
-    monkeypatch.setattr(app, "_OUTPUT_EXTRA_SECS", 0.0)
+    monkeypatch.setattr(outputs, "EXTRA_SECS", 0.0)
     typing, on = threading.Event(), threading.Event()
 
     def type_text(text):
@@ -194,7 +194,7 @@ def test_the_second_waits_for_a_text_that_is_being_typed(rig, monkeypatch):
 def test_one_that_hangs_is_overtaken_and_told(rig, monkeypatch):
     vio, dec, typed, told = rig
     monkeypatch.setattr(app, "transcribe_timeout", lambda secs: 0.05)
-    monkeypatch.setattr(app, "_OUTPUT_EXTRA_SECS", 0.0)
+    monkeypatch.setattr(outputs, "EXTRA_SECS", 0.0)
     _dictate(vio)
     assert dec.waiting.wait(5)
     _dictate(vio)
@@ -249,7 +249,7 @@ def test_a_password_field_seen_late_still_counts(rig):
 def test_one_cancelled_while_it_decodes_overtakes_nobody(rig, monkeypatch):
     vio, dec, typed, told = rig
     monkeypatch.setattr(app, "transcribe_timeout", lambda secs: 0.05)
-    monkeypatch.setattr(app, "_OUTPUT_EXTRA_SECS", 0.0)
+    monkeypatch.setattr(outputs, "EXTRA_SECS", 0.0)
     texts, second, on = dec.transcribe.side_effect, threading.Event(), threading.Event()
 
     def transcribe(audio, **kw):
@@ -336,7 +336,7 @@ def test_a_cancel_that_fails_blocks_nothing(rig, monkeypatch):
     monkeypatch.setattr(vio._spool, "cancel", MagicMock(side_effect=RuntimeError("no")))
     vio.on_hotkey()
     vio.cancel()
-    assert vio._undoing and all(e.is_set() for e in vio._undoing)
+    assert vio._outputs.undoing and all(e.is_set() for e in vio._outputs.undoing)
 
 
 def test_paste_last_types_what_was_the_last_when_asked(rig):

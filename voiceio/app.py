@@ -25,6 +25,7 @@ from voiceio.hotkeys.base import DEBOUNCE_SECS as _DEBOUNCE_SECS, HotkeyBackend
 from voiceio.hotkeys.socket_backend import SocketHotkey
 from voiceio.mic_gain import MicGain
 from voiceio.mic_watch import MicWatch
+from voiceio.outputs import Outputs
 from voiceio.recorder import AudioRecorder
 from voiceio.recovery import Recovery
 from voiceio.state import (
@@ -102,21 +103,6 @@ def _note_restart() -> None:
 _APP_LOOKUP_SECS = 1.0
 # How long a cancel may wait for the typer to take back what it showed.
 _CANCEL_WAIT_SECS = 0.25
-
-
-@dataclasses.dataclass
-class _Output:
-    """A stopped dictation until its text is typed: the next one waits for it."""
-    until: float   # but no longer than this (monotonic): its decode hangs
-    rid: int
-    done: threading.Event = dataclasses.field(default_factory=threading.Event)
-    # Of _undoing, what began before its stop. Not what came later: a paste-last
-    # that waits for the health check comes after this one there.
-    before: tuple[threading.Event, ...] = ()
-
-
-# On top of what a decode may take: the text pipeline, and the typing.
-_OUTPUT_EXTRA_SECS = 30.0
 
 
 def _paste_last(part: bool) -> str:
@@ -284,11 +270,14 @@ class VoiceIO:
     def _output_pending(self) -> bool:
         if self._get_sm().batch_generations:
             return True
-        lock = self.__dict__.get("_outputs_lock")
-        if lock is None:
-            return False
-        with lock:
-            return self.__dict__.get("_outputs", 0) > 0
+        return self._outputs.running > 0
+
+    def _output_ended(self, last: bool) -> None:
+        self._idle_audio.touch()
+        if last:
+            self._republish_idle()
+
+    _outputs = functools.cached_property(lambda self: Outputs())     # as _untyped
 
     def _show_bubble(self) -> None:
         """The bubble mirrors the daemon state: recording, then processing
@@ -535,19 +524,16 @@ class VoiceIO:
         # Batch mode is IDLE again before its thread types the text; a typer
         # swap must also wait for output in flight (a mid-commit swap to IBus
         # would commit through a source never claimed for that recording).
-        self._outputs = 0
-        self._last_output: _Output | None = None   # of the last stop
+        self._outputs = Outputs(self._output_ended)
         # Held while a finished text is typed. Before _hotkey_lock, never in it.
         self._typing = threading.Lock()
-        self._unstarted: list = []      # see _output_thread
-        self._outputs_lock = threading.Lock()
         self._typers = TyperManager(
             platform, typer,
             ibus=self._ibus,
             method=cfg.output.method,
             auto_fallback=cfg.health.auto_fallback,
             lock=self._hotkey_lock,
-            is_idle=lambda: self._is_idle() and not self._outputs,
+            is_idle=lambda: self._is_idle() and not self._outputs.running,
             state=lambda: self._state,
             shutdown=self._shutdown,
             options=typer_options(cfg),
@@ -567,7 +553,7 @@ class VoiceIO:
             shutdown=self._shutdown,
             idle_audio=self._idle_audio,
             find_keyboard=self._find_keyboard,
-            run_unstarted=self._run_unstarted,
+            run_unstarted=self._outputs.run_unstarted,
         )
 
     @property
@@ -581,39 +567,7 @@ class VoiceIO:
         """Nothing needs the audio streams: no recording, no finalizer or
         batch output in flight (its commit chime), no TTS playing."""
         tts = self._tts_player is not None and self._tts_player.is_playing()
-        return self._is_idle() and not self._outputs and not tts
-
-    def _output_thread(self, target, *args) -> None:
-        """Run a finalizer that types text, counted as output in flight: from
-        here, not from the thread's first step, or the typer could be swapped
-        in between. Under _hotkey_lock."""
-        with self._outputs_lock:
-            self._outputs += 1
-
-        def run() -> None:
-            try:
-                target(*args)
-            finally:
-                with self._outputs_lock:
-                    self._outputs -= 1
-                    done = not self._outputs
-                self._idle_audio.touch()
-                if done:
-                    self._republish_idle()
-        try:
-            threading.Thread(target=run, daemon=True).start()
-        except RuntimeError:    # out of threads: the words must not be lost with it
-            log.exception("No thread for finishing a dictation: the health check does it")
-            self._unstarted.append(run)
-
-    def _run_unstarted(self) -> None:
-        """What found no thread to run on, on this one."""
-        while True:
-            with self._outputs_lock:
-                if not self._unstarted:
-                    return
-                run = self._unstarted.pop(0)
-            run()
+        return self._is_idle() and not self._outputs.running and not tts
 
     def request_shutdown(self) -> None:
         """Request graceful shutdown from an external signal handler."""
@@ -778,7 +732,7 @@ class VoiceIO:
                 if not session.mark_cancelled():
                     log.info("Cancel: the text is already out")
                     return
-                rid, undone = self._cancel_output(), self._to_undo()
+                rid, undone = self._cancel_output(), self._outputs.to_undo()
             elif not self._streaming and sm.has_cancellable_batch:
                 rid = self._cancel_output()   # batch decode in flight
             else:
@@ -815,17 +769,6 @@ class VoiceIO:
         else:
             thread.join(_CANCEL_WAIT_SECS)
 
-    # Of the cancelled dictations, set once the words they had typed are deleted,
-    # and of a paste-last, set once it is typed. No dictation types anything
-    # before that, or the deletion of its own or their drafts would hit it.
-    _undoing: tuple[threading.Event, ...] = ()
-
-    def _to_undo(self) -> threading.Event:
-        """Under _hotkey_lock."""
-        undone = threading.Event()
-        self._undoing = (*(e for e in self._undoing if not e.is_set()), undone)
-        return undone
-
     def _cancel_recording(self) -> tuple[int, StreamingSession | None, threading.Event]:
         """Under _hotkey_lock; the result is for _undo, after it."""
         self._take_pending_stop()
@@ -855,7 +798,7 @@ class VoiceIO:
         finally:
             self._idle_audio.touch()
         log.info("Recording cancelled")
-        return rid, session, self._to_undo()
+        return rid, session, self._outputs.to_undo()
 
     def _cancel_output(self) -> int:
         """The newest stop's finalizer: its output is suppressed (generation)
@@ -866,7 +809,7 @@ class VoiceIO:
         self._finalizing = None
         tray.set_processing(False)
         log.info("Dictation cancelled while finalizing")
-        return self._last_output.rid
+        return self._outputs.last.rid
 
     def _discard_cancelled_audio(self, extra: dict) -> None:
         """Drop retained audio for a cancelled dictation."""
@@ -898,8 +841,8 @@ class VoiceIO:
             if self._state != _State.IDLE:
                 log.info("paste-last: ignored while dictating")
                 return
-            before = self._undoing
-            self._output_thread(self._type_again, text, untyped, before, self._to_undo())
+            before = self._outputs.undoing
+            self._outputs.run(self._type_again, text, untyped, before, self._outputs.to_undo())
 
     def _type_again(self, text: str, untyped: dict[tuple[float, int], str],
                     before: tuple[threading.Event, ...], done: threading.Event) -> None:
@@ -1058,7 +1001,7 @@ class VoiceIO:
                 self._start_failed("The speech model does not start. `voiceio doctor` shows why.")
         elif action is ToggleAction.START:
             # Allow starting a new recording even while old one finalizes:
-            # each types its own text, in order (_in_turn).
+            # each types its own text, in order (outputs.py).
             self._do_start()
 
     def _on_decoder_failed(self) -> None:
@@ -1226,8 +1169,7 @@ class VoiceIO:
             )
             # The previous dictation may still be typing its final text, or be
             # taken back: this one shows nothing until that is done.
-            prior = () if self._last_output is None else (self._last_output.done,)
-            self._session.set_after(*prior, *self._undoing)
+            self._session.set_after(*self._outputs.before_new())
             self._session.start()
         if self._typers.typer.name == "ibus":
             threading.Thread(target=self._check_field, args=(rid, self._typers.typer),
@@ -1357,14 +1299,12 @@ class VoiceIO:
             # touches the recorder.
             silent = (not self._take(rid).told_silent and not self.recorder.heard_signal
                       and not self.recorder.stream_was_stalled)
-            self._output_thread(self._in_turn, *self._next_output(audio, gen, rid), audio, gen, rid,
-                                elapsed, speech, session, silent)
+            self._finish_in_turn(audio, gen, rid, elapsed, speech, session, silent)
         elif not self._streaming:
             log.info("Stopped recording (%.1fs)", elapsed)
             if audio is not None:
                 # _finish owns deactivation (its finally block).
-                self._output_thread(self._in_turn, *self._next_output(audio, gen, rid), audio, gen, rid,
-                                    len(audio) / self.recorder.sample_rate, speech)
+                self._finish_in_turn(audio, gen, rid, len(audio) / self.recorder.sample_rate, speech)
             else:
                 # No processing thread will run — release the source here.
                 self._end_recording(rid)
@@ -1419,35 +1359,14 @@ class VoiceIO:
 
     # ── Background work ─────────────────────────────────────────────────
 
-    def _next_output(self, audio: np.ndarray | None, gen: int, rid: int
-                     ) -> tuple[_Output | None, _Output]:
-        """The output this stop has to wait for, and its own. Under _hotkey_lock."""
-        prior = self._last_output
-        if prior is not None and prior.done.is_set():
-            prior = None
+    def _finish_in_turn(self, audio: np.ndarray | None, gen: int, rid: int, *args) -> None:
+        """Under _hotkey_lock."""
         secs = len(audio) / self.recorder.sample_rate if audio is not None else 0.0
-        start = max(time.monotonic(), prior.until if prior is not None else 0.0)
-        self._last_output = _Output(start + transcribe_timeout(secs) + _OUTPUT_EXTRA_SECS, rid,
-                                    before=self._undoing)
-        self._get_sm().waiting.add(gen)
-        return prior, self._last_output
-
-    def _in_turn(self, prior: _Output | None, output: _Output,
-                 audio: np.ndarray | None, gen: int, *args) -> None:
-        """Finish a dictation after the one stopped before it, so that both are
-        typed, in order. Their final decodes share one decoder: waiting for the
-        whole of the first costs the second next to nothing."""
-        try:
-            if prior is not None and not prior.done.wait(max(0.0, prior.until - time.monotonic())):
-                if gen in self._get_sm().cancelled:
-                    prior.done.wait()   # it still needs the input source
-                else:   # the first one to be typed wins (may_type)
-                    log.warning("Previous dictation still not typed; finishing this one")
-            for undone in output.before:
-                undone.wait()
-            self._finish(audio, gen, *args)
-        finally:
-            output.done.set()
+        turn = self._outputs.next(rid, transcribe_timeout(secs))
+        sm = self._get_sm()
+        sm.waiting.add(gen)
+        self._outputs.run(self._outputs.in_turn, *turn, lambda: gen in sm.cancelled,
+                          self._finish, audio, gen, rid, *args)
 
     def _finish(
         self, audio: np.ndarray | None, gen: int, rid: int, secs: float,
@@ -1774,12 +1693,8 @@ class VoiceIO:
         Exactly one call per recording."""
         self._spool.finish(rid)
         self._takes.pop(rid, None)
-        prior = self._last_output
-        if prior is None or prior.rid >= rid or prior.done.is_set():
-            self._typers.end(rid)
-        else:   # the one before it is not typed yet, and needs the input source
-            threading.Thread(target=lambda: (prior.done.wait(), self._typers.end(rid)),
-                             daemon=True, name="release-source").start()
+        # The one before it may not be typed yet, and need the input source.
+        self._outputs.after_prior(rid, lambda: self._typers.end(rid))
 
     # ── Announcements (`voiceio say`) ───────────────────────────────────
 
@@ -2039,14 +1954,8 @@ class VoiceIO:
                 self._take_pending_stop()
             finally:
                 self._hotkey_lock.release()
-        deadline = time.monotonic() + _SHUTDOWN_DRAIN_SECS
-        while time.monotonic() < deadline:
-            self._run_unstarted()
-            with self._outputs_lock:
-                if not self._outputs:
-                    return
-            time.sleep(0.05)
-        log.warning("Shutdown: output still in flight after %.0fs", _SHUTDOWN_DRAIN_SECS)
+        if not self._outputs.drain(_SHUTDOWN_DRAIN_SECS):
+            log.warning("Shutdown: output still in flight after %.0fs", _SHUTDOWN_DRAIN_SECS)
 
     def _release_pid_file(self) -> None:
         """Remove the PID file, once: run again, it would delete the file of

@@ -339,10 +339,10 @@ def test_no_close_while_finalizing_or_tts(streams):
     vio._idle_audio.tick()
     assert vio.recorder.is_open
     vio._state = _State.IDLE
-    vio._outputs = 1                                  # batch output in flight
+    vio._outputs._running = 1                                  # batch output in flight
     vio._idle_audio.tick()
     assert vio.recorder.is_open
-    vio._outputs = 0
+    vio._outputs._running = 0
     vio._tts_player = MagicMock()
     vio._tts_player.is_playing.return_value = True
     vio._idle_audio._last_activity = -1e9

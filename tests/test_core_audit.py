@@ -200,12 +200,12 @@ def test_f10_next_session_shows_nothing_until_previous_is_done():
 
 def test_f10_app_chains_the_new_session_after_the_finalizing_one():
     vio = _vio(streaming=True)
-    vio._last_output = MagicMock()
+    vio._outputs.last = MagicMock()
     vio._state = DaemonState.FINALIZING
     new = MagicMock()
     with patch.object(vio.engine, "session", return_value=new):
         vio._do_start()
-    new.set_after.assert_called_once_with(vio._last_output.done)
+    new.set_after.assert_called_once_with(vio._outputs.last.done)
 
 
 # ── F11: a stopped session never reads the live recorder ───────────────
