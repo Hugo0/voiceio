@@ -219,6 +219,7 @@ _can_read = EvdevHotkey.can_read    # conftest replaces it for each test
 
 
 def test_a_gamepad_anyone_may_read_is_no_keyboard(monkeypatch, tmp_path):
+    pytest.importorskip("evdev")    # Linux only
     from voiceio.hotkeys import evdev as backend
     (tmp_path / "event0").touch()
     (tmp_path / "event1").touch()
