@@ -56,6 +56,19 @@ class _AppLookup:
     level: str | None = None    # its polish level, "" = the general one; None: not known
 
 
+@dataclasses.dataclass
+class _Take:
+    """What one dictation knows about itself, from its start until it is over.
+    Looked up beside the recording: title, bias and pipeline change only while
+    it is recorded, under _hotkey_lock."""
+    title: str | None = None            # of the window it began in
+    bias: Bias | None = None
+    pipeline: Pipeline | None = None    # its own: a later one may give the engine another
+    app: _AppLookup | None = None       # None: no app has a style of its own
+    password: bool = False              # begun in a password field
+    told_silent: bool = False           # the user knows that nothing was heard
+
+
 # How long a press waits for the system to say whether the session is in use.
 _SESSION_WAIT_SECS = 0.25
 
@@ -386,9 +399,6 @@ class VoiceIO:
         vad = load_vad(cfg.audio)
         self.recorder = AudioRecorder(cfg.audio, vad=vad)
 
-        self._recording_bias = Bias()
-        self._recording_pipeline: Pipeline | None = None
-        self._app_lookups: dict[int, _AppLookup] = {}
         from voiceio.quiet_audio import QuietAudio
         self._quiet = QuietAudio(cfg.audio.pause_media, cfg.audio.duck_volume)
         self._mic_gain = MicGain(cfg.audio.auto_gain, cfg.audio.device)
@@ -435,8 +445,6 @@ class VoiceIO:
         # The session whose final pass is running (state FINALIZING).
         self._finalizing: StreamingSession | None = None
         self._record_start: float = 0
-        self._context_title: str | None = None
-        self._context_titles: dict[int, str | None] = {}
         # Prune retained recordings over the size cap (startup housekeeping)
         from voiceio import retention
         threading.Thread(
@@ -467,7 +475,7 @@ class VoiceIO:
         self._announcer = None
         from voiceio.spool import Spool
         self._spool = Spool()
-        self._password_rids = set()
+        self._takes = {}
         self._untyped, self._seat = Untyped(), presence.SessionWatch()
         self._recovery = Recovery(
             self._spool, self.engine, self._untyped, cfg, self.recorder.sample_rate)
@@ -845,7 +853,6 @@ class VoiceIO:
         except Exception:
             log.exception("Cancel: cleanup failed (the dictation is dropped anyway)")
         finally:
-            self._context_titles_map().pop(rid, None)
             self._idle_audio.touch()
         log.info("Recording cancelled")
         return rid, session, self._to_undo()
@@ -869,8 +876,10 @@ class VoiceIO:
 
     # Set in __init__: two threads could make one each. This is for tests without it.
     _untyped = functools.cached_property(lambda self: Untyped())
-    _password_rids: set[int] = set()    # recordings begun in a password field
-    _app_lookups: dict = {}
+    _takes: dict[int, _Take] = {}       # by recording id, until _end_recording
+
+    def _take(self, rid: int | None) -> _Take:
+        return self._takes.get(rid) or _Take()      # over already: what is noted now is for nobody
 
     def paste_last(self) -> None:
         """Type the last dictation again (`voiceio paste-last`), or all that
@@ -982,7 +991,7 @@ class VoiceIO:
         """
         if reason == "no_speech":
             from voiceio import feedback
-            self._told_silent = rid
+            self._take(rid).told_silent = True
             if not self.recorder.has_signal():
                 feedback.mic_alert(
                     "VoiceIO: microphone is muted",
@@ -995,8 +1004,6 @@ class VoiceIO:
                 )
         stop = self._stop_at_limit if reason == "max_duration" else self._request_stop
         threading.Thread(target=stop, args=(rid,), daemon=True).start()
-
-    _told_silent: int | None = None     # the last recording whose user knows it was silent
 
     def _stop_at_limit(self, rid: int | None) -> None:
         """The hotkey was likely left on: say why the recording ended, and that
@@ -1083,16 +1090,10 @@ class VoiceIO:
                             + _paste_last(part), urgent=True)
         self._recovery.retry()
 
-    def _context_titles_map(self) -> dict[int, str | None]:
-        titles = self.__dict__.get("_context_titles")
-        if titles is None:
-            titles = {}
-            self.__dict__["_context_titles"] = titles
-        return titles
-
     def _begin_recording(self) -> int:
         sm = self._get_sm()
         rid = sm.begin_recording()
+        self._takes[rid] = _Take()
         self._publish_state(sm.state)
         return rid
 
@@ -1178,7 +1179,6 @@ class VoiceIO:
         if sm.state is DaemonState.RECORDING and sm.recording_id == rid:
             sm.cancel_recording()
             self._publish_state(sm.state)
-        self._context_titles_map().pop(rid, None)
         self._end_recording(rid)
 
     def _start_recording(self, rid: int, cue_at: float) -> None:
@@ -1192,14 +1192,11 @@ class VoiceIO:
         except Exception:
             log.exception("Vocabulary/corrections could not be loaded; recording without them")
             bias = Bias()
-        self._recording_bias = bias
-        # Its own to the end: a later recording may give the engine another one.
-        self._recording_pipeline = self.engine.pipeline
-        self._context_title = None
+        take = self._take(rid)
+        take.bias, take.pipeline = bias, self.engine.pipeline
         if self.cfg.data.capture_context or self.cfg.model.screen_vocabulary:
             # Snapshot the dictation target now — focus may change by finalize.
             # Off this thread: the chime and the mic never wait on it.
-            self._context_titles_map()[rid] = None
             threading.Thread(target=self._capture_context, args=(rid,),
                              daemon=True, name="screen-context").start()
         self._record_start = time.monotonic()
@@ -1238,7 +1235,7 @@ class VoiceIO:
         if self.cfg.style.enabled:
             # Beside the recording: until it is known, and if it never is, the
             # text gets the general form.
-            self._app_lookups[rid] = _AppLookup()
+            take.app = _AppLookup()
             threading.Thread(target=self._apply_style, args=(rid,), daemon=True, name="style").start()
 
     def _check_field(self, rid: int, typer) -> None:
@@ -1248,7 +1245,7 @@ class VoiceIO:
         if not typer.into_password_field(wait=0.5):
             return
         with self._hotkey_lock:
-            self._password_rids.add(rid)
+            self._take(rid).password = True
             sm = self._get_sm()
             if sm.state is not DaemonState.RECORDING or sm.recording_id != rid:
                 return   # over already: _finish drops it
@@ -1258,7 +1255,8 @@ class VoiceIO:
 
     def _apply_style(self, rid: int) -> None:
         from voiceio import focus, style
-        lookup = self._app_lookups.get(rid) or _AppLookup()
+        take = self._take(rid)
+        lookup = take.app or _AppLookup()
         try:
             window = focus.focused_app()
             profile = style.profile_for(window, self.cfg.style)
@@ -1272,7 +1270,7 @@ class VoiceIO:
             sm = self._get_sm()
             if sm.recording_id != rid or sm.state is not DaemonState.RECORDING:
                 return
-            self._recording_pipeline = pipeline
+            take.pipeline = pipeline
             if self._session is not None:
                 self._session.set_pipeline(pipeline)
         # Neither the app nor its title: they say what the user is doing.
@@ -1286,7 +1284,7 @@ class VoiceIO:
             log.info("Set to raw for some app, and this may be it: no model gets this dictation")
             return False
         typer = self._typers.typer      # last: the wait above is long enough to change the field
-        if rid in self._password_rids or typer.name == "ibus" and typer.into_password_field():
+        if self._take(rid).password or typer.name == "ibus" and typer.into_password_field():
             log.info("Password field: no model gets this dictation")
             return False
         return True
@@ -1295,7 +1293,7 @@ class VoiceIO:
         """Some app is set to "raw", and this dictation goes to it or to one
         that is not known."""
         from voiceio import style
-        lookup = self._app_lookups.get(rid)
+        lookup = self._take(rid).app
         if lookup is None or not style.keeps_raw(self.cfg.style):
             return False
         lookup.done.wait(wait)
@@ -1330,11 +1328,6 @@ class VoiceIO:
             # No interim pass may read the recorder from here on: the next
             # dictation can start before the finalizer thread does.
             self._session.detach()
-        titles = self._context_titles_map()
-        context_title = titles.get(rid)
-        if context_title is None:
-            context_title = self._context_title
-        titles[rid] = context_title
         for name, step in (
             ("tray", lambda: tray.set_recording(False)),
             ("idle audio", self._idle_audio.touch),
@@ -1362,26 +1355,23 @@ class VoiceIO:
             self._finalizing = session
             # Finalize in background. Pass audio snapshot — session no longer
             # touches the recorder.
-            silent = (rid != self._told_silent and not self.recorder.heard_signal
+            silent = (not self._take(rid).told_silent and not self.recorder.heard_signal
                       and not self.recorder.stream_was_stalled)
             self._output_thread(self._in_turn, *self._next_output(audio, gen, rid), audio, gen, rid,
-                                elapsed, speech, session, None, None, silent)
+                                elapsed, speech, session, silent)
         elif not self._streaming:
             log.info("Stopped recording (%.1fs)", elapsed)
             if audio is not None:
                 # _finish owns deactivation (its finally block).
                 self._output_thread(self._in_turn, *self._next_output(audio, gen, rid), audio, gen, rid,
-                                    len(audio) / self.recorder.sample_rate, speech, None,
-                                    self._recording_bias, self._recording_pipeline)
+                                    len(audio) / self.recorder.sample_rate, speech)
             else:
                 # No processing thread will run — release the source here.
-                self._context_titles_map().pop(rid, None)
                 self._end_recording(rid)
         else:
             # Streaming mode but session already gone (race) — nothing to do
             log.debug("Stop: streaming session already finalized")
             # No finalizer will run to release the input source, so do it here.
-            self._context_titles_map().pop(rid, None)
             self._end_recording(rid)
 
     def _capture_context(self, rid: int) -> None:
@@ -1391,8 +1381,7 @@ class VoiceIO:
             with self._hotkey_lock:
                 sm = self._get_sm()
                 if sm.recording_id == rid and sm.state is DaemonState.RECORDING:
-                    self._context_title = title
-                    self._context_titles_map()[rid] = title
+                    self._take(rid).title = title
             return
         from voiceio import context_terms
         t0 = time.monotonic()
@@ -1404,10 +1393,9 @@ class VoiceIO:
             if sm.recording_id != rid or sm.state is not DaemonState.RECORDING:
                 return
             if self.cfg.data.capture_context:
-                self._context_title = screen.title or None
-                self._context_titles_map()[rid] = self._context_title
+                self._take(rid).title = screen.title or None
             if bias is not None:
-                self._recording_bias = bias
+                self._take(rid).bias = bias
                 if self._session is not None:
                     self._session.set_bias(bias)
         if not terms:
@@ -1464,12 +1452,13 @@ class VoiceIO:
     def _finish(
         self, audio: np.ndarray | None, gen: int, rid: int, secs: float,
         speech: SpeechSpans | None = None, session: StreamingSession | None = None,
-        bias: Bias | None = None, pipeline: Pipeline | None = None, silent: bool = False,
+        silent: bool = False,
     ) -> None:
         """The end of a dictation, in its own thread: decode, type, keep. A
         streaming session types its own text as it decodes; without one (batch
         mode) it is typed here."""
         t_final = time.monotonic()
+        take = self._take(rid)
         extra: dict = {}
         classified = False
         lost = True   # until all of it is decoded: words missing from the text
@@ -1478,14 +1467,14 @@ class VoiceIO:
         away = ""     # why it was not typed, if the session was locked or left
         delivery = _Delivery(self._typing, self._typers)
         # What no model may see, now or as context of a later dictation.
-        private = getattr(session or pipeline or self.engine.pipeline, "raw", False) is True
+        private = getattr(session or take.pipeline or self.engine.pipeline, "raw", False) is True
 
         def may_use_model() -> bool:
             nonlocal private
             cancelled = self._get_sm().cancelled
             # Again after the answer, which can take a second.
             allowed = gen not in cancelled and self._may_use_model(rid) and (
-                gen not in cancelled and rid not in self._password_rids)
+                gen not in cancelled and not take.password)
             private = private or not allowed
             return allowed
 
@@ -1493,11 +1482,11 @@ class VoiceIO:
             """Asked with _typing held, right before the text is typed."""
             nonlocal claimed, away
             sm = self._get_sm()
-            if sm.may_type(gen) and rid not in self._password_rids:
+            if sm.may_type(gen) and not take.password:
                 self._away()
                 with self._hotkey_lock:
                     away = self._seat.last    # a press may have had a newer answer
-                    claimed = not away and rid not in self._password_rids and sm.claim(gen)
+                    claimed = not away and not take.password and sm.claim(gen)
                     if claimed:
                         sm.end_batch(gen)   # from here on a cancel is too late
                         delivery.begin()
@@ -1505,14 +1494,10 @@ class VoiceIO:
 
         try:
             with self._hotkey_lock:
-                context_title = self._context_titles_map().pop(
-                    rid, getattr(self, "_context_title", None),
-                )
                 if gen in self._get_sm().cancelled:
                     lost = False
                     return   # before its audio is saved; consumed below
-            if not self.cfg.data.capture_context:
-                context_title = None
+            context_title = take.title if self.cfg.data.capture_context else None
             # Snappy clipboard: make the best-so-far text pasteable the moment
             # the user stops, instead of after the (possibly long) final decode.
             if (session is not None and self.cfg.output.copy_to_clipboard == "live"
@@ -1542,7 +1527,8 @@ class VoiceIO:
                     return
                 with self.engine.final_pass(context_title, may_use_model):
                     result = self.engine.transcribe(
-                        voiced, bias=bias, **({"pipeline": pipeline} if pipeline else {}))
+                        voiced, bias=take.bias,
+                        **({"pipeline": take.pipeline} if take.pipeline else {}))
                 text = "" if result.abort else result.text   # a voice command dropped it
             with delivery:
                 with self._hotkey_lock:
@@ -1574,7 +1560,7 @@ class VoiceIO:
                 self._discard_cancelled_audio(extra)
                 log.info("Cancelled dictation discarded")
                 return
-            if rid in self._password_rids:
+            if take.password:
                 lost = False
                 if session is not None:
                     session.cancel()
@@ -1669,7 +1655,7 @@ class VoiceIO:
         as anyone can tell (the one of a locked screen doesn't count): nothing of
         it may be kept."""
         typer = self._typers.typer
-        if not (rid in self._password_rids or refused
+        if not (self._take(rid).password or refused
                 or typer.name == "ibus" and not self._away() and typer.into_password_field()):
             return False
         self._notify_password()
@@ -1787,8 +1773,7 @@ class VoiceIO:
         """A dictation is over: delivered, saved to history, or cancelled.
         Exactly one call per recording."""
         self._spool.finish(rid)
-        self._app_lookups.pop(rid, None)
-        self._password_rids.discard(rid)
+        self._takes.pop(rid, None)
         prior = self._last_output
         if prior is None or prior.rid >= rid or prior.done.is_set():
             self._typers.end(rid)

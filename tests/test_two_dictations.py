@@ -241,7 +241,7 @@ def test_a_password_field_seen_late_still_counts(rig):
     assert not vio._may_use_model(1) and vio._may_use_model(2)
     dec.go.set()                        # the focus is elsewhere by now
     _settle(vio)
-    assert typed == [] == history.read() and not vio._untyped.texts and not vio._password_rids
+    assert typed == [] == history.read() and not vio._untyped.texts and not vio._takes
     assert told == ["VoiceIO: that is a password field"]
 
 

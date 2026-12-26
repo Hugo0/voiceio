@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from fakes import FakeDecoder
 
-from voiceio.app import _Output
+from voiceio.app import _Output, _Take
 from voiceio.config import AudioConfig, Config
 from voiceio.ibus.session import IBusSession
 from voiceio.platform import Platform
@@ -234,7 +234,7 @@ class TestFinalizeExceptionSafety:
         vio.cfg.data.retain_audio = False
         vio._state = DaemonState.RECORDING
         vio._recording = 1
-        vio._context_title = "Editor — notes.md"
+        vio._takes[1] = _Take(title="Editor — notes.md")
         session = MagicMock()
         session.interim_text = ""
         session.raw_final_text = "hello"
@@ -243,8 +243,7 @@ class TestFinalizeExceptionSafety:
         session.trace = []
 
         def fake_stop(audio, speech=None):
-            # Simulate recording B starting and overwriting _context_title
-            vio._context_title = "Browser — other tab"
+            vio._takes[2] = _Take(title="Browser — other tab")      # B starts
             return "hello"
 
         session.stop.side_effect = fake_stop
@@ -263,12 +262,12 @@ class TestFinalizeExceptionSafety:
         vio.cfg.data.capture_context = True
         vio._state = DaemonState.RECORDING
         vio._recording = 2
-        vio._context_title = "New Window"
+        vio._takes.update({1: _Take(title="Old Window"), 2: _Take(title="New Window")})
 
         with patch("voiceio.retention.active_window_title", return_value="Stale Window"):
             vio._capture_context(rid=1)
 
-        assert vio._context_title == "New Window"
+        assert [vio._takes[rid].title for rid in (1, 2)] == ["Old Window", "New Window"]
 
 
 class TestStreamingConcurrencyFixes:

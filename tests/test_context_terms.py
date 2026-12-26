@@ -221,14 +221,14 @@ class TestDaemon:
             v.on_hotkey()
             assert time.monotonic() - t0 < 1.0
             assert v.recorder.is_recording, "recording started while capture blocks"
-            assert "Quuxley" not in (v._recording_bias.hotwords or "")
+            assert "Quuxley" not in (v._take(v._recording).bias.hotwords or "")
             gate.set()
             assert captured.wait(5)
             for _ in range(100):
-                if "Quuxley" in (v._recording_bias.hotwords or ""):
+                if "Quuxley" in (v._take(v._recording).bias.hotwords or ""):
                     break
                 time.sleep(0.02)
-        assert "Quuxley" in (v._recording_bias.hotwords or "")
+        assert "Quuxley" in (v._take(v._recording).bias.hotwords or "")
         assert "Quuxley" in (v._session._bias.hotwords or ""), "applied to later passes"
 
     def test_late_capture_never_touches_the_next_recording(self, vio):
@@ -242,7 +242,7 @@ class TestDaemon:
             gate.set()
             time.sleep(0.3)
         v._recording = rid
-        assert "Quuxley" not in (v._recording_bias.hotwords or "")
+        assert "Quuxley" not in (v._take(v._recording).bias.hotwords or "")
 
     def test_off_reads_nothing(self, vio):
         v, _ = vio

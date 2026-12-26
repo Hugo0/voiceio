@@ -74,7 +74,7 @@ def test_no_model_gets_what_was_called_off_while_the_app_was_looked_up(monkeypat
                 if what == "cancel":
                     vio.cancel()
                 else:
-                    vio._password_rids.add(rid)
+                    vio._takes[rid].password = True
             return False
         vio._may_be_raw = lookup
         final_pass = vio.engine.final_pass
@@ -87,7 +87,10 @@ def test_no_model_gets_what_was_called_off_while_the_app_was_looked_up(monkeypat
 def test_nothing_is_typed_if_it_is_called_off_while_the_session_is_asked(monkeypatch, what):
     def before(vio):
         def away():
-            vio.cancel() if what == "cancel" else vio._password_rids.add(7)
+            if what == "cancel":
+                vio.cancel()
+            else:
+                vio._takes[7].password = True
             return ""
         vio._away = away
         vio._notify_password = lambda: None
@@ -229,9 +232,12 @@ def test_the_last_window_title_is_forgotten_when_it_is_not_captured(rig):  # noq
     vio, dec, _, _ = rig
     dec.go.set()
     vio.cfg.data.capture_context = vio.cfg.model.screen_vocabulary = False
-    vio._context_title = "Bank"
     _begin(vio)
-    assert vio._context_title is None
+    vio._takes[vio._recording].title = "Bank"
+    vio.cancel()
+    _settle(vio)
+    _begin(vio)
+    assert vio._takes[vio._recording].title is None and len(vio._takes) == 1
     vio.cancel()
     _settle(vio)
 

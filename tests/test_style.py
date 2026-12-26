@@ -182,7 +182,7 @@ def test_an_answer_too_late_never_styles_the_next_dictation(monkeypatch):
     vio.on_hotkey()
     general = vio._session._pipeline
     vio._apply_style(vio._recording - 1)
-    assert vio._session._pipeline is general is vio._recording_pipeline
+    assert vio._session._pipeline is general is vio._take(vio._recording).pipeline
     vio._session.cancel()
 
 
@@ -284,17 +284,17 @@ def test_no_model_before_a_raw_app_is_ruled_out(monkeypatch, window, secs, allow
     app = _make_app()
     app.cfg = Config(style=StyleConfig(enabled=True, chat="casual", terminal="raw"))
     app._typers.typer.name = "xdotool"
-    app._app_lookups = {4: app_module._AppLookup()}
+    app._takes = {4: app_module._Take(app=app_module._AppLookup())}
     monkeypatch.setattr(app_module, "_APP_LOOKUP_SECS", 0.5)
     never = threading.Event()
     monkeypatch.setattr(focus, "focused_app", lambda: (never.wait(secs), window)[1])
     threading.Thread(target=app._apply_style, args=(4,), daemon=True).start()
     if secs == 0.0:
-        app._app_lookups[4].done.wait(2)
+        app._takes[4].app.done.wait(2)
     assert app._may_use_model(4) is allowed
     never.set()
     app.cfg.style.terminal = "technical"        # no app is raw: nothing to wait for
-    app._app_lookups = {5: app_module._AppLookup()}
+    app._takes = {5: app_module._Take(app=app_module._AppLookup())}
     assert app._may_use_model(5)
 
 

@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from test_robustness import _make_vio
 
-from voiceio.app import _Output
+from voiceio.app import _Output, _Take
 from voiceio.core.engine import Transcript
 from voiceio.spool import Spool
 from voiceio.state import DaemonState
@@ -51,7 +51,7 @@ class _Run:
 
         vio._state = DaemonState.RECORDING
         sm.recording_id = 7
-        vio._context_titles_map()[7] = "Mail"
+        vio._takes[7] = _Take(title="Mail")
         vio._last_output = _Output(0.0, 7)
         gen, rid, _ = sm.stop_recording(streaming=streaming)
         self.gen = gen
@@ -109,7 +109,6 @@ class _Run:
             vio._finish(audio, gen, rid, 2.0, speech)
         # Nothing may be left behind, whatever happened.
         assert vio._finalizing is None and not sm.cancelled and not sm.batch_generations
-        assert not vio._context_titles_map()
         assert sm.state in (DaemonState.IDLE, DaemonState.RECORDING)
         assert self.did.count("end 7") == 1
 
@@ -349,7 +348,7 @@ def test_a_failed_decode_for_a_password_field_keeps_nothing(monkeypatch, tmp_pat
         vio._typers.typer = SimpleNamespace(name="ibus",
                                             into_password_field=lambda: at == "focus")
         if at == "seen":        # while it was recorded; the focus is elsewhere now
-            vio._password_rids.add(7)
+            vio._takes[7].password = True
     r = _Run(monkeypatch, streaming, None, before=password, says="refused" if at == "refused" else "")
     r.vio._spool.finish(7)
     r.vio._spool.flush()
