@@ -82,8 +82,9 @@ def _refuse_ephemeral(bin_path: str) -> bool:
 
 
 def _quoted(path: str) -> str:
-    """`path` as one word of a systemd command line."""
-    path = path.replace("%", "%%").replace("$", "$$")
+    """The program `path` as the first word of a systemd command line, where
+    systemd leaves a "$" alone."""
+    path = path.replace("%", "%%")
     if not re.search(r"[\s\"'\\]", path):
         return path
     return '"' + path.replace("\\", "\\\\").replace('"', '\\"') + '"'
@@ -754,8 +755,10 @@ def start_service() -> bool:
         return (_launchctl("bootstrap", _gui_domain(), str(LAUNCH_AGENT_PATH))
                 or _launchctl("kickstart", _launch_agent_target()))
     _systemctl("reset-failed", SERVICE_NAME)   # a start limit hit refuses a start
-    # A window manager that starts voiceio itself may not have told systemd.
-    _systemctl("import-environment", *(v for v in _SESSION_VARS if os.environ.get(v)))
+    if not starts_at_login():
+        # A window manager that starts voiceio itself may not have told systemd.
+        # Any other session has, and an old terminal would know it less well.
+        _systemctl("import-environment", *(v for v in _SESSION_VARS if os.environ.get(v)))
     try:
         result = subprocess.run(
             ["systemctl", "--user", "start", SERVICE_NAME],

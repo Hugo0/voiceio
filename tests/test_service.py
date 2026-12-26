@@ -333,16 +333,21 @@ def test_a_failure_systemd_restarts_from_is_not_told(tmp_path, failed):
     assert ("voiceio service restart" in ran[-1]) is failed and len(ran) == 2 + failed
 
 
-def test_start_and_restart_clear_a_start_limit_hit(monkeypatch):
+@pytest.mark.parametrize("told", [True, False])
+def test_start_and_restart_clear_a_start_limit_hit(monkeypatch, told):
+    """And only a session that told systemd nothing has its variables taken
+    from this terminal: an old one has old ones."""
     import subprocess
     ran = []
+    monkeypatch.setenv("DISPLAY", ":0")
 
     def run(cmd, **kw):
-        ran.append(cmd[2])
-        return subprocess.CompletedProcess(cmd, 0)
+        if cmd[2] != "is-active":
+            ran.append(cmd[2])
+        return subprocess.CompletedProcess(cmd, 0 if told or cmd[2] != "is-active" else 3)
     monkeypatch.setattr(service.subprocess, "run", run)
     assert service.start_service() and service.restart_service()
-    assert [r for r in ran if r != "import-environment"] == ["reset-failed", "start", "reset-failed", "restart"]
+    assert ran == ["reset-failed", *([] if told else ["import-environment"]), "start", "reset-failed", "restart"]
 
 
 # ── macOS: launchd agent ─────────────────────────────────────────────────

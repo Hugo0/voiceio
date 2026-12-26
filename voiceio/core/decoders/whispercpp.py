@@ -12,6 +12,7 @@ only (whisper.cpp has no hotwords).
 from __future__ import annotations
 
 import io
+import ipaddress
 import json
 import time
 import urllib.parse
@@ -52,6 +53,14 @@ def _multipart(fields: dict[str, str], wav: bytes) -> tuple[bytes, str]:
     return b"".join(parts), f"multipart/form-data; boundary={boundary}"
 
 
+def _is_this_computer(url: str) -> bool:
+    host = urllib.parse.urlsplit(url).hostname or ""
+    try:
+        return host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:      # a name, wherever it leads
+        return False
+
+
 class WhisperCppServer:
     capabilities = Capabilities(bias=BiasMode.PROMPT)
 
@@ -60,9 +69,7 @@ class WhisperCppServer:
         self.name = f"whispercpp:{self._url}"
         self._language = language
         self._timeout = timeout
-        host = urllib.parse.urlsplit(self._url).hostname or ""
-        self.capabilities = Capabilities(bias=BiasMode.PROMPT, remote=not (
-            host in ("localhost", "::1") or host.startswith("127.")))
+        self.capabilities = Capabilities(bias=BiasMode.PROMPT, remote=not _is_this_computer(self._url))
 
     def decode(self, audio: np.ndarray, *, final: bool = False,
                bias: Bias = Bias()) -> DecodeResult:

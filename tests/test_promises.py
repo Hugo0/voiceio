@@ -19,6 +19,7 @@ def _run(monkeypatch, capsys, *argv):
 
 @pytest.mark.parametrize("url, remote", [
     ("http://127.0.0.1:8080", False), ("http://localhost:8080", False), ("http://[::1]:8080", False),
+    ("http://127.0.0.9:8080", False), ("http://127.example.com:8080", True),
     ("http://10.0.0.4:8080", True), ("https://gpu.example.org", True),
 ])
 def test_raw_words_do_not_go_to_another_computer_later(url, remote):
