@@ -286,6 +286,26 @@ def stopping_app(monkeypatch, tmp_path):
         faulthandler.unregister(signal.SIGUSR1)
 
 
+def _stuck_past_the_deadline(monkeypatch, released: threading.Event):
+    """A step that hangs, and the deadline comes just then: with a short real
+    one, a busy machine was still at an earlier step."""
+    due = []
+
+    class Deadline:
+        def __init__(self, timeout, function):
+            due.append(function)
+
+        def start(self):
+            pass
+        cancel = start
+    monkeypatch.setattr("voiceio.app.threading.Timer", Deadline)
+
+    def step():
+        threading.Thread(target=due[-1], daemon=True).start()
+        released.wait(10)
+    return step
+
+
 class TestBoundedShutdown:
     def test_a_stuck_step_is_named_and_the_process_exits(self, stopping_app, monkeypatch,
                                                          caplog):
@@ -299,13 +319,12 @@ class TestBoundedShutdown:
             exits.append(code)
             released.set()
 
-        vio.decoder.close = lambda: released.wait(10)
-        monkeypatch.setattr("voiceio.app._SHUTDOWN_TIMEOUT_SECS", 0.2)
+        vio.decoder.close = _stuck_past_the_deadline(monkeypatch, released)
         monkeypatch.setattr("voiceio.app.os._exit", exit_)
         with caplog.at_level(logging.ERROR, logger="voiceio"):
             vio.run()
         assert exits == [1]
-        assert "step 'decoder' still running after 0s" in caplog.text
+        assert "step 'decoder' still running after 10s" in caplog.text
 
     def test_a_stuck_step_still_restores_ibus_and_the_pid_file(self, stopping_app, monkeypatch,
                                                                tmp_path):
@@ -319,8 +338,7 @@ class TestBoundedShutdown:
             exits.append((code, vio._ibus.shutdown.called, (tmp_path / "pid").exists()))
             released.set()
 
-        vio.decoder.close = lambda: released.wait(10)
-        monkeypatch.setattr("voiceio.app._SHUTDOWN_TIMEOUT_SECS", 0.2)
+        vio.decoder.close = _stuck_past_the_deadline(monkeypatch, released)
         monkeypatch.setattr("voiceio.app.os._exit", exit_)
         vio.run()
         assert exits == [(1, True, False)]   # restored before the exit

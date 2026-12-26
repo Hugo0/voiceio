@@ -87,7 +87,10 @@ class Finish:
         except Exception:
             log.exception("Finishing the dictation failed")
         finally:
-            self._clean_up()
+            try:
+                self._clean_up()
+            finally:    # the session refers to this object: both would stay, audio and all
+                self.session = self.audio = None
 
     # ── What was said ───────────────────────────────────────────────────
 

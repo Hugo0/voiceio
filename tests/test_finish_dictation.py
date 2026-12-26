@@ -454,3 +454,49 @@ def test_an_untyped_draft_waits_until_the_recovery_has_more(monkeypatch, tmp_pat
     r.vio.engine.transcribe = lambda *a, **k: Transcript(again, "raw")
     _retry(r.vio)
     assert not r.vio._recovery.kept and list(r.vio._untyped.texts.values()) == [left]
+
+
+@pytest.mark.parametrize("dies", [False, True])
+def test_the_audio_is_let_go_with_the_dictation(monkeypatch, dies):
+    """Not when Python's garbage collector gets to it: it counts objects, and
+    ten minutes of audio is one."""
+    import gc
+    import weakref
+    monkeypatch.setattr("voiceio.retention.save_audio", lambda *a: None)
+    monkeypatch.setattr("voiceio.finish.log", MagicMock())  # pytest keeps the error, and its frames
+    vio, _, _ = _make_vio()
+    vio._typers.typer = SimpleNamespace(name="xdotool")
+    vio._copy_result_async = vio._play_feedback = lambda text: None
+    vio._recovery.keep = lambda rid, part: None
+    vio.engine.commit = lambda text, **kw: None
+    sm = vio._get_sm()
+    vio._state, sm.recording_id = DaemonState.RECORDING, 7
+    gen, rid, _ = sm.stop_recording(streaming=True)
+
+    class Session:      # refers to whoever finishes it, as the real one does
+        interim_text = raw_final_text = ""
+        typed_some, delivery_failed, raw, final_segments, trace = True, False, False, (), ()
+        final_latency = {"decode": 1.0}
+
+        def set_final_context(self, make):
+            self.make = make
+
+        def set_is_current(self, ask, lock):
+            self.ask, self.lock = ask, lock
+
+        def stop(self, audio, speech):
+            self.audio = audio
+            if dies:
+                raise RuntimeError("decoder died")
+            return "hello"
+    audio, session = np.ones(SR, np.float32), Session()
+    vio._finalizing = session
+    alive = weakref.ref(audio), weakref.ref(session)
+    gc.collect()
+    gc.disable()
+    try:
+        vio._finish(audio, gen, rid, 1.0, None, session)
+        del audio, session
+        assert [ref() is None for ref in alive] == [True, True]
+    finally:
+        gc.enable()
