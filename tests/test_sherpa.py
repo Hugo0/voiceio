@@ -413,6 +413,7 @@ def _tarball() -> bytes:
     with tarfile.open(fileobj=buf, mode="w:bz2") as tar:
         for name, data in (("encoder.int8.onnx", b"e"), ("decoder.int8.onnx", b"d"),
                            ("joiner.int8.onnx", b"j"), ("tokens.txt", TOKENS.encode()),
+                           ("encoder.int8.weights", b"w"),
                            ("test_wavs/0.wav", b"w")):
             info = tarfile.TarInfo(f"sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/{name}")
             info.size = len(data)
@@ -450,6 +451,7 @@ def test_download_verifies_and_unpacks_without_sample_wavs(monkeypatch, tmp_path
     path = fetch.download("pk-test", progress=lambda d, t: seen.append((d, t)))
     assert path == tmp_path / "pk-test" and fetch.is_downloaded("pk-test")
     assert not (path / "test_wavs").exists()
+    assert (path / "encoder.int8.weights").is_file()     # the encoder is nothing without it
     assert seen[-1] == (len(body), len(body))
     assert sorted(p.name for p in tmp_path.iterdir()) == ["pk-test"]   # no leftovers
 

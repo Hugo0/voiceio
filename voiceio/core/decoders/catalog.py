@@ -101,7 +101,11 @@ CATALOG: tuple[ModelInfo, ...] = (
               sha256=("6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714",
                       # 2026-12-24: the same weights but for float rounding (1e-7).
                       "a9f4d77966a4e739464084347424dbaf284f905534cf9864b76bdeb684de4bcc",
-                      "157c157bc51155e03e37d2466522a3a737dd9c72bb25f36eb18912964161e1ad"),
+                      "157c157bc51155e03e37d2466522a3a737dd9c72bb25f36eb18912964161e1ad",
+                      # 2026-12-25: the encoder's weights in a file of their own, which
+                      # takes less memory (k2-fsa/sherpa-onnx#4558). Same graph, weights
+                      # but for float rounding, same text on upstream's samples.
+                      "32138e576b4f074155bb3c51f3a7c242c741948b5fce2c6e670cfbf43ccd4775"),
               size_mb=482,
               hub=HubFiles(
                   "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
@@ -126,7 +130,9 @@ CATALOG: tuple[ModelInfo, ...] = (
                       # 2026-12-24: the same weights but for float rounding (1e-7).
                       "daf34ca320386195087cf4a8fe1080b50cc3da2a5648a6a06291f69be5ca18e8",
                       "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9",
-                      "5793d0fd397c5778d2cf2126994d58e9d56b1be7c04d13c7a15bb1b4eafb16bf"),
+                      "5793d0fd397c5778d2cf2126994d58e9d56b1be7c04d13c7a15bb1b4eafb16bf",
+                      # 2026-12-25: as for v2, the weights in their own file.
+                      "45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d"),
               size_mb=488,
               hub=HubFiles(
                   "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
@@ -148,9 +154,11 @@ CATALOG: tuple[ModelInfo, ...] = (
               notes="the default for the 24 European languages besides English: Parakeet v3 trained "
                     "further by Moondream, fewer mistakes at the same speed; v2 stays the English default",
               url=f"{_SHERPA_RELEASES}/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8.tar.bz2",
-              # Only the archive of 2026-12-24: the one before it has the
-              # encoder that drops words (k2-fsa/sherpa-onnx#4595).
-              sha256="146a05bee1b4469581783aa27b6d24e0c6fe3da95c7771bb869d84f3328a743d",
+              # Not the archive before 2026-12-24: it has the encoder that drops
+              # words (k2-fsa/sherpa-onnx#4595).
+              sha256=("146a05bee1b4469581783aa27b6d24e0c6fe3da95c7771bb869d84f3328a743d",
+                      # 2026-12-25: as for v2, the weights in their own file.
+                      "daf0c8a415d98707b4d0815387d9fce02449725710f7447062578a5dd823d50b"),
               size_mb=488,
               hub=HubFiles(
                   "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8",
