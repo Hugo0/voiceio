@@ -16,8 +16,11 @@ from __future__ import annotations
 import logging
 import os
 import re
+import unicodedata
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from voiceio import addresses
 
 if TYPE_CHECKING:
     from voiceio.config import ModelConfig
@@ -332,6 +335,35 @@ def _same_stem(word: str, term: str) -> bool:
     return len(os.path.commonprefix((word, term))) >= max(len(word), len(term)) - _ENDING
 
 
+# "unpublish" is no misspelling of "publish", but its opposite.
+_TURNS_ROUND = frozenset({"un", "de", "re", "in", "im", "ir", "il", "a", "s"})
+# Endings of ordinary words, where names keep their form: "teletrabaja" with
+# "teletrabajo" in the list. German nouns are capitalized like names, so there
+# only what a name rarely ends in by mistake ("Hoffman" is "Hoffmann").
+_WORD_ENDINGS = {
+    **dict.fromkeys(("fr", "es", "it", "pt"), frozenset(
+        ["", *"aeiosn", "as", "es", "os", "is", "an", "en", "le", "er", "ez", "ei", "am", "em", "ou"])),
+    **dict.fromkeys(("de", "nl"), frozenset({"", "e", "en", "er", "es", "em"})),
+}
+
+
+def _bare(word: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", word) if not unicodedata.combining(c))
+
+
+def _another_word(low: str, term: str, language: str) -> bool:
+    """Is `low` a word of its own beside `term`: its opposite or another form?"""
+    longer, shorter = sorted((low, term.lower()), key=len, reverse=True)
+    if longer.endswith(shorter) and longer.removesuffix(shorter) in _TURNS_ROUND:
+        return True
+    endings = _WORD_ENDINGS.get(language)
+    if endings is None or (language != "de" and term != term.lower()):
+        return False
+    a, b = _bare(low), _bare(term.lower())
+    stem = len(os.path.commonprefix((a, b)))
+    return a[stem:] in endings and b[stem:] in endings and (a != b or low[-1] != term[-1])
+
+
 class NearMisses:
     """Non-words one letter off a listed term (two from 7 letters on), spelled
     as listed: "Quilhaven" → "Quillhaven".
@@ -366,17 +398,25 @@ class NearMisses:
                 continue
             if self._inflects and d and _same_stem(low, term.lower()):
                 return None
+            if d and _another_word(low, term, self._language):
+                return None
             best, found = d, term if d < best else None     # None: a tie
         return found
 
     def apply(self, text: str) -> str:
         seen = {} if self._seen is None else self._seen
+        where = addresses.spans(text)
 
         def spell(m: re.Match) -> str:
             word = m.group()
-            if len(word) < _MIN_LETTERS:
+            if len(word) < _MIN_LETTERS or addresses.inside(where, *m.span()):
                 return word
             if word not in seen:
                 seen[word] = self._listed(word)
-            return seen[word] or word
+            right = seen[word]
+            # "Call Alysson, not Allison": two people.
+            around = [*text[:m.start()].split()[-3:], *text[m.end():].split()[:3]]
+            if right and right.lower() in (w.strip(".,;:!?\"'“”()").lower() for w in around):
+                return word
+            return right or word
         return _WORD.sub(spell, text)

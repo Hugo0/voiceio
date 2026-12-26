@@ -7,7 +7,7 @@ import re
 import threading
 from pathlib import Path
 
-from voiceio import config
+from voiceio import addresses, config
 from voiceio.config import CORRECTIONS_PATH, FLAGGED_PATH
 
 log = logging.getLogger(__name__)
@@ -99,7 +99,11 @@ class CorrectionDict:
             regex = self._regex
             corrections = dict(self._corrections)
 
+        where = addresses.spans(text)
+
         def _replace(m: re.Match) -> str:
+            if addresses.inside(where, *m.span()) or _in_a_contraction(text, *m.span()):
+                return m.group(0)
             entry = corrections.get(re.sub(r"\s+", " ", m.group(0)).lower())
             return entry[1] if entry else m.group(0)
 
@@ -147,17 +151,31 @@ class CorrectionDict:
             return
         # Sort by key length descending so longer matches win
         keys = sorted(self._corrections.keys(), key=len, reverse=True)
-        # Escape each key and replace spaces with \s+ for multi-word matching
+        # Escape each key and let any spaces, but no line break, part its words
         patterns = []
         for key in keys:
             words = key.split()
             if len(words) > 1:
-                pattern = r"\s+".join(re.escape(w) for w in words)
+                pattern = r"[^\S\n]+".join(re.escape(w) for w in words)
             else:
                 pattern = re.escape(key)
             patterns.append(pattern)
         combined = "|".join(patterns)
         self._regex = re.compile(rf"\b(?:{combined})\b", re.IGNORECASE)
+
+
+# "Juan's", "d'Hugo": the name is a word of its own there. "don't" and
+# "aujourd'hui" are one word.
+_AFTER_A_WORD = re.compile(r"['’](?!(?:s|ll|d|re|ve)\b)\w", re.I)
+_BEFORE_A_WORD = re.compile(r"(?:^|[^\w'’])(\w+)['’]$")
+_ELIDED = frozenset("l d j m t s n c qu lorsqu puisqu jusqu un all dell dall nell sull".split())
+
+
+def _in_a_contraction(text: str, start: int, end: int) -> bool:
+    if _AFTER_A_WORD.match(text, end):
+        return True
+    before = _BEFORE_A_WORD.search(text[max(0, start - 20):start])
+    return bool(before) and before[1].lower() not in _ELIDED
 
 
 # What makes a correction rule worth a second look. Rules mined by the old
