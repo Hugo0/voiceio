@@ -83,15 +83,14 @@ class HotkeyConfig:
 
 @dataclass
 class ModelConfig:
-    # "auto" (or unset) is the default decoder: Parakeet when the installed
-    # sherpa-onnx can bias it (catalog.default_model), else "small"; resolved
-    # on construction. Set it and that choice always wins — a `voiceio learn`
+    # "auto" (or unset) is the default decoder for the language
+    # (catalog.default_model), chosen on construction and by choose(). Set it and that choice always wins — a `voiceio learn`
     # fine-tune too.
     name: str = "auto"
     language: str = "en"
     device: str = "auto"
     compute_type: str = "int8"
-    # CTranslate2 threads per decode. 0 = auto (half the logical cores, 4-8);
+    # CTranslate2 threads per decode. 0 = auto (see auto_cpu_threads);
     # the library default is a fixed 4, leaving most of a modern CPU idle.
     cpu_threads: int = 0
     # 2 = a second model process for interim previews, so pressing stop never

@@ -1,11 +1,11 @@
 # Phone dictation (`voiceio.server`)
 
-`python -m voiceio.server` (`[server]` extra) exposes `POST /transcribe`, `WS /ws/transcribe`, `WS /ws/conversation` and `POST /tts` on `127.0.0.1` by default. Behind a VPN/reverse proxy, set `VOICE_TOKEN` and `VOICE_ALLOWED_ORIGINS` (`VOICE_MODEL`, `VOICE_LANES`, `VOICE_HOST`, `VOICE_PORT` override config).
+`python -m voiceio.server` (`[server]` extra) (with `ffmpeg` on the PATH) exposes `POST /transcribe`, `WS /ws/transcribe`, `WS /ws/conversation` and `POST /tts` on `127.0.0.1` by default. Behind a VPN/reverse proxy, set `VOICE_TOKEN` and `VOICE_ALLOWED_ORIGINS` (`VOICE_MODEL`, `VOICE_LANES`, `VOICE_HOST`, `VOICE_PORT` override config). It starts from the `config.toml` of the account it runs under: with `[data] retain_audio = true` there, what phones say is kept too.
 
 Sync personalization and recordings with your desktop:
 
 ```bash
-scripts/sync_personalization.sh myserver [--model]   # push vocab, corrections, fine-tune
+scripts/sync_personalization.sh myserver [--model]   # push vocab, corrections; the fine-tune needs a restart
 scripts/pull_phone_dictation.sh myserver             # pull retained WAVs -> voiceio learn import
 ```
 
@@ -32,7 +32,7 @@ You may send, at any time:
 
 - `config` counts from the next turn. `end_of_turn` is how many seconds of silence end a turn that sounds `finished`, `unclear` or `trailing` ("Check the tests and"). `finished` and `unclear` take 0.4 to 2, `trailing` 0.4 to 5; one you leave out gets the value above.
 - `language` (default: the server's) is for that judgement and nothing else: the model's language is the server's. It works for `en` and `es`; any other language is always `unclear`.
-- `end_turn` ends the current turn now. `discard` drops it, without an `end_of_turn` or a `final`; right after `end_of_turn` it drops that turn's `final`, unless it is already on its way. Without a turn, `end_turn` is answered by `dropped` (nothing was heard) and `discard` does nothing.
+- `end_turn` ends the current turn now. `discard` drops it, without an `end_of_turn` or a `final`; right after `end_of_turn` it drops that turn's `final`, unless it is already on its way. Without a turn, and with no `final` on its way, `end_turn` is answered by `dropped` (nothing was heard) and `discard` does nothing.
 
 You get:
 
@@ -68,7 +68,7 @@ Measure it with `scripts/bench/turn_end.py`. If your users pause a lot, raise `f
 
 ## Speech (`POST /tts`)
 
-`{"text":"...","voice":"...","speed":1.0}` answers with a WAV file. With `"stream":true` it answers with raw signed 16-bit little-endian mono samples as they are made, at the rate in the `X-TTS-Sample-Rate` header. They come a sentence at a time, with Pocket in smaller pieces. Close the request and synthesis stops. With `VOICE_TOKEN` or `VOICE_SHARED=1` set, `voice` can't name a file; `VOICE_TTS_VOICE` still can. If synthesis fails halfway, the connection breaks off instead of ending normally.
+`{"text":"...","voice":"...","speed":1.0}` answers with a WAV file (503 without a speech engine: install the `[tts]` extra or espeak-ng). With Piper, `VOICE_TTS_MODEL` picks the voice, not `voice`. With `"stream":true` it answers with raw signed 16-bit little-endian mono samples as they are made, at the rate in the `X-TTS-Sample-Rate` header. They come a sentence at a time, with Pocket in smaller pieces. Close the request and synthesis stops. With `VOICE_TOKEN` or `VOICE_SHARED=1` set, `voice` can't name a file; `VOICE_TTS_VOICE` still can. If synthesis fails halfway, the connection breaks off instead of ending normally.
 
 ## One server for several people
 

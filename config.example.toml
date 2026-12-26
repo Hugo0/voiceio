@@ -15,18 +15,18 @@ cancel_key = ""               # e.g. "escape": abandon the dictation (evdev/pynp
                               # gets the key too). Or bind `voiceio cancel`
 
 [model]
-name = "auto"                 # auto = parakeet-tdt-0.6b-v2 where the installed sherpa-onnx
-                              # can bias it (sherpa-onnx 2.0.2+: the `sherpa` extra), else small. Or a
+name = "auto"                 # auto = Cohere Transcribe with the `cohere` extra (14 languages, "auto"),
+                              # else Parakeet with the `sherpa` extra (25 European languages), else small. Or a
                               # Whisper size (small, medium, large-v3-turbo…), a path to a
                               # CTranslate2 model (`voiceio learn` fine-tunes), or
                               # sherpa:<dir> / whispercpp:<url> — see `voiceio models`
-language = "en"               # ISO 639-1 code, or "auto"
+language = "en"               # a language code (en, es, de…), or "auto"
 device = "auto"               # auto | cpu | cuda
 compute_type = "int8"         # int8 (fast) | float16 (GPU) | float32
 cpu_threads = 0               # 0 = auto: Whisper half your logical cores split over its lanes
-                              # (2–4 each); Parakeet half your logical cores, 2–6
+                              # (2–4 each); Parakeet half your logical cores, 2–6; Cohere up to 8
 decode_lanes = 2              # Whisper: 2 = separate preview process, so stopping never waits
-                              # on it (Parakeet decodes in parallel in one process anyway)
+                              # on it, if there is memory for two (Parakeet decodes in parallel in one process anyway)
 decoding = ""                 # sherpa-onnx only: "" = modified_beam_search when the installed
                               # sherpa-onnx has the NeMo TDT fix (needed for hotwords), else
                               # greedy_search
@@ -38,7 +38,7 @@ screen_vocabulary = true      # bias each dictation toward rare names on screen:
                               # session names (your terminal tabs; the visible pane too when
                               # only one tmux client is attached)
 beam_size = 5                 # Whisper: passes you keep; 1 = greedy, a faster stop
-protect_languages = []        # other languages you dictate in: corrections must not rewrite their words
+protect_languages = []        # other languages you dictate in: warn about corrections that rewrite their words
 
 [audio]
 sample_rate = 16000           # fixed: voiceio always records at 16 kHz
@@ -48,7 +48,7 @@ silence_threshold = 0.01      # RMS floor for the simple VAD
 silence_duration = 0.6        # pause that triggers a preview update
 auto_stop_silence_secs = 5.0  # stop after this much silence once you've spoken
 auto_stop_no_speech_secs = 20.0  # stop if the mic gives no sound at all (with room noise
-                              # but no words: after 2 minutes); 0 = never
+                              # but no words: after 2 minutes, with streaming); 0 = never
 max_recording_secs = 1800     # a recording this long stops and is transcribed, with a
                               # notification (a hotkey left on); 0 = no limit
 vad_backend = "silero"        # silero | rms
@@ -56,7 +56,7 @@ vad_threshold = 0.5
 pause_media = false           # pause playing music/videos while recording
 duck_volume = 1.0             # lower other sound to this fraction while recording; 1.0 = off
 keep_warm = "auto"            # mic + chime open while idle: always | auto (on AC; on battery
-                              # until warm_minutes after the last dictation) | never
+                              # until warm_minutes after the last dictation) | never (closes after 3 s)
 warm_minutes = 5.0            # auto, on battery: close this long after the last dictation
 auto_gain = true              # mic volume follows you: down after clipping, up after 3 very quiet takes
 input_latency_ms = 0          # how late your audio arrives (Bluetooth ~200-500, remote desktop/KVM
@@ -68,15 +68,16 @@ method = "auto"               # auto | ibus | ydotool | wtype | xdotool | clipbo
 streaming = true              # show text while you speak
 punctuation_cleanup = true    # capitalization and spacing
 number_conversion = true      # "twenty five" → "25"
-vocabulary_spelling = true    # a non-word one or two letters off a vocabulary.txt term becomes that term
+vocabulary_spelling = true    # a non-word one letter off a vocabulary.txt term (two in long words) becomes that term
 remove_disfluencies = true    # drop "um", "uh" and duplicated sentences
 voice_input_prefix = ""       # e.g. "[voice]" to mark dictated text
 streaming_freeze_secs = 8.0   # finalize long dictations in chunks; 0 = all at stop
 continue_sentence = false     # in the middle of a sentence: add the missing space, no capital (IBus only)
-copy_to_clipboard = "final"   # off | final | live
+copy_to_clipboard = "final"   # off | final | live. Off: only where typing needs the clipboard (pasting; IBus, as a backup)
 paste_keys = "ctrl+v"         # Linux paste chord (clipboard typer, IBus in terminals): or ctrl+shift+v, shift+insert
 terminal_paste_keys = "ctrl+shift+v"  # instead of ctrl+v while a terminal has focus
-                              # (Hyprland, sway, niri, X11; not GNOME/KDE Wayland). "" = off
+                              # (Hyprland, sway, niri, X11; not GNOME/KDE Wayland; only while
+                              # paste_keys is ctrl+v). "" = off
 restore_clipboard = true      # clipboard typer: give back your clipboard text after pasting
                               # (only with copy_to_clipboard = "off"; text only, not images)
 
@@ -84,7 +85,7 @@ restore_clipboard = true      # clipboard typer: give back your clipboard text a
 level = "tidy"                # raw: the words as recognised (only your corrections and voice commands apply)
                               # tidy: drops um and uh, fixes spacing, capitals and numbers
                               # clean: also drops repeated words and what you took back ("at 3, no wait, 4").
-                              #   Only ever deletes; rules for English, more with a model
+                              #   This step only deletes words; rules for English, more with a model
                               # polish: also mends grammar and run-on sentences, with the model you set
                               #   up in [postcorrect] or [llm]; without one, the same as clean
                               # With clean and polish, typers other than IBus type once, when you stop
@@ -94,9 +95,9 @@ level = "tidy"                # raw: the words as recognised (only your correcti
 [style]                       # write text the way the focused app wants it. `voiceio style` shows what it sees
 enabled = false               # `voiceio style on` or `off`: from the next dictation
                               # Each kind of app has a style, and may have a polish level: "casual clean"
-                              # ("raw" also keeps the text from any model)
+                              # ("raw" also keeps the text from any text model)
                               #   casual: a one-sentence message ends without its full stop
-                              #   lowercase: the same, and no capitals at all
+                              #   lowercase: the same, and no capitals (but those of your corrections)
                               #   formal: as neutral; a model at the level polish writes full sentences
                               #   technical: straight quotes, no full stop after one sentence, `git push` without a capital
                               #   neutral: as without [style]. So does any app that is not known
@@ -128,7 +129,7 @@ show_text = false             # also show the words heard so far; off: just "Lis
 log_level = "INFO"
 
 [tts]
-enabled = true                # read selected text aloud (auto: once an engine is installed)
+enabled = true                # read selected text aloud, or without a selection the copied text (once an engine is installed)
 engine = "auto"               # auto | pocket | piper | supertonic | espeak | edge-tts (cloud) | openai | qwen3-mlx | zonos3-mlx (both Apple Silicon)
 hotkey = "ctrl+alt+s"
 voice = ""                    # pocket: built-in name ("alba") or local ref .wav/.safetensors; qwen3-mlx: a recording (.wav + .txt with its words) or a description; zonos3-mlx: built-in name ("savannah") or a recording
@@ -146,7 +147,8 @@ auto_fallback = true          # switch backends when one breaks
 retain_audio = false
 max_audio_mb = 4096
 min_free_gb = 5.0
-capture_context = false        # note the focused app's title per utterance
+capture_context = false        # keep the focused window's title with each dictation (history), and give
+                              # it to the model that edits your text, if you set one up
 capture_intermediates = false  # every interim pass's text + timings, for debugging
 
 [history]
@@ -163,7 +165,7 @@ model = "google/gemini-2.5-flash-lite"
 timeout_secs = 3.0            # past this the original text is kept
 min_words = 4
 mode = "auto"                 # "auto" (clean if remove_disfluencies else fix) | "fix" | "clean" | "ramble"
-prompt = ""                   # inline custom system prompt (overrides mode)
+prompt = ""                   # your own system prompt (overrides mode; the polish levels clean and polish bring their own)
 prompt_file = ""              # path to prompt file, e.g. "~/.config/voiceio/prompt.txt" (live-reloaded)
 
 [cloud]
@@ -187,14 +189,14 @@ prompt_file = ""              # path to prompt file (live-reloaded; overrides pr
 
 [learn]
 on_promote = ""               # run after every model switch, model in $VOICEIO_MODEL (see scripts/push_model.sh)
-at = "03:30"                  # when nightly learning runs (voiceio learn schedule on --at)
+at = "03:30"                  # about when learning runs (up to 15 min later; missed runs are made up)
 every = "week"                # "week" (Sundays) or "day"
 away_minutes = 10.0           # work only after this long with no input (or a locked screen); stops when you're back
 max_load = 0.25               # only start when 1-min load per CPU is at most this, on mains power...
 wait_hours = 3.0              # ...waiting up to this long each time, else try again next time
 threads = 0                   # CPU threads for labeling and training; 0 = half the logical CPUs
 base = "small"                # model to fine-tune: Whisper size (e.g. "medium.en") or HF checkpoint;
-                              # while Parakeet dictates, maintain retrains that Parakeet instead
+                              # while Parakeet or Cohere dictates, maintain retrains that one instead
 teacher = ""                  # model that labels new clips; empty = large-v3-turbo
 epochs = 4                    # training epochs per run
 min_new = 50                  # new labeled clips needed before retraining

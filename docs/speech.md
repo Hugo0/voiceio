@@ -23,7 +23,7 @@ voiceio service restart   # a running voiceio keeps the old voice until then
 | `zonos3-mlx` | ZONOS3-Mini | Apache-2.0 | a built-in name, or a recording | yes |
 | `qwen3-mlx` | Qwen3-TTS 1.7B | Apache-2.0 | a description, or a recording with its exact words | no: describe the pace |
 
-Both work offline once the model is downloaded, and voiceio ships no weights.
+Both work offline once the model is downloaded, and voiceio ships no voices.
 
 ## What we learned narrating a video with it
 

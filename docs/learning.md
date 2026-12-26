@@ -2,7 +2,7 @@
 
 Three layers for fixing proper nouns and jargon:
 
-1. **Vocabulary** (`~/.config/voiceio/vocabulary.txt`, `voiceio vocab`): passed as hotwords (unbounded on Cohere/Parakeet; ~35-term token cap on Whisper). What still comes out one or two letters off a listed term, and is no word of the language, is then written as listed ("Quilhaven" → "Quillhaven"; `[output] vocabulary_spelling`, off when the language is `auto`).
+1. **Vocabulary** (`~/.config/voiceio/vocabulary.txt`, `voiceio vocab`): passed as hotwords (Cohere and Parakeet: any number, of terms with a capital letter; Whisper: about 35, those you use most). What still comes out one letter off a listed term (two in words of seven letters or more), and is no word of the language, is then written as listed ("Quilhaven" → "Quillhaven"; `[output] vocabulary_spelling`, off when the language is `auto`).
 2. **Corrections** (`voiceio corrections add WRONG RIGHT`, `voiceio vocab suggest`, `voiceio corrections audit`). The way to get a term that is not said as it is written: `voiceio corrections add "cube control" kubectl`.
 3. **Fine-tuning** (`voiceio learn`): trains a personal LoRA on your retained audio and tells you when it does at least as well as your current model on held-out clips; you promote it with one command, or automatically with `--auto-promote`, which switches only when the new model clearly wins on at least 30 test clips. After a `rollback` it asks again.
 
@@ -12,9 +12,10 @@ voiceio learn label                       # teacher model (large-v3-turbo) trans
 voiceio learn review [--test|--web]       # verify/fix disputed words
 voiceio learn augment                     # synthetic TTS examples of rare terms
 voiceio learn build                       # freeze versioned train/dev/test dataset
-voiceio learn eval [--streaming|--pipeline]
 voiceio learn train --base cohere-transcribe-2.0-nano   # add --colab or --remote to train elsewhere
+voiceio learn eval [--streaming|--pipeline]   # your current model; --model PATH for the new one
 voiceio learn promote <run>               # voiceio learn rollback undoes it
+voiceio service restart                   # after either: the new model is loaded at the start
 voiceio learn maintain                    # label new clips, retrain once >= min_new (50)
 voiceio learn schedule on [--at 02:00 --every day] [--auto-promote]
 voiceio learn stop | status | report [--json]
@@ -25,8 +26,8 @@ voiceio learn tts                         # export clean clips for personal TTS 
 
 - Runs only when idle (`[learn] away_minutes = 10` or locked screen), on mains power, and low CPU load (`max_load = 0.25`). Stops within ~2 s when you're back, start dictating or unplug. Labels and Whisper training carry on where they were; Cohere and Parakeet training starts over, and voiceio gives up and tells you after 5 tries.
 - Needs room: it doesn't start when training would leave less than `[data] min_free_gb` (5 GB) free. Afterwards it deletes its working copies and keeps its last 3 models, plus every model you have used.
-- Your recordings are only ever deleted by the size limit you set (`max_audio_mb`), oldest first, not because the disk is full. To delete them all: `rm -r ~/.local/state/voiceio/recordings`; to stop keeping new ones: `voiceio config set data.retain_audio false`.
+- Your recordings are only ever deleted by the size limit you set (`max_audio_mb`), oldest first, not because the disk is full. To delete them all: `rm -r ~/.local/state/voiceio/recordings`; to stop keeping new ones, from the next dictation: `voiceio config set data.retain_audio false`. Datasets and exports made from them are in `~/.local/share/voiceio/learn/`.
 - Linux runs in an idle-priority systemd cgroup (`CPUSchedulingPolicy=idle`, `MemoryHigh=25%`); macOS uses `org.voiceio.learn` launchd at nice 19 + `caffeinate -i`.
 - Logs: `journalctl --user -u voiceio-learn` (macOS: `~/.local/state/voiceio/learn.log`).
 - `voiceio learn report` emits counts/WER only — never transcripts, vocabulary, or paths.
-- Sync promoted models to a phone server with `[learn] on_promote = "scripts/push_model.sh HOST"`.
+- Sync promoted models to a phone server with `[learn] on_promote = "/path/to/voiceio/scripts/push_model.sh HOST"` (the full path; the script is in the source checkout), then point the server at the model and restart it.
