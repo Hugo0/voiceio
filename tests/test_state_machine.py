@@ -15,6 +15,7 @@ from voiceio.config import AudioConfig, Config
 from voiceio.ibus.session import IBusSession
 from voiceio.platform import Platform
 from voiceio.recorder import AudioRecorder
+from voiceio.recovery import Recovery
 from voiceio.state import (
     ALLOWED_TRANSITIONS,
     DaemonEvent,
@@ -187,6 +188,7 @@ def _make_vio(streaming: bool = True):
     vio._spool = MagicMock()
     vio._spool.over_cap.return_value = []
     vio.engine = MagicMock()
+    vio._recovery = Recovery(vio._spool, vio.engine, vio._untyped, cfg, 16000)
     vio._play_feedback = MagicMock()
     return vio
 

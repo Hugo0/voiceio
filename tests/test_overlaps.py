@@ -209,7 +209,7 @@ def test_words_that_were_not_typed_keep_their_recording(monkeypatch):
 
     def before(vio):
         vio._away = MagicMock(side_effect=OSError)
-        vio._keep_failed = lambda rid, part: kept.append(rid)
+        vio._recovery.keep = lambda rid, part: kept.append(rid)
     r = _Run(monkeypatch, False, before=before)
     assert kept == [7] and "typed" not in r.did
 
@@ -219,7 +219,7 @@ def test_an_old_refusal_does_not_delete_a_new_recording(monkeypatch, streaming):
 
     def before(vio):
         vio._typers.typer.refused = True        # of the last text, by a password field
-        vio._keep_failed = lambda rid, part: kept.append(rid)
+        vio._recovery.keep = lambda rid, part: kept.append(rid)
         vio._discard_cancelled_audio = lambda extra: pytest.fail("deleted")
     _Run(monkeypatch, streaming, None, before=before)
     assert kept == [7]

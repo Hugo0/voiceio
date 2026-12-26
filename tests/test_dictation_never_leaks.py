@@ -83,7 +83,7 @@ def test_recovered_dictation(watch, tmp_path):
     vio.engine.transcribe.return_value = _result()
     with patch("voiceio.spool.orphans", return_value=_orphan(tmp_path)), \
             patch("voiceio.history.append") as saved:
-        vio._recover_orphans()
+        vio._recovery.orphans()
     assert saved.call_args.args[0] == TEXT        # the words are in history
     watch.assert_clean(spawned="4 words", logged="recovered")
 
@@ -98,7 +98,7 @@ def test_with_history_off_the_recovered_words_can_still_be_pasted(watch, tmp_pat
     vio._typers.type_with_fallback = typed.append
     with patch("voiceio.spool.orphans", return_value=_orphan(tmp_path)), \
             patch("voiceio.history.last_text", return_value=None):
-        vio._recover_orphans()
+        vio._recovery.orphans()
         vio.paste_last()
         jobs.pop()()
     assert typed == [TEXT]
@@ -132,7 +132,7 @@ def test_recovery_that_cannot_decode(watch, tmp_path):
     vio = _make_vio()
     vio.engine.transcribe.side_effect = ValueError(TEXT)
     with patch("voiceio.spool.orphans", return_value=_orphan(tmp_path)):
-        vio._recover_orphans()
+        vio._recovery.orphans()
     watch.assert_clean(logged="ValueError")
 
 

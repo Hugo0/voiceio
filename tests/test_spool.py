@@ -6,6 +6,8 @@ from types import SimpleNamespace
 import numpy as np
 
 from voiceio import spool
+from voiceio.recovery import Recovery
+from voiceio.untyped import Untyped
 
 
 def _wait(s):
@@ -76,7 +78,7 @@ def test_recorder_taps_every_chunk_of_a_recording():
 
 def test_daemon_recovers_an_orphan_into_history(tmp_path, monkeypatch):
     from unittest.mock import MagicMock
-    from voiceio import app, feedback, history
+    from voiceio import feedback, history
     orphan = tmp_path / "recording-999999-1-16000.f32"
     orphan.write_bytes(np.zeros(32000, np.float32).tobytes())
     monkeypatch.setattr(spool, "spool_dir", lambda: tmp_path)
@@ -84,14 +86,11 @@ def test_daemon_recovers_an_orphan_into_history(tmp_path, monkeypatch):
     saved, told = [], []
     monkeypatch.setattr(history, "append", lambda text, **kw: saved.append((text, kw)))
     monkeypatch.setattr(feedback, "notify", lambda title, body, urgent=False: told.append(body))
-    vio = app.VoiceIO.__new__(app.VoiceIO)
-    vio.recorder = SimpleNamespace(sample_rate=16000)
-    vio.engine = MagicMock()
-    vio.engine.transcribe.return_value = SimpleNamespace(text="the words that were cut off", raw="r")
-    vio.cfg = SimpleNamespace(history=None)
-    vio._spool = spool.Spool(tmp_path)
-    vio._hotkey_lock = threading.Lock()
-    vio._recover_orphans()
+    engine = MagicMock()
+    engine.transcribe.return_value = SimpleNamespace(text="the words that were cut off", raw="r")
+    untyped = Untyped()
+    Recovery(spool.Spool(tmp_path), engine, untyped, SimpleNamespace(history=None), 16000).orphans()
+    assert untyped.waiting()[0] == "the words that were cut off"
     assert saved[0][0] == "the words that were cut off"
     assert saved[0][1]["extra"] == {"recovered": True}
     assert "paste-last" in told[0]

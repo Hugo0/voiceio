@@ -30,7 +30,7 @@ def started(monkeypatch, tmp_path):
         for part in ("_typers", "_ibus", "_watchdog", "_idle_audio", "_quiet"):
             setattr(vio, part, MagicMock())
         vio.cfg.tray.enabled = vio.cfg.bubble.enabled = False
-        vio._recover_orphans = lambda: None
+        vio._recovery.orphans = lambda: None
         vio._shutdown.set()
         vio.run()
         return list(told), vio._idle_audio.start.call_args.kwargs["hold_secs"]

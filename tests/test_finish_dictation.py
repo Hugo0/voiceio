@@ -212,7 +212,7 @@ def _spooled(monkeypatch, tmp_path, streaming, *args, **kw):
     monkeypatch.setattr("voiceio.feedback.notify", lambda title, body, **k: told.append(title + body))
 
     def spool_it(vio):
-        vio._spool = Spool(tmp_path)
+        vio._spool = vio._recovery.files = Spool(tmp_path)
         vio._spool.begin(7, SR, prebuffer=np.ones(2 * SR, np.float32))
     return _Run(monkeypatch, streaming, *args, before=spool_it, **kw), told
 
@@ -224,26 +224,26 @@ def test_a_failing_decode_ends_the_dictation_keeps_the_recording_and_says_so(mon
     r.vio._spool.finish(7)              # the end of the dictation deletes it no more
     r.vio._spool.flush()
     (path,) = tmp_path.glob("*.f32")
-    assert r.vio._kept == [path]
+    assert r.vio._recovery.kept == [path]
     assert len(told) == 1 and "tries again" in told[0]
 
     def cancel_then_fail(vio):
         vio.cancel()
     r, told = _spooled(monkeypatch, tmp_path / "2", streaming, None, during=cancel_then_fail)
-    assert not r.kept and "discard a.wav" in r.did and not r.vio._kept and not told
+    assert not r.kept and "discard a.wav" in r.did and not r.vio._recovery.kept and not told
 
 
 def test_a_failed_decode_whose_recording_is_gone_says_that(monkeypatch):
     told = []
     monkeypatch.setattr("voiceio.feedback.notify", lambda title, body, **k: told.append(body))
     r = _Run(monkeypatch, False, None)      # no runtime folder: nothing was spooled
-    assert not r.vio._kept and told == ["The recording could not be kept. Please say it again."]
+    assert not r.vio._recovery.kept and told == ["The recording could not be kept. Please say it again."]
 
 
 def test_a_draft_typed_for_a_failed_decode_is_kept_as_partial(monkeypatch, tmp_path):
     r, told = _spooled(monkeypatch, tmp_path, True, "hello", decode_failed=True)
     assert r.kept[0]["extra"]["partial"] is True
-    assert "chime" not in r.did and len(told) == 1 and len(r.vio._kept) == 1
+    assert "chime" not in r.did and len(told) == 1 and len(r.vio._recovery.kept) == 1
     assert "partial" not in _Run(monkeypatch, True).kept[0]["extra"]
 
 
@@ -255,12 +255,12 @@ def test_a_kept_recording_is_decoded_once_more_when_the_decoder_is_back(
     monkeypatch.setattr("voiceio.history.append", lambda t, **k: history.append((t, k["extra"])))
     result = Transcript(again, "raw") if again is not None else RuntimeError("still broken")
     vio.engine.transcribe = MagicMock(side_effect=[result])
-    (path,) = vio._kept
+    (path,) = vio._recovery.kept
     vio._watchdog._typers = MagicMock()
     vio.decoder.healthy.return_value = False
     vio.decoder.recover.side_effect = [RuntimeError("no worker"), None]
     vio._watchdog.check()
-    assert vio._kept and vio._state is DaemonState.ERROR    # not while the decoder is down
+    assert vio._recovery.kept and vio._state is DaemonState.ERROR    # not while the decoder is down
     vio._watchdog.check()
     assert vio._state is DaemonState.IDLE
     vio.decoder.healthy.return_value = True
@@ -293,7 +293,7 @@ def test_no_model_gets_a_recovered_recording(monkeypatch, tmp_path):
     path.touch()
     monkeypatch.setattr("voiceio.spool.orphans",
                         lambda: [(path, np.ones(SR, np.float32), SR)])
-    r.vio._recover_orphans()
+    r.vio._recovery.orphans()
     assert asked == [False, False]
 
 
@@ -308,7 +308,7 @@ def test_several_recovered_texts_can_all_be_pasted(monkeypatch, tmp_path):
     monkeypatch.setattr("voiceio.spool.orphans",
                         lambda: [(p, np.ones(SR, np.float32), SR) for p in files])
     told.clear()
-    r.vio._recover_orphans()
+    r.vio._recovery.orphans()
     assert list(r.vio._untyped.texts.values()) == ["one two", "three"]
     assert len(told) == 1 and "2 dictations" in told[0] and "3 words" in told[0]
 
@@ -344,7 +344,7 @@ def test_a_failed_decode_for_a_password_field_keeps_nothing(monkeypatch, tmp_pat
     monkeypatch.setattr("voiceio.feedback.notify", lambda title, body, **k: told.append(title))
 
     def password(vio):
-        vio._spool = Spool(tmp_path)
+        vio._spool = vio._recovery.files = Spool(tmp_path)
         vio._spool.begin(7, SR, prebuffer=np.ones(2 * SR, np.float32))
         vio._typers.typer = SimpleNamespace(name="ibus",
                                             into_password_field=lambda: at == "focus")
@@ -353,7 +353,7 @@ def test_a_failed_decode_for_a_password_field_keeps_nothing(monkeypatch, tmp_pat
     r = _Run(monkeypatch, streaming, None, before=password, says="refused" if at == "refused" else "")
     r.vio._spool.finish(7)
     r.vio._spool.flush()
-    assert not r.vio._kept and not list(tmp_path.glob("*.f32")) and "discard a.wav" in r.did
+    assert not r.vio._recovery.kept and not list(tmp_path.glob("*.f32")) and "discard a.wav" in r.did
     assert told == ["VoiceIO: that is a password field"]
 
 
@@ -361,12 +361,12 @@ def test_the_kept_recordings_are_bounded_while_running(monkeypatch, tmp_path):
     monkeypatch.setattr("voiceio.spool.MAX_ORPHANS", 1)
     r, told = _spooled(monkeypatch, tmp_path, False, None)
     vio = r.vio
-    (first,) = vio._kept
+    (first,) = vio._recovery.kept
     os.utime(first, (1000, 1000))
     assert len(told) == 1
     vio._spool.begin(8, SR, prebuffer=np.ones(SR, np.float32))
-    vio._keep_failed(8, False)
-    assert [p.name for p in vio._kept] == [vio._spool.path(8, SR).name]
+    vio._recovery.keep(8, False)
+    assert [p.name for p in vio._recovery.kept] == [vio._spool.path(8, SR).name]
     assert not first.exists() and "will be deleted" in told[-1]
 
 
@@ -422,7 +422,7 @@ def test_a_refused_text_is_never_pasted_with_another(monkeypatch, tmp_path, reco
     vio._typers.typer.refused = False
     if recovered_after:
         vio.engine.transcribe = lambda *a, **k: Transcript("other words", "raw")
-        vio._recover([(path, np.ones(SR, np.float32))])
+        vio._recovery.decode([(path, np.ones(SR, np.float32))])
         assert _pasted(vio, 2) == ["other words"]
     else:
         vio._untyped.texts[0, 1] = "other words"
@@ -433,7 +433,7 @@ def test_the_note_on_a_typed_part_is_about_the_texts_that_came_back(monkeypatch,
     r, told = _spooled(monkeypatch, tmp_path, True, "hello", decode_failed=True)
     vio = r.vio
     vio._spool.begin(8, SR, prebuffer=np.ones(SR, np.float32))
-    vio._keep_failed(8, False)
+    vio._recovery.keep(8, False)
     vio.engine.transcribe = MagicMock(side_effect=[RuntimeError("no"), Transcript("two words", "raw")])
     _retry(vio)
     assert "recovered" in told[-2] and "typed already" not in told[-2]
@@ -443,7 +443,7 @@ def test_the_note_on_a_typed_part_is_about_the_texts_that_came_back(monkeypatch,
     monkeypatch.setattr("voiceio.spool.spool_dir", lambda: tmp_path)
     monkeypatch.setattr("voiceio.spool._alive", lambda pid: False)
     vio.engine.transcribe = lambda *a, **k: Transcript("hello there", "raw")
-    vio._recover_orphans()
+    vio._recovery.orphans()
     assert "recovered" in told[-1] and "may have been typed already" in told[-1]
 
 
@@ -453,4 +453,4 @@ def test_an_untyped_draft_waits_until_the_recovery_has_more(monkeypatch, tmp_pat
     assert list(r.vio._untyped.texts.values()) == ["hello"]
     r.vio.engine.transcribe = lambda *a, **k: Transcript(again, "raw")
     _retry(r.vio)
-    assert not r.vio._kept and list(r.vio._untyped.texts.values()) == [left]
+    assert not r.vio._recovery.kept and list(r.vio._untyped.texts.values()) == [left]

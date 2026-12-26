@@ -12,7 +12,6 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from pathlib import Path
 
 import numpy as np
 
@@ -25,6 +24,7 @@ from voiceio.hotkeys import activity, chain as hotkey_chain
 from voiceio.hotkeys.base import DEBOUNCE_SECS as _DEBOUNCE_SECS, HotkeyBackend
 from voiceio.hotkeys.socket_backend import SocketHotkey
 from voiceio.recorder import AudioRecorder
+from voiceio.recovery import Recovery
 from voiceio.state import (
     DaemonState,
     DaemonStateMachine,
@@ -484,9 +484,10 @@ class VoiceIO:
         self._announcer = None
         from voiceio.spool import Spool
         self._spool = Spool()
-        self._kept: list[Path] = []     # decode failed: decoded again by _retry_failed
         self._password_rids = set()
         self._untyped, self._seat = Untyped(), presence.SessionWatch()
+        self._recovery = Recovery(
+            self._spool, self.engine, self._untyped, cfg, self.recorder.sample_rate)
         self._tts_hotkey = None
         if cfg.tts.enabled:
             from voiceio.tts import select as tts_select
@@ -1239,7 +1240,7 @@ class VoiceIO:
             feedback.notify("VoiceIO: a dictation was not typed",
                             "The screen was locked, or in use by someone else. "
                             + _paste_last(part), urgent=True)
-        self._retry_failed()
+        self._recovery.retry()
 
     def _context_titles_map(self) -> dict[int, str | None]:
         titles = self.__dict__.get("_context_titles")
@@ -1907,7 +1908,7 @@ class VoiceIO:
                     self._discard_cancelled_audio(extra)
                     self._untyped.drop((math.inf, rid))
                 elif lost and audio is not None:
-                    self._keep_failed(rid, part)
+                    self._recovery.keep(rid, part)
             except Exception:
                 log.exception("Keeping the recording failed")
             self._end_recording(rid)
@@ -1926,48 +1927,6 @@ class VoiceIO:
             return False
         self._notify_password()
         return True
-
-    def _keep_failed(self, rid: int, typed: bool) -> None:
-        """Not all of a dictation could be decoded: keep its recording for
-        _retry_failed, and say so. `typed`: its last draft was typed."""
-        path = self._spool.keep(rid, typed)
-        if path is None:
-            body = "The recording could not be kept. Please say it again."
-        elif self._closing:
-            body = "The recording is kept. VoiceIO tries again when it next starts."
-        else:
-            body = "The recording is kept. VoiceIO tries again in a moment."
-            with self._hotkey_lock:
-                self._kept.append(path)
-        from voiceio import feedback
-        feedback.mic_alert("VoiceIO: not all of your words became text", body, hint="")
-        self._trim_spool()
-
-    def _trim_spool(self) -> None:
-        old = self._spool.over_cap()
-        if not old:
-            return
-        log.warning("spool: deleting %d old recording(s) that could not be decoded", len(old))
-        from voiceio import feedback
-        feedback.notify("VoiceIO: too many recordings are waiting",
-                        "They could not be turned into text so far. "
-                        f"The oldest ({len(old)}) will be deleted.", urgent=True)
-        for path in old:
-            with self._hotkey_lock:
-                if path in self._kept:
-                    self._kept.remove(path)
-            path.unlink(missing_ok=True)
-
-    def _retry_failed(self) -> None:
-        """While idle and the decoder works: decode what _keep_failed kept, once.
-        What fails again waits for the next start."""
-        with self._hotkey_lock:
-            kept, self._kept = self._kept, []
-
-        def run() -> None:
-            self._recover([(path, np.fromfile(path, dtype=np.float32)) for path in kept], retry=True)
-        if kept:
-            threading.Thread(target=run, daemon=True, name="spool-retry").start()
 
     def _type_batch(self, text: str) -> bool:
         try:
@@ -2089,68 +2048,6 @@ class VoiceIO:
         else:   # the one before it is not typed yet, and needs the input source
             threading.Thread(target=lambda: (prior.done.wait(), self._typers.end(rid)),
                              daemon=True, name="release-source").start()
-
-    def _recover_orphans(self) -> None:
-        """Decode recordings a killed daemon left in the spool into history."""
-        from voiceio import spool
-        self._trim_spool()
-        found = []
-        for path, audio, rate in spool.orphans():
-            if rate != self.recorder.sample_rate:
-                log.warning("spool: %s is at %d Hz, not %d; left as is", path.name, rate,
-                            self.recorder.sample_rate)
-                continue
-            found.append((path, audio))
-        self._recover(found)
-
-    def _recover(self, recordings: list[tuple[Path, np.ndarray]], *, retry: bool = False) -> None:
-        """Decode spooled recordings into history and delete them. No model gets
-        one: what app or field it was for is not known any more. ``retry``: the
-        first decode failed in this daemon, and the user was told so."""
-        from voiceio import feedback, history, spool
-        rate = self.recorder.sample_rate
-        texts, done, typed = [], [], False
-        secs = failed = empty = 0.0
-        for path, audio in recordings:
-            took = len(audio) / rate
-            try:
-                with self.engine.final_pass(None, lambda: False):
-                    result = self.engine.transcribe(audio, bias=self.engine.bias())
-            except Exception:
-                log.exception("spool: could not decode %s (%.0fs); left for the next start",
-                              path.name, took)
-                failed += took
-                continue
-            done.append(path)
-            if text := (result.text or "").strip():
-                history.append(text, raw=result.raw, duration=took,
-                               extra={"recovered": True}, cfg=self.cfg.history)
-                texts.append(text)
-                spoken = spool.spoken(path)
-                self._untyped.keep(spoken, text)
-                typed = typed or spool.was_typed(path) or spoken in self._untyped.pasted
-                secs += took
-            else:
-                empty += took
-        if texts:
-            what = "a dictation" if len(texts) == 1 else f"{len(texts)} dictations"
-            why = "failed at first" if retry else "cut off when voiceio stopped"
-            feedback.notify(f"VoiceIO recovered {what}",
-                            f"{secs:.0f}s {why}, {feedback.words(' '.join(texts))}. "
-                            + ("" if not typed
-                               else "The first part was typed already. " if retry and len(texts) == 1
-                               else "Part of it may have been typed already. ")
-                            + "`voiceio paste-last` types all of it.", urgent=True)
-            log.info("spool: recovered %.0fs into history", secs)
-        if retry and failed and not self._closing:
-            feedback.notify("VoiceIO: the second try failed too",
-                            f"The recording ({failed:.0f}s) is kept. "
-                            "VoiceIO tries again when it next starts.", urgent=True)
-        if retry and empty:
-            feedback.notify("VoiceIO: the second try found no words",
-                            f"The recording ({empty:.0f}s) holds no speech.")
-        for path in done:   # not before the user knows
-            path.unlink(missing_ok=True)
 
     # ── Announcements (`voiceio say`) ───────────────────────────────────
 
@@ -2346,7 +2243,7 @@ class VoiceIO:
             f"voiceio v{__version__} ready. Press [{self.cfg.hotkey.key}] to record "
             f"(model={self.cfg.model.name}, typer={self._typers.typer.name})",
         )
-        threading.Thread(target=self._recover_orphans, daemon=True,
+        threading.Thread(target=self._recovery.orphans, daemon=True,
                          name="spool-recover").start()
         from voiceio import telemetry
         telemetry.start(self.cfg.model.name, self._shutdown)
@@ -2403,7 +2300,7 @@ class VoiceIO:
         pass or batch decode typing its text) finish, bounded, before the
         decoder and the typers go. A recording still running is left to the
         spool: the next start recovers it into history."""
-        self._closing = True
+        self._closing = self._recovery.closing = True
         # Bounded: a wedged audio call may hold the lock, and teardown must go on.
         if self._hotkey_lock.acquire(timeout=2.0):
             try:
