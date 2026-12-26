@@ -180,7 +180,7 @@ def hide_lone_dots(text: str) -> str:
     return re.sub(r"(?<=\s)\.{1,2}(?=\s|$)", lambda m: _DOT * len(m[0]), text)
 
 
-def apply(style: str, text: str, *, final: bool) -> str:
+def apply(style: str, text: str, *, final: bool, language: str = "en") -> str:
     """`text` in this style. The full stop goes only on the final pass: until
     then more may follow it."""
     if style == "lowercase":
@@ -188,7 +188,7 @@ def apply(style: str, text: str, *, final: bool) -> str:
     if style == "technical":
         text = _plain_command(text.replace(_DOT, ".").translate(_ASCII))
     if final and style in ("casual", "lowercase", "technical"):
-        text = _without_full_stop(text)
+        text = _without_full_stop(text, language)
     return text
 
 
@@ -198,13 +198,18 @@ _KEEP_THEIR_DOT = frozenset(
     "usw usf bzw inkl kl osv enz ecc itd itp atd apod jne stb".split())
 
 
-def _without_full_stop(text: str) -> str:
+_NO_ORDINAL_DOT = frozenset({"fr", "es", "it", "pt", "nl", "sv", "ro", "ca", "gl", "ru", "uk"})
+
+
+def _without_full_stop(text: str, language: str = "en") -> str:
     """A message of one sentence ends without its "."."""
-    from voiceio.postprocess import _not_an_ending
+    from voiceio.postprocess import _not_an_ending, is_english
     body = text.rstrip()
     if not body.endswith(".") or body.endswith("..") or re.search(r"[.!?…]\s|\n", body):
         return text
     last = body.rsplit(None, 1)[-1][:-1]
+    if last.isdigit() and int(last) <= 31 and language not in _NO_ORDINAL_DOT and not is_english(text, language):
+        return text     # "am 3." is "on the 3rd"
     keeps = not last or last.lower() in _KEEP_THEIR_DOT \
         or last.lower() != "no" and _not_an_ending(last)     # "git add ."
     return text if keeps else body[:-1]

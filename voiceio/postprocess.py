@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import re
 
+from voiceio import addresses
+
 # Languages that don't use letter casing
 _NO_CASE_LANGUAGES = frozenset({"zh", "ja", "ko", "ar", "he", "th", "hi", "bn", "ka", "my"})
 
@@ -83,8 +85,9 @@ def _keeps_space_before_marks(text: str, language: str) -> bool:
 
 def close_up(text: str, language: str, space: str = r"\s") -> str:
     """No space before a punctuation mark, except where the language has one."""
-    marks = ".," if _keeps_space_before_marks(text, language) else ".,;:?!"
-    return re.sub(rf"{space}+([{marks}])", r"\1", text)
+    marks = "," if _keeps_space_before_marks(text, language) else ",;:?!"
+    # Not before ".env", "./src" or "../x": their dot begins a name.
+    return re.sub(rf"{space}+([{marks}]|\.(?![\w/]|\./))", r"\1", text)
 
 
 # A re-decode artifact is a whole duplicated sentence; require this many words
@@ -104,9 +107,11 @@ def _um_is_a_word(text: str, language: str) -> bool:
     likely, english = guard.language_of(rest, "auto"), guard.LANGUAGES["en"]
     if likely is not english:
         return True
-    # "Um neun" gives nothing away: with no language set, it stays.
-    return language != "en" and not any(
-        w in english.common or w in english.fillers for w in re.findall(r"[a-z']+", rest.lower()))
+    # "Um neun" gives nothing away, nor does "a" or "am", which others have too:
+    # with no language set, it stays.
+    shared = {"a", "am"}.union(*(guard.LANGUAGES[x].common for x in _UM_LANGUAGES if x in guard.LANGUAGES))
+    return language != "en" and not re.search(r"\bI\b", rest) and not any(
+        w in english.common - shared or w in english.fillers for w in re.findall(r"[a-z']+", rest.lower()))
 
 
 def strip_disfluencies(text: str, language: str = "en") -> str:
@@ -133,7 +138,22 @@ def strip_disfluencies(text: str, language: str = "en") -> str:
     return text.strip()
 
 
+_QUOTES = "\"“”„«»‘’'"
+
+
+def _means_something(m: re.Match) -> bool:
+    """"She said “uh-huh”", "a song by Umm Kulthum"."""
+    text, said = m.string, m.group()
+    first = said.lstrip(" ,\t")
+    before, after = text[:m.end() - len(first)], text[m.end():]
+    if before[-1:] and before[-1:] in _QUOTES and after.lstrip(".,!?")[:1] and after.lstrip(".,!?")[0] in _QUOTES:
+        return True
+    return first[:3] == "Umm" and before.rstrip()[-1:].isalnum() and re.match(r"[A-Z][a-z]", after) is not None
+
+
 def _drop_filler(m: re.Match) -> str:
+    if _means_something(m):
+        return m.group()
     nxt = m.group("next") or ""
     before = m.string[:m.start()].rstrip()
     if nxt and before and before[-1] in ".?!":
@@ -168,7 +188,7 @@ def cleanup(text: str, language: str = "en") -> str:
     if not text:
         return text
 
-    text = text.strip()
+    text, kept = addresses.hidden(text.strip())
     if not text:
         return text
 
@@ -217,4 +237,4 @@ def cleanup(text: str, language: str = "en") -> str:
             text,
         )
 
-    return text
+    return addresses.shown(text, kept)

@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from voiceio import addresses
 from voiceio.postprocess import close_up
 from voiceio.wordfreq import is_the_english_word
 
@@ -43,11 +44,20 @@ DEFAULT_COMMANDS: dict[tuple[str, ...], str] = {
 # "this", "last"…: they end clauses ("I didn't know that period").
 _NOUN_CUES = frozenset({
     "a", "an", "the", "each", "every", "another", "long", "short", "single", "double",
+    "my", "your", "his", "her", "its", "our", "their",
 })
+_PERIODS = frozenset({
+    "trial", "grace", "notice", "waiting", "transition", "probation", "holiday", "reporting",
+    "billing", "cooling-off", "incubation", "class", "lunch", "colonial", "medieval", "classical",
+})
+_STUDIOS = frozenset({"cinema", "cinemas", "films", "productions", "television"})     # "New Line Cinema"
+# "I can't undo that", "let me correct that": said about something.
+_SAID_OF = frozenset(
+    "i you we they he she it who to me us not never can cannot could will would should must may might shall "
+    "did do does let lets".split())
 # Ordinary words elsewhere: "en svår period", "dal comma 2", "cancer du colon".
 # The commands of two words are taken in every language.
 _ENGLISH_ONLY = frozenset({("period",), ("comma",), ("colon",), ("dash",)})
-_PUNCTUATION = frozenset({".", ",", "?", "!", ":", ";", "-", " -- ", '"', "(", ")"})
 
 
 def _strip_punct(word: str) -> str:
@@ -60,12 +70,29 @@ def _used_as_noun(words: list[str], i: int, length: int) -> bool:
     before it or "of" after it: "a period of time", "the question mark"."""
     prev = _strip_punct(words[i - 1]) if i > 0 else ""
     nxt = _strip_punct(words[i + length]) if i + length < len(words) else ""
-    return prev in _NOUN_CUES or nxt == "of"
+    word = words[i + length - 1]
+    if length == 1 and _strip_punct(word) == "dash" and word[:1].isupper() and i > 0 \
+            and words[i - 1][-1:].isalnum():
+        return True         # "I called Dash yesterday"
+    return (prev in _NOUN_CUES or nxt == "of" or nxt in _STUDIOS and word[:1].isupper()
+            or prev in _PERIODS and _strip_punct(word) == "period")
+
+
+def _is_an_order(words: list[str], i: int, length: int) -> bool:
+    """Is "scratch that" at words[i] meant for voiceio? It ends the dictation
+    or a pause follows, and it isn't the verb of a sentence."""
+    last = words[i + length - 1]
+    if last.endswith("?") or (i + length < len(words) and last[-1:].isalnum()):
+        return False
+    prev = words[i - 1].lower().replace("’", "'") if i else ""
+    return not prev or not prev[-1].isalnum() or not (
+        prev in _SAID_OF or prev.endswith(("n't", "'ll", "'d", "'s")))
 
 
 def _normalize_spacing(text: str, language: str = "en") -> str:
     """Fix spacing around punctuation after command replacement."""
     # Remove space before closing/sentence punctuation (but not newlines)
+    text, kept = addresses.hidden(text)
     text = close_up(re.sub(r" +\)", ")", text), language, " ")
     # Ensure space after punctuation before a word char — but never after "."
     # or ":" inside a token: "Call.com", "Print.Observer", "host:port".
@@ -85,8 +112,9 @@ def _normalize_spacing(text: str, language: str = "en") -> str:
                 in_quote = True
                 # Skip space after opening quote
                 if i + 1 < len(text) and text[i + 1] == " ":
-                    i += 2
-                    continue
+                    i += 1
+                i += 1
+                continue
             else:
                 # Closing quote: remove preceding space
                 if result and result[-1] == " ":
@@ -102,7 +130,7 @@ def _normalize_spacing(text: str, language: str = "en") -> str:
     text = re.sub(r" *\n *", "\n", text)
     # Clean up multiple spaces
     text = re.sub(r" {2,}", " ", text)
-    return text.strip()
+    return addresses.shown(text.strip(), kept)
 
 
 @dataclass(frozen=True)
@@ -137,6 +165,11 @@ class CommandProcessor:
         if not self._enabled or not text:
             return ParsedCommands(text)
 
+        if "\n" in text.strip():
+            lines = [self.parse(line, language) for line in text.split("\n")]
+            joined = ParsedCommands("\n".join(p.text for p in lines))
+            return next((p for p in lines if p.drops_all), joined)
+
         words = text.split()
         result: list[str] = []
         replaced = False
@@ -149,7 +182,10 @@ class CommandProcessor:
                 key = tuple(_strip_punct(w) for w in words[i:i + length])
                 if key in self._commands:
                     replacement = self._commands[key]
-                    if replacement in _PUNCTUATION and _used_as_noun(words, i, length):
+                    if replacement in (_UNDO_SENTINEL, _FLAG_SENTINEL):
+                        if not _is_an_order(words, i, length):
+                            continue
+                    elif _used_as_noun(words, i, length):
                         continue
                     if key in _ENGLISH_ONLY and not is_the_english_word(key[0], text, language):
                         continue

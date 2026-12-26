@@ -33,7 +33,9 @@ _CLAUSE_STARTS = frozenset("what whatever who whoever where wherever when whenev
                            "all more than".split())
 # "I know I know nothing": the second one opens what is known.
 _CLAUSE_VERBS = frozenset("know knew think thought hope hoped said say says believe guess feel felt wish see saw "
-                          "hear heard mean suppose swear remember promise bet".split())
+                          "hear heard mean suppose swear remember promise bet knows thinks hopes says believes "
+                          "guesses feels wishes sees hears means supposes swears remembers promises bets believed "
+                          "guessed meant supposed swore remembered promised".split())
 _AFTER_TO_BE = frozenset("honest fair clear sure frank precise exact safe".split())
 # After a subject: "Monday, I mean, Tuesday, is" has a comma too many.
 _AUXILIARIES = frozenset("is isn't was wasn't are aren't were will won't would has had can can't could should "
@@ -109,6 +111,8 @@ def _find_take_back(raws: list[str]) -> tuple[int, int, int | None] | None:
         apart = cue.start and toks[cue.start - 1].pause and toks[cue.end - 1].pause
         if not (cue.strong or apart):
             continue
+        if words[cue.start] == "make" and cue.start and not toks[cue.start - 1].pause:
+            continue                                        # "two and two make it four"
         old = [f for f in facts if f.end in (cue.start, cue.start - 1)][-1:]
         new = [f for f in facts if f.start >= cue.end][:1]
         if not old or not new or old[0].kind != new[0].kind:
@@ -137,6 +141,9 @@ def _find_take_back(raws: list[str]) -> tuple[int, int, int | None] | None:
     return None
 
 
+_KNOWN = re.compile(r"(?:[^\s,.!?]+ ){0,4}[^\s,.!?]+, (?:that|how|what|why|where|who|when|whether|which)\b", re.I)
+
+
 def _drop_asides(raws: list[str]) -> list[str]:
     """", you know," and ", like," between commas; "I mean," to open a sentence."""
     i = 0
@@ -152,6 +159,8 @@ def _drop_asides(raws: list[str]) -> list[str]:
         elif pair == ("i", "mean,") and opens:
             size = 2
         following = " ".join(raws[i + size:i + size + 4])
+        if size and opens and pair[0] == "you" and _KNOWN.match(" ".join(raws[i + size:])):
+            size = 0        # "You know, as I do, that this is wrong."
         # "had, like, 20 people" is about 20; "at 3. I mean, 4" takes 3 back
         if not size or len(following.split()) < 2 \
                 or raws[i].lower() != "you" and guard.facts_in(guard.tokens(following), _EN):
@@ -207,7 +216,9 @@ def _stumbled(raws: list[str], i: int, n: int) -> bool:
         return not (run[0] == "i" and previous[:1].isupper())       # "World War I I think"
     if guard.facts_in(guard.tokens(" ".join(raws[i:i + n])), _EN):
         return False                                    # a phone number, "Monday to Monday to"
-    if n == 2 and run[1] in _CLAUSE_VERBS and (run[1] in ("know", "knew") or not _pause(raws[i + 1])):
+    if run == ["to", "have"] and not _pause(raws[i + 1]):       # "I used to have to have a permit"
+        return False
+    if n == 2 and run[1] in _CLAUSE_VERBS and (run[1] in ("know", "knew", "knows") or not _pause(raws[i + 1])):
         return False
     if run == ["to", "be"] and ({_word(r) for r in raws[i + 4:i + 5]} & _AFTER_TO_BE
                                 or "to be" in " ".join(_word(r) for r in raws[:i])):

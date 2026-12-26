@@ -231,7 +231,8 @@ class Style:
 
     def __call__(self, text: str, ctx: StageContext) -> StageResult:
         from voiceio import style
-        return StageResult(style.apply(self._style, text, final=ctx.final))
+        return StageResult(style.apply(
+            self._style, text, final=ctx.final, language=ctx.language))
 
 
 class Commands:
