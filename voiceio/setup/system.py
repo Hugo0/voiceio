@@ -133,13 +133,9 @@ def _check_system() -> dict:
         checks["audio_reason"] = "no microphone/audio input device found"
 
     # GPU
-    try:
-        import ctranslate2
-        checks["cuda"] = "cuda" in ctranslate2.get_supported_compute_types("cuda")
-    except Exception:
-        checks["cuda"] = False
     from voiceio.platform import missing_cuda_libs
     checks["cuda_missing"] = missing_cuda_libs()  # None: CTranslate2 sees no GPU
+    checks["cuda"] = checks["cuda_missing"] == []
     if checks["cuda_missing"] is None:
         from voiceio.platform import cuda_device_problem
         checks["cuda_device_problem"] = cuda_device_problem()
@@ -155,6 +151,37 @@ def _check_system() -> dict:
         checks["display"], checks["pynput"])
 
     return checks
+
+
+def has_typing_tool(checks: dict) -> bool:
+    """Is something installed that types on this desktop? xdotool on Wayland or
+    wtype on X11 is not: the daemon would not use it."""
+    from types import SimpleNamespace
+
+    from voiceio.platform import _detect_desktop, _detect_input_method
+    from voiceio.typers import chain
+    names = chain._get_chain(SimpleNamespace(
+        display_server=checks["display"], desktop=_detect_desktop(), input_method=_detect_input_method()))
+    if "ibus" in names and checks["ibus"] and checks["ibus_gi"]:
+        return True
+    return any(checks[name] for name in names if name in ("xdotool", "ydotool", "wtype")) or not typing_problem()
+
+
+def typing_problem() -> str:
+    """Why nothing can type on this Linux desktop as it is now, or ""."""
+    from voiceio import platform as plat
+    from voiceio.health import KDE_IBUS_STEPS, kde_lacks_ibus
+    from voiceio.typers import chain
+    p = plat.detect()
+    unheard = kde_lacks_ibus(p)     # KWin gives IBus no text field
+    found = chain.resolve(p)
+    if any(probe.ok and not (unheard and name == "ibus") for name, _, probe in found):
+        return ""
+    if unheard and any(name == "ibus" and probe.ok for name, _, probe in found):
+        return f"KDE needs one setting: {KDE_IBUS_STEPS}"
+    name, _, probe = found[0]
+    return f"Nothing can type into apps yet. {name}: {probe.reason}." + (
+        f" To fix it: {probe.fix_hint}" if probe.fix_hint else "")
 
 
 def _preflight_deps(interactive: bool = True, install_deps: bool = False) -> None:

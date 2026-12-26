@@ -59,13 +59,51 @@ class HealthReport:
     # macOS: the permissions of voiceio.app, which the launchd agent runs
     # voiceio from. None when the agent is not installed.
     macos_app: LauncherStatus | None = None
+    # What the config pins ("" for auto): the daemon uses that or nothing.
+    hotkey_pinned: str = ""
+    typer_pinned: str = ""
+    # KDE hands IBus no text field, and nothing else types.
+    kde_blocks_typing: bool = False
+
+    @property
+    def active_hotkey(self) -> str | None:
+        return _active(self.hotkey_backends, self.hotkey_pinned)
+
+    @property
+    def active_typer(self) -> str | None:
+        return _active(self.typer_backends, self.typer_pinned)
 
     @property
     def all_ok(self) -> bool:
-        has_hotkey = any(b.ok for b in self.hotkey_backends)
-        has_typer = any(b.ok for b in self.typer_backends)
         app_ok = self.macos_app is None or self.macos_app.ok
-        return has_hotkey and has_typer and self.audio_ok and app_ok
+        return (self.active_hotkey is not None and self.active_typer is not None
+                and not self.kde_blocks_typing and self.audio_ok and app_ok)
+
+
+def _active(backends: list[BackendStatus], pinned: str) -> str | None:
+    return next((b.name for b in backends if b.ok and pinned in ("", b.name)), None)
+
+
+def _pinned() -> tuple[str, str]:
+    """(hotkey backend, typer) the config names."""
+    try:
+        from voiceio.config import load
+        cfg = load()
+        return tuple("" if name == "auto" else name for name in (cfg.hotkey.backend, cfg.output.method))
+    except Exception:  # noqa: BLE001 — the config has its own check
+        return "", ""
+
+
+def _with_pinned(chain, p: plat.Platform, pinned: str) -> list:
+    """What `p` can use, and first what the config names, if that isn't in it."""
+    found = chain.resolve(p)
+    if not pinned or any(name == pinned for name, _, _ in found):
+        return found
+    try:
+        return chain.resolve(p, override=pinned) + found
+    except Exception as e:  # noqa: BLE001 — a name that doesn't exist
+        from voiceio.backends import ProbeResult
+        return [(pinned, None, ProbeResult(ok=False, reason=str(e))), *found]
 
 
 def check_health(p: plat.Platform | None = None) -> HealthReport:
@@ -74,9 +112,10 @@ def check_health(p: plat.Platform | None = None) -> HealthReport:
         p = plat.detect()
 
     report = HealthReport(platform=p)
+    report.hotkey_pinned, report.typer_pinned = _pinned()
 
     # Probe hotkey backends
-    for name, backend, probe in hotkey_chain.resolve(p):
+    for name, backend, probe in _with_pinned(hotkey_chain, p, report.hotkey_pinned):
         report.hotkey_backends.append(BackendStatus(
             name=name, ok=probe.ok, reason=probe.reason,
             fix_hint=probe.fix_hint, fix_cmd=probe.fix_cmd,
@@ -85,7 +124,7 @@ def check_health(p: plat.Platform | None = None) -> HealthReport:
     _mark_evdev_optional(report)
 
     # Probe typer backends
-    for name, backend, probe in typer_chain.resolve(p):
+    for name, backend, probe in _with_pinned(typer_chain, p, report.typer_pinned):
         report.typer_backends.append(BackendStatus(
             name=name, ok=probe.ok, reason=probe.reason,
             fix_hint=probe.fix_hint, fix_cmd=probe.fix_cmd,
@@ -125,8 +164,7 @@ def check_health(p: plat.Platform | None = None) -> HealthReport:
         report.ibus_checks = _check_ibus()
 
     # Platform-specific warnings
-    active_hotkey = next((b.name for b in report.hotkey_backends if b.ok), None)
-    if active_hotkey == "pynput":
+    if report.active_hotkey == "pynput":
         if report.platform.is_windows:
             report.warnings.append(
                 "Windows antivirus software may block pynput keyboard hooks. "
@@ -155,6 +193,7 @@ def check_health(p: plat.Platform | None = None) -> HealthReport:
     others = any(b.ok for b in report.typer_backends if b.name not in ("ibus", "clipboard"))
     if kde := _kde_input_method_warning(report.platform, can_type=others):
         report.warnings.append(kde)
+        report.kde_blocks_typing = not others
     if dead := _unused_keyboard_access(report):
         report.warnings.append(dead)
 
@@ -681,9 +720,7 @@ def format_report(report: HealthReport) -> str:
         f"{p.os} / {p.display_server} / {p.desktop}"
     )
 
-    # Find which backends are active (first OK in each list)
-    active_hotkey = next((b.name for b in report.hotkey_backends if b.ok), None)
-    active_typer = next((b.name for b in report.typer_backends if b.ok), None)
+    active_hotkey, active_typer = report.active_hotkey, report.active_typer
 
     # Hotkey backends
     lines.append(_section("Hotkey backends"))

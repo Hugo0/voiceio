@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from voiceio.config import CONFIG_DIR, CONFIG_PATH
 from voiceio.hotkeys import combo
-from voiceio.setup import speech
+from voiceio.setup import speech, system
 from voiceio.setup.configfile import _record_cloud_consent, _write_config
 from voiceio.setup.extras import _run_advanced_options, _setup_ollama, _tts_demo
 from voiceio.setup.hotkey import _setup_gnome_shortcut, _test_hotkey, _wm_bind_lines
@@ -18,7 +18,9 @@ from voiceio.setup.speech import (
     _streaming_test, default_choice, language_menu, model_choices,
 )
 from voiceio.setup.languages import language_name, normalize_language
-from voiceio.setup.system import _check_system, _preflight_deps, _wait_for_service_ready
+from voiceio.setup.system import (
+    _check_system, _preflight_deps, _wait_for_service_ready, has_typing_tool,
+)
 from voiceio.setup.ui import (
     LOGO, Spinner, _ask, _ask_choice, _ask_yn, _current_note, _index_of,
     _print_check, _print_step, _satisfaction_loop,
@@ -67,6 +69,7 @@ class SetupState:
     microphone_not_asked: bool = False
     # What still keeps the first dictation from working, for the last screen
     problems: list[str] = field(default_factory=list)
+    login_line: str = ""    # what the user adds to a window manager's startup, if it needs that
     # Optional settings (the current ones, else defaults, unless a step changes them)
     streaming: bool = True
     sound_enabled: bool = True
@@ -162,7 +165,7 @@ def run_wizard() -> None:
     elif state.problems:
         _print_not_ready_panel(state)
     else:
-        _print_ready_panel(state.hotkey, autostart=state.autostart)
+        _print_ready_panel(state.hotkey, autostart=state.autostart, login_line=state.login_line)
 
 
 def _refuse_ephemeral_env() -> None:
@@ -323,7 +326,11 @@ def _ensure_cli_commands() -> None:
         _is_pipx_install, install_symlinks, packaged_by, path_hint_needed, symlinks_installed,
     )
     if _is_pipx_install():
-        _print_check("CLI commands", True, "installed via pipx (already on PATH)")
+        on_path = shutil.which("voiceio") is not None
+        _print_check("CLI commands", on_path, "installed via pipx" if on_path else
+                     "pipx's folder isn't on PATH yet", optional=True)
+        if not on_path:
+            print(f"      {DIM}Run: pipx ensurepath   Then open a new terminal.{RESET}")
     elif packaged_by():
         _print_check("CLI commands", True, f"installed by the {packaged_by()} package (/usr/bin)")
     elif not symlinks_installed() or not shutil.which("voiceio"):   # there, but not on PATH
@@ -358,9 +365,7 @@ def _require_mic_and_typer(state: SetupState) -> None:
             print(f"  {DIM}Install pynput: pip install pynput{RESET}")
             sys.exit(1)
     else:
-        has_typer = checks["ibus"] and checks["ibus_gi"] and checks.get("ibus_in_use", True)
-        has_typer = has_typer or checks["xdotool"] or checks["ydotool"] or checks["wtype"] or _types_without_ibus()
-        if not has_typer:
+        if not has_typing_tool(checks):
             from voiceio.platform import pkg_install
             print(f"\n  {RED}No text injection backend available.{RESET}")
             hint = (pkg_install("xdotool") if not checks.get("ibus_in_use", True)
@@ -439,12 +444,15 @@ def _step_model(state: SetupState) -> None:
         sys.exit(1)
 
     if test:
+        heard = {"it": False}
+
         def _stt_demo_fn(idx: int) -> bool:
             name = models[idx][0]
             if not _download_model(name, state.language):
                 return False
             result = _streaming_test(model=_get_or_load_model(name, state.language),
                                      language=state.language)
+            heard["it"] = heard["it"] or bool(result)
             return bool(result)
 
         selected = _satisfaction_loop(
@@ -455,6 +463,8 @@ def _step_model(state: SetupState) -> None:
         )
         if selected is not None:
             state.model_name = models[selected][0]
+        if not heard["it"]:
+            state.problems.append("The microphone test didn't hear you. Try it again: voiceio doctor --live")
 
 
 # ── Step 4: Keyboard shortcut + output method ────────────────────────────
@@ -508,6 +518,9 @@ def _select_output_backend(state: SetupState) -> None:
         label = "xdotool" if checks["xdotool"] else "clipboard"
         print(f"\n  {GREEN}✓{RESET} {DIM}Text injection: {label} "
               f"(IBus isn't this X11 session's input method){RESET}")
+    elif _on_fcitx():
+        print(f"\n  {GREEN}✓{RESET} {DIM}Text injection: {_types_without_ibus() or 'clipboard'} "
+              f"(fcitx5 is your input method){RESET}")
     elif checks["ibus"] and checks["ibus_gi"]:
         from voiceio.ibus import install
         installed = install.ensure()
@@ -521,6 +534,9 @@ def _select_output_backend(state: SetupState) -> None:
             print(f"\n  {GREEN}✓{RESET} {DIM}Text injection: IBus (best quality, auto-selected){RESET}")
         else:
             print(f"  {YELLOW}⚠{RESET}  {DIM}Could not install IBus component, will use fallback{RESET}")
+    if not state.problems and (why := system.typing_problem()):
+        state.problems.append(why)
+        print(f"\n  {YELLOW}⚠{RESET}  {why}")
 
     if checks["evdev_access"]:
         state.backend = "evdev"
@@ -530,6 +546,11 @@ def _select_output_backend(state: SetupState) -> None:
         state.backend = "socket"
         if not _on_desktop("GNOME"):    # there setup makes the shortcut itself
             _offer_keyboard_access(state)
+
+
+def _on_fcitx() -> bool:
+    from voiceio import platform as plat
+    return plat._detect_input_method() == "fcitx"
 
 
 def _kde_needs_ibus() -> str:
@@ -844,6 +865,15 @@ def _setup_desktop_shortcut(state: SetupState) -> None:
         print(f"    {evdev_access_hint()}")
 
 
+def _login_line() -> str:
+    """What starts voiceio from the config of a window manager that starts no
+    services at login."""
+    start = f"{_voiceio()} service start"
+    if _on_desktop("HYPRLAND"):
+        return f"exec-once = {start}"
+    return f"exec {start}" if _on_desktop("SWAY", "I3") else start
+
+
 def _install_autostart(state: SetupState) -> None:
     from voiceio.service import install_service
 
@@ -878,12 +908,13 @@ def _install_autostart(state: SetupState) -> None:
             if state.app_missing:
                 print(f"\n  {YELLOW}⚠{RESET}  " + state.app_missing.replace("\n", "\n     "))
     else:
-        from voiceio.service import has_systemd
+        from voiceio.service import has_systemd, starts_at_login
         if has_systemd():
             with Spinner("Installing systemd service...") as sp:
                 if install_service():
                     sp.ok("Systemd service installed and enabled")
                     state.autostart = True
+                    state.login_line = "" if starts_at_login() else _login_line()
                 else:
                     sp.warn("Could not install service")
 
@@ -918,12 +949,20 @@ def _verify_hotkey(state: SetupState) -> bool | None:
     return False
 
 
+def _status_command() -> str:
+    return ("systemctl --user status voiceio" if sys.platform == "linux"
+            else "voiceio service logs")
+
+
 def _start_service() -> bool:
     """Start (or restart) the service so it's immediately usable."""
     from voiceio.hotkeys.socket_backend import SOCKET_PATH
     from voiceio.service import restart_service
     SOCKET_PATH.unlink(missing_ok=True)
-    restart_service()
+    if not restart_service():
+        print(f"  {YELLOW}⚠{RESET}  The service manager refused to start voiceio. "
+              f"See why: {_status_command()}")
+        return False
 
     with Spinner("Waiting for service to start...") as sp:
         if _wait_for_service_ready(timeout=30):
@@ -995,23 +1034,27 @@ def _print_mac_permissions_panel(state: SetupState) -> None:
            f"  Then open a text editor, press {BOLD}{combo.label(state.hotkey)}{RESET} and speak.")
 
 
-def _print_ready_panel(hotkey: str, autostart: bool) -> None:
+def _print_ready_panel(hotkey: str, autostart: bool, login_line: str = "") -> None:
     """The 'you're ready' panel shown after a successful setup."""
     hotkey = combo.label(hotkey)
     from voiceio.config import LOG_DIR, LOG_PATH
-    from voiceio.service import _is_managed_install
+    from voiceio.service import _is_pipx_install
 
     start_hint = (
         "  voiceio is running and will start automatically on login."
         if autostart
         else f"  Start voiceio:\n    {CYAN}voiceio run{RESET}"
     )
+    if autostart and login_line:
+        start_hint = ("  voiceio is running. Your desktop doesn't start it at login by itself:\n"
+                      f"  add this to its startup commands:\n    {CYAN}{login_line}{RESET}")
     from voiceio import telemetry
     sent = ("No telemetry except the anonymous weekly count you allowed."
             if telemetry.ENDPOINT_LIVE and telemetry.setting() is True else "Zero telemetry.")
     path_note = ""
-    if not _is_managed_install() and not shutil.which("voiceio"):
-        path_note = f"  {YELLOW}ℹ{RESET}  Restart your terminal so 'voiceio' is on PATH.\n\n"
+    if not shutil.which("voiceio"):
+        first = "Run pipx ensurepath, then restart" if _is_pipx_install() else "Restart"
+        path_note = f"  {YELLOW}ℹ{RESET}  {first} your terminal so 'voiceio' is on PATH.\n\n"
 
     print(f"""
 {GREEN}{'━' * 54}{RESET}
@@ -1025,7 +1068,7 @@ def _print_ready_panel(hotkey: str, autostart: bool) -> None:
   {DIM}Press {hotkey} again when you're done. The text appears at your cursor.{RESET}
 
   {DIM}Want the full tour?{RESET}  {CYAN}voiceio demo{RESET}
-  {DIM}Other commands:{RESET}     {CYAN}voiceio doctor{RESET} · {CYAN}test{RESET} · {CYAN}correct{RESET} · {CYAN}history{RESET}
+  {DIM}Other commands:{RESET}     {CYAN}voiceio doctor --live{RESET} · {CYAN}voiceio corrections{RESET} · {CYAN}voiceio history{RESET}
 
   {DIM}Your data lives in {CONFIG_DIR} and {LOG_DIR} —
   plain local files you own. {sent}{RESET}

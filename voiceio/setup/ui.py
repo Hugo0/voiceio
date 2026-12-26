@@ -324,9 +324,19 @@ def _satisfaction_loop(
 
         # Build list of remaining options
         remaining = [(i, opt) for i, opt in enumerate(options) if i not in tried]
-        if not remaining:
+        if not remaining and ok:
             print(f"  {DIM}All options tried.{RESET}")
             return last_ok if last_ok is not None else current
+
+        if not ok:      # a silent microphone, say: no other option would help
+            name = options[current][0]
+            choice = _ask_choice([
+                (f"Try {name} again",), (f"Go on with {name}",),
+                *([("Try another one",)] if remaining else [])], default=0)
+            if choice == 0:
+                continue
+            if choice == 1:
+                return current
 
         print(f"\n  {DIM}Other options:{RESET}\n")
         menu_options = [opt for _, opt in remaining]

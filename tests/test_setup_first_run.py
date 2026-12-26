@@ -236,8 +236,7 @@ def test_kde_that_can_type_another_way_is_left_alone(monkeypatch, other, asked):
     assert steps._kde_types_with() == ("" if asked else other)
 
 
-def test_fcitx5_alone_is_enough_to_type(monkeypatch):
-    monkeypatch.setattr(steps, "_types_without_ibus", lambda: "fcitx-bridge")
+def test_fcitx5_alone_is_enough_to_type():
     steps._require_mic_and_typer(_state())      # doesn't exit
 
 

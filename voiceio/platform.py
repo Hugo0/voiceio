@@ -666,6 +666,10 @@ def _probe_ibus() -> bool:
     from voiceio.typers.chain import ibus_in_use
     if not ibus_in_use(_detect_display_server(), _detect_desktop(), _detect_input_method()):
         return True  # not needed: xdotool types on an X11 session without IBus
+    if _detect_desktop() not in ("gnome", "kde") or _detect_input_method() == "fcitx":
+        from voiceio.typers import chain    # with fcitx5, or wtype on Hyprland, it can do without
+        if any(probe.ok and name not in ("ibus", "clipboard") for name, _, probe in chain.resolve(detect())):
+            return True
     if shutil.which("ibus") is None:
         return False
     try:

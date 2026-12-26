@@ -24,6 +24,12 @@ RESTORE_DELAY_SECS = 0.5
 COPY_TIMEOUT_SECS = 3
 
 
+def _no_virtual_keyboard() -> bool:
+    """GNOME and KDE refuse the protocol wtype presses keys with."""
+    desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
+    return "gnome" in desktop or "kde" in desktop
+
+
 class ClipboardTyper(KeystrokeTyper):
     """Type text by copying to clipboard and simulating Ctrl+V / Cmd+V.
 
@@ -81,6 +87,8 @@ class ClipboardTyper(KeystrokeTyper):
                 self._copy_cmd = ["wl-copy", "--"]
                 for tool in ("ydotool", "wtype"):
                     if self._only_tool not in (None, tool):
+                        continue
+                    if tool == "wtype" and _no_virtual_keyboard():
                         continue
                     if tool == "ydotool" and not self._ydotool_usable():
                         # An installed ydotool without its daemon (or

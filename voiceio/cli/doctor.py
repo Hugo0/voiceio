@@ -239,6 +239,9 @@ def _cmd_doctor(args: argparse.Namespace) -> None:
     # Only what voiceio itself installs; a missing ibus package or daemon
     # needs the system fix the probe's hint names.
     for b in ibus_broken:
+        if install_env.running_ephemeral():
+            print("  Skipped the IBus engine: it would point into uv's cache. " + install_env.persistent_install_hint())
+            break
         if "component" in b.reason.lower() or "input sources" in b.reason.lower():
             print(f"  Fixing {b.name}: installing the IBus engine and input source")
             try:

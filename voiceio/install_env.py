@@ -120,7 +120,7 @@ def _exec_start(unit: Path) -> str | None:
             except ValueError:
                 return None
             # Strip systemd's special-executable prefixes (-, @, :, +, !).
-            return words[0].lstrip("-@:+!") if words else None
+            return words[0].lstrip("-@:+!").replace("%%", "%").replace("$$", "$") if words else None
     return None
 
 

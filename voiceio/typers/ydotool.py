@@ -104,6 +104,23 @@ def ydotoold_running() -> bool:
         return False
 
 
+_UNIT_DIRS = (("--user", ("/usr/lib/systemd/user", "/etc/systemd/user")),
+              ("", ("/usr/lib/systemd/system", "/lib/systemd/system", "/etc/systemd/system")))
+
+
+def _daemon_command() -> list[str]:
+    """What starts ydotoold now and at every login: the service its package
+    brings. [] without one. (`sudo ydotoold` runs until it is stopped, so
+    `doctor --fix` waited for it and then called it a failure.)"""
+    for scope, folders in _UNIT_DIRS:
+        for folder in folders:
+            for unit in ("ydotool.service", "ydotoold.service"):
+                if os.path.exists(os.path.join(folder, unit)):
+                    return [*([] if scope else ["sudo"]), "systemctl", *([scope] if scope else []),
+                            "enable", "--now", unit]
+    return []
+
+
 def usable() -> bool:
     """ydotool is installed and can reach its keyboard: ydotoold for 1.x,
     /dev/uinput for 0.x. An installed client alone types nothing."""
@@ -134,12 +151,13 @@ class YdotoolTyper(KeystrokeTyper):
         if _needs_daemon():
             # v1.x: needs ydotoold running
             if not ydotoold_running():
-                ydotoold_path = shutil.which("ydotoold") or "ydotoold"
+                command = _daemon_command()
                 return ProbeResult(
                     ok=False,
                     reason="ydotoold daemon not running",
-                    fix_hint=f"sudo {ydotoold_path} &",
-                    fix_cmd=["sudo", ydotoold_path],
+                    fix_hint=" ".join(command) or "start ydotoold when you log in (it needs access "
+                    "to /dev/uinput; see https://github.com/ReimuNotMoe/ydotool)",
+                    fix_cmd=command,
                 )
         else:
             # v0.x: needs /dev/uinput write access

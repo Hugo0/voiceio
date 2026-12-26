@@ -81,6 +81,24 @@ def _refuse_ephemeral(bin_path: str) -> bool:
     return True
 
 
+def _quoted(path: str) -> str:
+    """`path` as one word of a systemd command line."""
+    path = path.replace("%", "%%").replace("$", "$$")
+    if not re.search(r"[\s\"'\\]", path):
+        return path
+    return '"' + path.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+_SESSION_VARS = ("DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "XAUTHORITY",
+                 "HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "XMODIFIERS", "GTK_IM_MODULE", "QT_IM_MODULE")
+
+
+def starts_at_login() -> bool:
+    """Does this session start what is wanted by graphical-session.target?
+    Hyprland or i3 started by hand don't."""
+    return _systemctl("is-active", "graphical-session.target")
+
+
 def _service_unit(bin_path: str) -> str:
     """Generate the systemd unit file content."""
     return f"""\
@@ -98,7 +116,7 @@ OnFailure={FAILED_SERVICE_NAME}
 
 [Service]
 Type=simple
-ExecStart={bin_path} run
+ExecStart={_quoted(bin_path)} run
 # Dictation is interactive: someone is waiting on every decode. Not Nice=10 —
 # nice only ranks processes inside one cgroup, so it never shielded the
 # compositor (session.slice) and only made decodes lose to every terminal and
@@ -199,7 +217,7 @@ Documentation=https://github.com/Hugo0/voiceio#make-it-yours
 
 [Service]
 Type=oneshot
-ExecStart={bin_path} learn maintain{flags}
+ExecStart={_quoted(bin_path)} learn maintain{flags}
 # The run itself waits until you're away and stops when you're back. These
 # are the second line, for whatever else runs meanwhile: CPU only when no
 # other cgroup wants it (CPUWeight=idle) and SCHED_IDLE inside its own, disk
@@ -736,6 +754,8 @@ def start_service() -> bool:
         return (_launchctl("bootstrap", _gui_domain(), str(LAUNCH_AGENT_PATH))
                 or _launchctl("kickstart", _launch_agent_target()))
     _systemctl("reset-failed", SERVICE_NAME)   # a start limit hit refuses a start
+    # A window manager that starts voiceio itself may not have told systemd.
+    _systemctl("import-environment", *(v for v in _SESSION_VARS if os.environ.get(v)))
     try:
         result = subprocess.run(
             ["systemctl", "--user", "start", SERVICE_NAME],

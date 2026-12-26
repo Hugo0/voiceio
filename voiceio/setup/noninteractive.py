@@ -6,14 +6,15 @@ import subprocess
 
 from voiceio.config import CONFIG_PATH
 from voiceio.hotkeys import combo
+from voiceio.setup import system
 from voiceio.setup.configfile import _record_cloud_consent, _write_config
 from voiceio.setup.hotkey import _setup_gnome_shortcut
 from voiceio.setup.languages import normalize_language
 from voiceio.setup.speech import (
     _download_model, default_choice, model_choices, release_cached_model, selftest_engine,
 )
-from voiceio.setup.steps import _types_without_ibus
-from voiceio.setup.system import _check_system
+from voiceio.setup.steps import _on_fcitx
+from voiceio.setup.system import _check_system, has_typing_tool
 
 
 # ── Non-interactive setup (agents & scripts) ─────────────────────────────
@@ -146,12 +147,10 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
                       reason=repr("no text injection backend (pip install pynput)"))
             system_error = system_error or ("no text injection backend (pip install pynput)", 6)
     else:
-        has_typer = (
-            (checks["ibus"] and checks["ibus_gi"] and checks.get("ibus_in_use", True))
-            or checks["xdotool"] or checks["ydotool"] or checks["wtype"] or _types_without_ibus()
-        )
-        if not has_typer:
-            reason = f"no text injection backend; install: {plat.system_deps_install_cmd(['ibus'])}"
+        if not has_typing_tool(checks):
+            tool = (plat.pkg_install("xdotool") if not checks.get("ibus_in_use", True)
+                    else plat.system_deps_install_cmd(["ibus"]))
+            reason = f"no text injection backend; install: {tool}"
             _progress("system", check="typer", status="missing", reason=repr(reason))
             system_error = system_error or (reason, 6)
 
@@ -228,13 +227,17 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
 
     # ── IBus engine component (best-effort) ─────────────────────────────
     if (checks["is_linux"] and checks["ibus"] and checks["ibus_gi"]
-            and checks.get("ibus_in_use", True)):
+            and checks.get("ibus_in_use", True) and not _on_fcitx()):
         try:
             from voiceio.ibus import install
             if install.ensure():
                 _progress("ibus", status="installed")
         except Exception as e:  # noqa: BLE001 — best-effort, never fatal
             _progress("ibus", status="skipped", reason=repr(str(e)))
+
+    cannot_type = system.typing_problem() if checks["is_linux"] and system_error is None else ""
+    if cannot_type:
+        _progress("system", check="typer", status="not-working", reason=repr(cannot_type))
 
     # ── GNOME shortcut for socket backend ───────────────────────────────
     if checks["is_linux"] and backend == "socket":
@@ -246,7 +249,7 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
             _progress("shortcut", status="manual", hint="bind 'voiceio toggle' in your WM")
 
     # ── Autostart service ───────────────────────────────────────────────
-    autostart, started = False, True
+    autostart, started, enabled = False, True, True
     then = {}       # what is left for the user to do
     if wants_service and system_error is None and not model_ready:
         # Neither started nor enabled: the daemon would fetch the model.
@@ -257,8 +260,8 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
     elif wants_service and system_error is None:
         from voiceio.service import has_systemd, install_service, restart_service
         if checks["is_windows"] or checks["is_mac"] or has_systemd():
-            autostart = install_service()
-        _progress("service", status="installed" if autostart else "skipped")
+            autostart = enabled = install_service()
+        _progress("service", status="installed" if autostart else "skipped" if enabled else "failed")
         app_ok = True   # macOS: voiceio.app has what the service needs to start
         if autostart and checks["is_mac"]:
             st = macos_launcher.status()
@@ -279,6 +282,19 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
         first = "run xcode-select --install, then " if macos_launcher.lacks_tools() else ""
         return _fail("service", "the background service isn't installed, so the shortcut does "
                      f"nothing: {first}voiceio service install", 8)
+
+    if cannot_type:     # everything else is in place, so the fix needs no new setup
+        return _fail("system", cannot_type, 6)
+    if checks["is_linux"] and not enabled:
+        return _fail("service", "the background service could not be enabled, so the shortcut does "
+                     "nothing; without a systemd user session, start it with: voiceio run", 8)
+    if checks["is_linux"] and wants_service and not autostart and model_ready:
+        then["then"] = repr("there is no systemd here: start it with voiceio run")
+    if autostart and checks["is_linux"]:
+        from voiceio.service import starts_at_login
+        if not starts_at_login():
+            then["then"] = repr("this desktop doesn't start user services at login: add "
+                                "'voiceio service start' to its startup commands")
 
     if not started:
         return _fail("service", "the background service is installed but did not start, so the "

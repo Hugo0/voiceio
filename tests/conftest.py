@@ -237,6 +237,20 @@ def _no_real_keyboards(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _something_types_here(monkeypatch):
+    """A test machine may have no desktop; setup would say so."""
+    from voiceio.setup import system
+    real = system.typing_problem
+    monkeypatch.setattr(system, "typing_problem", lambda: "")
+    return real
+
+
+@pytest.fixture
+def real_typing_problem(_something_types_here):
+    return _something_types_here
+
+
+@pytest.fixture(autouse=True)
 def _no_real_session(monkeypatch):
     """Each start asks logind whether the session is locked."""
     from voiceio import presence

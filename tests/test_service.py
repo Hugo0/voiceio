@@ -342,7 +342,7 @@ def test_start_and_restart_clear_a_start_limit_hit(monkeypatch):
         return subprocess.CompletedProcess(cmd, 0)
     monkeypatch.setattr(service.subprocess, "run", run)
     assert service.start_service() and service.restart_service()
-    assert ran == ["reset-failed", "start", "reset-failed", "restart"]
+    assert [r for r in ran if r != "import-environment"] == ["reset-failed", "start", "reset-failed", "restart"]
 
 
 # ── macOS: launchd agent ─────────────────────────────────────────────────

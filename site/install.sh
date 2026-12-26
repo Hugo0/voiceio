@@ -349,7 +349,7 @@ if existing=$(command -v voiceio 2>/dev/null); then
         if [ "v$have" = "$VERSION" ]; then say "voiceio $VERSION is already installed at $existing"; exit 0; fi
         die "voiceio ${have:-of another version} is already installed at $existing, not $VERSION. To replace it with $VERSION: uv tool install --python '$pyrange' '$PYPKG'  (pipx: pipx install --force '$PYPKG')"
       fi
-      say "voiceio is already installed at $existing. Upgrade it with: voiceio upgrade"; exit 0 ;;
+      say "voiceio is already installed at $existing. Finish or repeat its setup with: voiceio setup. Upgrade it with: voiceio upgrade"; exit 0 ;;
   esac
 fi
 

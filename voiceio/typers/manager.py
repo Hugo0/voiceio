@@ -107,8 +107,7 @@ class TyperManager:
         and IBus is one try_upgrade() can come back to (a chosen IBus may not be
         in this desktop's chain).
         Clipboard alone is none: where its paste works, so does ydotool, wtype
-        or xdotool; on GNOME and KDE with only wtype it cannot paste, though
-        its probe passes."""
+        or xdotool."""
         if not self._auto_fallback or "ibus" not in typer_chain._get_chain(self.platform):
             return None
         try:
