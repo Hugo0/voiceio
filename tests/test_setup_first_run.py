@@ -152,28 +152,65 @@ def test_testing_a_shortcut_gives_the_daemon_its_socket_back(monkeypatch, tmp_pa
     client.close()
 
 
-@pytest.mark.parametrize("heard, sent", [(True, ["cancel"]), (False, [])])
-def test_testing_a_native_shortcut_leaves_no_recording_running(monkeypatch, heard, sent):
+@pytest.mark.parametrize("heard, before, after, sent", [
+    (True, "idle", "recording", ["cancel"]), (True, "idle", "finalizing", ["cancel"]),
+    (True, "idle", "idle", []), (True, None, None, []), (False, "idle", "idle", []),
+    # The press ended a dictation of the user's, or left one alone.
+    (True, "recording", "finalizing", []), (True, "recording", "recording", []),
+    (True, "finalizing", "recording", []),
+])
+def test_testing_a_native_shortcut_leaves_no_recording_running(monkeypatch, heard, before, after, sent):
     """The running daemon hears the same keys."""
     from voiceio.setup import hotkey
+
+    def daemon_is(state):
+        if state is not None:
+            config.STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+            config.STATE_PATH.write_text(state)
+    daemon_is(before)
 
     class Keys:
         name = "evdev"
 
         def start(self, combo, on_trigger):
             if heard:
+                daemon_is(after)
                 on_trigger()
 
         def stop(self):
             pass
     monkeypatch.setattr("voiceio.hotkeys.chain.select", lambda *a, **k: Keys())
-    monkeypatch.setattr(hotkey, "_DAEMON_STARTS_SECS", 0)
-    if not heard:
-        monkeypatch.setattr(hotkey.threading.Event, "wait", lambda self, timeout: False)
+    monkeypatch.setattr(hotkey, "_DAEMON_STARTS_SECS", 0.1)
+    monkeypatch.setattr(hotkey, "_PRESS_SECS", 0.1)
     told = []
     monkeypatch.setattr("voiceio.control.send", told.append)
     assert hotkey._test_hotkey("ctrl+alt+v", "auto") is heard
     assert told == sent
+
+
+def test_a_daemon_that_starts_during_the_test_keeps_its_socket(monkeypatch, tmp_path):
+    import socket
+
+    from voiceio.setup import hotkey
+    path = tmp_path / "v.sock"
+    monkeypatch.setattr("voiceio.hotkeys.socket_backend.SOCKET_PATH", path)
+    monkeypatch.setattr(hotkey, "_toggle_command", lambda: "")
+    old = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    old.bind(str(path))
+    new = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    client = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    replace = type(path).replace
+
+    def aside(self, target):
+        replace(self, target)
+        new.bind(str(path))
+        new.settimeout(2)
+    monkeypatch.setattr(type(path), "replace", aside)
+    assert hotkey._test_hotkey("ctrl+alt+v", "socket") is False
+    client.sendto(b"after", str(path))
+    assert new.recv(64) == b"after" and list(tmp_path.iterdir()) == [path]
+    for s in (old, new, client):
+        s.close()
 
 
 from voiceio.hotkeys.evdev import EvdevHotkey  # noqa: E402

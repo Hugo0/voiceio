@@ -606,7 +606,7 @@ class TestAdversarialConcurrencyRegressions:
         retention.RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
         wav = retention.RECORDINGS_DIR / "boom.wav"
         wav.write_bytes(b"RIFF")
-        vio._retention_extra = lambda audio: {"audio": "boom.wav"}
+        vio._retention_extra = lambda audio, context: {"audio": "boom.wav"}
 
         in_stop = threading.Event()
         release = threading.Event()

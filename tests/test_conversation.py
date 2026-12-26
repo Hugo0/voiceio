@@ -537,6 +537,19 @@ def test_an_ended_turn_is_kept_when_the_client_is_cut_off():
     assert [s.cancelled for s in call.sessions] == [False, True]
 
 
+@pytest.mark.parametrize("unread, kept", [
+    (['{"type": "discard"}'], []), (['{"type": "config"}', "[]", "no json"], ["One."]),
+])
+def test_a_discard_not_read_yet_still_counts_when_the_client_leaves(unread, kept):
+    call = Call("One.", finish_ended=True)
+    call.hold = True
+    call.hear(1.0)
+    call.quiet(1.0)
+    call.talk.close(unread)
+    call.work()
+    assert call.commits == kept
+
+
 def test_a_turn_whose_decode_failed_is_committed_as_such():
     call = Call("One.")
     call.hear(1.0)

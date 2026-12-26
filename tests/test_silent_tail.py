@@ -385,7 +385,7 @@ def test_stop_passes_the_speech_spans_to_the_finalizer():
 def test_batch_decode_is_trimmed():
     from test_cancel import _make_app
     vio = _make_app()
-    vio._retention_extra = lambda audio: {}
+    vio._retention_extra = lambda audio, context: {}
     vio.engine.transcribe.return_value = MagicMock(text="", abort=False)
     spans = SpeechSpans(SR)
     spans.mark(0, SR, True)
@@ -398,7 +398,7 @@ def test_batch_decode_is_trimmed():
 def test_batch_decodes_whole_when_the_vad_heard_no_speech():
     from test_cancel import _make_app
     vio = _make_app()
-    vio._retention_extra = lambda audio: {}
+    vio._retention_extra = lambda audio, context: {}
     vio.engine.transcribe.return_value = MagicMock(text="", abort=False)
     spans = SpeechSpans(SR)
     spans.mark(0, 3 * SR, False)

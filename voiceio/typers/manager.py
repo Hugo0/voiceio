@@ -176,12 +176,13 @@ class TyperManager:
     # ── Runtime fallback ────────────────────────────────────────────────
 
     # ── per-recording ────────────────────────────────────────────────────
-    def begin(self, rid: int) -> None:
-        """A recording starts: an IBus typer needs the input source."""
+    def begin(self, rid: int | None) -> None:
+        """A recording starts, or a paste-last (None): an IBus typer needs the
+        input source."""
         if self.typer.name == "ibus":
             self._ibus.claim(rid)
 
-    def end(self, rid: int) -> None:
+    def end(self, rid: int | None) -> None:
         """Its output is committed (or abandoned): give the source back. A
         no-op if a newer recording has claimed it, or nothing was claimed."""
         self._ibus.release(rid)

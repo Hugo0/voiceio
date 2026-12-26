@@ -236,3 +236,14 @@ def test_kde_wayland_without_ibus_input_method_warns(tmp_path):
     assert "Virtual Keyboard" in _kde_input_method_warning(kde, tmp_path / "missing")
     gnome = Platform(os="linux", display_server="wayland", desktop="gnome")
     assert _kde_input_method_warning(gnome, tmp_path / "missing") == ""
+
+
+@pytest.mark.parametrize("var", ["XDG_CONFIG_HOME", "XDG_CONFIG_DIRS"])
+def test_kde_settings_are_read_where_kde_has_them(tmp_path, monkeypatch, var):
+    from voiceio.health import kde_lacks_ibus
+    kde = Platform(os="linux", display_server="wayland", desktop="kde")
+    monkeypatch.setenv("XDG_CONFIG_DIRS", str(tmp_path / "none"))
+    assert kde_lacks_ibus(kde)
+    monkeypatch.setenv(var, str(tmp_path))
+    (tmp_path / "kwinrc").write_text("[Wayland]\nInputMethod=/usr/share/applications/org.freedesktop.IBus.desktop\n")
+    assert not kde_lacks_ibus(kde)

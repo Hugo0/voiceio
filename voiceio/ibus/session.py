@@ -288,6 +288,7 @@ class IBusSession:
     its generation on every start and stop; ``release(gen)`` from a finalizer
     whose generation is no longer current is a no-op — a newer recording has
     claimed the source and restoring it would kill that recording's preedit.
+    A paste-last claims it as None, beside whatever recording has it.
     """
 
     def __init__(
@@ -324,6 +325,7 @@ class IBusSession:
         self._lock = threading.Lock()
         self._source_lock = threading.Lock()
         self._wanted: int | None = None       # generation of the live claim
+        self._pastes = 0                      # paste-lasts that need it now
         self._claimer: InputSources | None = None
         self._hijack_reported = False
 
@@ -352,13 +354,19 @@ class IBusSession:
 
     # ── recording claim ─────────────────────────────────────────────────
 
-    def claim(self, generation: int) -> None:
+    def _needed(self) -> bool:
+        return self._wanted is not None or self._pastes > 0
+
+    def claim(self, generation: int | None) -> None:
         """Record start: claim the input source for voiceio (background)."""
         sources = self.sources()
         with self._lock:
-            self._wanted = generation
+            if generation is None:
+                self._pastes += 1
+            else:
+                self._wanted = generation
+                self._hijack_reported = False
             self._claimer = sources
-            self._hijack_reported = False
         if self._proc is None:
             # Reaped while dormant (normal — see health_tick). Respawn in the
             # background; the engine's pending buffer holds early preedits,
@@ -368,33 +376,38 @@ class IBusSession:
             target=self._activate, args=(sources, generation), daemon=True,
         ).start()
 
-    def _activate(self, sources: InputSources, generation: int) -> None:
+    def _activate(self, sources: InputSources, generation: int | None) -> None:
         with self._source_lock:
             with self._lock:
-                if self._wanted != generation:
+                if not self._pastes if generation is None else self._wanted != generation:
                     return  # released before we got here
             sources.activate_voiceio()
 
-    def release(self, generation: int) -> None:
+    def release(self, generation: int | None) -> None:
         """Recording finished: give the source back (background).
 
         A no-op if ``generation`` was superseded, or nothing is claimed.
         """
         with self._lock:
-            current = self._generation()
-            if generation != current:
-                log.debug("Skip IBus release: gen %d superseded by %d", generation, current)
+            if generation is None:
+                self._pastes = max(0, self._pastes - 1)
+            else:
+                current = self._generation()
+                if generation != current:
+                    log.debug("Skip IBus release: gen %d superseded by %d", generation, current)
+                    return
+                if self._wanted is None:
+                    return
+                self._wanted = None
+            if self._needed():
                 return
-            if self._wanted is None:
-                return
-            self._wanted = None
             sources = self._claimer
         threading.Thread(target=self._restore, args=(sources,), daemon=True).start()
 
     def _restore(self, sources: InputSources) -> None:
         with self._source_lock:
             with self._lock:
-                if self._wanted is not None:
+                if self._needed():
                     return  # a newer recording claimed meanwhile; it owns it
             sources.restore()
 
@@ -561,7 +574,7 @@ class IBusSession:
 
         # Back to dormancy — unless a recording claimed the source while we
         # were spawning: yanking it now would kill that recording's preedit.
-        if self._is_idle() and self._wanted is None:    # paste-last claims it while idle
+        if self._is_idle() and not self._needed():    # paste-last claims it while idle
             sources.return_to(dormant)
             log.info("VoiceIO IBus engine ready (dormant until recording)")
         else:
@@ -668,7 +681,7 @@ class IBusSession:
         self._closed = True
         with self._lock:
             sources = self._claimer
-            self._wanted = None
+            self._wanted, self._pastes = None, 0
         # Each sources object knows whether it still holds a claim (a release
         # may be in flight); one that never claimed, or already restored,
         # does nothing.

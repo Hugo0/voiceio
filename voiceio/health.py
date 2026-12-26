@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -297,8 +298,10 @@ def kde_lacks_ibus(p: plat.Platform, kwinrc: Path | None = None) -> bool:
         return False
     import configparser
     rc = configparser.ConfigParser(interpolation=None, strict=False)
-    try:
-        rc.read(kwinrc or Path.home() / ".config" / "kwinrc")
+    try:    # the distribution's, then the user's
+        rc.read(kwinrc or [
+            *(Path(d) / "kwinrc" for d in reversed((os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg").split(":"))),
+            Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "kwinrc"])
     except configparser.Error:
         return False
     # KWin writes it as "InputMethod[$e]" (a KConfig flag), so match the prefix.

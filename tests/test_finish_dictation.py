@@ -21,16 +21,17 @@ SEGMENTS = ({"start": 0.0, "end": 1.0},)
 
 
 class _Run:
-    """One dictation from its stop to its end, every outside effect in `did`."""
+    """One dictation from its stop to its end, every outside effect in `did`.
+    `says`: what the typer says about the text once it was given it."""
 
     def __init__(self, monkeypatch, streaming, text="hello there", *, fails=False, abort=False,
-                 decode_failed=False, during=None, before=None, clipboard="live", voiced=True):
+                 decode_failed=False, during=None, before=None, clipboard="live", voiced=True, says=""):
         self.did: list = []
         vio, _, _ = _make_vio()
         self.vio, sm = vio, vio._get_sm()
         vio._streaming = streaming
         vio.cfg.output.copy_to_clipboard = clipboard
-        vio.cfg.data.capture_context = True
+        vio.cfg.data.capture_context = vio.cfg.data.retain_audio = vio.cfg.data.capture_intermediates = True
         monkeypatch.setattr("voiceio.retention.save_audio", lambda *a: self.did.append("wav") or "a.wav")
         monkeypatch.setattr("voiceio.retention.discard_audio", lambda n: self.did.append(f"discard {n}"))
         monkeypatch.setattr("voiceio.retention.save_trace", lambda cfg, e: self.did.append("trace"))
@@ -59,6 +60,10 @@ class _Run:
         audio = np.ones(2 * SR, np.float32)
         speech = SimpleNamespace(press=SR + 5, voiced_end=lambda start, end: SR + 9 if voiced else 0)
 
+        def typed():
+            if says:
+                setattr(vio._typers.typer, says, True)
+
         def result():
             if during:
                 during(vio)
@@ -74,6 +79,7 @@ class _Run:
                 finally:        # if nothing was decoded, its last draft
                     with lock:
                         ask()
+                        typed()
                 self.did.append("typed" if not fails else "not typed")
                 return "" if abort else text
             session = MagicMock(interim_text="hel", raw_final_text="raw", final_segments=list(SEGMENTS),
@@ -92,6 +98,7 @@ class _Run:
                     self.did.append("not typed")
                     raise OSError("helper died")
                 self.did.append("typed")
+                typed()
             vio.engine.transcribe = transcribe
             vio._typers.type_with_fallback = type_it
         if before:
@@ -156,10 +163,7 @@ def test_text_that_could_not_be_typed_is_kept_and_told(monkeypatch, streaming):
 def test_a_text_only_in_the_clipboard_is_told(monkeypatch, streaming):
     told = []
     monkeypatch.setattr("voiceio.feedback.notify", lambda title, body, **k: told.append(body))
-
-    def in_clipboard(vio):
-        vio._typers.typer.in_clipboard = True
-    r = _Run(monkeypatch, streaming, during=in_clipboard)
+    r = _Run(monkeypatch, streaming, says="in_clipboard")
     assert len(told) == 1 and "Ctrl+V" in told[0] and "delivery_failed" not in r.kept[0]["extra"]
 
 
@@ -325,7 +329,7 @@ def test_after_a_pasted_draft_the_recovery_says_so(monkeypatch, tmp_path):
     (key,) = r.vio._untyped
     r.vio._typers.typer = MagicMock(refused=False, unfinished=False, in_clipboard=False)
     r.vio._typers.type_with_fallback = lambda text: None
-    r.vio._paste_now("hello", dict(r.vio._untyped), 0)
+    r.vio._paste_now("hello", dict(r.vio._untyped))
     assert not r.vio._untyped and r.vio._pasted == {key}
     r.vio.engine.transcribe = lambda *a, **k: Transcript("hello there", "raw")
     _retry(r.vio)
@@ -342,11 +346,11 @@ def test_a_failed_decode_for_a_password_field_keeps_nothing(monkeypatch, tmp_pat
     def password(vio):
         vio._spool = Spool(tmp_path)
         vio._spool.begin(7, SR, prebuffer=np.ones(2 * SR, np.float32))
-        vio._typers.typer = SimpleNamespace(name="ibus", refused=at == "refused",
+        vio._typers.typer = SimpleNamespace(name="ibus",
                                             into_password_field=lambda: at == "focus")
         if at == "seen":        # while it was recorded; the focus is elsewhere now
             vio._password_rids.add(7)
-    r = _Run(monkeypatch, streaming, None, before=password)
+    r = _Run(monkeypatch, streaming, None, before=password, says="refused" if at == "refused" else "")
     r.vio._spool.finish(7)
     r.vio._spool.flush()
     assert not r.vio._kept and not list(tmp_path.glob("*.f32")) and "discard a.wav" in r.did
@@ -380,8 +384,7 @@ def test_the_early_copy_is_only_for_the_live_clipboard(monkeypatch):
 def test_a_refused_text_is_kept_in_memory_only(monkeypatch, streaming):
     notes = []
     monkeypatch.setattr("voiceio.feedback.notify", lambda *a, **k: notes.append(a))
-    r = _Run(monkeypatch, streaming, clipboard="final",
-             before=lambda vio: setattr(vio._typers.typer, "refused", True))
+    r = _Run(monkeypatch, streaming, clipboard="final", says="refused")
     assert r.vio._refused == "hello there" and not r.vio._untyped and not r.kept
     assert "discard a.wav" in r.did and not {"copy hello there", "notify", "trace"} & set(r.did)
     ((title, body),) = notes
@@ -392,9 +395,7 @@ def test_a_refused_text_is_kept_in_memory_only(monkeypatch, streaming):
 def test_a_text_typed_in_part_is_kept_and_told(monkeypatch, streaming):
     notes = []
     monkeypatch.setattr("voiceio.feedback.notify", lambda *a, **k: notes.append(a))
-    def lost_focus(vio):
-        vio._typers.typer.refused, vio._typers.typer.unfinished = False, True
-    r = _Run(monkeypatch, streaming, before=lost_focus)
+    r = _Run(monkeypatch, streaming, says="unfinished")
     assert list(r.vio._untyped.values()) == ["hello there"] and len(r.kept) == 1
     assert [body for _, body in notes] == ["Only part of your text was typed; `voiceio paste-last` types all of it."]
 
@@ -415,7 +416,7 @@ def _pasted(vio, n):
 def test_a_refused_text_is_never_pasted_with_another(monkeypatch, tmp_path, recovered_after):
     monkeypatch.setattr("voiceio.feedback.notify", lambda *a, **k: None)
     monkeypatch.setattr("voiceio.history.last_text", lambda: None)
-    r = _Run(monkeypatch, False, before=lambda vio: setattr(vio._typers.typer, "refused", True))
+    r = _Run(monkeypatch, False, says="refused")
     vio, path = r.vio, tmp_path / f"recording-1-1-{SR}.f32"
     path.touch()
     vio._typers.typer.refused = False

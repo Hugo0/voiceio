@@ -122,7 +122,7 @@ def _finalizing(vio, tmp_path, session):
     from voiceio import retention
     retention.RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
     (retention.RECORDINGS_DIR / "clip.wav").write_bytes(b"RIFF")
-    vio._retention_extra = lambda audio: {"audio": "clip.wav", "context": None, "model": "x"}
+    vio._retention_extra = lambda audio, context: {"audio": "clip.wav", "context": None, "model": "x"}
     vio._state = _State.RECORDING
     vio._session = session
     vio.recorder.stop.return_value = _audio()
@@ -206,7 +206,7 @@ def test_cancel_batch_decode_in_flight(tmp_path):
     vio._streaming = False
     retention.RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
     (retention.RECORDINGS_DIR / "clip.wav").write_bytes(b"RIFF")
-    vio._retention_extra = lambda audio: {"audio": "clip.wav"}
+    vio._retention_extra = lambda audio, context: {"audio": "clip.wav"}
     in_decode, release, done = threading.Event(), threading.Event(), threading.Event()
     vio.engine.transcribe.side_effect = lambda audio, bias=None: (
         in_decode.set(), release.wait(5), MagicMock(text="words", abort=False))[2]

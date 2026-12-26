@@ -184,18 +184,19 @@ class ServerRuntime:
         """What is said is kept, for `voiceio learn`."""
         return self.vio_cfg.data.retain_audio and not self.cfg.shared
 
-    def commit(self, audio, text: str, raw: str, failed: bool = False) -> None:
+    def commit(self, audio, text: str, raw: str, failed: bool = False,
+               retain: bool = True) -> None:
         """After the reply: learn from the utterance (vocabulary usage, prompt
         history), and keep it for `voiceio learn` only if the server's owner
         opted in with `[data] retain_audio = true` — a server keeps no
         history otherwise. Tagged source="phone". `failed`: a decode failed,
-        and words are missing.
+        and words are missing. `retain`: the owner had when it was said, too.
 
         This is the only place where a request leaves anything behind, so a
         shared server stops here."""
         if not text or self.cfg.shared:
             return
-        keep = self.vio_cfg.data.retain_audio
+        keep = retain and self.vio_cfg.data.retain_audio
         try:
             duration = len(audio) / SAMPLE_RATE if audio is not None else 0.0
             with self._commit_lock:     # each route calls from a thread of its own
@@ -223,11 +224,13 @@ class ServerRuntime:
                     "decode_ms": round(decode_ms)}
 
         t1 = time.monotonic()
-        result = self.engine.transcribe(audio)
+        bias = self.engine.bias()       # reads changed settings, too
+        retain = self.retains
+        result = self.engine.transcribe(audio, bias=bias)
         whisper_ms = (time.monotonic() - t1) * 1000
         text, raw = result.text, result.raw
         if text:   # off the request path: the reply shouldn't wait on a WAV write
-            threading.Thread(target=self.commit, args=(audio, text, raw), daemon=True).start()
+            threading.Thread(target=self.commit, args=(audio, text, raw, False, retain), daemon=True).start()
 
         return {
             "text": text,

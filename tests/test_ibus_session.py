@@ -105,6 +105,22 @@ class TestClaimRelease:
         _join_threads()
         sources.restore.assert_called_once()
 
+    def test_a_paste_beside_recordings_takes_and_leaves_nothing(self):
+        s, sources, gen = self._with_mock_sources(5)
+        s.claim(None)           # a recording came and went before it
+        s.claim(5)
+        s.release(None)
+        _join_threads()
+        sources.restore.assert_not_called()     # recording 5 has it
+        s.claim(None)
+        s.release(5)
+        _join_threads()
+        sources.restore.assert_not_called()     # the paste has it
+        gen.value = 6
+        s.release(None)
+        _join_threads()
+        sources.restore.assert_called_once()
+
     def test_release_without_claim_is_noop(self):
         s, sources, gen = self._with_mock_sources()
         with patch("voiceio.ibus.session.threading.Thread") as MockThread:

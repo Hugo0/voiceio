@@ -159,14 +159,13 @@ def test_paste_last_keeps_to_its_own_input_source(monkeypatch):
     kept = []
     vio._output_thread = lambda target, *args: kept.append((target, args))
     vio._untyped[0, 1] = "again"
-    rid = vio._recording
     vio.paste_last()
-    vio._get_sm().recording_id = rid + 1        # a recording begins before the thread runs
+    vio._get_sm().recording_id += 1        # a recording begins before the thread runs
     (target, args), = kept
     vio._typers.typer.claimed_field.return_value = "password"
     target(*args)
-    vio._typers.begin.assert_called_once_with(rid)
-    vio._typers.end.assert_called_once_with(rid)
+    vio._typers.begin.assert_called_once_with(None)
+    vio._typers.end.assert_called_once_with(None)
     assert all(e.is_set() for e in vio._undoing)
 
 
@@ -185,6 +184,71 @@ def test_a_dictation_that_gets_no_thread_is_finished_by_the_health_check(rig, mo
     vio._run_unstarted()
     assert typed == ["First words"] and not vio._output_pending()
     assert vio._state is DaemonState.IDLE and vio._last_output.done.is_set()
+
+
+def test_without_threads_paste_last_and_a_dictation_do_not_wait_for_each_other(rig, monkeypatch):  # noqa: F811
+    """Both are finished by the health check, one after the other. And there is
+    still no thread to ask whether the session is locked."""
+    vio, dec, typed, _ = rig
+    dec.go.set()
+    go, done = threading.Event(), threading.Event()
+    threading.Thread(target=lambda: go.wait(5) and (vio._run_unstarted(), done.set()), daemon=True).start()
+    vio._untyped[0, 1] = "the last one"
+    _begin(vio)
+    monkeypatch.setattr(threading.Thread, "start", MagicMock(side_effect=RuntimeError("can't start new thread")))
+    vio._last_hotkey = 0
+    vio.on_hotkey()
+    vio.paste_last()        # while a streamed one is finished, it does nothing
+    go.set()
+    assert done.wait(5)
+    assert typed == (["First words"] if vio._streaming else ["First words", "the last one"])
+
+
+def test_words_that_were_not_typed_keep_their_recording(monkeypatch):
+    kept = []
+
+    def before(vio):
+        vio._away = MagicMock(side_effect=OSError)
+        vio._keep_failed = lambda rid, part: kept.append(rid)
+    r = _Run(monkeypatch, False, before=before)
+    assert kept == [7] and "typed" not in r.did
+
+
+def test_an_old_refusal_does_not_delete_a_new_recording(monkeypatch, streaming):
+    kept = []
+
+    def before(vio):
+        vio._typers.typer.refused = True        # of the last text, by a password field
+        vio._keep_failed = lambda rid, part: kept.append(rid)
+        vio._discard_cancelled_audio = lambda extra: pytest.fail("deleted")
+    _Run(monkeypatch, streaming, None, before=before)
+    assert kept == [7]
+
+
+@pytest.mark.parametrize("then", [True, False])
+def test_what_is_kept_was_allowed_when_it_was_said(monkeypatch, streaming, then):
+    """The settings are read again when the next recording begins."""
+    from types import SimpleNamespace
+
+    def before(vio):
+        vio._consents = {7: (SimpleNamespace(retain_audio=then, capture_context=then, capture_intermediates=then),
+                             SimpleNamespace(enabled=then))}
+    r = _Run(monkeypatch, streaming, before=before)
+    assert ("wav" in r.did) is then and r.titles == ["Mail" if then else None]
+    assert ("trace" in r.did) is (then and streaming)
+    assert r.kept[0]["persist"] is then and r.kept[0]["extra"]["context"] == ("Mail" if then else None)
+
+
+def test_the_last_window_title_is_forgotten_when_it_is_not_captured(rig):  # noqa: F811
+    vio, dec, _, _ = rig
+    dec.go.set()
+    vio.cfg.data.capture_context = vio.cfg.model.screen_vocabulary = False
+    vio._context_title = "Bank"
+    _begin(vio)
+    assert vio._context_title is None and vio._consents
+    vio.cancel()
+    _settle(vio)
+    assert not vio._consents
 
 
 def test_the_health_check_does_that():

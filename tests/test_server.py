@@ -76,6 +76,7 @@ class FakeEngine:
         self.sessions: list[FakeSession] = []
         self.committed: list[str] = []
         self.shutdown_called = False
+        self.retains = False
         self.__dict__.update(overrides)
 
     def health(self):
@@ -101,7 +102,7 @@ class FakeEngine:
         audio = np.zeros(2205, dtype=np.int16)  # 0.1s @ 22050
         return wav_bytes(audio, 22050), 22050, "espeak"
 
-    def commit(self, audio, text, raw, failed=False):
+    def commit(self, audio, text, raw, failed=False, retain=True):
         self.committed.append(text)
 
     def shutdown(self):

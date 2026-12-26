@@ -146,34 +146,57 @@ def _test_hotkey(hotkey: str, backend: str) -> bool:
 def _hears_the_keys(hotkey: str, listener) -> bool:
     """With evdev or pynput: listen as the daemon does."""
     pressed = threading.Event()
+    before = _daemon_state()
     try:
         listener.start(hotkey, pressed.set)
     except Exception as e:  # noqa: BLE001
         print(f"\n  {RED}✗{RESET} Backend failed: {e}")
         return False
     print(f"\n  {YELLOW}Press {BOLD}{hotkey}{RESET}{YELLOW} now...{RESET}", end="", flush=True)
-    ok = pressed.wait(timeout=10.0)
+    end = time.monotonic() + _PRESS_SECS
+    while time.monotonic() < end:
+        # The daemon may be quicker than this: what it said last is only taken
+        # for the state before the press if no press followed.
+        state = _daemon_state()
+        if pressed.wait(0.1):
+            break
+        before = state
     listener.stop()
-    if ok:
-        _undo_in_the_daemon()
+    if ok := pressed.is_set():
+        _undo_in_the_daemon(before)
         print(f"\r  {GREEN}✓{RESET} Hotkey works!                    ")
     else:
         print(f"\r  {RED}✗{RESET} No hotkey detected after 10s      ")
     return ok
 
 
+_PRESS_SECS = 10.0
 # How long the daemon may take from the press to a recording it can cancel.
-_DAEMON_STARTS_SECS = 0.7
+_DAEMON_STARTS_SECS = 3.0
 
 
-def _undo_in_the_daemon() -> None:
-    """A running voiceio heard the same keys and is recording now."""
-    from voiceio import control
-    time.sleep(_DAEMON_STARTS_SECS)
+def _daemon_state() -> str:
+    """What a running voiceio does: idle, recording or finalizing. "": none runs."""
+    from voiceio import config
     try:
-        control.send("cancel")
+        return config.STATE_PATH.read_text().strip()
     except OSError:
-        pass        # none is running
+        return ""
+
+
+def _undo_in_the_daemon(before: str) -> None:
+    """A running voiceio may have heard the same keys, and be recording now. It
+    is told to drop that, but never a dictation begun before the test."""
+    from voiceio import control
+    end = time.monotonic() + _DAEMON_STARTS_SECS
+    while before == "idle" and time.monotonic() < end:
+        if _daemon_state() not in ("idle", ""):
+            try:
+                control.send("cancel")
+            except OSError:
+                pass
+            return
+        time.sleep(0.05)
 
 
 def _hears_the_command(hotkey: str) -> bool:
@@ -182,10 +205,11 @@ def _hears_the_command(hotkey: str) -> bool:
 
     def message(timeout: float, before=lambda: None) -> str:
         """The first word a shortcut sends within `timeout`, or ""."""
-        SOCKET_PATH.unlink(missing_ok=True)
+        ours = None
         with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
             try:
-                s.bind(str(SOCKET_PATH))
+                s.bind(str(SOCKET_PATH))    # fails if the daemon has started again meanwhile
+                ours = SOCKET_PATH.stat().st_ino
                 before()
                 end = time.monotonic() + timeout
                 while (left := end - time.monotonic()) > 0:
@@ -196,7 +220,11 @@ def _hears_the_command(hotkey: str) -> bool:
             except (OSError, subprocess.SubprocessError):
                 pass
             finally:
-                SOCKET_PATH.unlink(missing_ok=True)
+                try:
+                    if ours is not None and SOCKET_PATH.stat().st_ino == ours:
+                        SOCKET_PATH.unlink()
+                except OSError:
+                    pass
         return ""
 
     if message(10.0, lambda: print(f"\n  {YELLOW}Press {BOLD}{hotkey}{RESET}{YELLOW} now (in any window)...{RESET}",

@@ -120,3 +120,10 @@ def test_corrections_keep_to_whispers_budget_too():
     words = provider._hotwords(whisper)
     assert words.startswith("Zyrkon") and "Quuxotronik0" in words and count_tokens(words, "small") <= 120
     assert "Quuxotronik199" in provider._hotwords(Capabilities(bias=BiasMode.UNBOUNDED))
+
+
+@pytest.mark.parametrize("then, now", [(False, True), (True, False), (True, True)])
+def test_a_recording_is_kept_only_if_allowed_then_and_now(start, then, now):
+    server, _, _ = start(f"[data]\nretain_audio = {str(now).lower()}\n")
+    server.commit(np.ones(16000, np.float32), "Some words.", "some words", False, then)
+    assert bool(list(retention.RECORDINGS_DIR.glob("*.wav"))) is (then and now)

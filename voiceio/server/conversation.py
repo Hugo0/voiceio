@@ -15,7 +15,7 @@ import logging
 import re
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 import numpy as np
 
@@ -62,6 +62,14 @@ class _TurnAudio(PushAudioSource):
     def speech_spans(self) -> SpeechSpans:
         with self._lock:
             return self._speech.copy()
+
+
+def _fields(message: str) -> dict | None:
+    try:
+        fields = json.loads(message)
+    except (ValueError, RecursionError):
+        return None
+    return fields if isinstance(fields, dict) else None
 
 
 class _Turn:
@@ -167,11 +175,8 @@ class Conversation:
 
     def control(self, message: str) -> None:
         """A JSON message: config, end_turn or discard."""
-        try:
-            fields = json.loads(message)
-        except (ValueError, RecursionError):
-            fields = None
-        kind = fields.get("type") if isinstance(fields, dict) else None
+        fields = _fields(message)
+        kind = fields.get("type") if fields else None
         if kind == "config":
             try:
                 self._configure(fields)
@@ -249,8 +254,12 @@ class Conversation:
         """The decoder can't keep up with the turns: take no more audio."""
         return len(self._ending) >= MAX_UNFINISHED
 
-    def close(self) -> None:
-        """The client is gone: no finals for nobody."""
+    def close(self, unread: Iterable[str] = ()) -> None:
+        """The client is gone: no finals for nobody. `unread`: its messages that
+        control() has not had yet. What it wanted dropped is dropped."""
+        for message in unread:
+            if (_fields(message) or {}).get("type") == "discard":
+                self._discard()
         if self._turn is not None:
             self._discard()
         for turn in () if self._finish_ended else self._ending:

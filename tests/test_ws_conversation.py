@@ -360,7 +360,7 @@ def test_nothing_past_the_limit_reaches_the_decoder(decoder):
 def test_the_next_dictation_does_not_wait_until_the_last_is_kept(decoder, monkeypatch, fails):
     go_on, kept = threading.Event(), []
 
-    def commit(self, audio, text, raw, failed=False):
+    def commit(self, audio, text, raw, failed=False, retain=True):
         go_on.wait(SOON)
         kept.append((text, failed))
     monkeypatch.setattr(ServerRuntime, "commit", commit)
@@ -380,6 +380,67 @@ def test_the_next_dictation_does_not_wait_until_the_last_is_kept(decoder, monkey
             await asyncio.sleep(0.01)
     serve(go)
     assert kept == [("Lights", True)] * 2 if fails else [(SECRET, False)] * 2
+
+
+def test_a_disk_that_keeps_up_with_nothing_does_not_fill_the_memory(decoder, monkeypatch):
+    go_on = threading.Event()
+    monkeypatch.setattr(server_app, "MAX_COMMITS", 0)
+    monkeypatch.setattr(ServerRuntime, "commit", lambda self, *said: go_on.wait(SOON))
+
+    async def one(client):
+        async with client.ws_connect("/ws/transcribe") as ws:
+            first = await ws.receive_json(timeout=SOON)
+            if first["type"] == "ready":
+                await ws.send_bytes(SPEECH)
+                await ws.send_json({"type": "stop"})
+                await until(ws, "final")
+            return first["type"]
+
+    async def go(client):
+        holds = asyncio.create_task(one(client))
+        while not client.server.app[server_app.COMMITS]:
+            await asyncio.sleep(0.01)
+        assert await one(client) == "error"     # busy: not one more in memory
+        go_on.set()
+        assert await holds == "ready"
+        while client.server.app[server_app.COMMITS]:
+            await asyncio.sleep(0.01)
+        assert await one(client) == "ready"
+    serve(go)
+
+
+@pytest.mark.parametrize("before, after", [(False, True), (True, False)])
+def test_what_is_kept_was_allowed_when_it_was_said(decoder, monkeypatch, before, after):
+    """Another request reads the changed settings while this one is spoken."""
+    now, said = [before], []
+    monkeypatch.setattr(ServerRuntime, "retains", property(lambda self: now[0]))
+    monkeypatch.setattr(ServerRuntime, "commit", lambda self, *args: said.append(args[-1]))
+
+    async def go(client):
+        async with client.ws_connect("/ws/transcribe") as ws:
+            assert (await ws.receive_json(timeout=SOON))["type"] == "ready"
+            now[0] = after
+            await ws.send_bytes(SPEECH)
+            await ws.send_json({"type": "stop"})
+            await until(ws, "final")
+        now[0] = before
+        async with client.ws_connect("/ws/conversation") as ws:
+            assert (await ws.receive_json(timeout=SOON))["type"] == "ready"
+            now[0] = after
+            await turn(ws)
+        while len(said) < 2:
+            await asyncio.sleep(0.01)
+    serve(go)
+    assert said == [before, before]
+
+
+def test_audio_of_exactly_the_limit_is_not_cut_short(decoder):
+    async def go(client):
+        async with client.ws_connect("/ws/transcribe") as ws:
+            await ws.send_bytes(pcm(1.1)[:16016 * 2])
+            await ws.send_json({"type": "stop"})
+            return (await until(ws, "final"))[-1]
+    assert serve(go, max_audio_secs=1.001)["cut_short"] is False
 
 
 def test_a_slow_health_check_holds_up_nobody(decoder, monkeypatch):

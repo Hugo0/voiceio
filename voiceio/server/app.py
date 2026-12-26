@@ -27,7 +27,8 @@ import subprocess
 import threading
 import time
 import hmac
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import wait as wait_for_all
 from pathlib import Path
 
 from aiohttp import WSMsgType, web
@@ -53,6 +54,7 @@ LOCK = web.AppKey("lock", asyncio.Lock)
 STREAM_SEM = web.AppKey("stream_sem", asyncio.Semaphore)
 TURN_EXECUTOR = web.AppKey("turn_executor", ThreadPoolExecutor)
 COMMIT_EXECUTOR = web.AppKey("commit_executor", ThreadPoolExecutor)
+COMMITS = web.AppKey("commits", set)       # not done yet
 CONVERSATION_SEM = web.AppKey("conversation_sem", asyncio.Semaphore)
 QUEUE = web.AppKey("queue", dict)
 
@@ -64,6 +66,7 @@ RETRY_AFTER_SECS = 2     # what a client is told when the /transcribe queue is f
 PING_SECS = 6.5
 STREAM_PING_SECS = 30.0     # the same, for a dictation
 MAX_CONVERSATION_MESSAGE = 1024 * 1024      # 32 s of audio in one message
+MAX_COMMITS = 8                 # dictations waiting to be kept, before new ones wait too
 MAX_UNREAD_MESSAGES = 1000      # messages a client may leave unread
 MAX_UNHEARD_BYTES = 16 * 1024 * 1024        # sent ahead of a slow decoder
 MESSAGE_BYTES = 1024            # what a message costs beside its data
@@ -261,6 +264,7 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
             pass
 
     session, source, _typer = runtime.new_streaming_session(on_interim=on_interim)
+    retain = runtime.retains    # as it was when this was said
 
     async def pump() -> None:
         """Forward interim text to the client as it appears."""
@@ -283,7 +287,7 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
 
     pump_task = asyncio.create_task(pump())
     cut_short = ""   # why the stream ended without a stop, if it did
-    room = int(cfg.max_audio_secs * SAMPLE_RATE) * 2    # bytes
+    room = round(cfg.max_audio_secs * SAMPLE_RATE) * 2    # bytes
     started = False
     try:
         session.start()
@@ -384,7 +388,9 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
             except (ConnectionError, RuntimeError):
                 pass
         if text:   # after the reply: retention must not add to the user's wait
-            app[COMMIT_EXECUTOR].submit(runtime.commit, audio, text, session.raw_final_text or "", failed)
+            kept = _keep(app, audio, text, session.raw_final_text or "", failed, retain)
+            if len(app[COMMITS]) > MAX_COMMITS:     # a slow disk: the next dictation waits
+                await asyncio.wait([asyncio.wrap_future(kept)])
         log.info("streaming %.1fs audio → %s%s%s", secs, describe_transcript(text),
                  f" (cut short: {cut_short})" if cut_short else "", " (decode failed)" if failed else "")
 
@@ -419,6 +425,14 @@ async def handle_ws_conversation(request: web.Request) -> web.WebSocketResponse:
                                         "error": "the conversation failed, connect again"})
     await ws.close()
     return ws
+
+
+def _keep(app: web.Application, *said) -> Future:
+    """Runtime.commit(*said) when its turn comes. Each holds its audio until then."""
+    kept = app[COMMIT_EXECUTOR].submit(app[RUNTIME].commit, *said)
+    app[COMMITS].add(kept)
+    kept.add_done_callback(app[COMMITS].discard)
+    return kept
 
 
 async def _converse(ws: web.WebSocketResponse, runtime: ServerRuntime, app) -> None:
@@ -476,10 +490,17 @@ async def _converse(ws: web.WebSocketResponse, runtime: ServerRuntime, app) -> N
                 conversation.check()
             unheard -= len(msg.data) + MESSAGE_BYTES
 
+    retain = runtime.retains    # as it was when this began
+
+    def commit(*turn) -> None:      # on the thread that finishes the turns
+        kept = _keep(app, *turn, retain)
+        if len(app[COMMITS]) > MAX_COMMITS:
+            wait_for_all([kept])
+
     conversation = Conversation(
         new_session, await loop.run_in_executor(None, runtime.new_vad),
         outbox.put_nowait, post=post, run=app[TURN_EXECUTOR].submit,
-        commit=lambda *turn: app[COMMIT_EXECUTOR].submit(runtime.commit, *turn), finish_ended=runtime.retains,
+        commit=commit, finish_ended=retain,
         voice=runtime.new_turn_voice, language=runtime.model_cfg.language,
         max_secs=cfg.max_audio_secs)
     runtime.new_turn_voice()    # load it now, not at the first word
@@ -491,7 +512,8 @@ async def _converse(ws: web.WebSocketResponse, runtime: ServerRuntime, app) -> N
         for task in (await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED))[0]:
             task.result()
     finally:
-        conversation.close()
+        left = [inbox.get_nowait() for _ in range(inbox.qsize())]
+        conversation.close(msg.data for msg in left if msg.type == WSMsgType.TEXT)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -718,6 +740,7 @@ def build_app(cfg: ServerConfig | None = None,
     app[TURN_EXECUTOR] = ThreadPoolExecutor(max_workers=1, thread_name_prefix="turn")
     # And one for keeping what was said: the next dictation never waits for it.
     app[COMMIT_EXECUTOR] = ThreadPoolExecutor(max_workers=1, thread_name_prefix="commit")
+    app[COMMITS] = set()
     app[LOCK] = asyncio.Lock()
     app[QUEUE] = {"transcribe": 0}
     app[STREAM_SEM] = asyncio.Semaphore(1)
