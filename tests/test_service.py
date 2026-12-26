@@ -27,6 +27,60 @@ def test_install_symlinks_relinks_and_drops_legacy(monkeypatch, tmp_path):
     assert not (local_bin / "voiceio-doctor").is_symlink()
 
 
+_MINE = "alias ll='ls -l'\nexport EDITOR=vim"      # no newline at the end
+_UV = '\n. "$HOME/.local/bin/env"\n'
+
+
+@pytest.mark.parametrize("shell", ["/bin/bash", "/bin/zsh", "/usr/bin/fish", ""])
+@pytest.mark.parametrize("files", [
+    {},
+    {".bashrc": _MINE, ".zshrc": _MINE},
+    {".bashrc": _MINE, ".zshrc": _MINE, ".profile": _MINE + _UV},   # stock Ubuntu names it there
+    {".bashrc": _MINE + _UV, ".zshrc": _MINE + _UV, ".profile": _MINE + _UV},   # after uv's installer
+    {".profile": _MINE + _UV},
+    {".profile": _MINE},
+    {".zshrc": _MINE + _UV, ".bashrc": _MINE},
+    {".zshrc": _MINE + "\n# ~/.local/bin was here\n", ".bashrc": _MINE + "\n  # .local/bin\n"},
+])
+def test_the_path_step_never_loses_a_line_of_the_users_shell_files(monkeypatch, tmp_path, shell, files):
+    """Up to 1.35.0 the second call (setup makes two), or the first after uv's
+    installer, replaced .bashrc or .zshrc by the one PATH line."""
+    venv_bin, home = tmp_path / "venv" / "bin", tmp_path / "home"
+    for folder in (venv_bin, home):
+        folder.mkdir(parents=True)
+    for name in service.SCRIPT_NAMES:
+        (venv_bin / name).write_text("#!/bin/sh\n")
+    for name, text in files.items():
+        (home / name).write_bytes(text.encode() + b"# caf\xe9\n")   # Latin-1, not UTF-8
+    monkeypatch.setattr(service, "LOCAL_BIN", home / ".local" / "bin")
+    monkeypatch.setattr(service, "_PATH_HINT_ADDED", False)
+    monkeypatch.setattr(service.Path, "home", lambda: home)
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "venv"))
+    monkeypatch.setattr(service, "_is_pipx_install", lambda: False)
+    monkeypatch.setenv("SHELL", shell)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+
+    def replaced(*_a, **_k):
+        raise AssertionError("a user's shell file may only be appended to")
+    monkeypatch.setattr(service.Path, "write_text", replaced)
+    monkeypatch.setattr(service.Path, "write_bytes", replaced)
+
+    seen = []
+    for _ in range(2):
+        service.install_symlinks()
+        seen.append({p.name: p.read_bytes() for p in home.iterdir() if p.is_file()})
+    now = seen[0]
+    assert seen[1] == now                       # the second call adds nothing
+    for name, text in files.items():
+        assert now[name].startswith(text.encode() + b"# caf\xe9\n")
+    own = {"/bin/bash": ".bashrc", "/bin/zsh": ".zshrc"}.get(shell)
+    read = [own] if own else list(files) or [".zshrc"]
+    for name in read:                           # and the shell finds voiceio
+        lines = [x for x in now[name].splitlines() if not x.lstrip().startswith(b"#")]
+        assert sum(b".local/bin" in x for x in lines) == 1
+    assert service.path_hint_needed()
+
+
 def test_packaged_install_links_nothing_and_serves_its_own_bin(monkeypatch, tmp_path):
     prefix = tmp_path / "usr-lib-voiceio"
     (prefix / "bin").mkdir(parents=True)
