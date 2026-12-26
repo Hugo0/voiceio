@@ -84,6 +84,19 @@ def test_config_show_redacts_secrets_and_set_writes(monkeypatch, capsys):
         run(monkeypatch, capsys, "config", "get", "cloud.api_key")
 
 
+@pytest.mark.parametrize("line", [
+    "api_key = 'KEY'", 'api_key="""KEY"""', "api_key = \'\'\'\nKEY\n\'\'\'", 'api_key = """\nKEY\n"""',
+    r'api_key = "a\"KEY"', '"api_key" = "KEY"', 'cloud.api_key = "KEY"', "#api_key = 'KEY'",
+    'cloud = { base_url = "x", api_key = "KEY" }', 'API_KEY = "KEY"', "api_key = KEY", 'api_key = "KEY',
+    "token\t=\t'KEY'", 'openrouter_api_key = "KEY"',
+])
+def test_config_show_hides_a_key_however_it_is_written(line):
+    from voiceio.cli.configcmd import redact
+    out = redact(f'[a]\nmodel = "m"\n{line}\nmax_tokens = 5\nname = "after"\n')
+    assert "KEY" not in out.replace("API_KEY", "") and "•••" in out
+    assert 'model = "m"' in out and "max_tokens = 5" in out and 'name = "after"' in out
+
+
 def test_service_unit_runs_the_run_subcommand():
     from voiceio.service import _service_unit
     assert "ExecStart=/x/voiceio run\n" in _service_unit("/x/voiceio")

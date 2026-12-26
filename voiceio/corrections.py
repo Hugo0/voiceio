@@ -72,7 +72,7 @@ class CorrectionDict:
             self._corrections[wrong.lower()] = (wrong, right)
             self._rebuild_regex()
         self.save()
-        log.info("Added correction: '%s' → '%s'", wrong, right)
+        log.info("Added a correction")
 
     def remove(self, wrong: str) -> bool:
         """Remove a correction. Returns True if found."""
@@ -83,7 +83,7 @@ class CorrectionDict:
             del self._corrections[key]
             self._rebuild_regex()
         self.save()
-        log.info("Removed correction: '%s'", wrong)
+        log.info("Removed a correction")
         return True
 
     def list_all(self) -> dict[str, str]:
@@ -114,7 +114,7 @@ class CorrectionDict:
             config.private_dir(self._flagged_path.parent)
             with open(self._flagged_path, "a", encoding="utf-8") as f:
                 f.write(word + "\n")
-            log.info("Flagged word: '%s'", word)
+            log.info("Flagged a word for `voiceio corrections`")
         except OSError as e:
             log.warning("Failed to flag word: %s", e)
 

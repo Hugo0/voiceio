@@ -39,6 +39,17 @@ def test_scratch_that_aborts_and_stops_later_stages():
     later.assert_not_called()
 
 
+def test_no_dictated_word_reaches_the_log(tmp_path, caplog):
+    from voiceio.corrections import CorrectionDict
+    caplog.set_level("DEBUG")
+    words = CorrectionDict(tmp_path / "corrections.json")
+    words.flag_word("Zanzibar")
+    words.add("Zanzibar", "Timbuktu")
+    words.remove("Zanzibar")
+    assert words.list_flagged() == ["Zanzibar"]
+    assert "Zanzibar" not in caplog.text and "Timbuktu" not in caplog.text
+
+
 def test_correct_that_flags_only_on_final_pass():
     """Regression: the flag was written to disk on every interim pass."""
     flagged = []

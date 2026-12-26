@@ -375,6 +375,15 @@ def test_noninteractive_rejects_unknown_key(cfg_paths, monkeypatch, capsys):
     assert "unknown answer keys" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("key", sorted(noninteractive._YES_NO))
+@pytest.mark.parametrize("value", ["false", "no", 0, None])
+def test_a_yes_or_no_answer_must_be_a_real_boolean(monkeypatch, capsys, key, value):
+    """bool("false") is True: "retain_audio": "false" kept every recording."""
+    monkeypatch.setattr(noninteractive, "_write_config", lambda **k: pytest.fail("wrote"))
+    assert noninteractive.run_setup_noninteractive({key: value}) == 2
+    assert f"{key} must be true or false" in capsys.readouterr().out
+
+
 def test_noninteractive_rejects_invalid_model(cfg_paths, monkeypatch, capsys):
     _patch_noninteractive(monkeypatch)
     code = noninteractive.run_setup_noninteractive({"model": "gigantic"})

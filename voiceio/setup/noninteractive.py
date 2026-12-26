@@ -29,6 +29,12 @@ _ALLOWED_ANSWER_KEYS = {
     "retain_audio",
 }
 
+_YES_NO = {
+    "streaming", "tts_enabled", "llm_enabled", "sound_enabled", "notify_clipboard",
+    "commands_enabled", "punctuation_cleanup", "number_conversion", "tray_enabled",
+    "install_service", "download_model", "install_system_deps", "retain_audio",
+}
+
 
 def _progress(step: str, **fields) -> None:
     """Emit one machine-readable progress line to stdout."""
@@ -61,6 +67,11 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
     unknown = set(answers) - _ALLOWED_ANSWER_KEYS
     if unknown:
         return _fail("validate", f"unknown answer keys: {sorted(unknown)}", 2)
+    # "false" in quotes is true to Python, and would keep recordings, say.
+    for key in sorted(_YES_NO & set(answers)):
+        if not isinstance(answers[key], bool):
+            return _fail("validate", f"{key} must be true or false without quotes, "
+                         f"not {answers[key]!r}", 2)
     answered = str(answers.get("language", "en")).strip() or "en"
     language = normalize_language(answered)
     if language is None:

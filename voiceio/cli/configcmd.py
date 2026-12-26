@@ -6,7 +6,12 @@ import os
 import re
 import subprocess
 
-_SECRET = re.compile(r'^(\s*(?:api_key|token)\s*=\s*)"[^"]*"', re.MULTILINE)
+# Any way TOML can write it: quoted keys, 'literal' and """long""" strings, an
+# inline table, a line commented out. A value that never closes goes to its end.
+_SECRET = re.compile(
+    r"""((?:^|[\s{,.\#])["']?[\w-]*(?:api_?key|token|secret|password)["']?[ \t]*=[ \t]*)"""
+    r"""(?:\"{3}.*?\"{3,5}|'{3}.*?'{3,5}|"(?:\\.|[^"\\\n])*"|'[^'\n]*'|[^\n]+)""",
+    re.MULTILINE | re.DOTALL | re.IGNORECASE)
 
 
 def register(sub: argparse._SubParsersAction) -> None:
