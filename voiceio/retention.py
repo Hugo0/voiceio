@@ -50,8 +50,11 @@ def save_audio(audio: np.ndarray, ts: float, cfg: DataConfig) -> str | None:
             cfg.min_free_gb,
         )
         return None
-    name = time.strftime("%Y%m%d-%H%M%S", time.localtime(ts)) + f"-{int(ts * 1000) % 1000:03d}.wav"
-    path = RECORDINGS_DIR / name
+    def named(ms: int) -> str:
+        return time.strftime("%Y%m%d-%H%M%S", time.localtime(ms // 1000)) + f"-{ms % 1000:03d}.wav"
+    ms = int(ts * 1000)
+    while (path := RECORDINGS_DIR / (name := named(ms))).exists():
+        ms += 1     # two that ended together, on a server
     try:
         config.private_dir(RECORDINGS_DIR)
         pcm = (np.clip(audio, -1.0, 1.0) * 32767).astype(np.int16)

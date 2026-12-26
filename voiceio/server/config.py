@@ -44,7 +44,7 @@ class ServerConfig:
     model: str = ""          # "" = inherit voiceio's configured model
     language: str = ""       # "" = inherit
     compute_type: str = ""   # "" = inherit
-    device: str = "auto"
+    device: str = ""         # "" = inherit
     # "" or "0": as on the desktop, the config's cpu_threads or what the decoder
     # picks for this machine (about half its logical cores).
     threads: str = ""
@@ -57,7 +57,7 @@ class ServerConfig:
     # max_audio_secs; this exists so a bad client cannot stream us to death.
     max_bytes: int = 25 * 1024 * 1024
     max_audio_secs: float = 120.0
-    # A stream that sends neither audio nor stop for this long is finalized
+    # A stream that sends no audio (nor stop) for this long is finalized
     # with what it has (marked cut_short). 0 waits forever.
     stall_secs: float = 30.0
     # How many requests may wait for /transcribe while one is being decoded;
@@ -101,7 +101,7 @@ class ServerConfig:
             model=e(prefix, "MODEL", ""),
             language=e(prefix, "LANGUAGE", ""),
             compute_type=e(prefix, "COMPUTE", ""),
-            device=e(prefix, "DEVICE", "auto"),
+            device=e(prefix, "DEVICE", ""),
             threads=e(prefix, "THREADS", ""),
             lanes=int(e(prefix, "LANES", "1")),
             max_bytes=int(e(prefix, "MAX_BYTES", str(25 * 1024 * 1024))),

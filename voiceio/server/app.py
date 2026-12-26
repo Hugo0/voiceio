@@ -52,6 +52,7 @@ TTS_EXECUTOR = web.AppKey("tts_executor", ThreadPoolExecutor)
 LOCK = web.AppKey("lock", asyncio.Lock)
 STREAM_SEM = web.AppKey("stream_sem", asyncio.Semaphore)
 TURN_EXECUTOR = web.AppKey("turn_executor", ThreadPoolExecutor)
+COMMIT_EXECUTOR = web.AppKey("commit_executor", ThreadPoolExecutor)
 CONVERSATION_SEM = web.AppKey("conversation_sem", asyncio.Semaphore)
 QUEUE = web.AppKey("queue", dict)
 
@@ -61,6 +62,7 @@ RETRY_AFTER_SECS = 2     # what a client is told when the /transcribe queue is f
 # A conversation is pinged this often and has half as long to answer, so the
 # place of a client that is gone is free again within about 10 s.
 PING_SECS = 6.5
+STREAM_PING_SECS = 30.0     # the same, for a dictation
 MAX_CONVERSATION_MESSAGE = 1024 * 1024      # 32 s of audio in one message
 MAX_UNREAD_MESSAGES = 1000      # messages a client may leave unread
 MAX_UNHEARD_BYTES = 16 * 1024 * 1024        # sent ahead of a slow decoder
@@ -84,7 +86,8 @@ def _error(status: int, message: str, headers: dict | None = None) -> web.Respon
 # ── health ───────────────────────────────────────────────────────────────
 async def handle_health(request: web.Request) -> web.Response:
     runtime: ServerRuntime = request.app[RUNTIME]
-    health = runtime.health()
+    # A decoder that is a server of its own is asked over HTTP.
+    health = await asyncio.get_running_loop().run_in_executor(None, runtime.health)
     return web.json_response(health, status=200 if health["ok"] else 503)
 
 
@@ -215,7 +218,7 @@ async def handle_ws_transcribe(request: web.Request) -> web.WebSocketResponse:
     runtime: ServerRuntime = request.app[RUNTIME]
     cfg: ServerConfig = request.app[CONFIG]
 
-    ws = web.WebSocketResponse(heartbeat=30.0, max_msg_size=cfg.max_bytes)
+    ws = web.WebSocketResponse(heartbeat=STREAM_PING_SECS, max_msg_size=cfg.max_bytes)
     await ws.prepare(request)
 
     # One streaming session at a time. There is a single whisper worker behind
@@ -229,7 +232,17 @@ async def handle_ws_transcribe(request: web.Request) -> web.WebSocketResponse:
 
     async with sem:
         await _run_stream(ws, runtime, cfg, request.app)
+    with contextlib.suppress(ConnectionError, RuntimeError):    # the place is free by now
+        await ws.close()
     return ws
+
+
+async def _hear_pongs(ws) -> None:
+    """While the final decode runs: aiohttp sees a client's pong only when
+    somebody receives, and hangs up on one it has not heard."""
+    with contextlib.suppress(ConnectionError, RuntimeError):
+        while not ws.closed:
+            await ws.receive()
 
 
 async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> None:
@@ -270,7 +283,7 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
 
     pump_task = asyncio.create_task(pump())
     cut_short = ""   # why the stream ended without a stop, if it did
-    overrun = False
+    room = int(cfg.max_audio_secs * SAMPLE_RATE) * 2    # bytes
     started = False
     try:
         session.start()
@@ -282,10 +295,15 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
             "channels": 1,
             "model": runtime.model_cfg.name,
         })
+        heard_at = loop.time()
         while True:
+            # Since the last audio: neither a pong nor a message without any
+            # keeps the only place.
+            due = heard_at + cfg.stall_secs if cfg.stall_secs else None
             try:
-                # Not receive(timeout=…): every pong would start that one again.
-                async with asyncio.timeout(cfg.stall_secs or None):
+                if due is not None and loop.time() >= due:
+                    raise TimeoutError
+                async with asyncio.timeout_at(due):
                     msg = await ws.receive()
             except TimeoutError:
                 cut_short = f"no audio or stop for {cfg.stall_secs:g} s"
@@ -293,9 +311,12 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
             if msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.CLOSED):
                 break
             if msg.type == WSMsgType.BINARY:
-                total = source.feed(msg.data)
-                if total / SAMPLE_RATE > cfg.max_audio_secs:
-                    overrun = True
+                if msg.data:
+                    heard_at = loop.time()
+                # Not a sample more: the session decodes what it has at once.
+                source.feed(msg.data[:room])
+                room -= len(msg.data)
+                if room < 0:
                     cut_short = f"audio passed the {cfg.max_audio_secs:g} s limit"
                     break
             elif msg.type == WSMsgType.TEXT:
@@ -318,11 +339,10 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
     finally:
         source.close()
         audio = source.get_audio_so_far()
-        if overrun and audio is not None:   # the last frame may run far past the limit
-            audio = audio[:int(cfg.max_audio_secs * SAMPLE_RATE)]
         secs = len(audio) / SAMPLE_RATE if audio is not None else 0.0
 
         text, failed = "", False
+        listening = asyncio.create_task(_hear_pongs(ws))
         try:
             if started:
                 # stop() joins the worker thread through a final beam-search decode:
@@ -346,6 +366,8 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
         finally:
             outbox.put_nowait(None)
             await pump_task
+            listening.cancel()
+            await asyncio.gather(listening, return_exceptions=True)
 
         if not ws.closed:
             try:
@@ -362,15 +384,9 @@ async def _run_stream(ws, runtime: ServerRuntime, cfg: ServerConfig, app) -> Non
             except (ConnectionError, RuntimeError):
                 pass
         if text:   # after the reply: retention must not add to the user's wait
-            await loop.run_in_executor(app[EXECUTOR], runtime.commit, audio, text,
-                                       session.raw_final_text or "")
+            app[COMMIT_EXECUTOR].submit(runtime.commit, audio, text, session.raw_final_text or "", failed)
         log.info("streaming %.1fs audio → %s%s%s", secs, describe_transcript(text),
                  f" (cut short: {cut_short})" if cut_short else "", " (decode failed)" if failed else "")
-        if not ws.closed:
-            try:
-                await ws.close()
-            except (ConnectionError, RuntimeError):
-                pass
 
 
 # ── hands-free conversation ──────────────────────────────────────────────
@@ -462,7 +478,8 @@ async def _converse(ws: web.WebSocketResponse, runtime: ServerRuntime, app) -> N
 
     conversation = Conversation(
         new_session, await loop.run_in_executor(None, runtime.new_vad),
-        outbox.put_nowait, post=post, run=app[TURN_EXECUTOR].submit, commit=runtime.commit,
+        outbox.put_nowait, post=post, run=app[TURN_EXECUTOR].submit,
+        commit=lambda *turn: app[COMMIT_EXECUTOR].submit(runtime.commit, *turn), finish_ended=runtime.retains,
         voice=runtime.new_turn_voice, language=runtime.model_cfg.language,
         max_secs=cfg.max_audio_secs)
     runtime.new_turn_voice()    # load it now, not at the first word
@@ -699,6 +716,8 @@ def build_app(cfg: ServerConfig | None = None,
     # And one for the ends of a conversation's turns: most need no decode, so
     # they should not wait behind a dictation that does.
     app[TURN_EXECUTOR] = ThreadPoolExecutor(max_workers=1, thread_name_prefix="turn")
+    # And one for keeping what was said: the next dictation never waits for it.
+    app[COMMIT_EXECUTOR] = ThreadPoolExecutor(max_workers=1, thread_name_prefix="commit")
     app[LOCK] = asyncio.Lock()
     app[QUEUE] = {"transcribe": 0}
     app[STREAM_SEM] = asyncio.Semaphore(1)
@@ -722,6 +741,7 @@ def build_app(cfg: ServerConfig | None = None,
         if eng is not None:
             eng.shutdown()
         app[EXECUTOR].shutdown(wait=False)
+        app[COMMIT_EXECUTOR].shutdown(wait=False)
         app[TTS_EXECUTOR].shutdown(wait=False, cancel_futures=True)
         app[TURN_EXECUTOR].shutdown(wait=False, cancel_futures=True)
 

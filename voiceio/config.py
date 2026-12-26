@@ -114,7 +114,9 @@ class ModelConfig:
     protect_languages: list[str] = field(default_factory=list)
 
     def __post_init__(self):
-        if self.name.strip() in ("", "auto"):
+        # Not a setting: the server asks again if its language is another one.
+        self.automatic = self.name.strip() in ("", "auto")
+        if self.automatic:
             from voiceio.core.decoders.catalog import default_model
             self.name = default_model(self.language)
 

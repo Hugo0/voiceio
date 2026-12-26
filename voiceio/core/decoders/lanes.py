@@ -36,6 +36,10 @@ class DualLane:
         once = getattr(self.final, "decode_once", None)
         return once(audio, bias=bias) if once else self.final.decode(audio, final=True, bias=bias)
 
+    @property
+    def fell_back(self) -> bool:
+        return getattr(self.final, "fell_back", False)
+
     def healthy(self) -> bool:
         return self.final.healthy() and self.draft.healthy()
 

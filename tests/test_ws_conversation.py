@@ -6,6 +6,8 @@ import asyncio
 import json
 import logging
 import threading
+import time
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -295,3 +297,101 @@ def test_a_failure_is_told_and_frees_the_place(decoder, monkeypatch):
     error, got = serve(go)
     assert error["code"] == "failed" and SECRET not in json.dumps(error)
     assert got[-1]["text"] == SECRET
+
+
+# ── reading 4 of 26 December 2026 ────────────────────────────────────────
+
+def test_a_slow_final_reaches_a_phone_that_answers_pings(decoder, monkeypatch):
+    """aiohttp hears a pong only while somebody receives."""
+    monkeypatch.setattr(server_app, "STREAM_PING_SECS", 0.2)
+
+    def slow(audio, *, final=False, context=""):
+        if final:
+            time.sleep(1.0)
+        return SECRET
+    decoder.transcribe.side_effect = slow
+
+    async def go(client):
+        async with client.ws_connect("/ws/transcribe") as ws:
+            await ws.send_bytes(SPEECH)
+            await ws.send_json({"type": "stop"})
+            return (await until(ws, "final"))[-1]
+    assert serve(go)["text"] == SECRET
+
+
+@pytest.mark.parametrize("empty", [b"", '{"type":"pause"}'])
+def test_messages_without_audio_do_not_keep_a_stalled_dictation_alive(decoder, empty):
+    async def go(client):
+        async with client.ws_connect("/ws/transcribe") as ws:
+            await ws.send_bytes(SPEECH)
+
+            async def chatter():
+                while True:
+                    await (ws.send_bytes(empty) if isinstance(empty, bytes) else ws.send_str(empty))
+                    await asyncio.sleep(0.02)
+            task = asyncio.create_task(chatter())
+            try:
+                return (await until(ws, "final"))[-1]
+            finally:
+                task.cancel()
+    final = serve(go, stall_secs=0.4)
+    assert final["cut_short"] is True and "no audio" in final["why"]
+
+
+def test_nothing_past_the_limit_reaches_the_decoder(decoder):
+    heard = []
+
+    def note(audio, *, final=False, context=""):
+        heard.append(len(audio))
+        return SECRET
+    decoder.transcribe.side_effect = note
+
+    async def go(client):
+        async with client.ws_connect("/ws/transcribe") as ws:
+            await ws.send_bytes(SPEECH[:1001])      # half a sample, too
+            await ws.send_bytes(SPEECH[1001:] + SILENCE + SILENCE + SPEECH + SILENCE + SILENCE)
+            return (await until(ws, "final"))[-1]
+    final = serve(go, max_audio_secs=1.2)
+    assert final["cut_short"] is True and final["audio_secs"] == 1.2
+    assert max(heard) <= 1.2 * 16000
+
+
+@pytest.mark.parametrize("fails", [True, False])
+def test_the_next_dictation_does_not_wait_until_the_last_is_kept(decoder, monkeypatch, fails):
+    go_on, kept = threading.Event(), []
+
+    def commit(self, audio, text, raw, failed=False):
+        go_on.wait(SOON)
+        kept.append((text, failed))
+    monkeypatch.setattr(ServerRuntime, "commit", commit)
+    if fails:
+        monkeypatch.setattr("voiceio.streaming.StreamingSession.stop", MagicMock(side_effect=RuntimeError))
+        monkeypatch.setattr("voiceio.streaming.StreamingSession.interim_text", "Lights", raising=False)
+
+    async def go(client):
+        for _ in range(2):
+            async with client.ws_connect("/ws/transcribe") as ws:
+                assert (await ws.receive_json(timeout=SOON))["type"] == "ready"
+                await ws.send_bytes(SPEECH)
+                await ws.send_json({"type": "stop"})
+                await until(ws, "final")
+        go_on.set()
+        while len(kept) < 2:
+            await asyncio.sleep(0.01)
+    serve(go)
+    assert kept == [("Lights", True)] * 2 if fails else [(SECRET, False)] * 2
+
+
+def test_a_slow_health_check_holds_up_nobody(decoder, monkeypatch):
+    asked, answer = threading.Event(), threading.Event()
+    monkeypatch.setattr(ServerRuntime, "health", lambda self: asked.set() or answer.wait(SOON) and {"ok": True})
+
+    async def go(client):
+        health = asyncio.create_task(client.get("/health"))
+        while not asked.is_set():
+            await asyncio.sleep(0.01)
+        async with client.ws_connect("/ws/transcribe") as ws:
+            assert (await ws.receive_json(timeout=SOON))["type"] == "ready"
+        answer.set()
+        assert (await health).status == 200
+    serve(go)

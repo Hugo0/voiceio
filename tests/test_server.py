@@ -101,7 +101,7 @@ class FakeEngine:
         audio = np.zeros(2205, dtype=np.int16)  # 0.1s @ 22050
         return wav_bytes(audio, 22050), 22050, "espeak"
 
-    def commit(self, audio, text, raw):
+    def commit(self, audio, text, raw, failed=False):
         self.committed.append(text)
 
     def shutdown(self):

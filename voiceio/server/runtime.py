@@ -57,11 +57,12 @@ def resolve_device(configured: str) -> str:
     return "cpu"
 
 
-def decode_audio(data: bytes) -> np.ndarray:
+def decode_audio(data: bytes, max_secs: float | None = None) -> np.ndarray:
     """Any container/codec ffmpeg knows → float32 mono 16 kHz, via pipes only.
 
     stdin→stdout, no temp files: browser MediaRecorder blobs (webm/opus) are
-    streamable, and ffmpeg demuxes them from a pipe fine.
+    streamable, and ffmpeg demuxes them from a pipe fine. Stops soon after
+    `max_secs`: hours of speech fit in a small upload, and not in the memory.
     """
     proc = subprocess.run(
         [
@@ -70,6 +71,7 @@ def decode_audio(data: bytes) -> np.ndarray:
             "-vn", "-map", "0:a:0",
             "-f", "f32le", "-acodec", "pcm_f32le",
             "-ac", "1", "-ar", str(SAMPLE_RATE),
+            *([] if max_secs is None else ["-t", f"{max_secs + 1:g}"]),
             "pipe:1",
         ],
         input=data,
@@ -114,6 +116,8 @@ class ServerRuntime:
     config overrides from the environment, text-to-speech, health, and
     opt-in retention. One per process."""
 
+    _commit_lock = threading.Lock()
+
     def __init__(self, cfg: ServerConfig | None = None) -> None:
         from voiceio import config as vio_config
 
@@ -125,11 +129,15 @@ class ServerRuntime:
         # server config overrides only what it was explicitly given.
         self.vio_cfg = vio_config.load()
         model_cfg = self.vio_cfg.model
-        model_cfg.name = self.cfg.model or model_cfg.name
         model_cfg.compute_type = self.cfg.compute_type or model_cfg.compute_type
         model_cfg.language = self.cfg.language or model_cfg.language
-        self.device = resolve_device(self.cfg.device or model_cfg.device)
-        model_cfg.device = self.device
+        if self.cfg.model not in ("", "auto"):
+            model_cfg.name = self.cfg.model
+        elif self.cfg.model or model_cfg.automatic:
+            from voiceio.core.decoders.catalog import default_model
+            model_cfg.name = default_model(model_cfg.language)      # of the server's language
+        # "auto" stays "auto": only then does Whisper fall back to the CPU.
+        model_cfg.device = self.cfg.device or model_cfg.device
         self.model_cfg = model_cfg
 
         model_cfg.cpu_threads = int(self.cfg.threads or 0) or model_cfg.cpu_threads
@@ -169,11 +177,24 @@ class ServerRuntime:
             len(self.engine.vocabulary_terms), len(self.engine.corrections.list_all()),
         )
 
-    def commit(self, audio, text: str, raw: str) -> None:
+    @property
+    def device(self) -> str:
+        """What it decodes on, as far as anyone can tell."""
+        if getattr(self.engine.decoder, "fell_back", False) is True:
+            return "cpu"
+        return resolve_device(self.model_cfg.device)
+
+    @property
+    def retains(self) -> bool:
+        """What is said is kept, for `voiceio learn`."""
+        return self.vio_cfg.data.retain_audio and not self.cfg.shared
+
+    def commit(self, audio, text: str, raw: str, failed: bool = False) -> None:
         """After the reply: learn from the utterance (vocabulary usage, prompt
         history), and keep it for `voiceio learn` only if the server's owner
         opted in with `[data] retain_audio = true` — a server keeps no
-        history otherwise. Tagged source="phone".
+        history otherwise. Tagged source="phone". `failed`: a decode failed,
+        and words are missing.
 
         This is the only place where a request leaves anything behind, so a
         shared server stops here."""
@@ -182,9 +203,11 @@ class ServerRuntime:
         keep = self.vio_cfg.data.retain_audio
         try:
             duration = len(audio) / SAMPLE_RATE if audio is not None else 0.0
-            self.engine.commit(text, raw=raw, duration=duration,
-                               audio=audio if keep else None, persist=keep,
-                               extra={"source": "phone", "model": self.model_cfg.name})
+            with self._commit_lock:     # each route calls from a thread of its own
+                self.engine.commit(text, raw=raw, duration=duration,
+                                   audio=audio if keep else None, persist=keep,
+                                   extra={"source": "phone", "model": self.model_cfg.name,
+                                          **({"partial": True} if failed else {})})
         except Exception:  # noqa: BLE001 — never fail a request over it
             log.exception("could not commit dictation")
 
@@ -192,13 +215,13 @@ class ServerRuntime:
     def transcribe(self, data: bytes) -> dict:
         """Encoded audio bytes → transcript. Runs on the executor thread."""
         t0 = time.monotonic()
-        audio = decode_audio(data)
+        audio = decode_audio(data, self.cfg.max_audio_secs)
         decode_ms = (time.monotonic() - t0) * 1000
 
         secs = len(audio) / SAMPLE_RATE
         if secs > self.cfg.max_audio_secs:
             raise AudioTooLong(
-                f"audio is {secs:.0f}s, limit is {self.cfg.max_audio_secs:.0f}s"
+                f"audio is longer than the limit of {self.cfg.max_audio_secs:g} s"
             )
         if secs < 0.1:
             return {"text": "", "empty": True, "audio_secs": round(secs, 2),

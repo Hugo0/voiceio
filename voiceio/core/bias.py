@@ -137,7 +137,11 @@ class BiasProvider:
         # of them blow Whisper's shared prompt+output budget.
         extra = [t for t in self._rare_correction_targets()
                  if t not in terms and t not in screen]
-        return ", ".join(terms + screen + extra)
+        words = terms + screen + extra
+        if not caps.bias & BiasMode.UNBOUNDED:
+            # Past it they take the room the text itself needs, unnoticed.
+            words = fit_prefix(words, self._budget(caps), self._vocab.model_name)
+        return ", ".join(words)
 
     def _rare_correction_targets(self) -> list[str]:
         """Cached against corrections.json's mtime (it rarely changes)."""

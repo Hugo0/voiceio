@@ -109,12 +109,14 @@ class Conversation:
 
     `new_session(source, on_interim, on_settled)` makes a `StreamingSession`
     and `voice()` a `VoiceStream`, or None to go by the text alone;
-    `commit(audio, text, raw)` runs after each final.
+    `commit(audio, text, raw, failed)` runs after each final. `finish_ended`:
+    turns that ended are decoded and committed even if the client has left.
     """
 
     def __init__(self, new_session: Callable, vad, emit: Callable[[dict], None], *,
                  post: Callable[[Callable], None], run: Callable[[Callable], None],
                  commit: Callable, voice: Callable = lambda: None, language: str = "en", max_secs: float = 120.0,
+                 finish_ended: bool = False,
                  clock: Callable[[], float] = time.monotonic) -> None:
         self._new_session = new_session
         self._vad = vad
@@ -123,6 +125,7 @@ class Conversation:
         self._run = run
         self._commit = commit
         self._new_voice = voice
+        self._finish_ended = finish_ended
         self._max_samples = int(max_secs * SAMPLE_RATE)
         self._max_secs = max_secs
         self._clock = clock
@@ -159,6 +162,7 @@ class Conversation:
         """The audio short of a window. Half a sample stays: the rest of it comes."""
         whole = len(self._carry) - len(self._carry) % 2
         taken, self._carry = self._carry[:whole], self._carry[whole:]
+        self._received += whole // 2
         return taken
 
     def control(self, message: str) -> None:
@@ -177,7 +181,6 @@ class Conversation:
             last = pcm16_to_float32(self._take_carry())     # it was sent before this
             if self._turn is not None:
                 if len(last):
-                    self._received += len(last)
                     self._turn.add(last, self._vad.is_speech(
                         np.pad(last, (0, WINDOW - len(last)))))
                 self._end()
@@ -250,7 +253,7 @@ class Conversation:
         """The client is gone: no finals for nobody."""
         if self._turn is not None:
             self._discard()
-        for turn in self._ending:
+        for turn in () if self._finish_ended else self._ending:
             turn.discarded = True
             turn.session.cancel()
 
@@ -371,4 +374,4 @@ class Conversation:
                  describe_transcript(turn.text), " (decode failed)" if turn.failed else "")
         if turn.text:   # after the reply, as for every dictation
             self._run(lambda: self._commit(turn.audio.get_audio_so_far(), turn.text,
-                                           turn.session.raw_final_text or ""))
+                                           turn.session.raw_final_text or "", turn.failed))

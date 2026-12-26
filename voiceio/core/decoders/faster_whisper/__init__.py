@@ -186,6 +186,7 @@ class Transcriber:
             raise DecodeError(
                 f"worker failed to start ({detail} after {time.monotonic() - t0:.0f}s)"
             )
+        self.fell_back = "cpu-fallback: " in ready
         if fallback := ready.strip().partition("cpu-fallback: ")[2]:
             log.warning("GPU unusable, decoding on CPU instead: %s "
                         "(voiceio doctor shows the fix; model.device = \"cpu\" silences this)",

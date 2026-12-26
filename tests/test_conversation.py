@@ -115,7 +115,7 @@ class Call:
         self.now = 1000.0
         self.talk = Conversation(
             self._session, LevelVad(), self.sent.append, post=lambda fn: fn(), run=self._run,
-            commit=lambda audio, text, raw: self.commits.append(text),
+            commit=lambda audio, text, raw, failed: self.commits.append((text, "failed") if failed else text),
             clock=lambda: self.now, **options)
 
     def _session(self, *args):
@@ -522,6 +522,44 @@ def test_it_says_when_the_decoder_is_behind():
     assert call.talk.behind
     call.work()
     assert not call.talk.behind
+
+
+def test_an_ended_turn_is_kept_when_the_client_is_cut_off():
+    """With retention on: the phone was told "end_of_turn", which is binding."""
+    call = Call("One.", "Two.", finish_ended=True)
+    call.hold = True
+    call.hear(1.0)
+    call.quiet(1.0)
+    call.hear(1.0)
+    call.talk.close()
+    call.work()
+    assert call.commits == ["One."]
+    assert [s.cancelled for s in call.sessions] == [False, True]
+
+
+def test_a_turn_whose_decode_failed_is_committed_as_such():
+    call = Call("One.")
+    call.hear(1.0)
+    call.quiet(0.4)
+    call.broken = True
+    call.quiet(1.0)
+    assert call.commits == [("One.", "failed")]
+
+
+def test_the_clock_of_a_conversation_does_not_drift():
+    """Samples short of a window were dropped at each gap, and not counted."""
+    call = Call(*["Yes."] * 5)
+    odd = pcm_of(1.0, 0.0)[:-300]       # not a whole number of windows
+    sent = 0
+    for _ in range(5):
+        call.now += 5
+        call.talk.feed(odd)
+        sent += len(odd) // 2
+    call.now += 5
+    speech = pcm_of(0.5, 0.5)
+    call.talk.feed(speech)
+    (start,) = [m for m in call.sent if m["type"] == "speech_start"]
+    assert abs(start["at"] - sent / 16000) < 0.02
 
 
 def test_a_client_that_leaves_gets_nothing_more():

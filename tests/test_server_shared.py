@@ -193,7 +193,7 @@ def _use_every_route(monkeypatch, shared, stats=None):
     monkeypatch.setattr(ServerRuntime, "new_vad", lambda self: LevelVad())
     monkeypatch.setattr(ServerRuntime, "new_turn_voice", lambda self: None)
     monkeypatch.setattr(runtime_module, "decode_audio",
-                        lambda data: np.frombuffer(data, "<i2").astype(np.float32) / 32768)
+                        lambda data, max_secs=None: np.frombuffer(data, "<i2").astype(np.float32) / 32768)
     committed = []      # commits run beside the reply: wait for them
     commit = ServerRuntime.commit
     monkeypatch.setattr(ServerRuntime, "commit",
