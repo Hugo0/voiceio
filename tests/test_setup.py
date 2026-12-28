@@ -65,6 +65,41 @@ def test_write_config_sets_api_key_when_provided(cfg_paths):
     assert raw["cloud"]["base_url"] == "https://x/api"
 
 
+@pytest.mark.parametrize("key,name,url", [
+    ("sk-or-abc", "OpenRouter", "https://openrouter.ai/api/v1"),
+    ("sk-tr-abc", "TrustedRouter", "https://api.trustedrouter.com/v1"),
+    ("sk-proj-abc", "OpenAI", "https://api.openai.com/v1"),
+    ("sk-ant-abc", "Anthropic", "https://api.anthropic.com/v1"),
+])
+def test_wizard_sends_a_pasted_key_to_its_own_provider(cfg_paths, monkeypatch, capsys, key, name, url):
+    from voiceio import llm_api
+    from voiceio.setup import steps
+    checked = []
+    monkeypatch.setattr(steps, "_ask_choice", lambda options, default=0: 1)
+    monkeypatch.setattr(steps, "_ask", lambda *a, **k: key)
+    monkeypatch.setattr(steps, "_record_cloud_consent", lambda: None)
+    monkeypatch.setattr(llm_api, "check_api_key", lambda cfg: checked.append(cfg) or True)
+    state = steps.SetupState(checks={})
+    steps._choose_cloud(state)
+    assert [(c.api_key, c.base_url) for c in checked] == [(key, url)]
+    assert (state.cloud_api_key, state.cloud_base_url) == (key, url)
+    assert f"Detected: {name}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("key,url", [
+    ("sk-or-abc", "https://openrouter.ai/api/v1"),
+    ("sk-tr-abc", "https://api.trustedrouter.com/v1"),
+    ("sk-ant-abc", "https://api.anthropic.com/v1"),
+    ("other", "https://openrouter.ai/api/v1"),
+])
+def test_write_config_finds_the_endpoint_of_a_key_given_alone(cfg_paths, key, url):
+    configfile._write_config(
+        model="small", language="en", hotkey="ctrl+alt+v", method="auto",
+        streaming=True, backend="evdev", cloud_api_key=key, quiet=True,
+    )
+    assert configfile._load_raw_config()["cloud"]["base_url"] == url
+
+
 def test_write_config_roundtrips_through_loader(cfg_paths):
     configfile._write_config(
         model="tiny", language="fr", hotkey="ctrl+shift+v", method="auto",

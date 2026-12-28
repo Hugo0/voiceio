@@ -65,6 +65,26 @@ def test_resolve_empty():
     assert resolve_api_key(cfg) == ""
 
 
+_OTHER_KEYS = {"OPENROUTER_API_KEY": "sk-or-env", "OPENAI_API_KEY": "sk-proj-env",
+               "ANTHROPIC_API_KEY": "sk-ant-env"}
+
+
+@pytest.mark.parametrize("url", ["https://api.trustedrouter.com/v1", "https://API.TrustedRouter.com/v1/"])
+@pytest.mark.parametrize("own", ["sk-tr-env", ""])
+def test_trustedrouter_gets_its_own_env_key_only(url, own):
+    with patch.dict("os.environ", {**_OTHER_KEYS, "TRUSTEDROUTER_API_KEY": own}, clear=True):
+        assert resolve_api_key(_cfg(api_key="", base_url=url)) == own
+
+
+@pytest.mark.parametrize("url", [
+    "https://openrouter.ai/api/v1", "https://api.openai.com/v1", "https://api.anthropic.com/v1",
+    "http://localhost:11434/v1", "https://api.trustedrouter.com.example.org/v1",
+])
+@patch.dict("os.environ", {"TRUSTEDROUTER_API_KEY": "sk-tr-env"}, clear=True)
+def test_trustedrouter_env_key_goes_nowhere_else(url):
+    assert resolve_api_key(_cfg(api_key="", base_url=url)) == ""
+
+
 # ── chat ─────────────────────────────────────────────────────────────────
 
 
@@ -214,6 +234,12 @@ def test_detect_openrouter():
     base_url, model = detect_provider("sk-or-abc123")
     assert "openrouter" in base_url
     assert "kimi" in model
+
+
+def test_detect_trustedrouter():
+    base_url, model = detect_provider("sk-tr-abc123")
+    assert base_url == "https://api.trustedrouter.com/v1"
+    assert model == "moonshotai/kimi-k2-0905"
 
 
 def test_detect_anthropic():

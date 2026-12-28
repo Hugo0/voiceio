@@ -306,9 +306,10 @@ class PostCorrectConfig:
     """LLM post-processing of final transcripts.
 
     Uses the [cloud] section's base_url / API key resolution (config key →
-    OPENROUTER_API_KEY → OPENAI_API_KEY → ANTHROPIC_API_KEY), or runs locally
-    with no key when [cloud].base_url points to localhost (e.g. Ollama or
-    llama-server). Only the model can be overridden here; empty falls back to
+    OPENROUTER_API_KEY → OPENAI_API_KEY → ANTHROPIC_API_KEY; only
+    TRUSTEDROUTER_API_KEY when [cloud].base_url is TrustedRouter's), or runs
+    locally with no key when [cloud].base_url points to localhost (e.g. Ollama
+    or llama-server). Only the model can be overridden here; empty falls back to
     the [cloud] model.
     """
     enabled: bool = False
