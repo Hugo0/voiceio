@@ -85,7 +85,12 @@ def _is_anthropic(base_url: str) -> bool:
 
 def _is_trustedrouter(base_url: str) -> bool:
     """Check if the base URL points to TrustedRouter."""
-    return f"{base_url.lower()}/".startswith("https://api.trustedrouter.com/")
+    try:
+        url = urlsplit(base_url)
+        return (url.scheme == "https" and url.hostname == "api.trustedrouter.com"
+                and url.port in (None, 443))
+    except ValueError:  # not a valid address
+        return False
 
 
 def _is_local(base_url: str) -> bool:
