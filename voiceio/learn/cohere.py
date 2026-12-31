@@ -495,6 +495,8 @@ def train(dataset_dir: Path, out_dir: Path, cfg: CohereTrainConfig) -> dict:
 
 
 def _train_on(device: str, dataset_dir: Path, out_dir: Path, cfg: CohereTrainConfig) -> dict:
+    # Only the model comes from the Hub, no compiled code (as in the decoder).
+    os.environ.setdefault("USE_HUB_KERNELS", "0")
     import torch
     from peft import LoraConfig, get_peft_model
     from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor

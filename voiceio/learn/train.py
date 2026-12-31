@@ -458,6 +458,8 @@ def train(folder: Path, out: Path, cfg: TrainConfig = TrainConfig()) -> Path:
     """LoRA-fine-tune on an exported folder; returns the merged HF model dir.
     Resumes from `out`'s checkpoint when one matches this folder and config."""
     require_train_deps()
+    # Only the model comes from the Hub, no compiled code (as in the decoders).
+    os.environ.setdefault("USE_HUB_KERNELS", "0")
     import torch
     from peft import LoraConfig, get_peft_model
     from transformers import WhisperForConditionalGeneration, WhisperProcessor

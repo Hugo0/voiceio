@@ -409,6 +409,9 @@ class CohereDecoder:
                 "transformers>=5.27.0 is required for Cohere Transcribe 2.0: "
                 "pip install 'python-voiceio[cohere]'"
             )
+        # On a CUDA card transformers would fetch compiled code from the Hub by
+        # itself and run it: more than the model anybody asked for.
+        os.environ.setdefault("USE_HUB_KERNELS", "0")
         import torch
         from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
 

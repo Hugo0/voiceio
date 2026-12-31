@@ -3,6 +3,8 @@ decode protocol, and error handling. All ML deps are faked (no weights)."""
 from __future__ import annotations
 
 import json
+import os
+import re
 import sys
 import types
 from pathlib import Path
@@ -336,6 +338,27 @@ def test_peft_lora_adapter_merges_cleanly(monkeypatch, tmp_path: Path):
     assert state["peft_loaded"] == [("CohereLabs/cohere-transcribe-2.0-nano", str(adapter))]
     res = dec.decode(np.ones(8000, dtype=np.float32))
     assert res.text == "SwarmRider works"
+
+
+@pytest.mark.parametrize("own_choice", [None, "YES"])
+def test_no_compiled_code_is_fetched_from_the_hub_unless_asked(monkeypatch, own_choice):
+    """transformers 5.27 replaces layers on a CUDA card by compiled "kernels"
+    from the Hub, by itself, unless this says no before the model loads."""
+    monkeypatch.setenv("USE_HUB_KERNELS", own_choice or "")     # restored afterwards
+    if own_choice is None:
+        monkeypatch.delenv("USE_HUB_KERNELS")
+    _install_fake_stack(monkeypatch, text="hi", cuda=True, bf16_cpu=False)
+    build_decoder(ModelConfig(name="cohere-transcribe-2.0-nano", language="en", device="cuda"))
+    assert os.environ["USE_HUB_KERNELS"] == (own_choice or "0")
+
+
+def test_every_file_that_loads_a_transformers_model_says_no_to_hub_code():
+    root = Path(sys.modules[CohereDecoder.__module__].__file__).parents[2]
+    loads = [p for p in root.rglob("*.py")
+             if re.search(r"import .*For(SpeechSeq2Seq|ConditionalGeneration)", p.read_text(encoding="utf-8"))]
+    assert len(loads) >= 3
+    for p in loads:
+        assert 'os.environ.setdefault("USE_HUB_KERNELS", "0")' in p.read_text(encoding="utf-8"), p.name
 
 
 def test_local_files_only_reaches_every_hub_load(monkeypatch, tmp_path: Path):
