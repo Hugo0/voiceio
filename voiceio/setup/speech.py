@@ -1,6 +1,8 @@
 """Speech model choice, download, and the live mic/transcription test."""
 from __future__ import annotations
 
+import re
+
 import contextlib
 import sys
 import time
@@ -117,18 +119,23 @@ def model_problem(name: str, language: str) -> str:
     from voiceio.core.decoders.catalog import info, language_problem, runtime_of
     from voiceio.core.decoders.cohere import features as cohere_features
     from voiceio.core.decoders.fetch import models_dir
+    if not name.strip():
+        return "the name is empty"
     runtime = runtime_of(name)
     kind, colon, rest = name.partition(":")
+    if kind == "whispercpp" and colon and not re.match(r"https?://[^/\s]", rest):
+        return "a whisper.cpp server is written whispercpp:http://127.0.0.1:8080"
     where = rest if colon and kind in ("sherpa", "cohere") else name
     try:
         path = Path(where).expanduser()
     except RuntimeError:        # "~nosuchuser/model"
         return f"there is no folder {where}"
-    if kind == "sherpa" and colon and not (models_dir() / path).is_dir():
-        return f"there is no folder {models_dir() / path}"
-    if where.startswith(("/", "~", ".")) and not path.exists():
+    if kind == "sherpa" and colon:
+        if not (models_dir() / path).is_dir():
+            return f"there is no folder {models_dir() / path}"
+    elif where.startswith(("/", "~", ".")) and not path.is_dir():
         return f"there is no folder {where}"
-    if runtime == "faster-whisper" and info(name) is None and "/" not in name and not path.exists():
+    if runtime == "faster-whisper" and info(name) is None and "/" not in name and not path.is_dir():
         try:
             from faster_whisper import available_models
             known = name in available_models()

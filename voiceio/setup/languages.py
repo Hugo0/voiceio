@@ -8,6 +8,8 @@ tests/test_setup.py checks it against the installed faster-whisper.
 """
 from __future__ import annotations
 
+import re
+
 WHISPER_LANGUAGES: dict[str, str] = {
     "af": "Afrikaans", "am": "Amharic", "ar": "Arabic", "as": "Assamese",
     "az": "Azerbaijani", "ba": "Bashkir", "be": "Belarusian", "bg": "Bulgarian",
@@ -54,7 +56,8 @@ def language_name(code: str) -> str:
 
 def normalize_language(answer: str) -> str | None:
     """A Whisper language code (or "auto") for a typed code or English name,
-    any case; None when Whisper doesn't know it."""
+    any case; None when Whisper doesn't know it. "pt-BR" is "pt", as it is to
+    the decoders."""
     key = " ".join(answer.strip().lower().replace("_", " ").split())
     if key in WHISPER_LANGUAGES or key == AUTO:
         return key
@@ -63,4 +66,5 @@ def normalize_language(answer: str) -> str | None:
     for code, name in WHISPER_LANGUAGES.items():
         if name.lower() == key:
             return code
-    return None
+    region = re.fullmatch(r"([a-z]{2,3})[-_][a-z]{2,4}", answer.strip().lower())
+    return region[1] if region and region[1] in WHISPER_LANGUAGES else None

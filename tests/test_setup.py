@@ -936,7 +936,7 @@ def test_wizard_model_cache_rebuilds_for_another_language(cfg_paths, monkeypatch
     ("large-v3", {}, "large-v3"),               # not on the menu, but a real one
     ("some/whisper-ct2", {}, "some/whisper-ct2"),
     ("large-v3", {"model": "tiny"}, "tiny"),    # told otherwise
-    ("auto", {}, "small"),
+    ("auto", {}, "auto"),
     ("gigantic", {}, "small"),                  # nothing could run it
     ("large-v3", {"model": "medium"}, "medium"),
 ])
@@ -964,6 +964,55 @@ def test_noninteractive_leaves_alone_what_it_is_not_told(cfg_paths, monkeypatch)
     assert raw["tray"]["enabled"] is True and raw["feedback"]["sound_enabled"] is False
 
 
+@pytest.mark.parametrize("key, kept", [('"f24"', "f24"), ("1", "1"), ('"nokey"', "ctrl+alt+v")])
+def test_noninteractive_keeps_any_shortcut_that_works(cfg_paths, monkeypatch, key, kept):
+    monkeypatch.setattr(sys, "platform", "linux")
+    _patch_noninteractive(monkeypatch)
+    cfg_paths.parent.mkdir(parents=True, exist_ok=True)
+    cfg_paths.write_text(f"[hotkey]\nkey = {key}\n")
+    assert noninteractive.run_setup_noninteractive({}) == 0
+    assert configfile._load_raw_config()["hotkey"]["key"] == kept
+
+
+def test_noninteractive_keeps_what_is_chosen_automatically(cfg_paths, monkeypatch):
+    _patch_noninteractive(monkeypatch)
+    said = {"model": "auto", "backend": "auto"}
+    checks = noninteractive._check_system()
+    monkeypatch.setattr(noninteractive, "_check_system", lambda: {
+        **checks, "is_linux": True, "is_mac": False, "is_windows": False, "evdev_access": True})
+    monkeypatch.setattr(noninteractive, "has_typing_tool", lambda checks: True)
+    monkeypatch.setattr(noninteractive, "model_choices", lambda language: [("small", "", "")])
+    monkeypatch.setattr(noninteractive, "default_choice", lambda choices: 0)
+    monkeypatch.setattr(noninteractive, "default_model", lambda language: "small")
+    for text, model, backend in (
+            ('[model]\nname = "auto"\n[hotkey]\nbackend = "auto"\n', said["model"], said["backend"]),
+            ("", "small", "evdev")):
+        cfg_paths.parent.mkdir(parents=True, exist_ok=True)
+        cfg_paths.write_text(text)
+        assert noninteractive.run_setup_noninteractive({}) == 0
+        raw = configfile._load_raw_config()
+        assert (raw["model"]["name"], raw["hotkey"]["backend"]) == (model, backend)
+
+
+@pytest.mark.parametrize("typed, code", [
+    ("pt-BR", "pt"), ("en_US", "en"), ("Portuguese", "pt"), ("no way", None), ("xx-YY", None)])
+def test_a_regional_language_is_its_language(typed, code):
+    from voiceio.setup.languages import normalize_language
+    assert normalize_language(typed) == code
+
+
+@pytest.mark.parametrize("answers, why", [
+    ({"cloud_api_key": "gsk_abc"}, "cloud_base_url"),
+    ({"cloud_api_key": "sk-ant-abc", "cloud_base_url": "https://api.openai.com/v1"}, "api.anthropic.com"),
+    ({"cloud_api_key": "sk-or-abc", "cloud_base_url": "https://api.anthropic.com/v1"}, "openrouter.ai"),
+])
+def test_noninteractive_gives_no_company_the_key_of_another(cfg_paths, monkeypatch, capsys, answers, why):
+    _patch_noninteractive(monkeypatch)
+    assert noninteractive.run_setup_noninteractive(answers) == 2
+    out = capsys.readouterr().out
+    assert why in out and answers["cloud_api_key"] not in out and not cfg_paths.exists()
+
+
 def test_noninteractive_replaces_settings_that_can_not_work(cfg_paths, monkeypatch):
     _patch_noninteractive(monkeypatch)
     cfg_paths.parent.mkdir(parents=True, exist_ok=True)
@@ -978,10 +1027,15 @@ def test_noninteractive_replaces_settings_that_can_not_work(cfg_paths, monkeypat
 @pytest.mark.parametrize("name, ok", [
     ("large-v3", True), ("tiny.en", True), ("some/repo", True), ("larg-v3", False),
     ("/no/such/folder", False), ("~nosuchuser/x", False), ("sherpa:nothing-here", False),
+    ("", False), (__file__, False), ("whispercpp:", False), ("whispercpp:localhost", False),
+    ("whispercpp:http://localhost:8080", True), ("sherpa:./mine", True),
 ])
-def test_a_typo_is_told_from_a_model(monkeypatch, name, ok):
+def test_a_typo_is_told_from_a_model(monkeypatch, tmp_path, name, ok):
     pytest.importorskip("faster_whisper")
+    from voiceio.core.decoders import fetch
     monkeypatch.setattr("voiceio.core.decoders.check_runtime", lambda name: None)
+    monkeypatch.setattr(fetch, "models_dir", lambda: tmp_path)
+    (tmp_path / "mine").mkdir()
     assert (speech.model_problem(name, "en") == "") is ok
 
 

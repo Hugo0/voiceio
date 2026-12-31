@@ -15,7 +15,7 @@ _SIDES = {f"{key}_{side}" for key in ("ctrl", "alt", "shift", "cmd") for side in
 _KEYS = {*MODIFIERS, *_SIDES, "space", "enter", "tab", "escape", "backspace", "delete",
          "home", "end", "page_up", "page_down", "left", "right", "up", "down", "caps_lock",
          *(f"f{i}" for i in range(1, 21))}
-_NOT_ON_A_MAC = {"pause", "insert", "scroll_lock", "print_screen", "num_lock", "menu"}
+_NOT_ON_A_MAC = {"f21", "f22", "f23", "f24", "pause", "insert", "scroll_lock", "print_screen", "num_lock", "menu"}
 
 _MAC_NAMES = {"ctrl": "Control", "alt": "Option", "super": "Command", "cmd": "Command",
               "enter": "Return"}

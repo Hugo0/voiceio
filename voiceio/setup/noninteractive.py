@@ -5,6 +5,7 @@ import os
 import subprocess
 
 from voiceio.config import CONFIG_PATH
+from voiceio.core.decoders.catalog import default_model
 from voiceio.hotkeys import combo
 from voiceio.setup import system
 from voiceio.setup.configfile import _load_raw_config, _record_cloud_consent, _write_config
@@ -56,22 +57,43 @@ _IN_CONFIG = {
 }
 
 
-def _configured() -> dict:
+def _configured() -> tuple[dict, set]:
     """What config.toml says already, as answers. Setup leaves alone what it
     isn't told about: an agent that had set a model saw it replaced. A value
     of the wrong kind counts as not set, and so does "auto" (but as a language
-    it means: find out which one is spoken)."""
+    it means: find out which one is spoken). Also: which ones say "auto"."""
     from voiceio.config import _migrate_v1
     raw = _migrate_v1(_load_raw_config())
-    found = {}
+    found, automatic = {}, set()
     for key, (section, name) in _IN_CONFIG.items():
         table = raw.get(section)
         value = table.get(name) if isinstance(table, dict) else None
-        kind = bool if key in _YES_NO else (int, float) if key == "tts_speed" else str
-        if (isinstance(value, kind) and value != "" and (value != "auto" or key == "language")
-                and not (key == "tts_speed" and isinstance(value, bool))):
+        kind = (bool if key in _YES_NO else (int, float) if key == "tts_speed"
+                else (str, int) if key == "hotkey" else str)        # `key = 1`
+        if isinstance(value, bool) and kind is not bool:
+            continue
+        if value == "auto" and key != "language":
+            automatic.add(key)
+        elif isinstance(value, kind) and value != "":
             found[key] = value
-    return found
+    return found, automatic
+
+
+def _whose_key(key: str, url: str) -> str:
+    """Why a cloud key can't be used with this address ("": none given), or ""."""
+    from urllib.parse import urlsplit
+
+    from voiceio.llm_api import detect_provider
+    home = detect_provider(key)[0]
+    if not url:
+        known = key.startswith("sk-") or home != detect_provider("")[0]
+        return "" if known else "whose key is this? Give cloud_base_url too"
+    if not key.startswith(("sk-or-", "sk-ant-", "sk-proj-")):
+        return ""       # many companies' keys start with "sk-"
+    others = {urlsplit(detect_provider(k)[0]).hostname for k in ("sk-or-", "sk-ant-", "sk-proj-")}
+    given = urlsplit(url).hostname
+    return (f"this key belongs to {urlsplit(home).hostname}, not {given}"
+            if given in others and given != urlsplit(home).hostname else "")
 
 
 def _progress(step: str, **fields) -> None:
@@ -110,7 +132,12 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
         if not isinstance(answers[key], bool):
             return _fail("validate", f"{key} must be true or false without quotes, "
                          f"not {answers[key]!r}", 2)
-    asked, answers = answers, _configured() | answers
+    cloud_key = str(answers.get("cloud_api_key") or "").strip()
+    if cloud_key and (problem := _whose_key(cloud_key, str(answers.get("cloud_base_url") or ""))):
+        return _fail("validate", problem, 2)
+    kept, automatic = _configured()
+    asked, answers = answers, kept | answers
+    automatic -= set(asked)
     if "language" not in asked and normalize_language(str(answers.get("language", "en"))) is None:
         del answers["language"]         # the file's, by hand: not this run's mistake
     answered = str(answers.get("language", "en")).strip() or "en"
@@ -232,7 +259,6 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
     if "tray_enabled" in answers:
         tray_ok = bool(answers["tray_enabled"])
 
-    cloud_key = str(answers.get("cloud_api_key", ""))
     cloud_url, cloud_model = str(answers.get("cloud_base_url", "")), str(answers.get("cloud_model", ""))
     if cloud_key:
         from voiceio.llm_api import detect_provider
@@ -241,14 +267,18 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
         url, its_model = detect_provider(cloud_key)
         cloud_url, cloud_model = cloud_url or url, cloud_model or its_model
 
+    # "auto" in the file stays, where it means what was just set up.
+    # Without keyboard access only the socket is left; not pinned either, so that
+    # access granted later (`doctor --fix`) is used.
+    pin = answers.get("backend") or (backend != "socket" and "backend" not in automatic)
+    model_said = "auto" if "model" in automatic and default_model(language) == model else model
+
     # ── Write config (merge-preserving) ─────────────────────────────────
     _write_config(
-        model=model, language=language, hotkey=hotkey,
+        model=model_said, language=language, hotkey=hotkey,
         method=str(answers.get("method", "auto")),
         streaming=bool(answers.get("streaming", True)),
-        # Without keyboard access only the socket is left; not pinned, so that
-        # access granted later (`doctor --fix`) is used.
-        backend=backend if answers.get("backend") or backend != "socket" else "auto",
+        backend=backend if pin else "auto",
         sound_enabled=bool(answers.get("sound_enabled", True)),
         notify_clipboard=bool(answers.get("notify_clipboard", False)),
         tray_enabled=tray_ok,
