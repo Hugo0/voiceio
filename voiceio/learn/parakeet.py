@@ -15,11 +15,15 @@ Silicon Mac (MPS, fp32, with a plain-PyTorch TDT loss); inference runs
 on CPU via `sherpa-onnx` at the same latency as the stock model because LoRA
 weights are merged directly back into the base `nn.Linear` layers before export.
 
+A stopped LoRA run carries on where it was: every two minutes the state of the
+training is saved under `<out>/resume` until the model is there.
+
 A fine-tuned Parakeet model inherits NVIDIA's CC-BY-4.0 base model license.
 """
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import importlib.util
 import json
 import logging
@@ -92,6 +96,57 @@ def into_place(tmp: Path, out: Path) -> None:
                 os.fsync(f.fileno())
     shutil.rmtree(out, ignore_errors=True)
     os.replace(tmp, out)
+
+
+RESUME_DIR = "resume"
+SAVE_SECS = 120.0
+
+
+# The same class as in cohere.py: both files also run on their own.
+class _Progress:
+    """The files a stopped training carries on from. None of them is ever half
+    written, and one that can't be read or saved costs time, never the run."""
+
+    def __init__(self, folder: Path, fingerprint: str):
+        self.folder = folder
+        self._saved = time.monotonic()
+        mark = folder / "for.txt"
+        try:
+            same = mark.read_text(encoding="utf-8") == fingerprint
+        except OSError:
+            same = False
+        if not same:
+            shutil.rmtree(folder, ignore_errors=True)
+            folder.mkdir(parents=True)
+            mark.write_text(fingerprint, encoding="utf-8")
+
+    def load(self, name: str):
+        import torch
+        path = self.folder / name
+        if not path.exists():
+            return None
+        try:
+            return torch.load(path, map_location="cpu", weights_only=True)
+        except Exception as e:  # noqa: BLE001 - whatever is wrong with it: do that part again
+            log.warning("ignoring unreadable progress in %s: %s", path, e)
+            return None
+
+    def save(self, name: str, what) -> None:
+        import torch
+        tmp = self.folder / f"{name}.tmp"
+        try:
+            with open(tmp, "wb") as f:
+                torch.save(what, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self.folder / name)
+        except (OSError, RuntimeError) as e:    # a full disk, most likely
+            log.warning("could not save the training's progress: %s", e)
+            tmp.unlink(missing_ok=True)
+        self._saved = time.monotonic()
+
+    def due(self) -> bool:
+        return time.monotonic() - self._saved >= SAVE_SECS
 
 
 def is_sherpa_model_dir(path: Path) -> bool:
@@ -596,7 +651,7 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
     require_parakeet_deps()
     import nemo.collections.asr as nemo_asr
     import torch
-    from torch.utils.data import DataLoader, Dataset
+    from torch.utils.data import DataLoader, Dataset, Sampler
 
     torch.manual_seed(cfg.seed)
     device = _train_device(torch)
@@ -652,20 +707,26 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
     tokenizer = asr_model.tokenizer
 
     class _ManifestDataset(Dataset):
+        """Training windows are asked for as (epoch, index): what a window sounds
+        like in an epoch is the same whichever worker loads it, or loads it again
+        after a stop."""
+
         def __init__(self, manifest_path: Path, *, augment: bool):
             self.rows = [json.loads(ln) for ln in manifest_path.read_text(encoding="utf-8").splitlines()
                          if ln.strip()]
             self.augment = augment
-            self.rng = np.random.default_rng(cfg.seed + (101 if augment else 202))
 
         def __len__(self) -> int:
             return len(self.rows)
 
-        def __getitem__(self, idx: int):
+        def __getitem__(self, key):
+            epoch, idx = key if self.augment else (0, key)
             r = self.rows[idx]
             audio = _load_pcm16(r["audio_filepath"])
-            if self.augment and self.rng.random() < cfg.augment_prob:
-                audio = augment_waveform(audio, self.rng)
+            if self.augment and cfg.device_augment:
+                rng = np.random.default_rng([cfg.seed, 101, epoch, idx])
+                if rng.random() < cfg.augment_prob:
+                    audio = augment_waveform(audio, rng)
             ids = tokenizer.text_to_ids(r["text"])
             return audio, ids
 
@@ -684,17 +745,28 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
                 tok_len[i] = len(t)
         return sig, sig_len, toks, tok_len
 
-    def _worker_init(worker_id: int) -> None:
-        info = torch.utils.data.get_worker_info()
-        if info is not None and hasattr(info.dataset, "rng"):
-            info.dataset.rng = np.random.default_rng(cfg.seed + 101 + worker_id)
+    class _Order(Sampler):
+        """The windows of one epoch in a random order that is the same each
+        time, without the first `skip`."""
+
+        def __init__(self, n: int):
+            self.n, self.epoch, self.skip = n, 1, 0
+
+        def __len__(self) -> int:
+            return self.n - self.skip
+
+        def __iter__(self):
+            order = np.random.default_rng([cfg.seed, self.epoch]).permutation(self.n)
+            return iter([(self.epoch, int(i)) for i in order[self.skip:]])
 
     # Spawned workers (macOS, Windows) cannot pickle these local classes.
     workers = 2 if torch.multiprocessing.get_start_method() == "fork" else 0
+    train_set = _ManifestDataset(train_manifest, augment=True)
+    order = _Order(len(train_set))
     train_loader = DataLoader(
-        _ManifestDataset(train_manifest, augment=cfg.device_augment),
-        batch_size=cfg.batch_size, shuffle=True, collate_fn=_collate, num_workers=workers,
-        persistent_workers=workers > 0, worker_init_fn=_worker_init, pin_memory=(kind == "cuda"))
+        train_set, batch_size=cfg.batch_size, sampler=order, collate_fn=_collate, num_workers=workers,
+        persistent_workers=workers > 0, pin_memory=(kind == "cuda"))
+    n_steps = len(train_loader)
     dev_loader = DataLoader(
         _ManifestDataset(dev_manifest, augment=False),
         batch_size=cfg.batch_size, shuffle=False, collate_fn=_collate, num_workers=workers,
@@ -702,7 +774,7 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
 
     params = [p for _, p in trainable]
     opt = torch.optim.AdamW(params, lr=cfg.lr, weight_decay=cfg.weight_decay)
-    opt_steps_per_epoch = max(1, math.ceil(len(train_loader) / max(1, cfg.grad_accum)))
+    opt_steps_per_epoch = max(1, math.ceil(n_steps / max(1, cfg.grad_accum)))
     total_steps = opt_steps_per_epoch * cfg.epochs
     warm_steps = max(1, int(total_steps * cfg.warmup_frac))
 
@@ -731,12 +803,48 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
         return float(np.mean(losses)) if losses else float("inf")
 
     out.mkdir(parents=True, exist_ok=True)
-    dev_before = _eval_dev()
-    best_dev = dev_before
-    best_state = {n: p.detach().cpu().clone() for n, p in trainable}
-    print(f"  epoch 0/{cfg.epochs}: baseline dev loss {dev_before:.4f}", flush=True)
+    # Not for a full fine-tune: its state is ten gigabytes, and nothing runs one unattended.
+    progress = _Progress(out / RESUME_DIR / kind, hashlib.sha256(json.dumps(
+        [dataclasses.asdict(cfg), base_id, train_manifest.read_text(encoding="utf-8"),
+         dev_manifest.read_text(encoding="utf-8")]).encode()).hexdigest()) if cfg.lora_r > 0 else None
+    first_epoch, done, running, n_batches, secs_before = 1, 0, 0.0, 0, 0.0
+    if state := progress.load("training.pt") if progress else None:
+        with torch.no_grad():
+            for n, p in trainable:
+                p.copy_(state["params"][n])
+        opt.load_state_dict(state["optimizer"])
+        sched.load_state_dict(state["scheduler"])
+        scaler.load_state_dict(state["scaler"])
+        torch.set_rng_state(state["random"])
+        if kind == "cuda":
+            torch.cuda.set_rng_state_all(state["device_random"])
+        elif kind == "mps":
+            torch.mps.set_rng_state(state["device_random"])
+        dev_before, best_dev, best_state = state["dev_before"], state["best_dev"], state["best"]
+        first_epoch, done, secs_before = state["epoch"], state["batch"], state["secs"]
+        running, n_batches = state["running"], state["n_batches"]
+        print(f"  resuming at epoch {first_epoch}/{cfg.epochs} after batch {done}/{n_steps}"
+              if first_epoch <= cfg.epochs else "  resuming: training had finished", flush=True)
+    else:
+        dev_before = _eval_dev()
+        best_dev = dev_before
+        best_state = {n: p.detach().cpu().clone() for n, p in trainable}
+        print(f"  epoch 0/{cfg.epochs}: baseline dev loss {dev_before:.4f}", flush=True)
 
-    for epoch in range(1, cfg.epochs + 1):
+    def save_progress(epoch: int, batch: int) -> None:
+        """Between two updates, when no gradients are pending."""
+        progress.save("training.pt", {
+            "epoch": epoch, "batch": batch, "running": running, "n_batches": n_batches,
+            "secs": secs_before + time.monotonic() - t0,
+            "dev_before": dev_before, "best_dev": best_dev, "best": best_state,
+            "params": {n: p.detach() for n, p in trainable},
+            "optimizer": opt.state_dict(), "scheduler": sched.state_dict(),
+            "scaler": scaler.state_dict(), "random": torch.get_rng_state(),
+            "device_random": torch.cuda.get_rng_state_all() if kind == "cuda"
+            else torch.mps.get_rng_state() if kind == "mps" else None,
+        })
+
+    for epoch in range(first_epoch, cfg.epochs + 1):
         asr_model.train()
         # BatchNorm running stats are buffers, not in `best_state`: in train mode
         # they drift every epoch, and restoring the best epoch's LoRA weights
@@ -745,9 +853,9 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
             if isinstance(m, torch.nn.modules.batchnorm._BatchNorm):
                 m.eval()
         opt.zero_grad(set_to_none=True)
-        running, n_batches = 0.0, 0
+        order.epoch, order.skip = epoch, done * cfg.batch_size
         et0 = time.monotonic()
-        for step, batch in enumerate(train_loader, 1):
+        for step, batch in enumerate(train_loader, done + 1):
             with torch.amp.autocast(kind, dtype=amp_dtype, enabled=(kind == "cuda")):
                 loss = _tdt_step(asr_model, batch, device, train_mode=True)
                 scaled = loss / max(1, cfg.grad_accum)
@@ -757,13 +865,15 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
             scaler.scale(scaled).backward()
             running += float(loss.item())
             n_batches += 1
-            if step % cfg.grad_accum == 0 or step == len(train_loader):
+            if step % cfg.grad_accum == 0 or step == n_steps:
                 scaler.unscale_(opt)
                 torch.nn.utils.clip_grad_norm_(params, cfg.max_grad_norm)
                 scaler.step(opt)
                 scaler.update()
                 sched.step()
                 opt.zero_grad(set_to_none=True)
+                if progress and step < n_steps and progress.due():
+                    save_progress(epoch, step)
         dev_loss = _eval_dev()
         tr_loss = running / max(1, n_batches)
         improved = math.isnan(dev_loss) or dev_loss <= best_dev
@@ -773,6 +883,9 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
         print(f"  epoch {epoch}/{cfg.epochs}: train {tr_loss:.4f}  dev {dev_loss:.4f}  "
               f"({'best' if improved else 'kept prev'})  {time.monotonic() - et0:.0f}s",
               flush=True)
+        done, running, n_batches = 0, 0.0, 0
+        if progress:
+            save_progress(epoch + 1, 0)
 
     with torch.no_grad():
         for n, p in trainable:
@@ -791,10 +904,12 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
         "dev_windows": counts["dev"],
         "dev_loss_before": None if math.isnan(dev_before) else round(dev_before, 4),
         "best_dev_loss": None if math.isnan(best_dev) else round(best_dev, 4),
-        "elapsed_secs": round(time.monotonic() - t0, 1),
+        "elapsed_secs": round(secs_before + time.monotonic() - t0, 1),
     }
     (out / "train.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-    return export_sherpa(asr_model, out / "sherpa", base_url=base_url, quantize=cfg.quantize)
+    made = export_sherpa(asr_model, out / "sherpa", base_url=base_url, quantize=cfg.quantize)
+    shutil.rmtree(out / RESUME_DIR, ignore_errors=True)
+    return made
 
 
 def remote_recipe(folder: Path, run: Path, base: str, *, lora_r: int = ParakeetTrainConfig.lora_r,

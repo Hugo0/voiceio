@@ -37,7 +37,7 @@ def model_label(name: str) -> str:
     m = info(name)
     if m is not None:
         return "whisper.cpp server" if m.name.startswith("whispercpp:") else m.name
-    raw = name.removeprefix("sherpa:")
+    raw = name.removeprefix("sherpa:").removeprefix("cohere:")
     path = Path(raw).expanduser()
     if raw.startswith(("/", "~", ".")) or ("/" in raw and path.exists()):
         try:

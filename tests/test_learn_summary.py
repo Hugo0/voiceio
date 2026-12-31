@@ -153,6 +153,7 @@ def test_eval_of_another_model_is_not_reported(seeded):
     ("small", "small"),
     ("whispercpp:http://10.1.2.3:8080", "whisper.cpp server"),
     ("sherpa:/home/alice/models/my-parakeet", "local my-parakeet"),
+    ("cohere:/home/alice/runs/v9-cohere", "local v9-cohere"),
     ("/opt/models/alice-tuned/ct2", "local ct2"),
 ])
 def test_model_label_is_never_a_path(name, label, monkeypatch):

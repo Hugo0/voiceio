@@ -339,7 +339,11 @@ class EncoderCache:
 
 
 def discard_resume_state(out: Path) -> None:
-    """Drop a finished run's checkpoint and encoder cache (gigabytes)."""
+    """Drop what a finished run would have carried on from (gigabytes)."""
+    import shutil
+
+    from voiceio.learn.cohere import RESUME_DIR
+    shutil.rmtree(out / RESUME_DIR, ignore_errors=True)     # Cohere's and Parakeet's
     for path in (out / CHECKPOINT, *EncoderCache.paths(out / ENCODER_CACHE)):
         path.unlink(missing_ok=True)
 

@@ -8,10 +8,10 @@ only works while nobody is using the machine:
     the screen locked), on mains power, with the machine otherwise quiet;
   * the work runs in a child process, and the parent checks every couple of
     seconds; when you come back (or unplug) the child is stopped at once;
-  * every stage resumes where it stopped: labels are saved per clip,
-    Whisper training checkpoints its progress (voiceio.learn.train; Cohere
-    and Parakeet start their training over), finished evals are reused. The next time you are away it carries on, within the same
-    run while it waits, else at the next scheduled run.
+  * every stage resumes where it stopped: labels are saved per clip, training
+    saves its progress every minute or two, finished evals are reused. The
+    next time you are away it carries on, within the same run while it waits,
+    else at the next scheduled run.
 
 Load is checked only before starting: while the work runs, the load is
 mostly the work itself, and a check that its own evidence can trip would

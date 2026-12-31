@@ -307,7 +307,7 @@ def retrain_blocker(learn_cfg=None) -> str:
         # A CPU fine-tune of a 600M model would hold the machine for hours.
         return (f"not retraining {base}: no CUDA GPU or Apple MPS here. Set [learn] python "
                 "to fine-tune anyway; `voiceio learn train` trains now.")
-    if _resumes(base) and _cfg().model.language == "auto":
+    if _is_whisper_base(base) and _cfg().model.language == "auto":
         return ("fine-tuning Whisper needs one language: set yours with "
                 "`voiceio config set model.language es`")
     missing, hint = _missing_train_deps(base)
@@ -316,9 +316,7 @@ def retrain_blocker(learn_cfg=None) -> str:
     return ""
 
 
-def _resumes(base: str) -> bool:
-    """Whether a stopped training of `base` carries on where it was: Whisper's
-    does, Cohere and Parakeet save only the finished model."""
+def _is_whisper_base(base: str) -> bool:
     from voiceio.learn import cohere, parakeet
     return not parakeet.is_parakeet_base(base) and not cohere.is_cohere_base(base)
 
@@ -702,8 +700,7 @@ def _train(ds: Path, *, base: str = "small", epochs: int = 4, synthetic_share: f
             if made is not None:
                 (made / switching.SCHEDULED).unlink(missing_ok=True)
     if run is not None and _exported(ds):
-        print(f"{'resuming' if _resumes(base) else 'starting over with'} {run.name} "
-              "(windows exported before)")
+        print(f"resuming {run.name} (windows exported before)")
     else:
         real = len(store.read_split(ds, "train"))
         synth = augment.rows(max_share=synthetic_share, real_rows=real)
@@ -812,7 +809,7 @@ def _pending_retried() -> bool:
 
 
 def _set_pending(ds: Path | None, **notes: bool | int) -> None:
-    """`notes`: `retried`, `tries`, `not_loaded`, `damaged`; the dataset's earlier ones stay."""
+    """`notes`: `retried`, `not_loaded`, `damaged`; the dataset's earlier ones stay."""
     path = _pending_path()
     if ds is None:
         path.unlink(missing_ok=True)
@@ -823,11 +820,6 @@ def _set_pending(ds: Path | None, **notes: bool | int) -> None:
         earlier = {}
     tmp.write_text(json.dumps(earlier | {"dataset": ds.name} | notes) + "\n")
     os.replace(tmp, path)
-
-
-# Trainings that can't resume, cut off this often: the computer is never left
-# alone for long enough, and starting over every week would only burn the CPU.
-_MAX_TRIES = 5
 
 
 _KEEP_RUNS = 3
@@ -843,14 +835,16 @@ def _no_room(ds: Path, base: str) -> str:
     from voiceio.learn.parakeet import is_parakeet_base
     from voiceio.retention import _free_gb
     rows = store.read_split(ds, "train") + store.read_split(ds, "dev")
-    need = 1.4 * 32000 * sum(r["end"] - r["start"] for r in rows)   # a copy of the audio, synthetic too
-    if _resumes(base):
+    secs = sum(r["end"] - r["start"] for r in rows)
+    need = 1.4 * 32000 * secs           # a copy of the audio, synthetic too
+    if _is_whisper_base(base):
         size = 3 if "medium" in base or "large" in base else 1
         need += 2e9 * size                  # the model, twice
         if not _train_accelerator():        # what the encoder makes of every window
             need += 3e6 * size * len(rows)
     else:
-        need += 4e9 if is_parakeet_base(base) else 1e9
+        # Cohere: and what its encoder makes of the audio (12.5 x 768 numbers a second).
+        need += 4e9 if is_parakeet_base(base) else 1e9 + 1.4 * 40e3 * secs
     need -= sum(_on_disk(p) for p in (store.learn_dir() / "exports" / ds.name,
                                       *(r for r in _runs_of(ds, base)[-1:] if not _finished(r))))
     need_gb = max(0, need) / 1024**3
@@ -1007,16 +1001,6 @@ def _learn(args: argparse.Namespace, learn_cfg) -> str | None:
     before = _cfg().model.name
     current = _scored(before, ds, complete=True) or evaluate.as_dict(_run_eval(None, ds))
     if run is None:
-        if not _resumes(base):
-            tries = int(_pending().get("tries") or 0)
-            if tries >= _MAX_TRIES:
-                _set_pending(None)
-                print(f"giving up on {ds.name}: training was cut off {tries} times and can't resume")
-                feedback.notify("VoiceIO couldn't finish learning",
-                                f"You came back {tries} times before training was done. To train "
-                                f"while you work: voiceio learn train --base {base}", urgent=True)
-                return None
-            _set_pending(ds, tries=tries + 1)
         run = _train(ds, base=base, epochs=learn_cfg.epochs, mark=switching.SCHEDULED)
     lastrun.mark_retrained()
     model = _run_spec(run) or str(run / "ct2")

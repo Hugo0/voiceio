@@ -366,19 +366,23 @@ def test_a_full_disk_while_scoring_does_not_touch_the_model(night, monkeypatch):
     assert night.run.is_dir() and cli._pending_dataset() is not None
 
 
-def test_training_that_cannot_resume_is_not_started_forever(night, monkeypatch):
-    monkeypatch.setattr(cli, "_retrain_base", lambda c: "cohere-transcribe-2.0-nano")
+@pytest.mark.parametrize("base", ["cohere-transcribe-2.0-nano", "small"])
+def test_training_that_is_cut_off_again_and_again_is_finished_in_the_end(night, monkeypatch, base):
+    """It carries on each time, so there is no reason to give up on it."""
+    monkeypatch.setattr(cli, "_retrain_base", lambda c: base)
+    train_it = cli._train
 
     def cut_off(ds, **k):
         night.trained.append(ds.name)
         raise KeyboardInterrupt
     monkeypatch.setattr(cli, "_train", cut_off)
-    for _ in range(5):
+    for _ in range(7):
         with pytest.raises(KeyboardInterrupt):
             cli.cmd_maintain(_ARGS)
+    monkeypatch.setattr(cli, "_train", train_it)
     cli.cmd_maintain(_ARGS)
-    assert len(night.trained) == 5 and cli._pending_dataset() is None
-    assert "voiceio learn train --base cohere" in night.said[-1]
+    assert len(set(night.trained)) == 1 and len(night.trained) == 8
+    assert cli._pending_dataset() is None
 
 
 def test_rollback_survives_a_torn_history_and_a_missing_model(tmp_path):
