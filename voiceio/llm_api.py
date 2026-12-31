@@ -1,7 +1,8 @@
 """Multi-provider chat completions API client.
 
-Supports OpenRouter, OpenAI, Anthropic (native Messages API), Together, Groq,
-local Ollama (via /v1/chat/completions), etc. Zero dependencies beyond stdlib.
+Supports OpenRouter, TrustedRouter, OpenAI, Anthropic (native Messages API),
+Together, Groq, local Ollama (via /v1/chat/completions), etc. Zero dependencies
+beyond stdlib.
 """
 from __future__ import annotations
 
@@ -82,6 +83,16 @@ def _is_anthropic(base_url: str) -> bool:
     return "api.anthropic.com" in base_url
 
 
+def _is_trustedrouter(base_url: str) -> bool:
+    """Check if the base URL points to TrustedRouter."""
+    try:
+        url = urlsplit(base_url)
+        return (url.scheme == "https" and url.hostname == "api.trustedrouter.com"
+                and url.port in (None, 443))
+    except ValueError:  # not a valid address
+        return False
+
+
 def _is_local(base_url: str) -> bool:
     """True for loopback endpoints (Ollama etc.) that never leave the machine."""
     return any(h in base_url for h in _LOCAL_HOSTS)
@@ -117,6 +128,9 @@ def resolve_api_key(cfg: CloudConfig) -> str:
     """Resolve API key from config or environment variables."""
     if cfg.api_key:
         return cfg.api_key
+    if _is_trustedrouter(cfg.base_url):
+        # Its own variable or nothing: the ones below are other services' keys.
+        return os.environ.get("TRUSTEDROUTER_API_KEY", "")
     # Check common env vars in priority order
     for var in ("OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
         val = os.environ.get(var, "")
@@ -275,6 +289,8 @@ def detect_provider(api_key: str) -> tuple[str, str]:
     """Detect provider from API key prefix. Returns (base_url, model)."""
     if api_key.startswith("sk-or-"):
         return "https://openrouter.ai/api/v1", "moonshotai/kimi-k2-0905"
+    if api_key.startswith("sk-tr-"):
+        return "https://api.trustedrouter.com/v1", "moonshotai/kimi-k2-0905"
     if api_key.startswith("sk-ant-"):
         return "https://api.anthropic.com/v1", "claude-sonnet-4-20250514"
     if api_key.startswith(("sk-proj-", "sk-")):

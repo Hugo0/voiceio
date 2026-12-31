@@ -132,10 +132,13 @@ def _write_config(
     # Cloud endpoint: only touch these keys when the wizard collected a NEW
     # key this run. Otherwise a saved secret / hand-edited endpoint is kept.
     if cloud_api_key:
+        from voiceio.llm_api import detect_provider
+        # Without an endpoint, the key's own: never one provider's key to another.
+        det_url, det_model = detect_provider(cloud_api_key)
         section("cloud").update({
             "api_key": cloud_api_key,
-            "base_url": cloud_base_url or "https://openrouter.ai/api/v1",
-            "model": cloud_model or "moonshotai/kimi-k2-0905",
+            "base_url": cloud_base_url or det_url,
+            "model": cloud_model or det_model,
         })
 
     # May hold a cloud API key: written 0600 from the first byte.

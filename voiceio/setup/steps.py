@@ -776,7 +776,7 @@ def _choose_cloud(state: SetupState) -> None:
     print(f"  {DIM}The optional cloud pass (postcorrect) uses an LLM to fix misheard words at the end of each dictation.{RESET}\n")
     ac_options = [
         ("Skip", "no cloud API key"),
-        ("Enable", "paste an API key (OpenRouter, OpenAI, or Anthropic)"),
+        ("Enable", "paste an API key (OpenRouter, TrustedRouter, OpenAI, or Anthropic)"),
     ]
     if _ask_choice(ac_options, default=0) != 1:
         return
@@ -788,7 +788,9 @@ def _choose_cloud(state: SetupState) -> None:
     from voiceio.llm_api import check_api_key, detect_provider
     det_url, det_model = detect_provider(api_input)
     provider_name = "OpenRouter"
-    if "openai.com" in det_url:
+    if "trustedrouter.com" in det_url:
+        provider_name = "TrustedRouter"
+    elif "openai.com" in det_url:
         provider_name = "OpenAI"
     elif "anthropic.com" in det_url:
         provider_name = "Anthropic"
