@@ -83,11 +83,10 @@ def _whose_key(key: str, url: str) -> str:
     """Why a cloud key can't be used with this address ("": none given), or ""."""
     from urllib.parse import urlsplit
 
-    from voiceio.llm_api import detect_provider
+    from voiceio.llm_api import detect_provider, says_whose
     home = detect_provider(key)[0]
     if not url:
-        known = key.startswith("sk-") or home != detect_provider("")[0]
-        return "" if known else "whose key is this? Give cloud_base_url too"
+        return "" if says_whose(key) else "whose key is this? Give cloud_base_url too"
     if not key.startswith(("sk-or-", "sk-ant-", "sk-proj-")):
         return ""       # many companies' keys start with "sk-"
     others = {urlsplit(detect_provider(k)[0]).hostname for k in ("sk-or-", "sk-ant-", "sk-proj-")}

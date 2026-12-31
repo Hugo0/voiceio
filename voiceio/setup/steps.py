@@ -771,6 +771,35 @@ def _choose_local_llm(state: SetupState) -> None:
         state.llm_model = ""
 
 
+def _ask_whose_key() -> tuple[str, str, str]:
+    """(name, address, model) of the service a key belongs to; no address: skip."""
+    from urllib.parse import urlsplit
+
+    from voiceio.llm_api import _LOCAL_HOSTS, detect_provider
+    print("\n  This key doesn't say which service it is from. Whose is it?\n")
+    choice = _ask_choice([
+        ("Skip", "don't use this key"),
+        ("OpenRouter", "openrouter.ai"),
+        ("Another service", "type its address (OpenAI-compatible)"),
+    ], default=0)
+    if choice == 1:
+        return "OpenRouter", *detect_provider("sk-or-")
+    if choice != 2:
+        return "", "", ""
+    while address := _ask("Address, like https://api.example.com/v1 (empty to skip)", ""):
+        try:
+            url = urlsplit(address)
+            host = url.hostname or ""
+        except ValueError:
+            host = ""
+        # A key only ever travels encrypted, or stays on this machine.
+        if host and (url.scheme == "https" or url.scheme == "http" and host in _LOCAL_HOSTS):
+            model = _ask("Model, as this service calls it (empty to skip)", "")
+            return (host, address.rstrip("/"), model) if model else ("", "", "")
+        print(f"  {YELLOW}⚠{RESET}  It must start with https://")
+    return "", "", ""
+
+
 def _choose_cloud(state: SetupState) -> None:
     print(f"\n  {BOLD}Autocorrect{RESET}")
     print(f"  {DIM}The optional cloud pass (postcorrect) uses an LLM to fix misheard words at the end of each dictation.{RESET}\n")
@@ -785,16 +814,23 @@ def _choose_cloud(state: SetupState) -> None:
         return
 
     from voiceio.config import CloudConfig
-    from voiceio.llm_api import check_api_key, detect_provider
-    det_url, det_model = detect_provider(api_input)
-    provider_name = "OpenRouter"
-    if "trustedrouter.com" in det_url:
-        provider_name = "TrustedRouter"
-    elif "openai.com" in det_url:
-        provider_name = "OpenAI"
-    elif "anthropic.com" in det_url:
-        provider_name = "Anthropic"
-    print(f"  {DIM}Detected: {provider_name}{RESET}")
+    from voiceio.llm_api import check_api_key, detect_provider, says_whose
+    if says_whose(api_input):
+        det_url, det_model = detect_provider(api_input)
+        provider_name = "OpenRouter"
+        if "trustedrouter.com" in det_url:
+            provider_name = "TrustedRouter"
+        elif "openai.com" in det_url:
+            provider_name = "OpenAI"
+        elif "anthropic.com" in det_url:
+            provider_name = "Anthropic"
+        print(f"  {DIM}Detected: {provider_name}{RESET}")
+    else:
+        # Never one company's key to another: not even to check it.
+        provider_name, det_url, det_model = _ask_whose_key()
+        if not det_url:
+            print(f"  {DIM}Skipped: the key was not sent or saved.{RESET}")
+            return
     cfg_check = CloudConfig(
         api_key=api_input, base_url=det_url, model=det_model,
     )

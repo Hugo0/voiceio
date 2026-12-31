@@ -86,6 +86,34 @@ def test_wizard_sends_a_pasted_key_to_its_own_provider(cfg_paths, monkeypatch, c
     assert f"Detected: {name}" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("choices,typed,sent_to", [
+    ([1, 0], ["gsk_abc"], None),                                        # skip
+    ([1, 1], ["gsk_abc"], ("https://openrouter.ai/api/v1", "moonshotai/kimi-k2-0905")),
+    ([1, 2], ["gsk_abc", "https://api.example.com/v1/", "some-model"],
+     ("https://api.example.com/v1", "some-model")),
+    ([1, 2], ["gsk_abc", "http://api.example.com/v1", "https://[broken", "api.example.com", ""], None),
+    ([1, 2], ["gsk_abc", "http://localhost:4000/v1", "m"], ("http://localhost:4000/v1", "m")),
+    ([1, 2], ["gsk_abc", "https://api.example.com/v1", ""], None),      # no model
+])
+def test_wizard_asks_whose_key_it_is_before_sending_it(cfg_paths, monkeypatch, choices, typed, sent_to):
+    """A key without a known start went to OpenRouter, whoever it belonged to."""
+    from voiceio import llm_api
+    from voiceio.setup import steps
+    checked, consent = [], []
+    choices, typed = iter(choices), iter(typed)
+    monkeypatch.setattr(steps, "_ask_choice", lambda options, default=0: next(choices))
+    monkeypatch.setattr(steps, "_ask", lambda *a, **k: next(typed))
+    monkeypatch.setattr(steps, "_record_cloud_consent", lambda: consent.append(1))
+    monkeypatch.setattr(llm_api, "check_api_key", lambda cfg: checked.append(cfg) or True)
+    state = steps.SetupState(checks={})
+    steps._choose_cloud(state)
+    assert [(c.base_url, c.model) for c in checked] == ([sent_to] if sent_to else [])
+    assert (state.cloud_base_url, state.cloud_model) == (sent_to or ("", ""))
+    assert state.cloud_api_key == ("gsk_abc" if sent_to else "")
+    assert len(consent) == (1 if sent_to else 0)
+    assert next(typed, None) is None and next(choices, None) is None
+
+
 @pytest.mark.parametrize("key,url", [
     ("sk-or-abc", "https://openrouter.ai/api/v1"),
     ("sk-tr-abc", "https://api.trustedrouter.com/v1"),

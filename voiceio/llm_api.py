@@ -285,6 +285,11 @@ def chat(
         return None
 
 
+def says_whose(api_key: str) -> bool:
+    """The key's own start names its provider; for any other, `detect_provider` only guesses."""
+    return api_key.startswith("sk-")
+
+
 def detect_provider(api_key: str) -> tuple[str, str]:
     """Detect provider from API key prefix. Returns (base_url, model)."""
     if api_key.startswith("sk-or-"):
@@ -295,7 +300,7 @@ def detect_provider(api_key: str) -> tuple[str, str]:
         return "https://api.anthropic.com/v1", "claude-sonnet-4-20250514"
     if api_key.startswith(("sk-proj-", "sk-")):
         return "https://api.openai.com/v1", "gpt-4o-mini"
-    # Default to OpenRouter (works with most keys)
+    # A guess: ask whose key it is before sending it there (see says_whose).
     return "https://openrouter.ai/api/v1", "moonshotai/kimi-k2-0905"
 
 
