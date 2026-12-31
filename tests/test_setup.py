@@ -953,12 +953,12 @@ def test_noninteractive_keeps_the_configured_model(cfg_paths, monkeypatch, said,
 def test_noninteractive_leaves_alone_what_it_is_not_told(cfg_paths, monkeypatch):
     _patch_noninteractive(monkeypatch)
     cfg_paths.parent.mkdir(parents=True, exist_ok=True)
-    cfg_paths.write_text('[model]\nlanguage = "auto"\n[hotkey]\nkey = "super+d"\n'
+    cfg_paths.write_text('[model]\nlanguage = "auto"\n[hotkey]\nkey = "ctrl+shift+d"\n'
                          '[output]\nmethod = "ydotool"\nstreaming = false\n'
                          '[tts]\nenabled = false\nspeed = 1.5\n[tray]\nenabled = true\n')
     assert noninteractive.run_setup_noninteractive({"sound_enabled": False}) == 0
     raw = configfile._load_raw_config()
-    assert raw["model"]["language"] == "auto" and raw["hotkey"]["key"] == "super+d"
+    assert raw["model"]["language"] == "auto" and raw["hotkey"]["key"] == "ctrl+shift+d"
     assert raw["output"]["method"] == "ydotool" and raw["output"]["streaming"] is False
     assert raw["tts"]["enabled"] is False and raw["tts"]["speed"] == 1.5
     assert raw["tray"]["enabled"] is True and raw["feedback"]["sound_enabled"] is False
