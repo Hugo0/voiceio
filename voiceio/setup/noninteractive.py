@@ -233,8 +233,13 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
         tray_ok = bool(answers["tray_enabled"])
 
     cloud_key = str(answers.get("cloud_api_key", ""))
+    cloud_url, cloud_model = str(answers.get("cloud_base_url", "")), str(answers.get("cloud_model", ""))
     if cloud_key:
+        from voiceio.llm_api import detect_provider
         _record_cloud_consent()
+        # Without an address, the key's own: never one company's key to another.
+        url, its_model = detect_provider(cloud_key)
+        cloud_url, cloud_model = cloud_url or url, cloud_model or its_model
 
     # ── Write config (merge-preserving) ─────────────────────────────────
     _write_config(
@@ -254,8 +259,7 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
         llm_enabled=bool(answers.get("llm_enabled", False)),
         llm_model=str(answers.get("llm_model", "")),
         cloud_api_key=cloud_key,
-        cloud_base_url=str(answers.get("cloud_base_url", "")),
-        cloud_model=str(answers.get("cloud_model", "")),
+        cloud_base_url=cloud_url, cloud_model=cloud_model,
         # Keeping recordings is the user's call; an agent only sets it if told.
         retain_audio=bool(answers["retain_audio"]) if "retain_audio" in answers else None,
         tts_enabled=bool(answers.get("tts_enabled", True)),

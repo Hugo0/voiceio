@@ -1034,3 +1034,18 @@ def test_the_wizard_takes_a_model_by_name(model_wizard, capsys):
     assert name == "large-v3" and len(shown) == 3
     assert "doesn't know a model called 'larg-v3'" in capsys.readouterr().out
     assert model_wizard([last], typed=["base"])[0] == "base"        # one of the menu's own
+
+
+@pytest.mark.parametrize("key, given, url", [
+    ("sk-ant-abc", "", "https://api.anthropic.com/v1"),
+    ("sk-proj-abc", "", "https://api.openai.com/v1"),
+    ("sk-or-abc", "", "https://openrouter.ai/api/v1"),
+    ("sk-proj-abc", "http://localhost:4000/v1", "http://localhost:4000/v1"),
+])
+def test_noninteractive_sends_a_key_to_its_own_provider(cfg_paths, monkeypatch, key, given, url):
+    """Without an address every key went to OpenRouter."""
+    _patch_noninteractive(monkeypatch)
+    monkeypatch.setattr(noninteractive, "_record_cloud_consent", lambda: None)
+    answers = {"cloud_api_key": key} | ({"cloud_base_url": given} if given else {})
+    assert noninteractive.run_setup_noninteractive(answers) == 0
+    assert configfile._load_raw_config()["cloud"]["base_url"] == url
