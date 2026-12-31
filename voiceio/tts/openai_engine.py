@@ -10,7 +10,6 @@ from __future__ import annotations
 import io
 import json
 import logging
-import os
 import threading
 import urllib.error
 import urllib.request
@@ -19,7 +18,7 @@ import wave
 import numpy as np
 
 from voiceio.backends import ProbeResult
-from voiceio.llm_api import _is_local
+from voiceio.llm_api import _is_local, env_api_key
 from voiceio.tts.base import check
 
 log = logging.getLogger(__name__)
@@ -74,7 +73,7 @@ class OpenAITTSEngine:
             return self._api_key
         if _is_local(self._base_url):
             return "local"
-        return os.environ.get("OPENAI_API_KEY", "")
+        return env_api_key(self._base_url)
 
     def probe(self) -> ProbeResult:
         if not self._base_url:
@@ -82,7 +81,7 @@ class OpenAITTSEngine:
         if not _is_local(self._base_url) and not self._resolve_key():
             return ProbeResult(
                 ok=False,
-                reason="remote tts.base_url requires tts.api_key or OPENAI_API_KEY",
+                reason="remote tts.base_url requires tts.api_key (OPENAI_API_KEY is for api.openai.com only)",
             )
         return ProbeResult(ok=True)
 

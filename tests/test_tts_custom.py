@@ -78,6 +78,17 @@ def test_openai_tts_remote_requires_api_key():
         assert "api_key" in probe.reason
 
 
+@pytest.mark.parametrize("url, key", [
+    ("https://api.openai.com/v1", "sk-proj-env"), ("https://tts.example.org/v1", ""),
+    ("http://localhost:8880/v1", "local"),
+])
+def test_openai_tts_sends_the_env_key_to_openai_only(url, key):
+    with patch.dict(os.environ, {"OPENAI_API_KEY": "sk-proj-env"}, clear=True):
+        engine = OpenAITTSEngine(base_url=url)
+        assert engine._resolve_key() == key
+        assert engine.probe().ok is bool(key)
+
+
 # ── Custom local Piper .onnx path ────────────────────────────────────────
 
 

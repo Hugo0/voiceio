@@ -74,7 +74,14 @@ def _post_json(url: str, headers: dict, body: dict, timeout: float) -> dict:
     raise AssertionError("unreachable")
 
 
-_LOCAL_HOSTS = ("localhost", "127.0.0.1", "0.0.0.0", "[::1]", "::1")
+_LOCAL_HOSTS = ("localhost", "127.0.0.1", "0.0.0.0", "::1")
+# Whose key each variable holds: it is sent to that company's addresses only.
+_ENV_KEYS = {
+    "openrouter.ai": "OPENROUTER_API_KEY",
+    "api.trustedrouter.com": "TRUSTEDROUTER_API_KEY",
+    "api.openai.com": "OPENAI_API_KEY",
+    "api.anthropic.com": "ANTHROPIC_API_KEY",
+}
 _consent_warned = False
 
 
@@ -83,19 +90,27 @@ def _is_anthropic(base_url: str) -> bool:
     return "api.anthropic.com" in base_url
 
 
-def _is_trustedrouter(base_url: str) -> bool:
-    """Check if the base URL points to TrustedRouter."""
+def env_api_key(base_url: str) -> str:
+    """The key in the environment that belongs to this address, or ""."""
     try:
         url = urlsplit(base_url)
-        return (url.scheme == "https" and url.hostname == "api.trustedrouter.com"
-                and url.port in (None, 443))
+        host = url.hostname or ""
+        if url.scheme != "https" or url.port not in (None, 443):
+            return ""
     except ValueError:  # not a valid address
-        return False
+        return ""
+    for owner, var in _ENV_KEYS.items():
+        if host == owner or host.endswith("." + owner):     # eu.api.openai.com
+            return os.environ.get(var, "")
+    return ""
 
 
 def _is_local(base_url: str) -> bool:
     """True for loopback endpoints (Ollama etc.) that never leave the machine."""
-    return any(h in base_url for h in _LOCAL_HOSTS)
+    try:
+        return urlsplit(base_url).hostname in _LOCAL_HOSTS
+    except ValueError:  # not a valid address
+        return False
 
 
 def _cloud_call_allowed(cfg: CloudConfig) -> bool:
@@ -125,18 +140,8 @@ def _cloud_call_allowed(cfg: CloudConfig) -> bool:
 
 
 def resolve_api_key(cfg: CloudConfig) -> str:
-    """Resolve API key from config or environment variables."""
-    if cfg.api_key:
-        return cfg.api_key
-    if _is_trustedrouter(cfg.base_url):
-        # Its own variable or nothing: the ones below are other services' keys.
-        return os.environ.get("TRUSTEDROUTER_API_KEY", "")
-    # Check common env vars in priority order
-    for var in ("OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
-        val = os.environ.get(var, "")
-        if val:
-            return val
-    return ""
+    """Resolve API key from config or the environment."""
+    return cfg.api_key or env_api_key(cfg.base_url)
 
 
 def _cut_short(reason: object) -> bool:

@@ -10,7 +10,7 @@ import pytest
 
 from voiceio import llm_api
 from voiceio.config import CloudConfig
-from voiceio.llm_api import chat, check_api_key, detect_provider, resolve_api_key
+from voiceio.llm_api import _is_local, chat, check_api_key, detect_provider, resolve_api_key
 
 
 @pytest.fixture(autouse=True)
@@ -65,28 +65,46 @@ def test_resolve_empty():
     assert resolve_api_key(cfg) == ""
 
 
-_OTHER_KEYS = {"OPENROUTER_API_KEY": "sk-or-env", "OPENAI_API_KEY": "sk-proj-env",
-               "ANTHROPIC_API_KEY": "sk-ant-env"}
+_ENV = {"OPENROUTER_API_KEY": "sk-or-env", "OPENAI_API_KEY": "sk-proj-env",
+        "ANTHROPIC_API_KEY": "sk-ant-env", "TRUSTEDROUTER_API_KEY": "sk-tr-env"}
+
+
+@pytest.mark.parametrize("url, own", [
+    ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
+    ("https://api.openai.com/v1", "OPENAI_API_KEY"),
+    ("https://eu.api.openai.com/v1", "OPENAI_API_KEY"),
+    ("https://api.anthropic.com/v1", "ANTHROPIC_API_KEY"),
+    ("https://API.TrustedRouter.com:443/v1/", "TRUSTEDROUTER_API_KEY"),
+])
+def test_an_env_key_goes_to_its_own_company_only(url, own):
+    cfg = _cfg(api_key="", base_url=url)
+    with patch.dict("os.environ", _ENV, clear=True):
+        assert resolve_api_key(cfg) == _ENV[own]
+    others = {k: v for k, v in _ENV.items() if k != own}
+    with patch.dict("os.environ", others, clear=True):
+        assert resolve_api_key(cfg) == ""
 
 
 @pytest.mark.parametrize("url", [
-    "https://api.trustedrouter.com/v1", "https://API.TrustedRouter.com/v1/",
-    "https://api.trustedrouter.com:443/v1",
+    "https://api.groq.com/openai/v1", "http://localhost:11434/v1", "http://api.openai.com/v1",
+    "https://api.openai.com.example.org/v1", "https://notopenrouter.ai/v1",
+    "https://example.org/api.openai.com", "https://api.openai.com@example.org/v1",
+    "https://api.openai.com:8443/v1", "https://api.openai.com:x/v1", "https://[broken", "",
 ])
-@pytest.mark.parametrize("own", ["sk-tr-env", ""])
-def test_trustedrouter_gets_its_own_env_key_only(url, own):
-    with patch.dict("os.environ", {**_OTHER_KEYS, "TRUSTEDROUTER_API_KEY": own}, clear=True):
-        assert resolve_api_key(_cfg(api_key="", base_url=url)) == own
-
-
-@pytest.mark.parametrize("url", [
-    "https://openrouter.ai/api/v1", "https://api.openai.com/v1", "https://api.anthropic.com/v1",
-    "http://localhost:11434/v1", "https://api.trustedrouter.com.example.org/v1",
-    "https://api.trustedrouter.com:8443/v1", "https://api.trustedrouter.com:x/v1",
-])
-@patch.dict("os.environ", {"TRUSTEDROUTER_API_KEY": "sk-tr-env"}, clear=True)
-def test_trustedrouter_env_key_goes_nowhere_else(url):
+@patch.dict("os.environ", _ENV, clear=True)
+def test_any_other_address_gets_no_env_key(url):
     assert resolve_api_key(_cfg(api_key="", base_url=url)) == ""
+    assert resolve_api_key(_cfg(api_key="mine", base_url=url)) == "mine"
+
+
+@pytest.mark.parametrize("url, local", [
+    ("http://localhost:11434/v1", True), ("http://127.0.0.1:8880", True), ("http://[::1]:8880/v1", True),
+    ("https://localhost.example.org/v1", False), ("https://example.org/localhost", False),
+    ("https://example.org/v1?via=127.0.0.1", False), ("https://[broken", False), ("", False),
+])
+def test_only_this_machine_counts_as_local(url, local):
+    """A local address needs no consent, so a remote one must never pass for it."""
+    assert _is_local(url) is local
 
 
 # ── chat ─────────────────────────────────────────────────────────────────

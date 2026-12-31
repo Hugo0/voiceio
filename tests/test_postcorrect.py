@@ -491,3 +491,16 @@ def test_local_base_url_works_without_api_key():
         with patch("voiceio.llm_api.chat", return_value="Crisp chat is the tool") as mock_chat:
             assert pc.correct("Chris chat is the tool") == "Crisp chat is the tool"
         assert mock_chat.call_args.kwargs.get("api_key") == "local"
+
+
+@pytest.mark.parametrize("url, says", [
+    ("https://openrouter.ai/api/v1", "on ("),
+    ("https://api.example.org/v1", "enabled but no API key for [cloud].base_url"),
+])
+def test_doctor_says_when_the_address_has_no_key(monkeypatch, url, says):
+    from voiceio import config, health
+    cfg = _cfg(api_key="")
+    cfg.cloud.base_url = url
+    monkeypatch.setattr(config, "load", lambda *a, **k: cfg)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-env")
+    assert health._check_features().accuracy["Cloud postcorrect"].startswith(says)

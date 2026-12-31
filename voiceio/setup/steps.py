@@ -775,7 +775,7 @@ def _ask_whose_key() -> tuple[str, str, str]:
     """(name, address, model) of the service a key belongs to; no address: skip."""
     from urllib.parse import urlsplit
 
-    from voiceio.llm_api import _LOCAL_HOSTS, detect_provider
+    from voiceio.llm_api import _is_local, detect_provider
     print("\n  This key doesn't say which service it is from. Whose is it?\n")
     choice = _ask_choice([
         ("Skip", "don't use this key"),
@@ -793,7 +793,7 @@ def _ask_whose_key() -> tuple[str, str, str]:
         except ValueError:
             host = ""
         # A key only ever travels encrypted, or stays on this machine.
-        if host and (url.scheme == "https" or url.scheme == "http" and host in _LOCAL_HOSTS):
+        if host and (url.scheme == "https" or url.scheme == "http" and _is_local(address)):
             model = _ask("Model, as this service calls it (empty to skip)", "")
             return (host, address.rstrip("/"), model) if model else ("", "", "")
         print(f"  {YELLOW}⚠{RESET}  It must start with https://")

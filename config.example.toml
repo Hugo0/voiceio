@@ -169,10 +169,11 @@ prompt = ""                   # your own system prompt (overrides mode; the poli
 prompt_file = ""              # path to prompt file, e.g. "~/.config/voiceio/prompt.txt" (live-reloaded)
 
 [cloud]
-# The endpoint for [postcorrect] above; [autocorrect] before 1.0. Or set
-# OPENROUTER_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY instead of a key here.
-# For TrustedRouter: base_url = "https://api.trustedrouter.com/v1", same model ids,
-# and TRUSTEDROUTER_API_KEY (the only variable read for that address).
+# The endpoint for [postcorrect] above; [autocorrect] before 1.0. Instead of a key
+# here, set the variable of the service in base_url: OPENROUTER_API_KEY, OPENAI_API_KEY,
+# ANTHROPIC_API_KEY or TRUSTEDROUTER_API_KEY. Each goes to its own service only; any
+# other address needs its key here.
+# For TrustedRouter: base_url = "https://api.trustedrouter.com/v1", same model ids.
 # Point base_url at http://localhost:11434/v1 (Ollama) or llama-server to run
 # [postcorrect] completely locally with no API key.
 api_key = ""

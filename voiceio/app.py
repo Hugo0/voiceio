@@ -388,7 +388,8 @@ class VoiceIO:
                          cfg.postcorrect.model or cfg.cloud.model,
                          self._postcorrect.describe_mode())
             else:
-                log.warning("PostCorrect enabled but no API key resolved (disabled)")
+                log.warning("PostCorrect enabled but no API key for [cloud].base_url: "
+                            "put it in [cloud].api_key (disabled)")
 
         # The shared engine: this decoder plus the user's vocabulary,
         # corrections, prompt history and text pipeline (same as the server).

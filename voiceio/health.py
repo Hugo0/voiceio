@@ -453,10 +453,13 @@ def _check_features() -> FeatureGroups:
             from voiceio.llm_api import _is_local
             from voiceio.postcorrect import PostCorrector
             model = cfg.postcorrect.model or cfg.cloud.model
-            mode_desc = PostCorrector(cfg).describe_mode()
+            corrector = PostCorrector(cfg)
+            mode_desc = corrector.describe_mode()
             label = "Local postcorrect" if _is_local(cfg.cloud.base_url) else "Cloud postcorrect"
             groups.accuracy[label] = (
                 f"on ({model}, mode={mode_desc}), adds up to {cfg.postcorrect.timeout_secs:g}s"
+                if corrector.is_available() else
+                "enabled but no API key for [cloud].base_url: put it in [cloud].api_key"
             )
     except Exception:
         pass
