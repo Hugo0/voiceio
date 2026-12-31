@@ -362,8 +362,11 @@ def cmd_status(args: argparse.Namespace) -> None:
         print(f"note       {unused}")
     print(f"nightly    {_schedule_state()}")
     promotable = _print_scores(ds, active, runs) if ds else None
+    from voiceio.learn import testset
     if promotable:
         nxt = f"promote {promotable}"
+    elif runs and ds and any(not row["checked"] for row in testset.rows(ds)):
+        nxt = "review --test    (until then nobody can say whether a new model is better)"
     else:
         nxt = ("label" if teacher + human < len(clips) else
                "review" if human == 0 else "build" if not ds else "eval / train")
@@ -398,7 +401,7 @@ def _print_scores(ds: Path, active: str, runs: list[str]) -> str | None:
             continue
         print(f"  {name:<34} WER {r['wer']:.1%}  vocab {r['term_recall']:.0%}  "
               f"loops {r['repetitions']}  [{r.get('gold', 0)}/{r['clips']} human-verified]")
-        if (current and r is not current and spec and runtime_of(spec) == active_rt
+        if (current and not r.get("unchecked", 0) and r is not current and spec and runtime_of(spec) == active_rt
                 and evaluate.promotion_verdict(r, current)[0]):
             if best is None or r["wer"] < best[1]["wer"]:
                 best = (name, r)
@@ -1045,6 +1048,9 @@ def _set_aside(run: Path, ds: Path, why: Exception) -> None:
                      + ("the next run trains it again" if again else "giving up on it"))
 
 
+_CHECK = "`voiceio learn review --test` (or --test --web)"
+
+
 def _decide(args: argparse.Namespace, run: Path, ds: Path, candidate: dict,
             current: dict, before: str) -> str | None:
     """Report the comparison with `before`, the model that dictated; switch
@@ -1053,9 +1059,17 @@ def _decide(args: argparse.Namespace, run: Path, ds: Path, candidate: dict,
     from voiceio.learn import evaluate, switching
     ok, table = evaluate.promotion_verdict(candidate, current)
     print(f"\n{before} → {run.name} on {ds.name}:\n{table}")
-    print(f"better or equal on everything — `voiceio learn promote {run.name}`" if ok
-          else "not better on everything — keeping the current model")
+    unchecked = candidate.get("unchecked", 0)
+    print("not better on everything — keeping the current model" if not ok else
+          f"it may be better: check {unchecked} test texts to find out — {_CHECK}, then "
+          f"`voiceio learn promote {run.name}`" if unchecked else
+          f"better or equal on everything — `voiceio learn promote {run.name}`")
     if not ok:
+        return None
+    if unchecked:
+        feedback.notify("VoiceIO: a new model is ready to be tested",
+                        f"Is it better? Listen to {unchecked} short recordings and correct their text: "
+                        f"voiceio learn review --test --web. Then: voiceio learn promote {run.name}", urgent=True)
         return None
     # Often runs unattended at night: say so where it will be seen.
     doubt = ""
@@ -1235,12 +1249,14 @@ def cmd_schedule(args: argparse.Namespace) -> None:
 
 def cmd_promote(args: argparse.Namespace) -> None:
     from voiceio.learn import switching
+    spec = _run_spec(_models_dir() / args.run)
+    if spec is None:
+        raise SystemExit(f"no converted model in {_models_dir() / args.run} "
+                         "(expected ct2/model.bin or sherpa/*.onnx)")
+    if not args.force:
+        _score_both(spec)       # minutes: before the lock
     try:
         with switching.locked("switch", wait=240):
-            spec = _run_spec(_models_dir() / args.run)
-            if spec is None:
-                raise SystemExit(f"no converted model in {_models_dir() / args.run} "
-                                 "(expected ct2/model.bin or sherpa/*.onnx)")
             if not args.force:
                 _check_beats_current(spec)
             switching.switch(spec)
@@ -1272,20 +1288,30 @@ def _on_promote(model: str) -> None:
                         f"`{cmd}` exited {rc}; run it again by hand.")
 
 
+def _score_both(model_spec: str) -> None:
+    """The evidence `_check_beats_current` needs, or why there can't be any."""
+    from voiceio.learn import testset
+    ds = store.latest_dataset()
+    if ds is None:
+        raise SystemExit("no dataset to compare on — `voiceio learn build`, or --force")
+    if unchecked := sum(not row["checked"] for row in testset.rows(ds)):
+        raise SystemExit(f"nobody can say yet whether it is better: {unchecked} test texts are only what the "
+                         "labeling model heard, and the new model learned from it.\n"
+                         f"Check them with {_CHECK}, or promote anyway with --force.")
+    for model in (_cfg().model.name, model_spec):
+        if _scored(model, ds, complete=True) is None:
+            _run_eval(model, ds)
+
+
 def _check_beats_current(model_spec: str) -> None:
     """Refuse a promotion the evals don't support (a fine-tune can regress)."""
     from voiceio.learn import evaluate
     ds = store.latest_dataset()
     current = _cfg().model.name
-    if ds is None:
-        raise SystemExit("no dataset to compare on — `voiceio learn build`, or --force")
-    scores = {m: _scored(m, ds, complete=True) for m in (current, model_spec)}
-    missing = [m for m, found in scores.items() if found is None]
-    if missing:
-        raise SystemExit("evaluate both models on all the test clips first (a run with "
-                         "failed or left-out clips doesn't count):\n"
-                         + "".join(f"  voiceio learn eval --model {m}\n" for m in missing)
-                         + "(or promote anyway with --force)")
+    scores = {m: _scored(m, ds, complete=True) for m in (current, model_spec)} if ds else {}
+    if not scores or None in scores.values():
+        raise SystemExit("not every test clip could be decoded by both models, so they can't be "
+                         "compared (--force promotes anyway)")
     ok, table = evaluate.promotion_verdict(scores[model_spec], scores[current])
     print(f"on {ds.name} test clips, {current} → fine-tune:\n{table}")
     if not ok:

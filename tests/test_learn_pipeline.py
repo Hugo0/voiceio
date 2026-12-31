@@ -10,7 +10,7 @@ import numpy as np
 
 from fakes import FakeDecoder
 from voiceio import config
-from voiceio.learn import augment, evaluate, metrics, review, store, train
+from voiceio.learn import augment, evaluate, metrics, review, store, testset, train
 from voiceio.learn.store import Segment
 
 
@@ -429,9 +429,10 @@ def _run_dir(parent, name: str, runtime: str):
     return parent / name
 
 
-def _real_gate(monkeypatch, texts: dict[str, str]) -> list[str]:
+def _real_gate(monkeypatch, texts: dict[str, str], *, source: str = "human") -> list[str]:
     """Maintenance with only the models faked: `texts` says what each decoder
-    (by its own name) hears in every clip. Returns the names that decoded."""
+    (by its own name) hears in every clip, `source` who wrote the references.
+    Returns the names that decoded."""
     from voiceio import feedback, service
     from voiceio.cli import learn as cli
     from voiceio.core import decoders
@@ -440,7 +441,7 @@ def _real_gate(monkeypatch, texts: dict[str, str]) -> list[str]:
         by_split[store.split_of(f"{i}.wav")].append(f"{i}.wav")
     for name in [n for split in by_split.values() for n in split[:32]]:
         _clip(name, 3, "x")
-        store.add_label(name, [Segment(0, 3, "hello there my friend")], "teacher:fake")
+        store.add_label(name, [Segment(0, 3, "hello there my friend")], source)
     names = {model: name for model, name in texts}
     used = []
 
@@ -502,10 +503,9 @@ def test_only_complete_comparable_scores_can_promote(monkeypatch):
     cli._run_eval(None, ds)
     cli._run_eval(new, ds, limit=5)         # `learn eval --limit`: shown, not trusted
     assert evaluate.latest(new, ds.name)["clips"] == 5 < len(store.read_split(ds, "test"))
-    with pytest.raises(SystemExit, match="all the test clips"):
-        cli.cmd_promote(argparse.Namespace(run=run.name, force=False))
-    cli._run_eval(new, ds)
-    cli.cmd_promote(argparse.Namespace(run=run.name, force=False))
+    with pytest.raises(SystemExit, match="every test clip"):
+        cli._check_beats_current(new)
+    cli.cmd_promote(argparse.Namespace(run=run.name, force=False))      # scores what is missing
     assert config.load().model.name == new and used == ["small", new, new]
 
 
@@ -519,8 +519,8 @@ def test_scores_from_another_dataset_of_the_same_name_do_not_count():
     res = evaluate.EvalResult("faster-whisper:small", ds.name, clips=1, per_clip=[{"file": "b.wav"}])
     evaluate.save(res, "small")
     assert evaluate.latest("small", ds.name) and not evaluate.latest("small", ds.name, complete=True)
-    evaluate.save(evaluate.EvalResult("faster-whisper:small", ds.name, clips=1,
-                                      per_clip=[{"file": "a.wav"}]), "small")
+    evaluate.save(evaluate.EvalResult("faster-whisper:small", ds.name, clips=1, per_clip=[{"file": "a.wav"}],
+                                      texts=testset.texts_id(testset.rows(ds))), "small")
     assert evaluate.latest("small", ds.name, complete=True)
 
 

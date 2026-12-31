@@ -11,7 +11,7 @@ import pytest
 from test_learn_pipeline import _RIGHT, _WRONG, _clip, _real_gate, _run_dir, _spec_and_name
 from voiceio import config, power
 from voiceio.cli import learn as cli
-from voiceio.learn import evaluate, quiet, store, switching, train
+from voiceio.learn import evaluate, quiet, store, switching, testset, train
 from voiceio.learn.store import Segment
 
 
@@ -186,7 +186,7 @@ def test_scores_with_another_word_list_are_not_compared():
     clip = next(store.clips())
     (ds / "test.jsonl").write_text(json.dumps({"file_name": str(clip.path), "text": "hi"}) + "\n")
     evaluate.save(evaluate.EvalResult("faster-whisper:small", ds.name, clips=1, per_clip=[
-        {"file": "a.wav"}], vocabulary=evaluate.terms_id(["Kalshi"])), "small")
+        {"file": "a.wav"}], vocabulary=evaluate.terms_id(["Kalshi"]), texts=testset.texts_id(testset.rows(ds))), "small")
     assert evaluate.latest("small", ds.name, complete=True, vocabulary=evaluate.terms_id(["Kalshi"]))
     assert not evaluate.latest("small", ds.name, complete=True, vocabulary=evaluate.terms_id(["Kubectl"]))
 

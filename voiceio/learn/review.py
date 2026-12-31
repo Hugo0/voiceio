@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from voiceio.learn import metrics
+from voiceio.learn import metrics, testset
 from voiceio.learn.store import Clip, Label, Segment
 
 # Below this the live decoder and teacher agree well enough to skip.
@@ -24,23 +24,6 @@ class Item:
     label: Label
     index: int              # segment index within the label
     reason: str
-
-
-def _contains(seg_words: list[str], live_words: list[str],
-              tolerance: float = _DISAGREE_WER) -> bool:
-    """Whether the segment's words occur (nearly, within `tolerance` of its
-    words) contiguously in the live text."""
-    n = len(seg_words)
-    if not n:
-        return True
-    best = 0.0
-    for i in range(0, max(1, len(live_words) - n + 1)):
-        window = live_words[i:i + n]
-        match = sum(a == b for a, b in zip(seg_words, window)) / n
-        best = max(best, match)
-        if best >= 1 - tolerance:
-            return True
-    return False
 
 
 def queue(clips: list[Clip], labels: dict[str, Label], terms: list[str]) -> list[Item]:
@@ -58,7 +41,7 @@ def queue(clips: list[Clip], labels: dict[str, Label], terms: list[str]) -> list
                         if any(sw[j:j + len(tw)] == tw for j in range(len(sw)))), None)
             if hit:
                 vocab.append(Item(clip, lab, i, f"vocabulary: {hit}"))
-            elif live and not _contains(sw, live):  # imports have no live decode
+            elif live and not testset.contains(sw, live, _DISAGREE_WER):  # imports have no live decode
                 disagree.append(Item(clip, lab, i, "teacher and live decode disagree"))
     return vocab + disagree
 
@@ -101,12 +84,8 @@ def queue_all(clips: list[Clip], labels: dict[str, Label]) -> list[Item]:
         lab = labels.get(clip.audio)
         if lab is None or lab.reviewed:
             continue
-        live = metrics.words(clip.raw)
-        items = [Item(clip, lab, i, "test set: teacher and live disagree" if live else "test set")
-                 for i, seg in enumerate(lab.segments)
-                 # Word for word: a gold reference can't skip "kalchi" vs
-                 # "Kalshi" in an otherwise matching sentence.
-                 if not live or not _contains(metrics.words(seg.text), live, tolerance=0.0)]
+        why = "test set: teacher and live disagree" if metrics.words(clip.raw) else "test set"
+        items = [Item(clip, lab, i, why) for i in testset.disputed(lab, clip.raw)]
         if items:
             per_clip.append(items)
     per_clip.sort(key=len)

@@ -346,12 +346,17 @@ def dataset_clips(dataset: Path) -> set[str]:
     out = set()
     for split in SPLITS:
         for row in read_split(dataset, split):
-            path = Path(row["file_name"])
-            try:
-                out.add(str(path.relative_to(learn_dir())))
-            except ValueError:
-                out.add(path.name)
+            out.add(audio_name(row))
     return out
+
+
+def audio_name(row: dict) -> str:
+    """A dataset row's recording, named as in labels."""
+    path = Path(row["file_name"])
+    try:
+        return str(path.relative_to(learn_dir()))
+    except ValueError:
+        return path.name
 
 
 def latest_dataset() -> Path | None:

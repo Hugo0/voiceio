@@ -28,9 +28,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from voiceio.core.decoders.base import Bias, Decoder
-from voiceio.learn import metrics
+from voiceio.learn import metrics, testset
 from voiceio import config
-from voiceio.learn.store import learn_dir, read_split
+from voiceio.learn.store import learn_dir
 from voiceio.learn.teacher import load_wav
 
 
@@ -48,6 +48,8 @@ class EvalResult:
     repetitions: int = 0
     failures: int = 0
     gold: int = 0           # clips whose reference a human verified
+    unchecked: int = 0      # clips whose reference only the labeling model heard (testset)
+    texts: str = ""         # which reference texts these are (testset.texts_id)
     mode: str = "offline"
     waits: list[float] = field(default_factory=list)   # streaming: stop→text
     per_clip: list[dict] = field(default_factory=list)
@@ -101,12 +103,11 @@ def evaluate(decoder: Decoder, dataset: Path, *, bias: Bias = Bias(),
              terms: list[str] = (), limit: int | None = None,
              streaming: bool = False, freeze_secs: float = 8.0,
              speed: float = 1.0) -> EvalResult:
-    rows = read_split(dataset, "test")[:limit]
+    rows = testset.rows(dataset)[:limit]
     res = EvalResult(decoder=decoder.name, dataset=dataset.name,
-                     mode="streaming" if streaming else "offline", vocabulary=terms_id(terms))
+                     mode="streaming" if streaming else "offline", vocabulary=terms_id(terms),
+                     texts=testset.texts_id(rows))
     for row in rows:
-        if not Path(row["file_name"]).exists():     # deleted by retention since
-            continue
         audio = load_wav(Path(row["file_name"]))
         t0 = time.monotonic()
         try:
@@ -123,6 +124,7 @@ def evaluate(decoder: Decoder, dataset: Path, *, bias: Bias = Bias(),
         spoken, recalled = metrics.term_hits(row["text"], hyp, list(terms))
         res.clips += 1
         res.gold += row.get("label_source") == "human"
+        res.unchecked += not row["checked"]
         res.audio_secs += len(audio) / 16000
         res.decode_secs += dt
         res.ref_words += a.ref_words
@@ -249,9 +251,8 @@ def latest_run(model: str, dataset: str, mode: str = "offline", beam: int = 5,
     runs = learn_dir() / "runs"
     want = _label(model, beam, decoding)
     path_of, models = _local_path(model), (learn_dir() / "models").resolve()
-    clips = {Path(row["file_name"]).name for row in
-             read_split(learn_dir() / "datasets" / dataset, "test")
-             if Path(row["file_name"]).exists()} if complete else set()
+    rows = testset.rows(learn_dir() / "datasets" / dataset) if complete else []
+    clips, texts = {Path(row["file_name"]).name for row in rows}, testset.texts_id(rows)
     for path in sorted(runs.glob("eval-*.json"), reverse=True) if runs.exists() else []:
         try:
             data = json.loads(path.read_text())
@@ -271,7 +272,7 @@ def latest_run(model: str, dataset: str, mode: str = "offline", beam: int = 5,
         elif path_of and not data["decoder"].startswith("faster-whisper:") \
                 and (complete or not path_of.is_relative_to(models)):
             continue
-        if complete and (data.get("failures", 0)
+        if complete and (data.get("failures", 0) or data.get("texts") != texts
                          or {c["file"] for c in data.get("per_clip", [])} != clips):
             continue
         return path, data
@@ -344,6 +345,8 @@ def promotion_verdict(candidate: dict, current: dict) -> tuple[bool, str]:
     files = [{c["file"] for c in run.get("per_clip", [])} for run in (candidate, current)]
     if all(files) and files[0] != files[1]:
         return False, table + "\n  not enough evidence: scored on different clips"
+    if candidate.get("texts") != current.get("texts"):
+        return False, table + "\n  not enough evidence: test texts were corrected between the two"
     if not candidate.get("ref_words", 1) or not current.get("ref_words", 1):
         return False, table + "\n  not enough evidence: the test clips have no words"
     if speed and speed < SLOW and speed * SLOWER < before_speed:
@@ -351,15 +354,17 @@ def promotion_verdict(candidate: dict, current: dict) -> tuple[bool, str]:
     names = candidate["term_recall"] - current["term_recall"]
     ok = (names >= 0 and candidate["wer"] <= current["wer"] + (WER_SLACK if names > 0 else 0)
           and candidate["repetitions"] <= current["repetitions"])
-    if ok and "gold" in candidate:
-        table += (f"\n  you checked {candidate['gold']} of the {clips} test texts yourself; the others "
-                  "are what the labeling model heard (voiceio learn review --test)")
+    if ok and (open_ := candidate.get("unchecked", 0)):
+        table += (f"\n  no proof yet: {open_} of the {clips} test texts are only what the labeling model "
+                  "heard, and the new model learned from it")
     return ok, table
 
 
 def not_sure_enough(candidate: dict, current: dict) -> str:
     """Why a candidate that passed `promotion_verdict` isn't switched to
     without asking, or ""."""
+    if candidate.get("unchecked", 0):
+        return f"{candidate['unchecked']} test texts are not checked"
     p = paired(candidate, current)
     if not p or p["clips"] < MIN_AUTO_CLIPS:
         return f"only {p['clips'] if p else 0} test clips, {MIN_AUTO_CLIPS} needed"
