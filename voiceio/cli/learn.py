@@ -700,7 +700,8 @@ def _train(ds: Path, *, base: str = "small", epochs: int = 4, synthetic_share: f
             if made is not None:
                 (made / switching.SCHEDULED).unlink(missing_ok=True)
     if run is not None and _exported(ds):
-        print(f"resuming {run.name} (windows exported before)")
+        again = is_pk and full      # keeps nothing to carry on from (parakeet.train)
+        print(f"{'starting' if again else 'resuming'} {run.name} (windows exported before)")
     else:
         real = len(store.read_split(ds, "train"))
         synth = augment.rows(max_share=synthetic_share, real_rows=real)
@@ -883,6 +884,8 @@ def _tidy(keep: Path | None = None) -> None:
     finished = []
     for run in ours(_models_dir()):
         if _in_use(run):
+            if run_model_spec(run):
+                train.discard_resume_state(run)
             continue
         if run_model_spec(run) and not run.name.endswith("-broken"):
             finished.append(run)

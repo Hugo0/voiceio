@@ -292,17 +292,23 @@ def _fit_batch(cfg: CohereTrainConfig, kind: str, decoder_only: bool) -> CohereT
 # ── carrying on after a stop ─────────────────────────────────────────────
 
 RESUME_DIR = "resume"
-SAVE_SECS = 120.0
-_ENCODED_PART = 200     # clips per file of encoder output
+SAVE_SECS = 60.0
+_ENCODED_PART = 50      # clips per file of encoder output
 
 
 def _fingerprint(cfg: CohereTrainConfig, samples: list[dict], *resolved) -> str:
     """What saved progress is valid for: these clips and settings, on this kind
     of device. How many threads did it doesn't matter."""
     settings = {k: v for k, v in dataclasses.asdict(cfg).items() if k != "threads"}
-    clips = [(s["path"].name, s["text"], s["dur"], s.get("language")) for s in samples]
+    clips = [(s["path"].name, s["text"], s["sound"], s.get("language")) for s in samples]
     what = json.dumps([settings, clips, [str(r) for r in resolved]], sort_keys=True)
     return hashlib.sha256(what.encode()).hexdigest()
+
+
+def _files_state(path: Path) -> list:
+    """Changes when a model on this disk is replaced; empty for a name."""
+    files = sorted(path.rglob("*")) if path.is_dir() else [path] if path.is_file() else []
+    return [(f.name, f.stat().st_size, f.stat().st_mtime_ns) for f in files]
 
 
 class _Progress:
@@ -311,7 +317,7 @@ class _Progress:
 
     def __init__(self, folder: Path, fingerprint: str):
         self.folder = folder
-        self._saved = time.monotonic()
+        self._saved = -math.inf     # the first save right away: the next stop may be near
         mark = folder / "for.txt"
         try:
             same = mark.read_text(encoding="utf-8") == fingerprint
@@ -522,12 +528,14 @@ def _train_on(device: str, dataset_dir: Path, out_dir: Path, cfg: CohereTrainCon
     skipped = 0
     for r in rows:
         path = Path(r["file_name"])
-        dur = load_wav_16k(path).size / SAMPLE_RATE
+        audio = load_wav_16k(path)
+        dur = audio.size / SAMPLE_RATE
         if dur < cfg.min_secs or dur > cfg.max_secs:
             skipped += 1
             continue
         # The path, not the audio: 22 hours would fill 5 GB of memory.
-        samples.append({"path": path, "text": r["text"], "dur": dur, "language": r.get("language")})
+        samples.append({"path": path, "text": r["text"], "dur": dur, "language": r.get("language"),
+                        "sound": hashlib.sha256(audio.tobytes()).hexdigest()})
     if not samples:
         raise RuntimeError(f"no training clips in [{cfg.min_secs}s, {cfg.max_secs}s] under {dataset_dir}")
 
@@ -539,14 +547,15 @@ def _train_on(device: str, dataset_dir: Path, out_dir: Path, cfg: CohereTrainCon
         flush=True,
     )
 
-    # Per kind of device: a run that moves from the Apple GPU to the CPU and is
-    # stopped there tries the GPU first again.
-    progress = _Progress(out_dir / RESUME_DIR / kind,
-                         _fingerprint(cfg, samples, base_id, dtype, decoder_only))
     processor = AutoProcessor.from_pretrained(base_id)
     base_model = AutoModelForSpeechSeq2Seq.from_pretrained(base_id, dtype=dtype)
     base_model.to(device)
+    revision = getattr(getattr(base_model, "config", None), "_commit_hash", None)
 
+    # Per kind of device: a run that moves from the Apple GPU to the CPU and is
+    # stopped there tries the GPU first again.
+    progress = _Progress(out_dir / RESUME_DIR / kind, _fingerprint(
+        cfg, samples, base_id, revision, _files_state(Path(base_id)), dtype, decoder_only))
     cached: list[dict] | None = None
     if decoder_only:
         t_enc = time.monotonic()

@@ -99,17 +99,31 @@ def into_place(tmp: Path, out: Path) -> None:
 
 
 RESUME_DIR = "resume"
-SAVE_SECS = 120.0
+SAVE_SECS = 60.0
 
 
 # The same class as in cohere.py: both files also run on their own.
+def _files_state(path: Path) -> list:
+    """Changes when a model on this disk is replaced; empty for a name."""
+    files = sorted(path.rglob("*")) if path.is_dir() else [path] if path.is_file() else []
+    return [(f.name, f.stat().st_size, f.stat().st_mtime_ns) for f in files]
+
+
+def _fingerprint(cfg: ParakeetTrainConfig, manifests: list[Path], *resolved) -> str:
+    """What saved progress is valid for: these windows and settings."""
+    windows = [json.loads(ln) for m in manifests for ln in m.read_text(encoding="utf-8").splitlines()]
+    sound = [hashlib.sha256(Path(w["audio_filepath"]).read_bytes()).hexdigest() for w in windows]
+    what = json.dumps([dataclasses.asdict(cfg), windows, sound, [str(r) for r in resolved]], sort_keys=True)
+    return hashlib.sha256(what.encode()).hexdigest()
+
+
 class _Progress:
     """The files a stopped training carries on from. None of them is ever half
     written, and one that can't be read or saved costs time, never the run."""
 
     def __init__(self, folder: Path, fingerprint: str):
         self.folder = folder
-        self._saved = time.monotonic()
+        self._saved = -math.inf     # the first save right away: the next stop may be near
         mark = folder / "for.txt"
         try:
             same = mark.read_text(encoding="utf-8") == fingerprint
@@ -806,9 +820,9 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
 
     out.mkdir(parents=True, exist_ok=True)
     # Not for a full fine-tune: its state is ten gigabytes, and nothing runs one unattended.
-    progress = _Progress(out / RESUME_DIR / kind, hashlib.sha256(json.dumps(
-        [dataclasses.asdict(cfg), base_id, train_manifest.read_text(encoding="utf-8"),
-         dev_manifest.read_text(encoding="utf-8")]).encode()).hexdigest()) if cfg.lora_r > 0 else None
+    progress = _Progress(out / RESUME_DIR / kind, _fingerprint(
+        cfg, [train_manifest, dev_manifest], base_id, _files_state(Path(base_id)), amp_dtype)
+    ) if cfg.lora_r > 0 else None
     first_epoch, done, running, n_batches, secs_before = 1, 0, 0.0, 0, 0.0
     if state := progress.load("training.pt") if progress else None:
         with torch.no_grad():

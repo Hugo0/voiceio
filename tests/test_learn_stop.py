@@ -3,6 +3,7 @@ uninterrupted one does. Tiny stand-ins for the models; the loops are the real on
 """
 from __future__ import annotations
 
+import hashlib
 import inspect
 import json
 import sys
@@ -54,6 +55,32 @@ def test_progress_for_other_clips_is_thrown_away(tmp_path):
     (p.folder / "x.pt").write_text("")
     assert (cohere._Progress(tmp_path / "r", "these").folder / "x.pt").exists()
     assert not (cohere._Progress(tmp_path / "r", "those").folder / "x.pt").exists()
+
+
+@pytest.mark.parametrize("module", [cohere, parakeet])
+def test_progress_is_for_the_same_recordings_and_base_model(tmp_path, module):
+    windows = _windows(tmp_path / "w", n=2)
+    base = tmp_path / "base"
+    base.mkdir()
+    (base / "weights").write_text("one")
+
+    def mark():
+        if module is cohere:
+            samples = [{"path": p, "text": "x", "sound": hashlib.sha256(p.read_bytes()).hexdigest()}
+                       for p in sorted((windows / "train").glob("*.wav"))]
+            return cohere._fingerprint(cohere.CohereTrainConfig(), samples, cohere._files_state(base))
+        manifests = parakeet.export_nemo_manifests(windows)[:2]
+        return parakeet._fingerprint(parakeet.ParakeetTrainConfig(), manifests, parakeet._files_state(base))
+    first = mark()
+    assert mark() == first
+    wav = windows / "train" / "000001.wav"
+    data = wav.read_bytes()
+    wav.write_bytes(data[:-2] + b"\x01\x02")       # as long as before, another sound
+    assert mark() != first
+    wav.write_bytes(data)
+    assert mark() == first
+    (base / "weights").write_text("two!")
+    assert mark() != first
 
 
 def test_a_finished_run_keeps_nothing_to_carry_on_from(tmp_path):
