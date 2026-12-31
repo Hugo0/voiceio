@@ -121,14 +121,26 @@ def test_a_cancelled_dictation_overtakes_nobody(rig, monkeypatch):
     vio, dec, typed, told = rig
     monkeypatch.setattr(app, "transcribe_timeout", lambda secs: 0.05)
     monkeypatch.setattr(outputs, "EXTRA_SECS", 0.0)
+    in_turn, cancelled = vio._outputs.in_turn, threading.Event()
+
+    def once_cancelled(prior, *args):   # on a slow machine the wait was over before the cancel
+        if prior is not None:
+            assert cancelled.wait(5)
+            time.sleep(max(0.0, prior.until - time.monotonic()))
+        in_turn(prior, *args)
+    monkeypatch.setattr(vio._outputs, "in_turn", once_cancelled)
     _dictate(vio)
     assert dec.waiting.wait(5)
     _dictate(vio)
+    released = []
+    vio._typers.end = released.append
     vio.cancel()
+    cancelled.set()
     time.sleep(0.15)                    # past the time the second would wait
+    assert released == []               # the first still needs the text field
     dec.go.set()
     _settle(vio)
-    assert _words(typed) == "first words" and told == []
+    assert _words(typed) == "first words" and told == [] and released == [1, 2]
 
 
 @pytest.mark.parametrize("cancel", [True, False])
