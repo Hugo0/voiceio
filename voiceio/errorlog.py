@@ -25,6 +25,7 @@ REPEATS = 3
 REPEAT_WINDOW_SECS = 600
 
 _LOG_LINE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ (\S+) (\w+) ")
+_RECORDED = "Stopped recording ("     # app.py, at the end of each recording
 _CRASH_HEADER = re.compile(r"^===== (\S+) =====$")
 _FRAME = re.compile(r'^\s+File "([^"]+)", line (\d+)')
 # The final line of a traceback: a dotted exception name, alone or before ":".
@@ -36,12 +37,12 @@ _PKG = Path(__file__).resolve().parent
 def last_error(log_path: Path | None = None, crash_path: Path | None = None,
                now: dt.datetime | None = None) -> str:
     """'DecodeError at voiceio/streaming.py:488 (2 h ago)' for the newest
-    error of the last week in the service log or crash.log; '' if none."""
+    error of the last week in the service log or crash.log; '' if none.
+    '(2 h ago, recorded since)': voiceio went on after it, so it may be over."""
     from voiceio.config import LOG_DIR, LOG_PATH
     now = now or dt.datetime.now()
-    found = [e for path, parse in ((log_path or LOG_PATH, _log_errors),
-                                   (crash_path or LOG_DIR / "crash.log", _crash_errors))
-             for e in parse(_read(path))]
+    service = _read(log_path or LOG_PATH)
+    found = [*_log_errors(service), *_crash_errors(_read(crash_path or LOG_DIR / "crash.log"))]
     recent = [e for e in found if now - e[0] <= MAX_AGE]
     if not recent:
         return ""
@@ -49,7 +50,9 @@ def last_error(log_path: Path | None = None, crash_path: Path | None = None,
     what = f"{exc} at {where}" if exc and where else exc or f"logged by {where}"
     if category and not exc:
         what = f"{what}: {category}"
-    return f"{what} ({_age(now - when)})"
+    since = any((m := _LOG_LINE.match(line)) and line[m.end():].startswith(_RECORDED)
+                and (_time(m.group(1)) or when) > when for line in service)
+    return f"{what} ({_age(now - when)}{', recorded since' if since else ''})"
 
 
 def _read(path: Path) -> list[str]:

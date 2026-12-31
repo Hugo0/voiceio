@@ -44,6 +44,17 @@ def test_last_error_names_only_type_frame_and_age(tmp_path):
     assert got == "DecodeError at voiceio/streaming.py:488 (2 h ago)"
 
 
+def test_an_error_voiceio_went_on_after_is_marked(tmp_path):
+    """A report said "failed: none" above an error that was over by then."""
+    from pathlib import Path
+    later = "2026-11-05 13:10:00,000 voiceio INFO Stopped recording (4.2s)\n"
+    got = errorlog.last_error(_log(tmp_path, SERVICE_LOG + later), tmp_path / "none", now=NOW)
+    assert got == "DecodeError at voiceio/streaming.py:488 (2 h ago, recorded since)"
+    got = errorlog.last_error(_log(tmp_path, later + SERVICE_LOG.replace("12:58", "13:20")), tmp_path / "none", now=NOW)
+    assert "since" not in got
+    assert f'log.info("{errorlog._RECORDED}' in (Path(errorlog.__file__).parent / "app.py").read_text()
+
+
 def test_dictated_text_in_a_log_never_reaches_the_report(tmp_path):
     from voiceio.health import BackendStatus, HealthReport
     from voiceio.platform import Platform
