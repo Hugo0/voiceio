@@ -20,6 +20,8 @@ _MAX_PERIOD = 40
 
 # A loop that varies ("and the number 4 and the 4 and the number 4") has no
 # period, but hardly any different words either: 40 words of prose have over 20.
+# Directions ("turn left, go straight, turn right") have as few, so this needs a
+# decoder that was seen to be stuck.
 _WINDOW = 40
 _WINDOW_DISTINCT = 8
 
@@ -36,7 +38,7 @@ TOKENS_SEEN = _TOKEN_REPS * _TOKEN_MAX_PERIOD   # `stuck` looks no further back
 _CJK = "\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff"
 _UNIT = re.compile(rf"[{_CJK}]|[^\s{_CJK}]+")
 _IS_CJK = re.compile(rf"[{_CJK}]")
-_EDGES = re.compile(r"^\W+|\W+$")
+_EDGES = re.compile(r"^(?:(?![-+−±$€£¥]\d)\W)+|\W+$")      # "-5" is not "+5"
 
 
 def stuck(ids: Sequence[int]) -> bool:
@@ -138,12 +140,13 @@ def _periodic(words: list[str]) -> list[tuple[int, int]]:
     return drops
 
 
-def collapse_loops(text: str) -> str:
+def collapse_loops(text: str, *, was_stuck: bool = False) -> str:
     """`text` with each repetition loop reduced to its first round.
 
     Emphasis ("No. No. No."), "had had", a phrase said twice, lists and digits
-    stay as they are."""
-    for find in (_varied, _periodic):
+    stay as they are. `was_stuck`: the decoder never got out of a loop, so one
+    that varies goes too."""
+    for find in (_varied, _periodic) if was_stuck else (_periodic,):
         words, starts = _units(text)
         if drops := find(words):
             text = _cut(text, starts, drops)

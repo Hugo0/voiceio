@@ -67,6 +67,7 @@ _CUT_SEARCH_FROM_SECS = 22.0
 _SAMPLE_RATE = 16000
 # Audio that loops is decoded again in halves, down to this.
 _MIN_HALVE_SECS = 10.0
+_MAX_TOKENS_PER_SEC = 15
 
 
 def _split_long_audio(wav: np.ndarray, max_secs: float = MAX_CHUNK_SECS) -> list[np.ndarray]:
@@ -547,7 +548,9 @@ class CohereDecoder:
 
         A loop hides what was said after it, so with `recover` the audio is
         decoded again: without hotwords, which can start a loop and keep it
-        going, then in halves. Each decode ends soon after it starts to loop."""
+        going, then in halves. Each decode ends soon after it starts to loop,
+        except the last one of a short piece: what sounds like a loop may be
+        speech, and a decoder that gets to the end by itself was not stuck."""
         text, looped = self._generate(wav, lp)
         if looped and recover:
             log.warning("Cohere Transcribe repeated itself on %.1fs of audio; decoding it again",
@@ -556,11 +559,16 @@ class CohereDecoder:
                 text, looped = self._generate(wav, None)
             if looped and wav.size >= _MIN_HALVE_SECS * _SAMPLE_RATE:
                 halves = [self._transcribe(h, None, recover=True) for h in _halves(wav)]
-                text = " ".join(filter(None, halves)) or text
-        return collapse_loops(text)
+                if joined := " ".join(filter(None, halves)):
+                    text, looped = joined, False
+            elif looped:
+                text, looped = self._generate(wav, None, to_the_end=True)
+        return collapse_loops(text, was_stuck=looped)
 
-    def _generate(self, wav: np.ndarray, lp) -> tuple[str, bool]:
-        """One greedy pass over `wav`: its text, and whether it fell into a loop."""
+    def _generate(self, wav: np.ndarray, lp, *, to_the_end: bool = False) -> tuple[str, bool]:
+        """One greedy pass over `wav`: its text, and whether it fell into a loop
+        (`to_the_end`: and never got out of it, within more tokens than anybody
+        says in that time)."""
         import torch
 
         inputs = self._processor.apply_transcription_request(
@@ -577,16 +585,23 @@ class CohereDecoder:
                     v = v.to(device=self._device)
             prepared[k] = v
         gen_kwargs = {"logits_processor": lp} if lp is not None else {}
+        if to_the_end:
+            gen_kwargs["max_new_tokens"] = 32 + int(_MAX_TOKENS_PER_SEC * wav.size / _SAMPLE_RATE)
+        else:
+            gen_kwargs["stopping_criteria"] = [_stop_when_stuck]
         with torch.inference_mode():
-            out_ids = self._model.generate(**prepared, stopping_criteria=[_stop_when_stuck], **gen_kwargs)
+            out_ids = self._model.generate(**prepared, **gen_kwargs)
         decoded = self._processor.decode(
             out_ids,
             skip_special_tokens=True,
             audio_chunk_index=inputs.get("audio_chunk_index"),
         )
         text = (decoded[0] if isinstance(decoded, list) else str(decoded)).strip()
-        looped = any(stuck(row if isinstance(row, list) else row.tolist()) for row in out_ids)
-        return text, looped or collapse_loops(text) != text
+        rows = [row if isinstance(row, list) else row.tolist() for row in out_ids]
+        if to_the_end:
+            eos = self._processor.tokenizer.eos_token_id
+            return text, any(eos not in row for row in rows)
+        return text, any(map(stuck, rows)) or collapse_loops(text) != text
 
     def healthy(self) -> bool:
         return self._model is not None and self._processor is not None
