@@ -761,16 +761,18 @@ def train(folder: Path, out: Path, cfg: ParakeetTrainConfig = ParakeetTrainConfi
 
     # Spawned workers (macOS, Windows) cannot pickle these local classes.
     workers = 2 if torch.multiprocessing.get_start_method() == "fork" else 0
+    # A generator of their own: a loader draws a seed each time it starts, which
+    # after a stop would shift every random number of the training.
     train_set = _ManifestDataset(train_manifest, augment=True)
     order = _Order(len(train_set))
     train_loader = DataLoader(
         train_set, batch_size=cfg.batch_size, sampler=order, collate_fn=_collate, num_workers=workers,
-        persistent_workers=workers > 0, pin_memory=(kind == "cuda"))
+        generator=torch.Generator(), persistent_workers=workers > 0, pin_memory=(kind == "cuda"))
     n_steps = len(train_loader)
     dev_loader = DataLoader(
         _ManifestDataset(dev_manifest, augment=False),
         batch_size=cfg.batch_size, shuffle=False, collate_fn=_collate, num_workers=workers,
-        pin_memory=(kind == "cuda")) if counts["dev"] else None
+        generator=torch.Generator(), pin_memory=(kind == "cuda")) if counts["dev"] else None
 
     params = [p for _, p in trainable]
     opt = torch.optim.AdamW(params, lr=cfg.lr, weight_decay=cfg.weight_decay)
