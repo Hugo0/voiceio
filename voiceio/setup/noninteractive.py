@@ -7,11 +7,12 @@ import subprocess
 from voiceio.config import CONFIG_PATH
 from voiceio.hotkeys import combo
 from voiceio.setup import system
-from voiceio.setup.configfile import _record_cloud_consent, _write_config
+from voiceio.setup.configfile import _load_raw_config, _record_cloud_consent, _write_config
 from voiceio.setup.hotkey import _setup_gnome_shortcut
 from voiceio.setup.languages import normalize_language
 from voiceio.setup.speech import (
-    _download_model, default_choice, model_choices, release_cached_model, selftest_engine,
+    _download_model, default_choice, model_choices, model_problem, release_cached_model,
+    selftest_engine,
 )
 from voiceio.setup.steps import _on_fcitx
 from voiceio.setup.system import _check_system, has_typing_tool
@@ -37,6 +38,42 @@ _YES_NO = {
 }
 
 
+# Where the config keeps each answer that _write_config writes every time.
+_IN_CONFIG = {
+    "model": ("model", "name"), "language": ("model", "language"),
+    "hotkey": ("hotkey", "key"), "backend": ("hotkey", "backend"),
+    "streaming": ("output", "streaming"), "method": ("output", "method"),
+    "punctuation_cleanup": ("output", "punctuation_cleanup"),
+    "number_conversion": ("output", "number_conversion"),
+    "voice_input_prefix": ("output", "voice_input_prefix"),
+    "commands_enabled": ("commands", "enabled"),
+    "sound_enabled": ("feedback", "sound_enabled"),
+    "notify_clipboard": ("feedback", "notify_clipboard"),
+    "tray_enabled": ("tray", "enabled"),
+    "llm_enabled": ("llm", "enabled"), "llm_model": ("llm", "model"),
+    "tts_enabled": ("tts", "enabled"), "tts_engine": ("tts", "engine"),
+    "tts_speed": ("tts", "speed"),
+}
+
+
+def _configured() -> dict:
+    """What config.toml says already, as answers. Setup leaves alone what it
+    isn't told about: an agent that had set a model saw it replaced. A value
+    of the wrong kind counts as not set, and so does "auto" (but as a language
+    it means: find out which one is spoken)."""
+    from voiceio.config import _migrate_v1
+    raw = _migrate_v1(_load_raw_config())
+    found = {}
+    for key, (section, name) in _IN_CONFIG.items():
+        table = raw.get(section)
+        value = table.get(name) if isinstance(table, dict) else None
+        kind = bool if key in _YES_NO else (int, float) if key == "tts_speed" else str
+        if (isinstance(value, kind) and value != "" and (value != "auto" or key == "language")
+                and not (key == "tts_speed" and isinstance(value, bool))):
+            found[key] = value
+    return found
+
+
 def _progress(step: str, **fields) -> None:
     """Emit one machine-readable progress line to stdout."""
     parts = " ".join(f"{k}={v}" for k, v in fields.items())
@@ -54,8 +91,8 @@ def _fail(step: str, reason: str, code: int) -> int:
 def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool = False) -> int:
     """Non-interactive setup for agents/scripts. Returns a process exit code.
 
-    Accepts ``answers`` (any subset of _ALLOWED_ANSWER_KEYS); unspecified values
-    fall back to recommended defaults. Emits machine-readable ``[voiceio-setup]``
+    Accepts ``answers`` (any subset of _ALLOWED_ANSWER_KEYS); for the rest, what
+    config.toml says already stays, else the recommended default is used. Emits machine-readable ``[voiceio-setup]``
     progress lines and never reads stdin. Exit code 0 = success; non-zero with a
     printed reason otherwise.
     """
@@ -73,6 +110,9 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
         if not isinstance(answers[key], bool):
             return _fail("validate", f"{key} must be true or false without quotes, "
                          f"not {answers[key]!r}", 2)
+    asked, answers = answers, _configured() | answers
+    if "language" not in asked and normalize_language(str(answers.get("language", "en"))) is None:
+        del answers["language"]         # the file's, by hand: not this run's mistake
     answered = str(answers.get("language", "en")).strip() or "en"
     language = normalize_language(answered)
     if language is None:
@@ -80,9 +120,17 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
                      "code (en, pl, sv, ...), its English name, or auto", 2)
     choices = model_choices(language)
     valid_models = {m[0] for m in choices}
-    model = str(answers.get("model", choices[default_choice(choices)][0]))
-    if model not in valid_models:
-        return _fail("validate", f"invalid model '{model}'; choose from {sorted(valid_models)}", 2)
+    default = choices[default_choice(choices)][0]
+    model = str(answers.get("model", default))
+    if model not in valid_models and (problem := model_problem(model, language)):
+        if "model" in asked:
+            return _fail("validate", f"invalid model '{model}': {problem}. Choose from "
+                         f"{sorted(valid_models)}, or name any other Whisper model, a Hugging "
+                         "Face id or a folder", 2)
+        _progress("model", name=model, status="replaced", reason=repr(problem), by=default)
+        model = default
+    if "hotkey" not in asked and combo.problem(combo.normalize(str(answers.get("hotkey", "")))):
+        answers.pop("hotkey", None)
     hotkey = combo.normalize(str(answers.get("hotkey", "ctrl+alt+v")).strip())
     if not hotkey:
         return _fail("validate", "hotkey must not be empty", 2)
@@ -190,7 +238,8 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
 
     # ── Write config (merge-preserving) ─────────────────────────────────
     _write_config(
-        model=model, language=language, hotkey=hotkey, method="auto",
+        model=model, language=language, hotkey=hotkey,
+        method=str(answers.get("method", "auto")),
         streaming=bool(answers.get("streaming", True)),
         # Without keyboard access only the socket is left; not pinned, so that
         # access granted later (`doctor --fix`) is used.

@@ -103,6 +103,48 @@ def default_choice(choices: list[tuple[str, str, str]]) -> int:
     return 0 if choices[0][0] in [c[0] for c in first] else _index_of(choices, "small", 2)
 
 
+# The menu's last line: any other model, by its name.
+OTHER_MODEL = ("other", "", "type a name, a folder or a Hugging Face id")
+
+
+def model_problem(name: str, language: str) -> str:
+    """Why dictation can't use a model that isn't on the menu, or "". Tells a
+    typo from a real model without loading or downloading anything."""
+    from pathlib import Path
+
+    from voiceio.core.decoders import check_runtime
+    from voiceio.core.decoders.base import DecodeError
+    from voiceio.core.decoders.catalog import info, language_problem, runtime_of
+    from voiceio.core.decoders.cohere import features as cohere_features
+    from voiceio.core.decoders.fetch import models_dir
+    runtime = runtime_of(name)
+    kind, colon, rest = name.partition(":")
+    where = rest if colon and kind in ("sherpa", "cohere") else name
+    try:
+        path = Path(where).expanduser()
+    except RuntimeError:        # "~nosuchuser/model"
+        return f"there is no folder {where}"
+    if kind == "sherpa" and colon and not (models_dir() / path).is_dir():
+        return f"there is no folder {models_dir() / path}"
+    if where.startswith(("/", "~", ".")) and not path.exists():
+        return f"there is no folder {where}"
+    if runtime == "faster-whisper" and info(name) is None and "/" not in name and not path.exists():
+        try:
+            from faster_whisper import available_models
+            known = name in available_models()
+        except ImportError:
+            known = False
+        if not known:
+            return f"voiceio doesn't know a model called '{name}'"
+    if runtime == "cohere" and not cohere_features().usable:
+        return "it needs the Cohere extra first: pip install 'python-voiceio[cohere]'"
+    try:
+        check_runtime(name)
+    except DecodeError as e:
+        return str(e)
+    return language_problem(name, language)
+
+
 def _install_sherpa() -> bool:
     """Install sherpa-onnx for Parakeet, with a spinner; True once Parakeet is
     the default here. On any failure: one line, False (caller falls back)."""

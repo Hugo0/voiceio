@@ -928,3 +928,109 @@ def test_wizard_model_cache_rebuilds_for_another_language(cfg_paths, monkeypatch
     assert speech._get_or_load_model("cohere-transcribe-2.0-nano", language="en") is first
     speech._get_or_load_model("cohere-transcribe-2.0-nano", language="ja")
     assert built == ["en", "ja"]
+
+
+# ── the model you already have ───────────────────────────────────────────
+
+@pytest.mark.parametrize("said, answers, stored", [
+    ("large-v3", {}, "large-v3"),               # not on the menu, but a real one
+    ("some/whisper-ct2", {}, "some/whisper-ct2"),
+    ("large-v3", {"model": "tiny"}, "tiny"),    # told otherwise
+    ("auto", {}, "small"),
+    ("gigantic", {}, "small"),                  # nothing could run it
+    ("large-v3", {"model": "medium"}, "medium"),
+])
+def test_noninteractive_keeps_the_configured_model(cfg_paths, monkeypatch, said, answers, stored):
+    """An agent had set a model; setup put the recommended one in its place."""
+    pytest.importorskip("faster_whisper")
+    _patch_noninteractive(monkeypatch)
+    cfg_paths.parent.mkdir(parents=True, exist_ok=True)
+    cfg_paths.write_text(f'[model]\nname = "{said}"\n')
+    assert noninteractive.run_setup_noninteractive(answers) == 0
+    assert configfile._load_raw_config()["model"]["name"] == stored
+
+
+def test_noninteractive_leaves_alone_what_it_is_not_told(cfg_paths, monkeypatch):
+    _patch_noninteractive(monkeypatch)
+    cfg_paths.parent.mkdir(parents=True, exist_ok=True)
+    cfg_paths.write_text('[model]\nlanguage = "auto"\n[hotkey]\nkey = "super+d"\n'
+                         '[output]\nmethod = "ydotool"\nstreaming = false\n'
+                         '[tts]\nenabled = false\nspeed = 1.5\n[tray]\nenabled = true\n')
+    assert noninteractive.run_setup_noninteractive({"sound_enabled": False}) == 0
+    raw = configfile._load_raw_config()
+    assert raw["model"]["language"] == "auto" and raw["hotkey"]["key"] == "super+d"
+    assert raw["output"]["method"] == "ydotool" and raw["output"]["streaming"] is False
+    assert raw["tts"]["enabled"] is False and raw["tts"]["speed"] == 1.5
+    assert raw["tray"]["enabled"] is True and raw["feedback"]["sound_enabled"] is False
+
+
+def test_noninteractive_replaces_settings_that_can_not_work(cfg_paths, monkeypatch):
+    _patch_noninteractive(monkeypatch)
+    cfg_paths.parent.mkdir(parents=True, exist_ok=True)
+    cfg_paths.write_text('[model]\nlanguage = "klingon"\n[hotkey]\nkey = "ctrl+nokey"\n'
+                         '[output]\nstreaming = "no"\n')
+    assert noninteractive.run_setup_noninteractive({}) == 0
+    raw = configfile._load_raw_config()
+    assert raw["model"]["language"] == "en" and raw["hotkey"]["key"] == "ctrl+alt+v"
+    assert raw["output"]["streaming"] is True
+
+
+@pytest.mark.parametrize("name, ok", [
+    ("large-v3", True), ("tiny.en", True), ("some/repo", True), ("larg-v3", False),
+    ("/no/such/folder", False), ("~nosuchuser/x", False), ("sherpa:nothing-here", False),
+])
+def test_a_typo_is_told_from_a_model(monkeypatch, name, ok):
+    pytest.importorskip("faster_whisper")
+    monkeypatch.setattr("voiceio.core.decoders.check_runtime", lambda name: None)
+    assert (speech.model_problem(name, "en") == "") is ok
+
+
+def test_an_english_model_is_no_choice_for_another_language():
+    pytest.importorskip("faster_whisper")
+    assert "English" in speech.model_problem("tiny.en", "de")
+
+
+@pytest.fixture
+def model_wizard(monkeypatch):
+    """_step_model without its downloads; the model chosen and the menus shown."""
+    pytest.importorskip("faster_whisper")
+    from voiceio.setup import steps
+
+    def run(picks, typed=(), current=None):
+        picks, typed, shown = list(picks), list(typed), []
+
+        def ask_choice(options, default=0):
+            shown.append((list(options), default))
+            pick = picks.pop(0)
+            return default if pick is None else pick
+        monkeypatch.setattr(steps, "_ask_choice", ask_choice)
+        monkeypatch.setattr(steps, "_ask", lambda *a, **k: typed.pop(0))
+        monkeypatch.setattr(steps, "_ask_yn", lambda *a, **k: False)
+        monkeypatch.setattr(steps, "_fetch_model", lambda name: True)
+        monkeypatch.setattr(steps, "_load_model", lambda name, language: True)
+        monkeypatch.setattr(speech, "_install_sherpa", lambda: True)    # never pip, in a test
+        cur = config.Config(model=config.ModelConfig(name=current)) if current else None
+        state = steps.SetupState(cur=cur, language="en")
+        steps._step_model(state)
+        return state.model_name, shown
+    return run
+
+
+def test_the_wizard_keeps_a_model_its_menu_does_not_know(model_wizard):
+    name, shown = model_wizard([None], current="large-v3")
+    assert name == "large-v3"
+    assert shown[0][0][-1] == speech.OTHER_MODEL
+
+
+def test_the_wizard_recommends_when_nothing_was_chosen(model_wizard):
+    choices = speech.model_choices("en", offer_install=True)
+    name, shown = model_wizard([None], current="auto")
+    assert shown[0][0][:-1] == choices and shown[0][1] == speech.default_choice(choices)
+
+
+def test_the_wizard_takes_a_model_by_name(model_wizard, capsys):
+    last = len(speech.model_choices("en", offer_install=True))
+    name, shown = model_wizard([last, last, last], typed=["larg-v3", "", "large-v3"])
+    assert name == "large-v3" and len(shown) == 3
+    assert "doesn't know a model called 'larg-v3'" in capsys.readouterr().out
+    assert model_wizard([last], typed=["base"])[0] == "base"        # one of the menu's own

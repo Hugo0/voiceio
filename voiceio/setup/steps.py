@@ -416,6 +416,26 @@ def _ask_language_code() -> str:
 
 # ── Step 3: Speech recognition model ─────────────────────────────────────
 
+def _pick_model(models: list[tuple[str, str, str]], default: int, language: str) -> int:
+    """The index in `models` of the model chosen from the menu; one typed by
+    name joins `models` first."""
+    while True:
+        idx = _ask_choice([*models, speech.OTHER_MODEL], default=default)
+        if idx < len(models):
+            return idx
+        default = len(models)
+        name = _ask("Model (empty: back to the list)")
+        if not name:
+            continue
+        if name in (names := [m[0] for m in models]):
+            return names.index(name)
+        if problem := speech.model_problem(name, language):
+            print(f"  {YELLOW}⚠{RESET}  {problem}\n")
+            continue
+        models.insert(0, (name, "", ""))
+        return 0
+
+
 def _step_model(state: SetupState) -> None:
     cur = state.cur
     _print_step(3, _TOTAL_STEPS, "Speech recognition model")
@@ -424,9 +444,11 @@ def _step_model(state: SetupState) -> None:
     _current_note(state.is_rerun, cur.model.name if cur else "")
     print()
     models = model_choices(state.language, offer_install=True)
-    model_default = _index_of(models, cur.model.name, default_choice(models)) if cur \
-        else default_choice(models)
-    model_idx = _ask_choice(models, default=model_default)
+    # Your own choice stays, also one the menu doesn't know (a fine-tune, a repo).
+    kept = cur.model.name if cur and not cur.model.automatic else ""
+    if kept and kept not in [m[0] for m in models] and not speech.model_problem(kept, state.language):
+        models.insert(0, (kept, "", "the one you have now"))
+    model_idx = _pick_model(models, _index_of(models, kept, default_choice(models)), state.language)
     state.model_name = models[model_idx][0]
     if models[model_idx] == speech.PARAKEET_INSTALL_CHOICE and not speech._install_sherpa():
         models = model_choices(state.language)

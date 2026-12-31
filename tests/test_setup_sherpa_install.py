@@ -98,7 +98,7 @@ def test_non_english_is_unchanged(installable, wizard, monkeypatch):
     assert speech.model_choices("es", offer_install=True) == whispers
     monkeypatch.setattr(fetch, "install_sherpa", lambda **kw: pytest.fail("installed"))
     state, shown, _ = wizard(2, language="es")
-    assert shown[0][0] == whispers and state.model_name == "small"
+    assert shown[0][0] == [*whispers, speech.OTHER_MODEL] and state.model_name == "small"
 
 
 def test_already_installed_sherpa_keeps_todays_label(installable, wizard, monkeypatch):

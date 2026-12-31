@@ -68,9 +68,9 @@ def main() -> None:
 
     p_setup = sub.add_parser("setup", help="Configure voiceio (interactive wizard)")
     p_setup.add_argument("--defaults", action="store_true",
-                         help="Non-interactive: accept all recommended defaults")
+                         help="Non-interactive: the recommended default for all that isn't set yet")
     p_setup.add_argument("--answers", type=str, default=None, metavar="JSON",
-                         help="Non-interactive: JSON object of explicit answers")
+                         help="Non-interactive: JSON object of answers; the rest as with --defaults")
     p_setup.add_argument("--yes", "-y", action="store_true",
                          help="With --defaults or --answers: also install missing system packages")
     p_setup.set_defaults(func=_cmd_setup)

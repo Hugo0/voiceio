@@ -42,7 +42,9 @@ voiceio setup --answers '{"model":"cohere-transcribe-2.0-nano","language":"en","
 
 Accepted `--answers` keys: `model`, `language`, `hotkey`, `retain_audio`, `backend` (`auto|evdev|socket|pynput`), `streaming`, `tts_enabled`, `tts_engine`, `tts_speed`, `llm_enabled`, `llm_model`, `cloud_api_key`, `cloud_base_url`, `cloud_model`, `sound_enabled`, `notify_clipboard`, `commands_enabled`, `punctuation_cleanup`, `number_conversion`, `voice_input_prefix`, `tray_enabled`, `install_service`, `download_model`, `install_system_deps`.
 
-Re-running `voiceio setup` merges over `~/.config/voiceio/config.toml` without wiping hand-edited keys.
+`model` takes any name from `voiceio models list`, any other Whisper size (`large-v3`), a Hugging Face id or a folder.
+
+Re-running `voiceio setup` changes only what you name: every other setting in `~/.config/voiceio/config.toml` stays as it is, the model included.
 
 ## 3. Verify
 
