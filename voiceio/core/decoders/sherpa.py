@@ -48,6 +48,7 @@ from voiceio.core.decoders.base import (
     DecodeError,
     DecodeResult,
 )
+from voiceio.core.decoders.loops import collapse_loops
 
 log = logging.getLogger(__name__)
 
@@ -69,47 +70,6 @@ HOTWORDS_SCORE = 2.0
 # on silence and loop. Measured on held-out clips: 1.2 cuts silence loops 8 -> 0
 # and lowers WER while keeping >92% vocab recall.
 FINETUNE_HOTWORDS_SCORE = 1.2
-
-_LOOP_MIN_WORDS = 3
-_LOOP_MAX_WORDS = 20
-_LOOP_MIN_REPS = 3
-
-
-def collapse_loops(text: str) -> str:
-    """Collapse back-to-back 3-20 word phrases repeated >= 3 times to one copy.
-
-    Defense-in-depth against TDT beam-search repetition loops on silence tails.
-    Short (1-2 word) emphases and 2x repeats are untouched.
-    """
-    import re
-    tokens = text.split()
-    if len(tokens) < _LOOP_MIN_WORDS * _LOOP_MIN_REPS:
-        return text
-    norm = [re.sub(r"^\W+|\W+$", "", t).lower() for t in tokens]
-    out: list[str] = []
-    i = 0
-    n = len(tokens)
-    while i < n:
-        collapsed = False
-        for period in range(min(_LOOP_MAX_WORDS, (n - i) // _LOOP_MIN_REPS), _LOOP_MIN_WORDS - 1, -1):
-            gram = norm[i:i + period]
-            if not any(gram):
-                continue
-            reps = 1
-            j = i + period
-            while j + period <= n and norm[j:j + period] == gram:
-                reps += 1
-                j += period
-            if reps >= _LOOP_MIN_REPS:
-                out.extend(tokens[i:i + period])
-                i = j
-                collapsed = True
-                break
-        if not collapsed:
-            out.append(tokens[i])
-            i += 1
-    return " ".join(out)
-
 
 # The first upstream release with both fixes: the NeMo TDT modified_beam_search
 # fix (k2-fsa/sherpa-onnx#4084, `length_reward` read per stream) and hotwords

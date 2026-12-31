@@ -33,6 +33,7 @@ from voiceio.core.decoders.base import (
     DecodeError,
     DecodeResult,
 )
+from voiceio.core.decoders.loops import TOKENS_SEEN, collapse_loops, stuck
 
 log = logging.getLogger(__name__)
 
@@ -64,6 +65,8 @@ FINETUNE_CONT_BOOST = 2.0
 MAX_CHUNK_SECS = 30.0
 _CUT_SEARCH_FROM_SECS = 22.0
 _SAMPLE_RATE = 16000
+# Audio that loops is decoded again in halves, down to this.
+_MIN_HALVE_SECS = 10.0
 
 
 def _split_long_audio(wav: np.ndarray, max_secs: float = MAX_CHUNK_SECS) -> list[np.ndarray]:
@@ -93,6 +96,24 @@ def _split_long_audio(wav: np.ndarray, max_secs: float = MAX_CHUNK_SECS) -> list
         chunks.append(wav[start:cut])
         start = cut
     return chunks
+
+
+def _halves(wav: np.ndarray) -> list[np.ndarray]:
+    """Cut `wav` in two at the quietest 200ms spot of its middle third."""
+    win = int(0.2 * _SAMPLE_RATE)
+    lo = wav.size // 3
+    n = lo // win
+    frames = wav[lo:lo + n * win].reshape(n, win)
+    cut = lo + int(np.argmin(np.mean(frames * frames, axis=1))) * win + win // 2
+    return [wav[:cut], wav[cut:]]
+
+
+def _stop_when_stuck(input_ids, scores, **kwargs):
+    """Stopping criterion for `generate`: end a sequence that repeats itself,
+    which would otherwise run on to the length limit."""
+    import torch
+    return torch.tensor([stuck(row) for row in input_ids[:, -TOKENS_SEEN:].tolist()],
+                        dtype=torch.bool, device=input_ids.device)
 
 
 @dataclass(frozen=True)
@@ -502,51 +523,70 @@ class CohereDecoder:
 
     def decode(self, audio: np.ndarray, *, final: bool = False,
                bias: Bias = Bias()) -> DecodeResult:
-        del final
         if self._model is None or self._processor is None:
             raise DecodeError("Cohere Transcribe decoder is closed")
         wav = np.asarray(audio, dtype=np.float32).reshape(-1)
         if wav.size == 0:
             return DecodeResult("", (), 0.0)
 
-        import torch
-
         t0 = time.monotonic()
-        chunks = _split_long_audio(wav)
         parts: list[str] = []
         with self._lock:
             lp = self._logits_processors(bias.hotwords)
-            gen_kwargs = {"logits_processor": lp} if lp is not None else {}
             try:
-                for chunk in chunks:
-                    if chunk.size == 0:
-                        continue
-                    inputs = self._processor.apply_transcription_request(
-                        chunk,
-                        language=self._language,
-                        transcript_mode=self._transcript_mode,
-                    )
-                    prepared = {}
-                    for k, v in inputs.items():
-                        if torch.is_tensor(v):
-                            if v.is_floating_point():
-                                v = v.to(device=self._device, dtype=self._dtype)
-                            else:
-                                v = v.to(device=self._device)
-                        prepared[k] = v
-                    with torch.inference_mode():
-                        out_ids = self._model.generate(**prepared, **gen_kwargs)
-                    decoded = self._processor.decode(
-                        out_ids,
-                        skip_special_tokens=True,
-                        audio_chunk_index=inputs.get("audio_chunk_index"),
-                    )
-                    piece = (decoded[0] if isinstance(decoded, list) else str(decoded)).strip()
-                    if piece:
+                for chunk in _split_long_audio(wav):
+                    if chunk.size and (piece := self._transcribe(chunk, lp, recover=final)):
                         parts.append(piece)
             except Exception as e:  # noqa: BLE001
                 raise DecodeError(f"Cohere Transcribe decode failed: {e}") from e
-        return DecodeResult(" ".join(parts), (), time.monotonic() - t0)
+        # A loop can also span chunks.
+        return DecodeResult(collapse_loops(" ".join(parts)), (), time.monotonic() - t0)
+
+    def _transcribe(self, wav: np.ndarray, lp, *, recover: bool) -> str:
+        """The text of one chunk, without repetition loops.
+
+        A loop hides what was said after it, so with `recover` the audio is
+        decoded again: without hotwords, which can start a loop and keep it
+        going, then in halves. Each decode ends soon after it starts to loop."""
+        text, looped = self._generate(wav, lp)
+        if looped and recover:
+            log.warning("Cohere Transcribe repeated itself on %.1fs of audio; decoding it again",
+                        wav.size / _SAMPLE_RATE)
+            if lp is not None:
+                text, looped = self._generate(wav, None)
+            if looped and wav.size >= _MIN_HALVE_SECS * _SAMPLE_RATE:
+                halves = [self._transcribe(h, None, recover=True) for h in _halves(wav)]
+                text = " ".join(filter(None, halves)) or text
+        return collapse_loops(text)
+
+    def _generate(self, wav: np.ndarray, lp) -> tuple[str, bool]:
+        """One greedy pass over `wav`: its text, and whether it fell into a loop."""
+        import torch
+
+        inputs = self._processor.apply_transcription_request(
+            wav,
+            language=self._language,
+            transcript_mode=self._transcript_mode,
+        )
+        prepared = {}
+        for k, v in inputs.items():
+            if torch.is_tensor(v):
+                if v.is_floating_point():
+                    v = v.to(device=self._device, dtype=self._dtype)
+                else:
+                    v = v.to(device=self._device)
+            prepared[k] = v
+        gen_kwargs = {"logits_processor": lp} if lp is not None else {}
+        with torch.inference_mode():
+            out_ids = self._model.generate(**prepared, stopping_criteria=[_stop_when_stuck], **gen_kwargs)
+        decoded = self._processor.decode(
+            out_ids,
+            skip_special_tokens=True,
+            audio_chunk_index=inputs.get("audio_chunk_index"),
+        )
+        text = (decoded[0] if isinstance(decoded, list) else str(decoded)).strip()
+        looped = any(stuck(row if isinstance(row, list) else row.tolist()) for row in out_ids)
+        return text, looped or collapse_loops(text) != text
 
     def healthy(self) -> bool:
         return self._model is not None and self._processor is not None
