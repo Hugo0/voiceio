@@ -59,9 +59,12 @@ GREEDY = "greedy_search"
 MAX_CHUNK_SECS = 30.0
 # Where in each 30 s window to look for the quietest spot to cut.
 _CUT_SEARCH_FROM_SECS = 22.0
-# Measured on 84 held-out dictations (parakeet-tdt-0.6b-v2 int8): beam 4,
-# length reward 0.5, proper-noun hotwords at score 2.0 — 6.7% WER, 78% vocab
-# recall. More paths cost time and found nothing more.
+# Beam 4 and length reward 0.5: more paths cost time and found nothing more.
+# Hotwords at 2.0, measured 2027-01-01 on the names of scripts/bench (spoken by
+# Piper) and on public read speech. v2: from 2.5 on, listed words appear in
+# sentences that don't have them (3.0: 2.3 -> 3.0 % words wrong). Ultra, in
+# five languages: 3.0 gets 77 instead of 73 % of the names right, but writes
+# four times as many words when it hears only noise, and from 4.0 on far more.
 MAX_ACTIVE_PATHS = 4
 LENGTH_REWARD = 0.5
 HOTWORDS_SCORE = 2.0
