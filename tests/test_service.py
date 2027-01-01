@@ -760,11 +760,11 @@ def test_mac_learn_schedule_and_stop_commands(monkeypatch, tmp_path, capsys):
 
     from voiceio import config
     from voiceio.cli import learn as cli
-    from voiceio.health import _accuracy_tips, _learning_status
+    from voiceio.health import _learning_status
     plist, launchd, target = _mac_learning(monkeypatch, tmp_path)
     cfg = config.Config()
     cfg.data.retain_audio = True
-    assert any("learn schedule on" in t for t in _accuracy_tips(_learning_status(cfg)))
+    assert _learning_status(cfg)["Scheduled learning"] == "off"
 
     cli.cmd_schedule(argparse.Namespace(state="on", at="02:00", every="week", auto_promote=False))
     assert "on, weekly on Sunday at 02:00" in capsys.readouterr().out
