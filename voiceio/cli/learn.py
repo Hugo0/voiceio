@@ -267,6 +267,45 @@ def _retrain_base(learn_cfg) -> str | None:
     return training_base(active)
 
 
+# Checked texts a Cohere model learns from: 25 helped 9 of 12 public speakers.
+_CHECKED_ENOUGH = 25
+
+
+def _checked_only(base: str | None) -> bool:
+    """Whether scheduled training of `base` learns only from texts the user
+    checked. Cohere's own errors are fewer than the labeling model's: taught its
+    texts, the model got worse for 9 of 12 public speakers."""
+    from voiceio.learn import cohere
+    return base is not None and cohere.is_cohere_base(base)
+
+
+def learns_from_checked() -> bool:
+    return _checked_only(_retrain_base(_cfg().learn))
+
+
+def _clips_needed(learn_cfg, base: str | None) -> int:
+    """New recordings a scheduled run waits for before it trains `base`."""
+    return min(learn_cfg.min_new, _CHECKED_ENOUGH) if _checked_only(base) else learn_cfg.min_new
+
+
+def _new_checked() -> int:
+    last = store.latest_checked_dataset()
+    return len(store.checked_clips() - (store.dataset_clips(last) if last else set()))
+
+
+def _ask_to_check(have: int, need: int) -> None:
+    """Once: without checked texts nothing is ever learned, and a scheduled
+    run has no other way to say so."""
+    from voiceio import config, feedback
+    asked = store.learn_dir() / "asked-to-check"
+    if asked.exists() or sum(store.split_of(a) == "train" for a in store.load_labels()) < need:
+        return
+    config.secure_write(asked, "")
+    feedback.notify("VoiceIO can learn your voice",
+                    f"Correct the text of {need - have} recordings, and it trains on them: "
+                    "voiceio learn review --web")
+
+
 def _train_accelerator() -> bool:
     """CUDA (an NVIDIA GPU) or Apple MPS (Apple silicon), asked of the OS:
     voiceio's own Python need not have torch."""
@@ -343,6 +382,11 @@ def cmd_status(args: argparse.Namespace) -> None:
     print(f"captured   {len(clips)} clips with audio ({hours:.1f} h): "
           + ", ".join(f"{n} {s}" for s, n in by_source.most_common()))
     print(f"labeled    {teacher} by teacher, {human} reviewed by you")
+    learn_cfg = _cfg().learn
+    base = _retrain_base(learn_cfg)
+    checked, have, need = _checked_only(base), _new_checked(), _clips_needed(learn_cfg, base)
+    if checked:
+        print(f"checked    {have} new texts; it learns from those alone, once there are {need}")
     ds = store.latest_dataset()
     if ds:
         m = json.loads((ds / "manifest.json").read_text())
@@ -369,6 +413,7 @@ def cmd_status(args: argparse.Namespace) -> None:
         nxt = "review --test    (until then nobody can say whether a new model is better)"
     else:
         nxt = ("label" if teacher + human < len(clips) else
+               "review --web" if checked and have < need else "maintain" if checked else
                "review" if human == 0 else "build" if not ds else "eval / train")
     print(f"\nnext: voiceio learn {nxt}")
 
@@ -614,7 +659,7 @@ def _eval_pipeline() -> None:
 def cmd_train(args: argparse.Namespace) -> None:
     _yield_cpu()
     from voiceio.core.decoders.catalog import training_base
-    from voiceio.learn.cohere import CohereTrainConfig, is_cohere_base
+    from voiceio.learn.cohere import is_cohere_base
     from voiceio.learn.parakeet import ParakeetTrainConfig, is_parakeet_base
     base = args.base or "small"
     if (trainable := training_base(base)) != base:
@@ -628,7 +673,7 @@ def cmd_train(args: argparse.Namespace) -> None:
     if ds is None:
         raise SystemExit("no dataset — run `voiceio learn build` first")
     epochs = args.epochs if args.epochs is not None else (
-        ParakeetTrainConfig.epochs if parakeet else (CohereTrainConfig.epochs if cohere else 4))
+        ParakeetTrainConfig.epochs if parakeet else (None if cohere else 4))
     from voiceio.learn import switching
     try:
         with switching.locked("training"):
@@ -686,11 +731,12 @@ def _finished_run(ds: Path, base: str) -> Path | None:
     return next((r for r in reversed(_runs_of(ds, base)) if _finished(r)), None)
 
 
-def _train(ds: Path, *, base: str = "small", epochs: int = 4, synthetic_share: float = 0.3,
+def _train(ds: Path, *, base: str = "small", epochs: int | None = 4, synthetic_share: float = 0.3,
            full: bool = False, remote: bool = False, colab: bool = False, colab_gpu: str = "T4",
            lora_r: int | None = None, device_augment: bool = True, mark: str = "") -> Path | None:
     """Export `ds` and fine-tune on it; returns the run dir (None for --remote).
     An interrupted run of the same dataset and base carries on where it was.
+    `epochs` None (Cohere only): what suits the amount of speech.
     `mark`: a file to leave in every folder made here (see _tidy)."""
     from voiceio.learn import augment, cohere, parakeet, switching, train
     is_pk = parakeet.is_parakeet_base(base)
@@ -748,9 +794,12 @@ def _train(ds: Path, *, base: str = "small", epochs: int = 4, synthetic_share: f
             return None
         r_val = (64 if colab else cohere.CohereTrainConfig.lora_r) if lora_r is None else lora_r
         lang = _cfg().model.language or "en"
+        few = not colab and len(store.read_split(ds, "train")) < cohere.FEW_CLIPS
+        default = cohere.CohereTrainConfig
         cfg = cohere.CohereTrainConfig(
             base=base,
-            epochs=epochs,
+            epochs=epochs or (cohere.FEW_EPOCHS if few else default.epochs),
+            grad_accum=cohere.FEW_GRAD_ACCUM if few else default.grad_accum,
             lora_r=r_val,
             lora_alpha=max(r_val * 2, 16),
             language="en" if lang == "auto" else lang,
@@ -966,9 +1015,10 @@ def _learn(args: argparse.Namespace, learn_cfg) -> str | None:
     from voiceio import feedback
     from voiceio.learn import evaluate, lastrun, quiet, switching
     if not os.environ.get(quiet.RESUMED_ENV):
-        _announce_learning(learn_cfg.min_new)
+        _announce_learning(_clips_needed(learn_cfg, _retrain_base(learn_cfg)))
     cmd_label(argparse.Namespace(teacher=learn_cfg.teacher or None, limit=None, relabel=False))
     base = _retrain_base(learn_cfg)
+    checked, need = _checked_only(base), _clips_needed(learn_cfg, base)
     if blocker := retrain_blocker(learn_cfg):
         # Labeling alone is worth it. Exit 0: a nightly timer must not fail
         # every night over an optional install or a missing GPU.
@@ -978,18 +1028,27 @@ def _learn(args: argparse.Namespace, learn_cfg) -> str | None:
     if ds is not None and _finished_run(ds, base) is None and not _exported(ds) \
             and store.missing_audio(ds):
         print(f"some recordings of {ds.name} were deleted since: building it again without them")
-        ds = store.build_dataset()
+        ds = store.build_dataset(reviewed_only=checked)
         _set_pending(ds)
     elif ds is not None:
         print(f"carrying on with {ds.name}, which a stopped run had not finished")
+    elif checked:
+        new = _new_checked()
+        if new < need:
+            print(f"{new} of {need} texts checked; it learns only from those: voiceio learn review --web")
+            _ask_to_check(new, need)
+            return None
+        ds = store.build_dataset(reviewed_only=True)
+        _set_pending(ds)
+        print(f"built {ds.name} ({new} newly checked texts)")
     else:
         labels = store.load_labels()
         labeled = {c.audio for c in store.clips() if c.audio in labels}
         latest = store.latest_dataset()
         new = len(labeled - store.dataset_clips(latest)) if latest else len(labeled)
-        if new < learn_cfg.min_new:   # the first dataset too: a handful of clips trains nothing
+        if new < need:   # the first dataset too: a handful of clips trains nothing
             since = f" since {latest.name}" if latest else ""
-            print(f"{new} new labeled clips{since}; retraining waits for {learn_cfg.min_new}.")
+            print(f"{new} new labeled clips{since}; retraining waits for {need}.")
             return None
         ds = store.build_dataset()
         _set_pending(ds)
@@ -1007,7 +1066,9 @@ def _learn(args: argparse.Namespace, learn_cfg) -> str | None:
     before = _cfg().model.name
     current = _scored(before, ds, complete=True) or evaluate.as_dict(_run_eval(None, ds))
     if run is None:
-        run = _train(ds, base=base, epochs=learn_cfg.epochs, mark=switching.SCHEDULED)
+        # The default leaves the number to the model and the amount of speech.
+        epochs = None if checked and learn_cfg.epochs == type(learn_cfg).epochs else learn_cfg.epochs
+        run = _train(ds, base=base, epochs=epochs, mark=switching.SCHEDULED)
     lastrun.mark_retrained()
     model = _run_spec(run) or str(run / "ct2")
     if switching.same(model, before):
@@ -1154,7 +1215,8 @@ def _announce_learning(min_new: int) -> None:
     clips = [c.audio for c in store.clips()]
     to_label = sum(1 for a in clips if a not in labels)
     ds = store.latest_dataset()
-    new = len(set(clips) - (store.dataset_clips(ds) if ds else set()))
+    new = (_new_checked() if learns_from_checked() else
+           len(set(clips) - (store.dataset_clips(ds) if ds else set())))
     retrain = new >= min_new or _pending_dataset() is not None
     if not to_label and not retrain:
         return
@@ -1217,7 +1279,10 @@ def cmd_schedule(args: argparse.Namespace) -> None:
             return
     if args.state == "on":
         learn_cfg = _maintain_settings()
-        min_new = learn_cfg.min_new
+        base = _retrain_base(learn_cfg)
+        need = _clips_needed(learn_cfg, base)
+        when = (f"you've checked the text of {need}+ new ones (voiceio learn review --web)"
+                if _checked_only(base) else f"{need}+ clips are new")
         if not config.load().data.retain_audio:
             print("note: [data] retain_audio is off, so there is nothing new to learn from;\n"
                   "      turn it on with: voiceio config set data.retain_audio true")
@@ -1234,7 +1299,7 @@ def cmd_schedule(args: argparse.Namespace) -> None:
               f"{learn.away_minutes:g} min (or locked the screen), on mains power and with load "
               f"per CPU ≤ {learn.max_load:g} (waiting up to {learn.wait_hours:g} h), "
               "`voiceio learn maintain` labels new dictation at idle priority, retrains once "
-              f"{min_new}+ clips are new — stopping within seconds when you're back and "
+              f"{when} — stopping within seconds when you're back and "
               "carrying on once you're away — and "
               + ("switches to the result when it clearly wins on your held-out clips "
                  "(undo: voiceio learn rollback)." if args.auto_promote else

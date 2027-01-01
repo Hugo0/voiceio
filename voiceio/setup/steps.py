@@ -884,11 +884,13 @@ def _offer_nightly_learning(state: SetupState) -> None:
     from voiceio import service
     if not state.checks["is_linux"] or not service.has_systemd() or service.learn_timer_enabled():
         return
-    from voiceio.cli.learn import retrain_blocker
+    from voiceio.cli.learn import learns_from_checked, retrain_blocker
     if retrain_blocker():   # it could only transcribe them: not worth a question here
         return
     print(f"  {DIM}Every week, only while you're away: transcribe new recordings with a bigger model,")
-    print(f"  retrain once enough are new, and tell you if the result is better.{RESET}")
+    print("  retrain once you've corrected the text of 25, and tell you if the result is better."
+          if learns_from_checked() else
+          "  retrain once enough are new, and tell you if the result is better.", end=f"{RESET}\n")
     if not _ask_yn("Learn from them every week?", default=True):
         return
     if service.install_learn_timer():

@@ -16,6 +16,7 @@ same split in every dataset version and is never trained on.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -270,6 +271,13 @@ def _train_windows(lab: Label, dropped: dict[str, int]) -> list[list[Segment]]:
     return [g for run in runs if run for g in window_groups(tuple(run))]
 
 
+def checked_clips() -> set[str]:
+    """Training recordings whose text the user checked and that hold speech."""
+    labels = load_labels()
+    return {c.audio for c in clips() if (lab := labels.get(c.audio)) is not None and lab.reviewed
+            and split_of(c.audio) == "train" and window_groups(lab.segments)}
+
+
 def missing_audio(dataset: Path) -> bool:
     """Whether retention has deleted recordings this dataset names."""
     return any(not Path(name).exists() for name in
@@ -282,6 +290,10 @@ def build_dataset(*, reviewed_only: bool = False) -> Path:
     train/dev rows are ≤28s windows {"file_name", "start", "end", "text"} cut
     along label segments; test rows are whole clips (evaluation decodes the
     way dictation does). Audio is referenced by absolute path, never copied.
+
+    `reviewed_only`: train on texts the user checked and nothing else. The test
+    keeps every recording: the checked ones alone are those the current model
+    got wrong, and any other model would look better on them.
     """
     labels = load_labels()
     rows = {s: [] for s in SPLITS}
@@ -289,10 +301,10 @@ def build_dataset(*, reviewed_only: bool = False) -> Path:
     considered: list[str] = []
     for clip in clips():
         lab = labels.get(clip.audio)
-        if lab is None or (reviewed_only and not lab.reviewed):
+        split = split_of(clip.audio)
+        if lab is None or (reviewed_only and split != "test" and not lab.reviewed):
             continue
         considered.append(clip.audio)
-        split = split_of(clip.audio)
         base = {"file_name": str(clip.path), "label_source": lab.source, "source": clip.source}
         if lab.language:
             base["language"] = lab.language
@@ -359,10 +371,22 @@ def audio_name(row: dict) -> str:
         return path.name
 
 
-def latest_dataset() -> Path | None:
+def _datasets() -> list[Path]:
     root = learn_dir() / "datasets"
-    versions = sorted(root.glob("v[0-9]*")) if root.exists() else []
-    return versions[-1] if versions else None
+    return sorted(root.glob("v[0-9]*")) if root.exists() else []
+
+
+def latest_dataset() -> Path | None:
+    return next(reversed(_datasets()), None)
+
+
+def latest_checked_dataset() -> Path | None:
+    """The newest one built with `reviewed_only`."""
+    for ds in reversed(_datasets()):
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            if json.loads((ds / "manifest.json").read_text()).get("reviewed_only"):
+                return ds
+    return None
 
 
 def read_split(dataset: Path, split: str) -> list[dict]:

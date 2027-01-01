@@ -102,3 +102,93 @@ def test_a_clip_is_known_by_its_name_in_the_labels():
     clip = Clip("import/a.wav", 0, 1, "", "")
     assert store.audio_name({"file_name": str(clip.path)}) == "import/a.wav"
     assert store.audio_name({"file_name": "/somewhere/b.wav"}) == "b.wav"
+
+
+# ── what a Cohere model learns from ──────────────────────────────────────
+
+_TRAIN = [n for i in range(400) if store.split_of(n := f"t{i}.wav") == "train"]
+_TEST = [n for i in range(400) if store.split_of(n := f"t{i}.wav") == "test"]
+
+
+@pytest.fixture
+def cohere_run(monkeypatch):
+    """A scheduled run while Cohere dictates, 40 recordings labeled and none checked."""
+    from voiceio import feedback
+    from voiceio.learn import train
+    config.set_value("model", "name", "cohere-transcribe-2.0-nano")
+    for name in _TRAIN[:40] + _TEST[:4]:
+        _clip(name, 3, "hello there")
+        store.add_label(name, [Segment(0, 3, "hello their")], "teacher:fake")
+    got = argparse.Namespace(trained=[], said=[])
+    monkeypatch.setattr(cli, "cmd_label", lambda a: None)
+    monkeypatch.setattr(cli, "_announce_learning", lambda need: None)
+    monkeypatch.setattr(cli, "_no_room", lambda ds, base: "")
+    monkeypatch.setattr(train, "missing_train_deps", lambda: [])
+    monkeypatch.setattr(cli, "_run_eval", lambda *a, **k: evaluate.EvalResult("fake", "v0001"))
+    monkeypatch.setattr(evaluate, "promotion_verdict", lambda c, b: (False, "table"))
+    monkeypatch.setattr(cli, "_train", lambda ds, **k: got.trained.append((ds, k)) or store.learn_dir() / "r")
+    monkeypatch.setattr(feedback, "notify", lambda title, body, **k: got.said.append(body))
+    return got
+
+
+def _check(names):
+    for name in names:
+        store.add_label(name, [Segment(0, 3, "hello there")], "human")
+
+
+_MAINTAIN = argparse.Namespace(min_new=None, base=None, epochs=None)
+
+
+def test_cohere_learns_only_from_checked_texts(cohere_run, capsys):
+    _check(_TRAIN[:24])
+    cli.cmd_maintain(_MAINTAIN)
+    cli.cmd_maintain(_MAINTAIN)
+    assert not cohere_run.trained and "24 of 25 texts checked" in capsys.readouterr().out
+    assert len(cohere_run.said) == 1 and "voiceio learn review --web" in cohere_run.said[0]    # asked once
+
+    _check(_TRAIN[24:25])
+    cli.cmd_maintain(_MAINTAIN)
+    (ds, how), = cohere_run.trained
+    assert {r["label_source"] for r in store.read_split(ds, "train")} == {"human"}
+    assert len(store.read_split(ds, "train")) == 25
+    assert len(store.read_split(ds, "test")) == 4       # the unchecked too: no easy test
+    assert how["epochs"] is None                        # what suits 25 recordings
+
+    cli.cmd_maintain(_MAINTAIN)
+    assert len(cohere_run.trained) == 1                 # nothing new was checked
+
+
+def test_a_checked_recording_without_speech_does_not_count(cohere_run):
+    for name in _TRAIN[:30]:
+        store.add_label(name, [Segment(0, 3, "")], "human")
+    cli.cmd_maintain(_MAINTAIN)
+    assert not cohere_run.trained and store.latest_dataset() is None
+
+
+def test_texts_checked_after_a_build_from_everything_count(cohere_run):
+    store.build_dataset()
+    _check(_TRAIN[:25])
+    cli.cmd_maintain(_MAINTAIN)
+    assert len(cohere_run.trained) == 1
+
+
+def test_a_whisper_model_still_learns_from_every_text(cohere_run):
+    config.set_value("model", "name", "small")
+    config.set_value("model", "language", "en")
+    config.set_value("learn", "min_new", 40)
+    cli.cmd_maintain(_MAINTAIN)
+    assert len(store.read_split(cohere_run.trained[0][0], "train")) == 40
+
+
+@pytest.mark.parametrize("n, epochs, want", [(25, None, (8, 2)), (25, 3, (3, 2)), (120, None, (5, 8))])
+def test_few_recordings_get_more_and_smaller_steps(monkeypatch, n, epochs, want):
+    from voiceio.learn import cohere, train
+    for name in _TRAIN[:n]:
+        _clip(name, 3, "x")
+    _check(_TRAIN[:n])
+    got = []
+    monkeypatch.setattr(train, "require_train_deps", lambda: None)
+    monkeypatch.setattr(train, "export", lambda *a, **k: {})
+    monkeypatch.setattr(cohere, "train", lambda folder, run, cfg: got.append((cfg.epochs, cfg.grad_accum)))
+    cli._train(store.build_dataset(reviewed_only=True), base="cohere-transcribe-2.0-nano", epochs=epochs)
+    assert got == [want]
