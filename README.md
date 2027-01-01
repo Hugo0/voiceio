@@ -108,7 +108,7 @@ Teach it your voice. Say yes to keeping recordings in setup, and install the tra
 
 ```bash
 voiceio learn schedule on                        # every week, only while you are away from the computer
-voiceio learn review --web                       # correct the text of 25 recordings: it learns from those
+                                                 # (it asks you to correct 25 texts first: voiceio learn review --web)
 
 # or by hand, now:
 voiceio learn label                              # write down what your recordings say

@@ -318,6 +318,36 @@ def paired(candidate: dict, current: dict, *, n_boot: int = 2000) -> dict | None
             "lo": float(lo), "hi": float(hi)}
 
 
+def _no_comparison(candidate: dict, current: dict) -> str:
+    """Why the two scores can't be compared at all, or ""."""
+    clips, before = candidate.get("clips", 0), current.get("clips", 0)
+    failed, failed_before = candidate.get("failures", 0), current.get("failures", 0)
+    if failed or failed_before or clips != before or clips < MIN_EVAL_CLIPS:
+        return f"{clips} clips ({failed} failed) vs {before} ({failed_before} failed)"
+    files = [{c["file"] for c in run.get("per_clip", [])} for run in (candidate, current)]
+    if all(files) and files[0] != files[1]:
+        return "scored on different clips"
+    if candidate.get("texts") != current.get("texts"):
+        return "test texts were corrected between the two"
+    if not candidate.get("ref_words", 1) or not current.get("ref_words", 1):
+        return "the test clips have no words"
+    return ""
+
+
+def _much_slower(candidate: dict, current: dict) -> bool:
+    speed = candidate.get("rtf") or 0
+    return bool(speed) and speed < SLOW and speed * SLOWER < (current.get("rtf") or 0)
+
+
+def checking_decides(candidate: dict, current: dict) -> bool:
+    """Whether a candidate that failed `promotion_verdict` may still be the
+    better one: judged by texts nobody checked, a model that learned the truth
+    is marked wrong where the labeling model and the current one err alike."""
+    return bool(candidate.get("unchecked", 0) and not _no_comparison(candidate, current)
+                and not _much_slower(candidate, current)
+                and candidate["repetitions"] <= current["repetitions"])
+
+
 def promotion_verdict(candidate: dict, current: dict) -> tuple[bool, str]:
     """Is `candidate` at least as good as `current` on the same clips?
 
@@ -337,25 +367,15 @@ def promotion_verdict(candidate: dict, current: dict) -> tuple[bool, str]:
                   f"WER change {p['mean']:+.1%} (90% interval {p['lo']:+.1%} … {p['hi']:+.1%})")
         if p["lo"] < 0 < p["hi"]:
             table += "\n  (the interval spans zero: the WER difference may be luck)"
-    clips, before = candidate.get("clips", 0), current.get("clips", 0)
-    failed, failed_before = candidate.get("failures", 0), current.get("failures", 0)
-    if failed or failed_before or clips != before or clips < MIN_EVAL_CLIPS:
-        return False, table + (f"\n  not enough evidence: {clips} clips ({failed} failed) "
-                               f"vs {before} ({failed_before} failed)")
-    files = [{c["file"] for c in run.get("per_clip", [])} for run in (candidate, current)]
-    if all(files) and files[0] != files[1]:
-        return False, table + "\n  not enough evidence: scored on different clips"
-    if candidate.get("texts") != current.get("texts"):
-        return False, table + "\n  not enough evidence: test texts were corrected between the two"
-    if not candidate.get("ref_words", 1) or not current.get("ref_words", 1):
-        return False, table + "\n  not enough evidence: the test clips have no words"
-    if speed and speed < SLOW and speed * SLOWER < before_speed:
+    if why := _no_comparison(candidate, current):
+        return False, f"{table}\n  not enough evidence: {why}"
+    if _much_slower(candidate, current):
         return False, table + "\n  much slower: you would wait after every dictation"
     names = candidate["term_recall"] - current["term_recall"]
     ok = (names >= 0 and candidate["wer"] <= current["wer"] + (WER_SLACK if names > 0 else 0)
           and candidate["repetitions"] <= current["repetitions"])
     if ok and (open_ := candidate.get("unchecked", 0)):
-        table += (f"\n  no proof yet: {open_} of the {clips} test texts are only what the labeling model "
+        table += (f"\n  no proof yet: {open_} of the {candidate['clips']} test texts are only what the labeling model "
                   "heard, and the new model learned from it")
     return ok, table
 

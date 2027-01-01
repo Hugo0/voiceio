@@ -18,7 +18,7 @@ import json
 from pathlib import Path
 
 from voiceio.learn import metrics
-from voiceio.learn.store import Label, audio_name, load_labels, read_split
+from voiceio.learn.store import Label, audio_name, clips, load_labels, read_split
 
 
 def contains(seg_words: list[str], live_words: list[str], tolerance: float) -> bool:
@@ -53,8 +53,9 @@ def disputed(label: Label, raw: str) -> list[int]:
 
 def rows(dataset: Path) -> list[dict]:
     """The test recordings that still exist, with the newest text of each (the
-    user may have checked it since the dataset was built) and `checked`."""
-    labels, out = load_labels(), []
+    user may have checked it since the dataset was built) and `checked`. An
+    unchecked one that left the history is gone: no reviewer can show it."""
+    labels, listed, out = load_labels(), {c.audio for c in clips()}, []
     for row in read_split(dataset, "test"):
         if not Path(row["file_name"]).exists():     # deleted by retention since
             continue
@@ -67,6 +68,8 @@ def rows(dataset: Path) -> list[dict]:
             checked = not disputed(lab, row.get("raw", ""))
         else:
             checked = human
+        if not checked and audio_name(row) not in listed:
+            continue
         out.append(row | {"checked": checked})
     return out
 

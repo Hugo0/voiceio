@@ -216,10 +216,12 @@ def notify(title: str, body: str, *, urgent: bool = False) -> None:
     """Send a desktop notification without blocking the caller.
 
     ``urgent=True`` marks it critical so the desktop keeps it on screen until
-    dismissed — for actionable failures (a muted mic) that a 3s toast loses.
+    dismissed — for actionable failures (a muted mic) that a 3s toast loses. It
+    is also sent when the process ends right after this, as a scheduled learning
+    run does.
     """
     threading.Thread(
-        target=_send_notification, args=(title, body, urgent), daemon=True,
+        target=_send_notification, args=(title, body, urgent), daemon=not urgent,
     ).start()
 
 

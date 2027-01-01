@@ -410,7 +410,8 @@ class LearnConfig:
     # What a scheduled run trains (`voiceio learn maintain`'s flags override):
     # the Whisper size or Hugging Face checkpoint to fine-tune, e.g. "medium.en"
     # (while Parakeet dictates, it retrains that Parakeet model instead);
-    # the model that labels new clips (empty: large-v3-turbo); epochs per run;
+    # the model that labels new clips (empty: large-v3-turbo); epochs per run
+    # (at 4, Cohere takes what suits the amount of speech);
     # and how many new labeled clips it waits for before retraining (Cohere
     # learns only from texts you checked, and waits for at most 25 of those).
     base: str = "small"

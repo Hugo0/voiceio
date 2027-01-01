@@ -105,7 +105,8 @@ def register(sub: argparse._SubParsersAction) -> None:
 
     mt = lsub.add_parser("maintain", help="Label new clips; retrain and compare once enough piled up")
     mt.add_argument("--min-new", type=int, default=None,
-                    help="new labeled clips needed before retraining (default: [learn] min_new)")
+                    help="new labeled clips needed before retraining (default: [learn] min_new); "
+                         f"for Cohere, texts you checked, and {_CHECKED_ENOUGH} at most")
     mt.add_argument("--base", default=None, help="Whisper model to fine-tune (default: [learn] base). While Parakeet or Cohere "
                          "dictates, that one is retrained instead")
     mt.add_argument("--epochs", type=int, default=None, help="default: [learn] epochs")
@@ -293,17 +294,30 @@ def _new_checked() -> int:
     return len(store.checked_clips() - (store.dataset_clips(last) if last else set()))
 
 
-def _ask_to_check(have: int, need: int) -> None:
-    """Once: without checked texts nothing is ever learned, and a scheduled
-    run has no other way to say so."""
+def _enough_checked(have: int, need: int) -> bool:
+    """Whether to train on the checked texts now. If not, say what is missing:
+    in a notification once, as a scheduled run has no other way."""
+    import collections
+
     from voiceio import config, feedback
+    from voiceio.learn import evaluate, metrics
+    labels = store.load_labels()
+    kept = collections.Counter(store.split_of(c.audio) for c in store.clips()
+                               if c.audio in labels and metrics.words(labels[c.audio].text))
+    if kept["test"] < evaluate.MIN_EVAL_CLIPS:
+        # Trained now, the model could not be compared, and the texts would be used up.
+        print(f"{kept['test']} recordings to test a new model on; it waits for {evaluate.MIN_EVAL_CLIPS}")
+        return False
+    if have >= need:
+        return True
+    print(f"{have} of {need} texts checked; it learns only from those: voiceio learn review --web")
     asked = store.learn_dir() / "asked-to-check"
-    if asked.exists() or sum(store.split_of(a) == "train" for a in store.load_labels()) < need:
-        return
-    config.secure_write(asked, "")
-    feedback.notify("VoiceIO can learn your voice",
-                    f"Correct the text of {need - have} recordings, and it trains on them: "
-                    "voiceio learn review --web")
+    if kept["train"] >= need and not asked.exists():
+        feedback.notify("VoiceIO can learn your voice",
+                        f"Correct the text of {need - have} recordings, and it trains on them: "
+                        "voiceio learn review --web", urgent=True)
+        config.secure_write(asked, "")
+    return False
 
 
 def _train_accelerator() -> bool:
@@ -411,6 +425,8 @@ def cmd_status(args: argparse.Namespace) -> None:
         nxt = f"promote {promotable}"
     elif runs and ds and any(not row["checked"] for row in testset.rows(ds)):
         nxt = "review --test    (until then nobody can say whether a new model is better)"
+    elif waiting := _waiting_run(ds, active, runs):
+        nxt = f"promote {waiting}    (compares it with your current model first)"
     else:
         nxt = ("label" if teacher + human < len(clips) else
                "review --web" if checked and have < need else "maintain" if checked else
@@ -424,11 +440,24 @@ def cmd_report(args: argparse.Namespace) -> None:
     print(summary.to_json(data) if args.json else summary.format_text(data))
 
 
+def _waiting_run(ds: Path | None, active: str, runs: list[str]) -> str | None:
+    """The newest model of `ds` that was never compared on its present texts."""
+    from voiceio.core.decoders.catalog import runtime_of
+    from voiceio.learn import switching
+    for name in reversed(runs if ds else []):
+        spec = _run_spec(_models_dir() / name, strict=False)
+        if (name.startswith(f"{ds.name}-") and spec and not switching.same(spec, active)
+                and runtime_of(spec) == runtime_of(active)):
+            return name if _scored(spec, ds, complete=True) is None else None
+    return None
+
+
 def _print_scores(ds: Path, active: str, runs: list[str]) -> str | None:
     """Scores on `ds` for the active model and each fine-tune; returns the
     same-runtime run that beats the active model on everything, if any."""
     from voiceio.core.decoders.catalog import runtime_of
-    from voiceio.learn import evaluate
+    from voiceio.learn import evaluate, testset
+    texts = testset.texts_id(testset.rows(ds))      # scores against older ones prove nothing
     active_rt = runtime_of(active)
     current = _scored(active, ds)
     run_specs = [(run, _run_spec(_models_dir() / run, strict=False)) for run in runs]
@@ -446,8 +475,8 @@ def _print_scores(ds: Path, active: str, runs: list[str]) -> str | None:
             continue
         print(f"  {name:<34} WER {r['wer']:.1%}  vocab {r['term_recall']:.0%}  "
               f"loops {r['repetitions']}  [{r.get('gold', 0)}/{r['clips']} human-verified]")
-        if (current and not r.get("unchecked", 0) and r is not current and spec and runtime_of(spec) == active_rt
-                and evaluate.promotion_verdict(r, current)[0]):
+        if (current and r is not current and spec and runtime_of(spec) == active_rt
+                and not r.get("unchecked", 0) and r.get("texts") == texts and evaluate.promotion_verdict(r, current)[0]):
             if best is None or r["wer"] < best[1]["wer"]:
                 best = (name, r)
     return best[0] if best else None
@@ -500,6 +529,7 @@ def cmd_review(args: argparse.Namespace) -> None:
         from voiceio.learn import web_review
         web_review.serve(
             test_only=args.test,
+            for_training=learns_from_checked(),
             limit=args.limit,
             port=getattr(args, "port", 0),
             open_browser=not getattr(args, "no_open", False),
@@ -512,7 +542,8 @@ def cmd_review(args: argparse.Namespace) -> None:
     if args.test:
         items = review.queue_all([c for c in clips if store.split_of(c.audio) == "test"], labels)
     else:
-        items = review.queue(clips, labels, _vocabulary())
+        pick = review.queue_training if learns_from_checked() else review.queue
+        items = pick(clips, labels, _vocabulary())
     if args.limit:
         items = items[:args.limit]
     if not items:
@@ -524,7 +555,7 @@ def cmd_review(args: argparse.Namespace) -> None:
     except Exception:  # noqa: BLE001 — review works without audio
         player = None
     print(f"{len(items)} segments to review. Enter = keep, type a correction, "
-          "'p' = replay, 'q' = stop.\n")
+          f"{review.NOTHING_SAID!r} = nothing was said, 'p' = replay, 'q' = stop.\n")
     audio_cache: dict[str, object] = {}
 
     def ask(it: review.Item) -> str | None:
@@ -1025,8 +1056,15 @@ def _learn(args: argparse.Namespace, learn_cfg) -> str | None:
         print(f"labeled; {blocker}")
         return None
     ds = _pending_dataset()
-    if ds is not None and _finished_run(ds, base) is None and not _exported(ds) \
-            and store.missing_audio(ds):
+    started = ds is not None and _finished_run(ds, base) is None
+    if started and store.reviewed_only(ds) != checked:
+        # Left by an older voiceio, or you dictate with another kind of model now.
+        print(f"not finishing {ds.name}: {base} learns from other texts")
+        _set_pending(None)
+        ds, started = None, False
+    if started and not _exported(ds) and store.missing_audio(ds):
+        if checked and not _enough_checked(len(store.checked_clips()), need):
+            return None
         print(f"some recordings of {ds.name} were deleted since: building it again without them")
         ds = store.build_dataset(reviewed_only=checked)
         _set_pending(ds)
@@ -1034,9 +1072,7 @@ def _learn(args: argparse.Namespace, learn_cfg) -> str | None:
         print(f"carrying on with {ds.name}, which a stopped run had not finished")
     elif checked:
         new = _new_checked()
-        if new < need:
-            print(f"{new} of {need} texts checked; it learns only from those: voiceio learn review --web")
-            _ask_to_check(new, need)
+        if not _enough_checked(new, need):
             return None
         ds = store.build_dataset(reviewed_only=True)
         _set_pending(ds)
@@ -1076,6 +1112,8 @@ def _learn(args: argparse.Namespace, learn_cfg) -> str | None:
         return None
     try:
         candidate = _scored(model, ds, complete=True) or evaluate.as_dict(_run_eval(model, ds))
+        if current.get("texts", "") != candidate.get("texts", ""):     # you corrected some meanwhile
+            current = evaluate.as_dict(_run_eval(None, ds))
     except CannotLoad as e:
         _set_aside(run, ds, e)
     with quiet.hold(), switching.locked("switch", wait=30):     # must not be torn
@@ -1121,13 +1159,14 @@ def _decide(args: argparse.Namespace, run: Path, ds: Path, candidate: dict,
     ok, table = evaluate.promotion_verdict(candidate, current)
     print(f"\n{before} → {run.name} on {ds.name}:\n{table}")
     unchecked = candidate.get("unchecked", 0)
-    print("not better on everything — keeping the current model" if not ok else
+    open_ = bool(unchecked) and (ok or store.reviewed_only(ds) and evaluate.checking_decides(candidate, current))
+    print("not better on everything — keeping the current model" if not ok and not open_ else
           f"it may be better: check {unchecked} test texts to find out — {_CHECK}, then "
-          f"`voiceio learn promote {run.name}`" if unchecked else
+          f"`voiceio learn promote {run.name}`" if open_ else
           f"better or equal on everything — `voiceio learn promote {run.name}`")
-    if not ok:
+    if not ok and not open_:
         return None
-    if unchecked:
+    if open_:
         feedback.notify("VoiceIO: a new model is ready to be tested",
                         f"Is it better? Listen to {unchecked} short recordings and correct their text: "
                         f"voiceio learn review --test --web. Then: voiceio learn promote {run.name}", urgent=True)
@@ -1365,7 +1404,10 @@ def _score_both(model_spec: str) -> None:
                          f"Check them with {_CHECK}, or promote anyway with --force.")
     for model in (_cfg().model.name, model_spec):
         if _scored(model, ds, complete=True) is None:
-            _run_eval(model, ds)
+            try:
+                _run_eval(model, ds)
+            except CannotLoad as e:
+                raise SystemExit(f"{model} does not load, so the two can't be compared: {e}") from None
 
 
 def _check_beats_current(model_spec: str) -> None:

@@ -24,7 +24,7 @@ voiceio learn tts                         # export clean clips for personal TTS 
 
 ## What it learns from
 
-- **Cohere** learns only from texts you corrected or confirmed. `voiceio learn maintain` starts once 25 recordings are checked (`[learn] min_new`, if that is lower), and again with every 25 more. The labeling model makes more mistakes than Cohere itself, so its texts are a draft for you to correct, not something to learn from.
+- **Cohere** learns only from texts you corrected or confirmed. `voiceio learn maintain` starts once 25 recordings are checked (`[learn] min_new`, if that is lower), and again with every 25 more. The labeling model makes more mistakes than Cohere itself, so its texts are a draft for you to correct, not something to learn from. About one recording in ten is kept for the test and never trained on; it waits until there are five of those, too.
 - **Whisper and Parakeet** learn from the labeling model's texts and your corrections, once `[learn] min_new` (50) recordings are new.
 
 ## Scheduling & safety

@@ -380,13 +380,15 @@ def latest_dataset() -> Path | None:
     return next(reversed(_datasets()), None)
 
 
+def reviewed_only(dataset: Path) -> bool:
+    """Whether it was built to train on checked texts alone."""
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        return bool(json.loads((dataset / "manifest.json").read_text()).get("reviewed_only"))
+    return False
+
+
 def latest_checked_dataset() -> Path | None:
-    """The newest one built with `reviewed_only`."""
-    for ds in reversed(_datasets()):
-        with contextlib.suppress(OSError, ValueError, AttributeError):
-            if json.loads((ds / "manifest.json").read_text()).get("reviewed_only"):
-                return ds
-    return None
+    return next((ds for ds in reversed(_datasets()) if reviewed_only(ds)), None)
 
 
 def read_split(dataset: Path, split: str) -> list[dict]:

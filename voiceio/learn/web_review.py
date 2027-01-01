@@ -516,6 +516,7 @@ class ReviewSession:
         terms: list[str] | None = None,
         corrections: dict[str, str] | None = None,
         test_only: bool = False,
+        for_training: bool = False,
         limit: int | None = None,
     ):
         self._lock = threading.Lock()
@@ -541,6 +542,7 @@ class ReviewSession:
         self.corrections = dict(corrections)
         self.term_index = _TermIndex(self.terms, self.corrections)
         self.test_only = test_only
+        self.for_training = for_training
         self.limit = limit
         self.session_saved = 0
         self._summary_cache: dict[str, dict[str, Any]] = {}
@@ -551,7 +553,8 @@ class ReviewSession:
 
     def _rebuild_index(self) -> None:
         """Compute queue ranks and per-clip summaries."""
-        q_default = review.queue(self.clip_list, self.labels, self.terms)
+        pick = review.queue_training if self.for_training else review.queue
+        q_default = pick(self.clip_list, self.labels, self.terms)
         q_test = review.queue_all(
             [c for c in self.clip_list if store.split_of(c.audio) == "test"],
             self.labels,
@@ -727,13 +730,14 @@ class ReviewSession:
                 raise ValueError("segment count does not match the label")
 
             # Only the text changes; the timing stays the label's own. An empty
-            # box keeps that segment's text, as in the terminal reviewer.
+            # box keeps that segment's text, as in the terminal reviewer, and "-"
+            # says that nothing was said.
             segs: list[Segment] = []
             for raw_seg, old in zip(segments_payload, prev.segments):
                 if not isinstance(raw_seg, dict):
                     raise ValueError("each segment must be an object")
-                text = str(raw_seg.get("text") or "").strip()
-                segs.append(Segment(old.start, old.end, text or old.text))
+                segs.append(Segment(old.start, old.end,
+                                    review.corrected(old.text, str(raw_seg.get("text") or ""))))
 
             lab = store.add_label(audio, segs, "human", language=prev.language)
             self.labels[audio] = lab
@@ -1041,6 +1045,7 @@ def create_server(
 def serve(
     *,
     test_only: bool = False,
+    for_training: bool = False,
     limit: int | None = None,
     port: int = 0,
     open_browser: bool = True,
@@ -1049,7 +1054,7 @@ def serve(
 
     Returns the number of clips saved during this session.
     """
-    session = ReviewSession(test_only=test_only, limit=limit)
+    session = ReviewSession(test_only=test_only, for_training=for_training, limit=limit)
     st = session.stats()
     if st["labeled"] == 0:
         print("Nothing to review — run `voiceio learn label` first.")

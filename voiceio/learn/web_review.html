@@ -1863,6 +1863,7 @@ canvas#waveform {
       ta.className = "seg-textarea";
       ta.dataset.seg = String(idx);
       ta.rows = multi ? 2 : 3;
+      ta.placeholder = "Left empty, the text stays as it was. Type - if nothing was said.";
       ta.value = state.segTexts[idx] ?? seg.text;
       ta.addEventListener("input", () => {
         state.segTexts[idx] = ta.value;

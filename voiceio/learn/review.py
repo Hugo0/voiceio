@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from voiceio.learn import metrics, testset
-from voiceio.learn.store import Clip, Label, Segment
+from voiceio.learn.store import Clip, Label, Segment, split_of
 
 # Below this the live decoder and teacher agree well enough to skip.
 _DISAGREE_WER = 0.15
@@ -44,6 +44,27 @@ def queue(clips: list[Clip], labels: dict[str, Label], terms: list[str]) -> list
             elif live and not testset.contains(sw, live, _DISAGREE_WER):  # imports have no live decode
                 disagree.append(Item(clip, lab, i, "teacher and live decode disagree"))
     return vocab + disagree
+
+
+def queue_training(clips: list[Clip], labels: dict[str, Label], terms: list[str]) -> list[Item]:
+    """What to check for a model that learns only from checked texts: training
+    recordings alone, those of `queue` first, then every other one."""
+    clips = [c for c in clips if split_of(c.audio) == "train"]
+    items = queue(clips, labels, terms)
+    queued = {it.clip.audio for it in items}
+    return items + [Item(c, lab, i, "not checked yet") for c in clips
+                    if c.audio not in queued and (lab := labels.get(c.audio)) and not lab.reviewed
+                    for i in range(len(lab.segments))]
+
+
+NOTHING_SAID = "-"
+
+
+def corrected(old: str, answer: str) -> str:
+    """The text of a segment after the user's answer: nothing typed keeps it,
+    and an answer without any word ("-") means that nothing was said."""
+    answer = answer.strip()
+    return old if not answer else answer if metrics.words(answer) else ""
 
 
 def live_span(segment_text: str, live: str) -> str | None:
@@ -107,8 +128,8 @@ def run(items: list[Item], *, ask: Callable[[Item], str | None],
             answer = ask(it)
             if answer is None:
                 return saved
-            if answer.strip():
-                segs[it.index] = Segment(segs[it.index].start, segs[it.index].end, answer.strip())
+            old = segs[it.index]
+            segs[it.index] = Segment(old.start, old.end, corrected(old.text, answer))
         save(its[0].clip, segs)
         saved += 1
     return saved
