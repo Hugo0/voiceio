@@ -561,6 +561,10 @@ def test_setup_does_not_offer_learning_that_cannot_retrain(monkeypatch, capsys):
         monkeypatch.setattr(learn, "_missing_train_deps", lambda b, m=missing: (m, "how"))
         steps._offer_nightly_learning(state)
         assert len(asked) == offered
+    asked.clear()       # Cohere: corrections first, and little to gain
+    monkeypatch.setattr(learn, "_retrain_base", lambda c: "cohere-transcribe-2.0-nano")
+    steps._offer_nightly_learning(state)
+    assert not asked
 
 
 @pytest.mark.parametrize("kind,said", [

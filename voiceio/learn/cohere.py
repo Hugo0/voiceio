@@ -89,8 +89,8 @@ class CohereTrainConfig:
     seed: int = 0
 
 
-# Learning from few recordings. On 12 public speakers, 25 and 50 clips with a
-# correct text helped with this recipe; 32 clips per update (4 x 8) would be one
+# Learning from few recordings. On 12 public speakers this recipe brought the
+# model closer to the texts with 25 and 50 clips; 32 clips per update (4 x 8) would be one
 # update per epoch.
 FEW_CLIPS = 100
 FEW_EPOCHS = 8

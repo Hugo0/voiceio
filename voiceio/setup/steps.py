@@ -887,10 +887,12 @@ def _offer_nightly_learning(state: SetupState) -> None:
     from voiceio.cli.learn import learns_from_checked, retrain_blocker
     if retrain_blocker():   # it could only transcribe them: not worth a question here
         return
+    if learns_from_checked():
+        # It needs texts corrected by hand first, and on public voices 25 to 50
+        # of them taught Cohere another way of writing, not better hearing.
+        return
     print(f"  {DIM}Every week, only while you're away: transcribe new recordings with a bigger model,")
-    print("  retrain once you've corrected the text of 25, and tell you if the result is better."
-          if learns_from_checked() else
-          "  retrain once enough are new, and tell you if the result is better.", end=f"{RESET}\n")
+    print(f"  retrain once enough are new, and tell you if the result is better.{RESET}")
     if not _ask_yn("Learn from them every week?", default=True):
         return
     if service.install_learn_timer():

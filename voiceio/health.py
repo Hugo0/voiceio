@@ -687,9 +687,14 @@ def _accuracy_tips(accuracy: dict[str, str]) -> list[str]:
         tips.append("Add names/jargon to ~/.config/voiceio/vocabulary.txt")
     if accuracy.get("Recordings", "").startswith("off"):
         tips.append("voiceio config set data.retain_audio true  — keep recordings so voiceio can learn your voice")
-    elif accuracy.get("Scheduled learning") == "off":
+    elif accuracy.get("Scheduled learning") == "off" and not _learns_from_checked():
         tips.append("voiceio learn schedule on  — retrain on your voice every week")
     return tips
+
+
+def _learns_from_checked() -> bool:
+    from voiceio.cli.learn import learns_from_checked
+    return learns_from_checked()    # little to gain, and only after work by hand: no tip
 
 
 def _macos_app_lines(st: LauncherStatus) -> list[str]:

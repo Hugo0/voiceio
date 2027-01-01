@@ -268,14 +268,16 @@ def _retrain_base(learn_cfg) -> str | None:
     return training_base(active)
 
 
-# Checked texts a Cohere model learns from: 25 helped 9 of 12 public speakers.
+# Checked texts a Cohere model learns from: with 25 it wrote more like the texts
+# it was given for 9 of 12 public speakers.
 _CHECKED_ENOUGH = 25
 
 
 def _checked_only(base: str | None) -> bool:
     """Whether scheduled training of `base` learns only from texts the user
     checked. Cohere's own errors are fewer than the labeling model's: taught its
-    texts, the model got worse for 9 of 12 public speakers."""
+    texts, the model got worse for 9 of 12 public speakers. Taught correct ones,
+    it came to write like them (false starts and all) and heard no better."""
     from voiceio.learn import cohere
     return base is not None and cohere.is_cohere_base(base)
 
@@ -313,8 +315,8 @@ def _enough_checked(have: int, need: int) -> bool:
     print(f"{have} of {need} texts checked; it learns only from those: voiceio learn review --web")
     asked = store.learn_dir() / "asked-to-check"
     if kept["train"] >= need and not asked.exists():
-        feedback.notify("VoiceIO can learn your voice",
-                        f"Correct the text of {need - have} recordings, and it trains on them: "
+        feedback.notify("VoiceIO: weekly learning needs your corrections",
+                        f"It trains on texts you corrected, {need - have} more to go: "
                         "voiceio learn review --web", urgent=True)
         config.secure_write(asked, "")
     return False
