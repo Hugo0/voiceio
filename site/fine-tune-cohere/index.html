@@ -102,7 +102,7 @@
     </tbody>
   </table></div>
   <p>Training moved the model toward the texts it was given: fewer words left out. The untrained model does that better when simply asked to, and the trained ones took slightly more words for others. So train it to write the way you do. For names and jargon, start with <code>voiceio vocab add</code> and <code>voiceio corrections add</code>.</p>
-  <p>Training on texts another model wrote did worse: with 120 recordings labeled by Whisper large-v3-turbo, the result was worse for 9 of 12 speakers. That is why voiceio trains Cohere only on texts you corrected, and calls a new model better only once the test texts are checked. Not tested here: many hours of speech on a GPU, and names.</p>
+  <p>Training on texts another model wrote did worse: with 120 recordings labeled by Whisper large-v3-turbo, the result was worse for 9 of 12 speakers. That is why voiceio trains Cohere only on texts you corrected, and calls a new model better only once the test texts are checked. Whisper small gained a little that way (21.9% to 20.6% wrong), but any of the other models above is a bigger step. Not tested here: many hours of speech on a GPU, and names.</p>
   <h3>A correction</h3>
   <p>Until January 2027 this page said that training cut the errors on the author's own dictation from 5.90% to 4.62%. The texts of those 84 recordings had been written by Whisper large-v3-turbo, 17 of them then revised by a language model without listening, and no person had checked them. The numbers show how closely each model agrees with Whisper, not how well it hears, so we took them down. They are still <a href="/fine-tune-cohere/own-dictation.csv">here</a>.</p>
 </section>

@@ -528,43 +528,21 @@ def test_retention_is_written_only_when_asked(cfg_paths):
     assert config.load(cfg_paths).data.retain_audio is True
 
 
-def test_setup_offers_nightly_learning_once(monkeypatch):
-    from voiceio import service
+def test_setup_asks_about_recordings_but_does_not_offer_training(monkeypatch):
+    """On public voices, weekly training did not make a model hear better."""
+    from voiceio import service, telemetry
     from voiceio.setup import steps
-    installed = []
-    monkeypatch.setattr(service, "has_systemd", lambda: True)
-    monkeypatch.setattr(service, "learn_timer_enabled", lambda: bool(installed))
-    monkeypatch.setattr(service, "install_learn_timer", lambda: installed.append(1) or True)
     asked = []
     monkeypatch.setattr(steps, "_ask_yn", lambda q, default=True: asked.append(q) or True)
-    monkeypatch.setattr("voiceio.cli.learn.retrain_blocker", lambda: "")
+    monkeypatch.setattr(service, "install_learn_timer", lambda: pytest.fail("switched on"))
+    monkeypatch.setattr(telemetry, "offer", lambda: None)
+    for name in ("_write_config", "_setup_desktop_shortcut", "_install_autostart"):
+        monkeypatch.setattr(steps, name, lambda *a, **kw: None)
+    monkeypatch.setattr(steps, "_verify_hotkey", lambda state: True)
+    monkeypatch.setattr(steps.SetupState, "config_kwargs", lambda self: {})
     state = steps.SetupState(checks={"is_linux": True})
-    steps._offer_nightly_learning(state)
-    steps._offer_nightly_learning(state)      # already on: not asked again
-    assert installed == [1] and len(asked) == 1
-
-
-def test_setup_does_not_offer_learning_that_cannot_retrain(monkeypatch, capsys):
-    """Parakeet, the default, needs a GPU to fine-tune."""
-    from voiceio import service
-    from voiceio.cli import learn
-    from voiceio.setup import steps
-    monkeypatch.setattr(service, "has_systemd", lambda: True)
-    monkeypatch.setattr(service, "learn_timer_enabled", lambda: False)
-    asked = []
-    monkeypatch.setattr(steps, "_ask_yn", lambda q, default=True: asked.append(q))
-    monkeypatch.setattr(learn, "_retrain_base", lambda c: "parakeet-tdt-0.6b-v2")
-    state = steps.SetupState(checks={"is_linux": True})
-    for gpu, missing, offered in ((False, [], 0), (True, ["nemo"], 0), (True, [], 1)):
-        asked.clear()
-        monkeypatch.setattr(learn, "_train_accelerator", lambda gpu=gpu: gpu)
-        monkeypatch.setattr(learn, "_missing_train_deps", lambda b, m=missing: (m, "how"))
-        steps._offer_nightly_learning(state)
-        assert len(asked) == offered
-    asked.clear()       # Cohere: corrections first, and little to gain
-    monkeypatch.setattr(learn, "_retrain_base", lambda c: "cohere-transcribe-2.0-nano")
-    steps._offer_nightly_learning(state)
-    assert not asked
+    steps._step_finalize(state)
+    assert asked == ["Keep recordings of your dictations?"] and state.retain_audio is True
 
 
 @pytest.mark.parametrize("kind,said", [

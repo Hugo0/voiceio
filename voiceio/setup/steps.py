@@ -860,15 +860,15 @@ def _step_advanced(state: SetupState) -> None:
 
 def _step_finalize(state: SetupState) -> None:
     _print_step(6, _TOTAL_STEPS, "Finalize")
-    print(f"  {DIM}voiceio can learn your voice: keep a recording of each dictation on this")
-    print(f"  machine (never uploaded) and fine-tune on them with `voiceio learn`.{RESET}")
-    state.retain_audio = _ask_yn("Keep recordings so voiceio can learn your voice?",
+    print(f"  {DIM}With a recording of each dictation, kept on this machine and never uploaded, you")
+    print(f"  can test which model hears you best, and train one yourself (`voiceio learn`).{RESET}")
+    # Weekly training is not offered: on public voices it did not make a model
+    # hear better (docs/learning.md, "What it learns from").
+    state.retain_audio = _ask_yn("Keep recordings of your dictations?",
                                  default=state.cur.data.retain_audio if state.cur else True)
     _write_config(**state.config_kwargs())
     from voiceio import telemetry
     telemetry.offer()
-    if state.retain_audio:
-        _offer_nightly_learning(state)
     _setup_desktop_shortcut(state)
     _install_autostart(state)
     answered = _verify_hotkey(state)
@@ -877,28 +877,6 @@ def _step_finalize(state: SetupState) -> None:
     elif not answered:
         state.problems.append(f"The shortcut {state.hotkey} didn't answer.")
     # The service starts in run_wizard, after the selftest.
-
-
-def _offer_nightly_learning(state: SetupState) -> None:
-    """The recordings are only worth keeping if something learns from them."""
-    from voiceio import service
-    if not state.checks["is_linux"] or not service.has_systemd() or service.learn_timer_enabled():
-        return
-    from voiceio.cli.learn import learns_from_checked, retrain_blocker
-    if retrain_blocker():   # it could only transcribe them: not worth a question here
-        return
-    if learns_from_checked():
-        # It needs texts corrected by hand first, and on public voices 25 to 50
-        # of them taught Cohere another way of writing, not better hearing.
-        return
-    print(f"  {DIM}Every week, only while you're away: transcribe new recordings with a bigger model,")
-    print(f"  retrain once enough are new, and tell you if the result is better.{RESET}")
-    if not _ask_yn("Learn from them every week?", default=True):
-        return
-    if service.install_learn_timer():
-        print(f"  {GREEN}✓{RESET} {DIM}Weekly learning on (voiceio learn schedule off to stop){RESET}")
-    else:
-        print(f"  {YELLOW}⚠{RESET}  {DIM}Could not enable it; try: voiceio learn schedule on{RESET}")
 
 
 def _setup_desktop_shortcut(state: SetupState) -> None:

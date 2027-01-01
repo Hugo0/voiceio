@@ -25,7 +25,9 @@ voiceio learn tts                         # export clean clips for personal TTS 
 ## What it learns from
 
 - **Cohere** learns only from texts you corrected or confirmed. `voiceio learn maintain` starts once 25 recordings are checked (`[learn] min_new`, if that is lower), and again with every 25 more. The labeling model makes more mistakes than Cohere itself, so its texts are a draft for you to correct, not something to learn from. What to expect: it comes to write the way you correct it. On 12 public speakers, 25 to 50 corrected recordings did not make it hear better. For names and jargon, use the word list and corrections above. About one recording in ten is kept for the test and never trained on; it waits until there are five of those, too.
-- **Whisper and Parakeet** learn from the labeling model's texts and your corrections, once `[learn] min_new` (50) recordings are new.
+- **Whisper and Parakeet** learn from the labeling model's texts and your corrections, once `[learn] min_new` (50) recordings are new. What to expect with Whisper small: on the same 12 speakers, 120 recordings took it from 21.9 % to 20.6 % of the words wrong. It left fewer words out, and mistook slightly more for others. A better model gains far more: large-v3-turbo itself got 18.6 % wrong there, Parakeet 13 to 15 % ([scripts/bench/edacc.py](../scripts/bench/edacc.py)). Parakeet's training is not tested this way yet.
+
+So setup doesn't offer weekly training. It is there if you want it: `voiceio learn schedule on`.
 
 ## Scheduling & safety
 

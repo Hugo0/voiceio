@@ -183,7 +183,7 @@ def test_learning_status_and_tips(monkeypatch):
     st = _learning_status(cfg)
     assert st["Voice model"] == "fine-tuned on you (v0001-small-x)"
     assert st["Recordings"].startswith("on (") and st["Scheduled learning"] == "off"
-    assert any("learn schedule on" in t for t in _accuracy_tips(st))
+    assert not any("learn schedule" in t for t in _accuracy_tips(st))
 
     cfg.model.name = "cohere-transcribe-2.0-nano"
     st = _learning_status(cfg)

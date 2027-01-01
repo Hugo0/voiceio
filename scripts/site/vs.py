@@ -295,7 +295,7 @@ C["nerd-dictation"] = dict(
 C["talon"] = dict(
     name="Talon", url="https://talonvoice.com",
     title="voiceio vs Talon: voice control vs dictation on Linux",
-    desc="Talon vs voiceio: hands-free computer control (macOS, Windows, Linux X11) vs local dictation for Linux that learns your voice. Checked {checked}.",
+    desc="Talon vs voiceio: hands-free computer control (macOS, Windows, Linux X11) vs local dictation for Linux that learns your words. Checked {checked}.",
     lede="Talon is a hands-free input system: you drive the whole computer by voice, with eye tracking and noise input, and many people use it to code without a keyboard. It runs on macOS, Windows and Linux under X11, is free to use with a paid Patreon tier, and is closed source. voiceio does one narrower job: dictation into any app on Linux (Wayland as well as X11) and macOS, with a model that fine-tunes on your voice. If you need to control your computer by voice, Talon is the tool; if you want to write by voice on a modern Linux desktop, voiceio is.",
     chips=["Talon: voice control", "voiceio: dictation", "Talon: X11 only"],
     them_if=[

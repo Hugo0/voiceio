@@ -8,7 +8,7 @@
 
 ### Talk. It types. It learns you.
 
-**Voice dictation for Linux and macOS that types into any app, runs on your own computer, and learns your voice.**
+**Voice dictation for Linux and macOS that types into any app, runs on your own computer, and learns your words.**
 
 ```bash
 curl -fsSL https://voiceio.dev/install.sh | sh
