@@ -2,22 +2,42 @@
 never back to a level that clipped."""
 from __future__ import annotations
 
+import pytest
+
 from voiceio import mic_gain
 from voiceio.mic_gain import MicGain
 
 
 class FakeSource:
-    def __init__(self, volume):
-        self.volume = volume
+    """Several microphones, one of them the default."""
+
+    def __init__(self, volume, name="laptop"):
+        self.name = name
+        self.volumes = {name: volume}
         self.sets = []
 
-    def get(self):
-        return self.volume
+    @property
+    def volume(self):
+        return self.volumes[self.name]
 
-    def set(self, v):
-        self.sets.append(v)
-        self.volume = v
+    @volume.setter
+    def volume(self, v):
+        self.volumes[self.name] = v
+
+    def default(self):
+        return self.name, self.name
+
+    def get(self, source):
+        return self.volumes[source]
+
+    def set(self, source, v):
+        self.sets.append((source, v))
+        self.volumes[source] = v
         return True
+
+    def plug_in(self, name, volume):
+        self.volumes[name] = volume
+        self.name = name
 
 
 def _gain(volume=0.5):
@@ -81,18 +101,16 @@ def test_off_without_volume_tools(monkeypatch):
 
 def test_failures_never_raise():
     g = _gain(0.5)
-    g._source.get = lambda: (_ for _ in ()).throw(RuntimeError("boom"))
+    g._source.get = lambda source: (_ for _ in ()).throw(RuntimeError("boom"))
     assert g.after_recording(1.0, 0.02, 10) is None
 
 
 def test_before_recording_restores_when_external_app_raises_above_clip_ceiling():
     g = _gain(0.8)
-    assert not g.has_ceiling
     assert g.before_recording() is None
 
     # First recording clips at 0.8 -> lowered to 0.64, remembered as ceiling & last_good.
     g.after_recording(peak=1.0, clip_ratio=0.02, secs=5)
-    assert g.has_ceiling
     assert g._source.volume == 0.64
 
     # Still below ceiling: untouched.
@@ -106,6 +124,85 @@ def test_before_recording_restores_when_external_app_raises_above_clip_ceiling()
     assert change is not None
     assert change.reason == "restored" and change.old == 1.0 and change.new == 0.64
     assert g._source.volume == 0.64
+
+
+def test_another_microphone_starts_fresh_and_the_first_keeps_what_it_learned():
+    g = _gain(0.14)
+    g.before_recording()
+    g.after_recording(1.0, 0.02, 10)                 # the laptop's clips at 14 %
+    assert g._source.volume == 0.11
+
+    g._source.plug_in("usb", 1.0)
+    assert g.before_recording() is None
+    for _ in range(3):
+        g.after_recording(0.5, 0.0, 10)
+        assert g.before_recording() is None
+    assert g._source.volumes == {"laptop": 0.11, "usb": 1.0}
+
+    g._source.name = "laptop"
+    g._source.volume = 1.0                           # a browser raised it
+    change = g.before_recording()
+    assert change.reason == "restored" and g._source.volume == 0.11
+    assert g._source.volumes["usb"] == 1.0
+
+
+def test_quiet_recordings_on_two_microphones_are_not_added_up():
+    g = _gain(0.3)
+    g.after_recording(0.05, 0.0, 10)
+    g.after_recording(0.05, 0.0, 10)
+    g._source.plug_in("usb", 0.3)
+    assert g.after_recording(0.05, 0.0, 10) is None
+    assert g._source.sets == []
+
+
+def test_a_microphone_switched_while_recording_is_not_judged():
+    g = _gain(0.5)
+    g.before_recording()
+    g._source.plug_in("usb", 0.5)
+    assert g.after_recording(1.0, 0.02, 10) is None
+    assert g._source.sets == []
+
+
+def test_a_microphone_without_a_name_is_lowered_but_not_remembered():
+    g = _gain(0.5)
+    g._source.default = lambda: ("laptop", None)
+    assert g.after_recording(1.0, 0.02, 10).new == 0.4
+    g._source.volume = 1.0
+    assert g.before_recording() is None
+
+
+WPCTL_INSPECT = """id 53, type PipeWire:Interface:Node
+    alsa.card = "1"
+  * device.id = "47"
+  * node.description = "Wireless Microphone RX"
+  * node.name = "alsa_input.usb-DJI.analog-stereo"
+    node.nick = "RX"
+"""
+
+
+@pytest.mark.parametrize("tool, answers, asked, name", [
+    ("wpctl", {"inspect": WPCTL_INSPECT, "get-volume": "Volume: 0.50\n"},
+     ["set-volume", "53", "0.40"], "alsa_input.usb-DJI.analog-stereo"),
+    ("pactl", {"get-default-source": "alsa_input.usb-DJI\n",
+               "get-source-volume": "Volume: front-left: 32768 /  50% / -18.06 dB\n"},
+     ["set-source-volume", "alsa_input.usb-DJI", "40%"], "alsa_input.usb-DJI"),
+])
+def test_the_tools_change_the_microphone_that_was_looked_at(monkeypatch, tool, answers, asked, name):
+    import subprocess
+
+    from voiceio import quiet_audio
+
+    monkeypatch.setattr(quiet_audio, "_which", lambda t: t if t == tool else None)
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout=answers.get(argv[1], ""), stderr="")
+
+    g = MicGain(run=run)
+    assert g._source.default()[1] == name
+    assert g.after_recording(1.0, 0.02, 10).new == 0.4
+    assert calls[-1] == [tool, *asked]
 
 
 def test_current_volume_and_doctor_mic_level_finding(monkeypatch, tmp_path):

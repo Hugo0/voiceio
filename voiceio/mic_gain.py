@@ -10,8 +10,9 @@ After each recording:
       → raise it by a fifth, staying under the level that clipped
 
 Only the default PipeWire/Pulse source is touched (wpctl, else pactl), and
-never below 10% or above 100%. A device chosen in [audio] device is the
-user's to set.
+never below 10% or above 100%. What was learned belongs to the microphone it
+was learned on: another one that becomes the default starts fresh. A device
+chosen in [audio] device is the user's to set.
 """
 from __future__ import annotations
 
@@ -51,24 +52,36 @@ class _WpctlSource:
     def __init__(self, call: _Caller):
         self._call = call
 
-    def get(self) -> float | None:
-        m = re.match(r"Volume: ([\d.]+)", self._call("wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@") or "")
+    def default(self) -> tuple[str, str | None]:
+        """(what to address it by, its name) of the default microphone now.
+        The name is None when the tool doesn't tell."""
+        out = self._call("wpctl", "inspect", "@DEFAULT_AUDIO_SOURCE@") or ""
+        number = re.match(r"id (\d+),", out)
+        name = re.search(r'\bnode\.name = "([^"]+)"', out)
+        return (number[1] if number else "@DEFAULT_AUDIO_SOURCE@", name[1] if name else None)
+
+    def get(self, source: str) -> float | None:
+        m = re.match(r"Volume: ([\d.]+)", self._call("wpctl", "get-volume", source) or "")
         return float(m[1]) if m else None
 
-    def set(self, volume: float) -> bool:
-        return self._call("wpctl", "set-volume", "@DEFAULT_AUDIO_SOURCE@", f"{volume:.2f}") is not None
+    def set(self, source: str, volume: float) -> bool:
+        return self._call("wpctl", "set-volume", source, f"{volume:.2f}") is not None
 
 
 class _PactlSource:
     def __init__(self, call: _Caller):
         self._call = call
 
-    def get(self) -> float | None:
-        m = re.search(r"(\d+)%", self._call("pactl", "get-source-volume", "@DEFAULT_SOURCE@") or "")
+    def default(self) -> tuple[str, str | None]:
+        name = (self._call("pactl", "get-default-source") or "").strip() or None
+        return name or "@DEFAULT_SOURCE@", name
+
+    def get(self, source: str) -> float | None:
+        m = re.search(r"(\d+)%", self._call("pactl", "get-source-volume", source) or "")
         return int(m[1]) / 100 if m else None
 
-    def set(self, volume: float) -> bool:
-        return self._call("pactl", "set-source-volume", "@DEFAULT_SOURCE@",
+    def set(self, source: str, volume: float) -> bool:
+        return self._call("pactl", "set-source-volume", source,
                           f"{round(volume * 100)}%") is not None
 
 
@@ -77,6 +90,14 @@ class Change:
     old: float
     new: float
     reason: str   # "clipping" | "quiet" | "restored"
+
+
+@dataclass
+class _Learned:
+    """What the recordings taught about one microphone."""
+    clipped_at: float | None = None   # lowest level known to clip
+    last_good: float | None = None    # last non-clipping target level
+    quiet: int = 0                    # very quiet recordings in a row
 
 
 def _default_source(run=None):
@@ -95,7 +116,7 @@ def current_volume(run=None) -> float | None:
     if src is None:
         return None
     try:
-        return src.get()
+        return src.get(src.default()[0])
     except Exception:  # noqa: BLE001
         return None
 
@@ -141,29 +162,32 @@ def latest_recording_level(recordings_dir: Path | None = None) -> tuple[float, f
 class MicGain:
     def __init__(self, enabled: bool = True, device: str = "default", run=None):
         self._source = _default_source(run) if (enabled and device in ("", "default")) else None
-        self._clipped_at: float | None = None   # lowest level known to clip
-        self._last_good: float | None = None    # last non-clipping target level
-        self._quiet = 0
+        self._learned: dict[str, _Learned] = {}   # by the microphone's name
+        self._began_on: str | None = None         # the one this recording started on
 
     @property
     def active(self) -> bool:
         return self._source is not None
 
-    @property
-    def has_ceiling(self) -> bool:
-        return self._source is not None and self._clipped_at is not None and self._last_good is not None
+    def _about(self, name: str | None) -> _Learned:
+        # A microphone without a name could be any: nothing is kept for it.
+        return self._learned.setdefault(name, _Learned()) if name else _Learned()
 
     def before_recording(self) -> Change | None:
         """At recording start: if another app (e.g. browser WebRTC AGC) pushed
-        the source back to or above the remembered clip ceiling, put it back to
-        the last good level. Never raises."""
-        if not self.has_ceiling:
+        this microphone back to or above the level it clipped at, put it back to
+        its last good level. Never raises."""
+        if self._source is None:
             return None
         try:
-            cur = self._source.get()
-            if cur is None or cur < self._clipped_at:
+            source, self._began_on = self._source.default()
+            learned = self._about(self._began_on)
+            if learned.clipped_at is None or learned.last_good is None:
                 return None
-            return self._set(cur, self._last_good, "restored")
+            cur = self._source.get(source)
+            if cur is None or cur < learned.clipped_at:
+                return None
+            return self._set(source, cur, learned.last_good, "restored")
         except Exception:  # noqa: BLE001
             log.debug("mic gain pre-recording check failed", exc_info=True)
             return None
@@ -173,42 +197,46 @@ class MicGain:
         if self._source is None:
             return None
         try:
-            return self._adjust(peak, clip_ratio, secs)
+            source, name = self._source.default()
+            if self._began_on and name != self._began_on:
+                return None   # switched while recording: whose level was it?
+            return self._adjust(source, self._about(name), peak, clip_ratio, secs)
         except Exception:  # noqa: BLE001 — a gain tweak must never break dictation
             log.debug("mic gain adjustment failed", exc_info=True)
             return None
 
-    def _adjust(self, peak: float, clip_ratio: float, secs: float) -> Change | None:
+    def _adjust(self, source: str, learned: _Learned,
+                peak: float, clip_ratio: float, secs: float) -> Change | None:
         if clip_ratio >= CLIP_RATIO:
-            self._quiet = 0
-            old = self._source.get()
+            learned.quiet = 0
+            old = self._source.get(source)
             if old is None:
                 return None
-            self._clipped_at = old if self._clipped_at is None else min(self._clipped_at, old)
+            learned.clipped_at = old if learned.clipped_at is None else min(learned.clipped_at, old)
             new = max(FLOOR, round(old * STEP, 2))
-            self._last_good = new
-            return self._set(old, new, "clipping")
+            learned.last_good = new
+            return self._set(source, old, new, "clipping")
         if secs < MIN_SPEECH_SECS or peak <= 0:
             return None   # too short to judge, or a dead/muted mic: not a gain problem
         if peak >= QUIET_PEAK:
-            self._quiet = 0
+            learned.quiet = 0
             return None
-        self._quiet += 1
-        if self._quiet < QUIET_STREAK:
+        learned.quiet += 1
+        if learned.quiet < QUIET_STREAK:
             return None
-        self._quiet = 0
-        old = self._source.get()
+        learned.quiet = 0
+        old = self._source.get(source)
         if old is None:
             return None
-        top = CEILING if self._clipped_at is None else min(CEILING, round(self._clipped_at * STEP, 2))
+        top = CEILING if learned.clipped_at is None else min(CEILING, round(learned.clipped_at * STEP, 2))
         new = min(top, round(old / STEP, 2))
-        change = self._set(old, new, "quiet")
+        change = self._set(source, old, new, "quiet")
         if change is not None:
-            self._last_good = new
+            learned.last_good = new
         return change
 
-    def _set(self, old: float, new: float, reason: str) -> Change | None:
-        if abs(new - old) < 0.005 or not self._source.set(new):
+    def _set(self, source: str, old: float, new: float, reason: str) -> Change | None:
+        if abs(new - old) < 0.005 or not self._source.set(source, new):
             return None
         log.info("Mic gain %s: input volume %.0f%% → %.0f%%", reason, old * 100, new * 100)
         return Change(old, new, reason)

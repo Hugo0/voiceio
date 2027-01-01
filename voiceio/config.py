@@ -163,6 +163,7 @@ class AudioConfig:
     # Follow your recordings with the default mic's input volume
     # (voiceio/mic_gain.py): down a fifth after one that clipped, up a fifth
     # after three that were very quiet, never back to a level that clipped.
+    # Each microphone keeps its own level.
     auto_gain: bool = True
     # How late your audio reaches voiceio (Bluetooth headsets ~200-500 ms,
     # remote desktops and KVMs up to seconds). Stopping keeps recording this

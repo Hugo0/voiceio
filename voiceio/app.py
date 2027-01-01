@@ -1115,7 +1115,7 @@ class VoiceIO:
             threading.Thread(target=self._capture_context, args=(rid,),
                              daemon=True, name="screen-context").start()
         self._record_start = time.monotonic()
-        if self._mic_gain.has_ceiling:
+        if self._mic_gain.active:
             threading.Thread(target=self._mic.restore_gain, daemon=True,
                              name="mic-gain-restore").start()
         self._spool.begin(rid, self.recorder.sample_rate)
