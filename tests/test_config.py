@@ -115,6 +115,8 @@ def test_example_config_matches_defaults():
                 assert example["model"]["name"] == "auto"
                 assert ModelConfig(name="auto").name == defaults.name
                 continue
+            if (sec.name, f.name) == ("bubble", "enabled"):
+                continue    # the one default that differs: on on macOS, off on Linux
             assert example[sec.name][f.name] == getattr(defaults, f.name), \
                 f"{sec.name}.{f.name}: example differs from default"
     for name, section in example.items():

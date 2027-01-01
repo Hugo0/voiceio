@@ -202,6 +202,10 @@ MAX_INPUT_LATENCY_MS = 5000
 class OutputConfig:
     method: str = "auto"
     streaming: bool = True
+    # Type words while you speak. False: type only the final text, once, and
+    # leave the live words to the bubble (bubble.show_text). IBus shows its
+    # preview either way: the app doesn't get that text before the end.
+    type_live: bool = True
     punctuation_cleanup: bool = True
     number_conversion: bool = True
     # A non-word one or two letters off a vocabulary.txt term is written as
@@ -259,9 +263,10 @@ class TrayConfig:
 
 @dataclass
 class BubbleConfig:
-    # macOS: a pill above the Dock while you dictate ("Listening", then
-    # "Transcribing…"). It never takes focus. No effect on other platforms.
-    enabled: bool = True
+    # A pill at the bottom of the screen while you dictate ("Listening", then
+    # "Transcribing…"). It never takes focus. On by default on macOS. On Linux
+    # it needs Wayland with layer-shell (not GNOME) and gtk4-layer-shell.
+    enabled: bool = sys.platform == "darwin"
     # Also show the words heard so far. Off by default: with live typing they
     # already appear where you dictate. When off, no text reaches the pill.
     show_text: bool = False

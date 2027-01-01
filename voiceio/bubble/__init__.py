@@ -1,4 +1,4 @@
-"""Recording bubble: a small floating pill that shows dictation is live (macOS).
+"""Recording bubble: a small floating pill that shows dictation is live.
 
 macOS has no tray icon and no IBus preedit, so without it nothing on screen
 says voiceio is listening until text is pasted. The pill sits above the Dock:
@@ -6,8 +6,14 @@ a pulsing dot and "Listening" while recording, a spinner while the final
 decode runs, nothing when idle. With ``show_text`` it also shows the last words
 recognized while recording.
 
+On Linux it is off by default (the tray and the IBus preedit do the same job)
+and needs Wayland with layer-shell (KDE, sway, Hyprland, niri; not GNOME), and
+the distro's gtk4-layer-shell and PyGObject. It is for dictating without IBus:
+with ``show_text`` and ``output.type_live = false`` the words appear in the
+pill while you speak, and are typed once.
+
 Public API (called from app.py and the watchdog; no-ops until start() ran):
-    bubble.start(show_text)   - spawn the helper process (macOS only)
+    bubble.start(show_text)   - spawn the helper process (macOS, Linux)
     bubble.show(state)        - "recording", "processing" or "idle" (hidden)
     bubble.set_text(text)     - the words recognized so far (sent only with show_text)
     bubble.is_alive()         - False only for a helper that has exited
@@ -15,9 +21,10 @@ Public API (called from app.py and the watchdog; no-ops until start() ran):
     bubble.stop()
 
 AppKit must run on its process's main thread, and the daemon's main thread
-waits for shutdown, so the pill lives in its own process (``_panel.py``),
-driven one command per line on stdin like the Linux tray indicator:
-``recording``, ``processing``, ``idle``, ``text <words>``, ``quit``.
+waits for shutdown, so the pill lives in its own process (``_panel.py``, on
+Linux ``_panel_gtk.py`` under the system python), driven one command per line
+on stdin like the Linux tray indicator: ``recording``, ``processing``,
+``idle``, ``text <words>``, ``quit``.
 
 Writes never block: the pipe is non-blocking and every line fits in PIPE_BUF,
 so a helper that stops reading loses updates instead of freezing the hotkey
@@ -43,6 +50,7 @@ _MAX_RESTARTS = 3
 
 _lock = threading.Lock()
 _proc: subprocess.Popen | None = None
+_command: list[str] = []
 _state = "idle"
 _text = ""
 _restarts = 0
@@ -68,7 +76,7 @@ def _write(proc: subprocess.Popen, line: str) -> None:
 
 
 def _drain_stderr(proc: subprocess.Popen) -> None:
-    """Log the helper's stderr (AppKit warnings, crashes) at debug. A full
+    """Log the helper's stderr (toolkit warnings, crashes) at debug. A full
     pipe would block the helper; see tray._read_stderr."""
     try:
         for line in proc.stderr:
@@ -77,9 +85,28 @@ def _drain_stderr(proc: subprocess.Popen) -> None:
         pass
 
 
+def _helper_command() -> list[str] | None:
+    """argv of this platform's helper, None (and why, logged) without one."""
+    if sys.platform == "darwin":
+        if importlib.util.find_spec("AppKit") is None:
+            log.info("Bubble: pyobjc (AppKit) not installed, recording bubble off")
+            return None
+        return [sys.executable, str(Path(__file__).with_name("_panel.py"))]
+    if sys.platform == "linux":
+        from voiceio.bubble import _panel_gtk
+        from voiceio.platform import find_system_python
+        python = find_system_python(_panel_gtk.PROBE)
+        if python is None:
+            log.info("Bubble: needs Wayland with layer-shell (not GNOME), and python3 with "
+                     "GTK4 and gtk4-layer-shell; recording bubble off")
+            return None
+        return [python, str(Path(_panel_gtk.__file__))]
+    return None
+
+
 def _spawn() -> subprocess.Popen:
     proc = subprocess.Popen(
-        [sys.executable, str(Path(__file__).with_name("_panel.py"))],
+        _command,
         stdin=subprocess.PIPE,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
@@ -91,16 +118,15 @@ def _spawn() -> subprocess.Popen:
 
 
 def start(show_text: bool = False) -> None:
-    """Spawn the helper. Elsewhere than macOS, or without pyobjc, do nothing.
+    """Spawn the helper. Where there is none (see _helper_command), do nothing.
     ``show_text`` sends it the recognized words too; by default it gets only
     the state."""
-    global _proc, _restarts, _state, _text, _show_text
-    if sys.platform != "darwin":
-        return
-    if importlib.util.find_spec("AppKit") is None:
-        log.info("Bubble: pyobjc (AppKit) not installed, recording bubble off")
+    global _proc, _command, _restarts, _state, _text, _show_text
+    command = _helper_command()
+    if command is None:
         return
     with _lock:
+        _command = command
         _proc = _spawn()
         _restarts = 0
         _state, _text = "idle", ""   # what a new helper shows
