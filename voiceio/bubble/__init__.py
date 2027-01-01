@@ -8,7 +8,7 @@ recognized while recording.
 
 On Linux it is off by default (the tray and the IBus preedit do the same job)
 and needs Wayland with layer-shell (KDE, sway, Hyprland, niri; not GNOME), and
-the distro's gtk4-layer-shell and PyGObject. It is for dictating without IBus:
+the distro's gtk4-layer-shell, PyGObject and pycairo. It is for dictating without IBus:
 with ``show_text`` and ``output.type_live = false`` the words appear in the
 pill while you speak, and are typed once.
 
@@ -98,7 +98,7 @@ def _helper_command() -> list[str] | None:
         python = find_system_python(_panel_gtk.PROBE)
         if python is None:
             log.info("Bubble: needs Wayland with layer-shell (not GNOME), and python3 with "
-                     "GTK4 and gtk4-layer-shell; recording bubble off")
+                     "GTK4, gtk4-layer-shell and pycairo; recording bubble off")
             return None
         return [python, str(Path(_panel_gtk.__file__))]
     return None

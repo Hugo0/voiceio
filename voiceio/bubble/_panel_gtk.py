@@ -14,6 +14,7 @@ standard library and GObject bindings, and those only inside functions.
 """
 from __future__ import annotations
 
+import os
 import signal
 import sys
 import threading
@@ -36,9 +37,15 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gtk4LayerShell", "1.0")
 from gi.repository import Gtk, Gtk4LayerShell
 """
-# For platform.find_system_python: bindings there, and a compositor that has
-# the protocol.
-PROBE = _LOAD + "assert Gtk.init_check() and Gtk4LayerShell.is_supported()\n"
+# For platform.find_system_python: bindings there (pycairo's too, or the pill
+# would take clicks), and a compositor that has the protocol. Not an assert:
+# PYTHONOPTIMIZE drops those.
+PROBE = _LOAD + """\
+import cairo
+gi.require_foreign("cairo")
+if not (Gtk.init_check() and Gtk4LayerShell.is_supported()):
+    raise SystemExit(1)
+"""
 
 CSS = """
 window.voiceio-bubble { background: transparent; }
@@ -101,9 +108,10 @@ class Bubble:
         try:
             import cairo
             window.get_surface().set_input_region(cairo.Region())
-        except (ImportError, TypeError):   # no pycairo: the pill takes clicks
-            print("bubble: no pycairo, clicks do not pass through",
+        except Exception as e:   # better no pill than one that takes clicks
+            print(f"bubble: clicks would not pass through ({type(e).__name__})",
                   file=sys.stderr, flush=True)
+            os._exit(1)   # a GTK callback swallows SystemExit
 
     def handle(self, command: str, argument: str) -> None:
         if command == "text":

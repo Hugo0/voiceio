@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -317,6 +318,46 @@ def test_ctrl_c_in_the_terminal_does_not_keep_the_helper_alive():
         assert proc.wait(timeout=30) == 0
     finally:
         bubble.stop()
+
+
+@pytest.mark.parametrize("optimize", [0, 2])
+@pytest.mark.parametrize("display, layer_shell, cairo, ok", [
+    (True, True, True, True),
+    (False, True, True, False),
+    (True, False, True, False),
+    (True, True, False, False),
+])
+def test_the_probe_says_no_also_under_pythonoptimize(
+        monkeypatch, optimize, display, layer_shell, cairo, ok):
+    gi = MagicMock()
+    if not cairo:
+        gi.require_foreign.side_effect = ImportError
+    gi.repository.Gtk.init_check.return_value = display
+    gi.repository.Gtk4LayerShell.is_supported.return_value = layer_shell
+    for name, module in (("ctypes", MagicMock()), ("cairo", MagicMock()),
+                         ("gi", gi), ("gi.repository", gi.repository)):
+        monkeypatch.setitem(sys.modules, name, module)
+    probe = compile(_panel_gtk.PROBE, "probe", "exec", optimize=optimize)
+    if ok:
+        exec(probe, {})
+    else:
+        with pytest.raises((SystemExit, ImportError)):
+            exec(probe, {})
+
+
+def test_the_gtk_helper_exits_rather_than_take_clicks(monkeypatch):
+    class Exited(Exception):
+        pass
+
+    def leave(code):
+        raise Exited(code)
+    monkeypatch.setitem(sys.modules, "cairo", MagicMock())
+    monkeypatch.setattr(_panel_gtk.os, "_exit", leave)
+    window = MagicMock()
+    _panel_gtk.Bubble._let_clicks_through(window)     # worked: stays
+    window.get_surface().set_input_region.side_effect = TypeError
+    with pytest.raises(Exited, match="1"):
+        _panel_gtk.Bubble._let_clicks_through(window)
 
 
 # ── the real helper (Linux) ─────────────────────────────────────────────
