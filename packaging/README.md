@@ -26,4 +26,4 @@ packaging/aur/update.sh X.Y.Z [pkgrel]
 packaging/aur/publish.sh
 ```
 
-CI (`.github/workflows/publish.yml`) builds and attaches `.deb`, `.rpm`, and AUR files on every `v*` tag. AUR auto-push runs when `AUR_SSH_PRIVATE_KEY` (`aur` env) and repo variable `AUR_PUBLISH=true` are set.
+CI (`.github/workflows/publish.yml`) builds the `.deb`, `.rpm` and AUR files on every `v*` tag, then creates the GitHub release once with all of them (published releases are immutable). AUR auto-push runs when `AUR_SSH_PRIVATE_KEY` (`aur` env) and repo variable `AUR_PUBLISH=true` are set.

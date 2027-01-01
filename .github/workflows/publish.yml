@@ -68,8 +68,8 @@ jobs:
   deb:
     # One .deb for every Debian/Ubuntu release (it bundles its own Python).
     # Built on the oldest supported release so evdev links the oldest glibc.
-    # Nothing waits on it but deb-release, so a broken .deb build never holds
-    # back PyPI.
+    # Only github-release waits on it, so a broken .deb build never holds back
+    # PyPI. Re-run the failed jobs: the release is created once it is there.
     needs: test
     runs-on: ubuntu-latest
     container: ubuntu:22.04
@@ -98,11 +98,12 @@ jobs:
     # compiled here) can't pick up a glibc symbol they lack; build-rpm.sh sets
     # `Requires: glibc >=` to the newest symbol version the bundle actually
     # uses (2.28 for 1.24.8: onnxruntime's; evdev needs 2.4). Nothing waits on it
-    # but rpm-release, and like the aur job it can't mark the release failed
+    # but github-release, and like the aur job it can't mark the release failed
     # (package-test.yml runs only after a green run): a broken .rpm never holds
     # back PyPI, the .deb or their tests.
     needs: test
     continue-on-error: true
+    timeout-minutes: 40
     runs-on: ubuntu-latest
     container: fedora:44
     steps:
@@ -133,14 +134,15 @@ jobs:
 
   rpm-test:
     # The built .rpm installs and passes the smoke test (doctor --selftest
-    # included) on a clean Fedora BEFORE rpm-release attaches it: install.sh
+    # included) on a clean Fedora BEFORE github-release takes it: install.sh
     # hands the release's .rpm to every Fedora/openSUSE user, so a broken one
     # must never get there. continue-on-error like the build: a failure here
     # only keeps the .rpm off the release; PyPI and the .deb publish as usual.
-    # rpm-release reads this job's `ok` output (set by the last step only),
+    # github-release reads this job's `ok` output (set by the last step only),
     # not its result, so a failure can't look like a pass.
     needs: rpm
     continue-on-error: true
+    timeout-minutes: 40
     runs-on: ubuntu-latest
     container: fedora:latest
     outputs:
@@ -183,6 +185,7 @@ jobs:
     # version and smoke checks.
     needs: rpm
     continue-on-error: true
+    timeout-minutes: 40
     runs-on: ubuntu-latest
     container: opensuse/tumbleweed
     outputs:
@@ -233,7 +236,7 @@ jobs:
     environment: release
     permissions:
       id-token: write
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
@@ -251,93 +254,16 @@ jobs:
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
 
-      - name: Create GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          VERSION="${{ github.ref_name }}"
-          # --generate-notes appends the changes since the previous tag.
-          gh release create "$VERSION" dist/* --generate-notes --notes "$(cat <<NOTES
-          ## Install
-
-          \`\`\`bash
-          pipx install 'python-voiceio[desktop,sherpa]'
-          voiceio setup
-          \`\`\`
-
-          Debian / Ubuntu (22.04+): download \`voiceio_*.deb\` below (attached a
-          few minutes after the release), then
-          \`sudo apt install ./voiceio_*.deb && voiceio setup\`. To upgrade, install
-          the newer .deb the same way.
-
-          Fedora / openSUSE (x86_64): download \`voiceio-*.x86_64.rpm\` below
-          (attached a few minutes after the release), then
-          \`sudo dnf install ./voiceio-*.x86_64.rpm && voiceio setup\` (openSUSE:
-          \`sudo zypper install --allow-unsigned-rpm ./voiceio-*.x86_64.rpm\`). To
-          upgrade, install the newer .rpm the same way.
-
-          See the README for other distros and NixOS. Coming from 0.9.x? Read
-          [UPGRADING.md](https://github.com/Hugo0/voiceio/blob/${VERSION}/UPGRADING.md).
-
-          ## SHA-256
-
-          \`\`\`
-          $(cd dist && sha256sum *)
-          \`\`\`
-          NOTES
-          )"
-
-  deb-release:
-    needs: [publish, deb]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      # With the attestations the step above left beside them.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: deb
-          path: deb
-      - name: Attach to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          gh release upload "$GITHUB_REF_NAME" deb/*.deb --clobber
-          body="$(gh release view "$GITHUB_REF_NAME" --json body -q .body)"
-          sums="$(cd deb && sha256sum *.deb)"
-          gh release edit "$GITHUB_REF_NAME" --notes "$(printf '%s\n\n.deb SHA-256:\n\n```\n%s\n```\n' "$body" "$sums")"
-
-  rpm-release:
-    # After deb-release, whatever its outcome: both rewrite the release notes,
-    # and run together one would drop the other's checksums. Only an .rpm that
-    # passed rpm-test (Fedora) and rpm-test-suse (openSUSE, or inconclusive
-    # because Tumbleweed's repositories were diagnosed down) is attached.
-    needs: [publish, rpm, rpm-test, rpm-test-suse, deb-release]
-    if: >-
-      always() && needs.publish.result == 'success'
-      && needs.rpm-test.outputs.ok == 'true' && needs.rpm-test-suse.outputs.ok == 'true'
-    continue-on-error: true
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: rpm
-          path: rpm
-      - name: Attach to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          gh release upload "$GITHUB_REF_NAME" rpm/*.rpm --clobber
-          body="$(gh release view "$GITHUB_REF_NAME" --json body -q .body)"
-          sums="$(cd rpm && sha256sum *.rpm)"
-          gh release edit "$GITHUB_REF_NAME" --notes "$(printf '%s\n\n.rpm SHA-256:\n\n```\n%s\n```\n' "$body" "$sums")"
+          name: dist
+          path: dist/*
+          if-no-files-found: error
 
   aur:
-    # Points the AUR package at the release just published to PyPI and
-    # attaches the updated PKGBUILD and .SRCINFO to the release. Pushes to the
+    # Points the AUR package at the release just published to PyPI and hands
+    # the updated PKGBUILD and .SRCINFO to github-release. Pushes to the
     # AUR only when the AUR_SSH_PRIVATE_KEY secret is set AND the AUR_PUBLISH
     # repository variable is "true" (see packaging/README.md).
     needs: publish
@@ -350,21 +276,23 @@ jobs:
     # The AUR key belongs in the "aur" environment's secrets, which only v*
     # tag runs can read (security review 12-19), not in the repository secrets.
     environment: aur
+    timeout-minutes: 15
     permissions:
-      contents: write
+      contents: read
     env:
       AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Update PKGBUILD and .SRCINFO
         run: packaging/aur/update.sh "${GITHUB_REF_NAME#v}"
-      - name: Attach to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cd packaging/aur
-          cp .SRCINFO SRCINFO
-          gh release upload "$GITHUB_REF_NAME" PKGBUILD SRCINFO --clobber
+      - run: cp packaging/aur/.SRCINFO packaging/aur/SRCINFO
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: aur
+          path: |
+            packaging/aur/PKGBUILD
+            packaging/aur/SRCINFO
+          if-no-files-found: error
       - name: Push to the AUR
         id: push
         if: env.AUR_SSH_PRIVATE_KEY != '' && vars.AUR_PUBLISH == 'true'
@@ -383,3 +311,30 @@ jobs:
         if: failure() && steps.push.outcome == 'failure'
         run: |
           echo "::error title=AUR push failed::The release is out, but the AUR still has the previous version. See the 'Push to the AUR' step. To switch the push off: gh variable delete AUR_PUBLISH -R Hugo0/voiceio (packaging/README.md)"
+
+  github-release:
+    # Last, and the only job that may write to the repository: the release is
+    # created once, complete. Published releases are immutable, so a file can't
+    # be added or replaced afterwards (the notes can still be edited). Without
+    # an .rpm that passed rpm-test (Fedora) and rpm-test-suse (openSUSE, or
+    # inconclusive because Tumbleweed's repositories were diagnosed down), or
+    # without the AUR files, it goes out without them; never without the .deb.
+    needs: [publish, deb, rpm, rpm-test, rpm-test-suse, aur]
+    if: always() && needs.publish.result == 'success' && needs.deb.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: built
+      - name: Gather the files and write the notes
+        env:
+          RPM_OK: ${{ needs.rpm-test.outputs.ok == 'true' && needs.rpm-test-suse.outputs.ok == 'true' }}
+        run: packaging/ci/github-release.sh "$GITHUB_REF_NAME" built out
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # --generate-notes appends the changes since the previous tag.
+        run: gh release create "$GITHUB_REF_NAME" out/files/* --verify-tag --generate-notes --notes-file out/notes.md
