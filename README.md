@@ -108,10 +108,12 @@ Teach it your voice. Say yes to keeping recordings in setup, and install the tra
 
 ```bash
 voiceio learn schedule on                        # every week, only while you are away from the computer
+voiceio learn review --web                       # correct the text of 25 recordings: it learns from those
 
 # or by hand, now:
 voiceio learn label                              # write down what your recordings say
-voiceio learn build                              # make a training set, and keep some clips apart for the test
+voiceio learn review --web                       # correct it
+voiceio learn build --reviewed-only              # make a training set, and keep some clips apart for the test
 voiceio learn train --base cohere-transcribe-2.0-nano   # on this computer; --colab uses a Google Colab GPU
 ```
 

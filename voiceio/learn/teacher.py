@@ -1,10 +1,13 @@
 """Teacher labeling: a stronger model transcribes the user's clips once.
 
 There is no ground truth for someone's own dictation, and hand-labelling
-hours of it won't happen. A bigger model, run offline with the *whole*
-vocabulary as context and no latency budget, is far more accurate than the
-live decoder — good enough to train on after the user reviews the spans that
-matter (vocabulary terms, disagreements with the live output).
+hours of it won't happen. A second model, run offline with the *whole*
+vocabulary as context and no latency budget, writes a draft: the user reviews
+the spans that matter (vocabulary terms, disagreements with the live output).
+
+Better than Whisper small, not better than Cohere: on 12 public speakers it got
+20 % of the words wrong and Cohere Nano 16 %. Cohere therefore learns only from
+reviewed texts (cli/learn.py, _checked_only).
 
 Differences from the live decode, all deliberate:
   * a larger model (default large-v3-turbo)

@@ -4,23 +4,28 @@ Three layers for fixing proper nouns and jargon:
 
 1. **Vocabulary** (`~/.config/voiceio/vocabulary.txt`, `voiceio vocab`): passed as hotwords (Cohere and Parakeet: any number, of terms with a capital letter; Whisper: about 35, those you use most). What still comes out one letter off a listed term (two in words of seven letters or more), and is no word of the language, is then written as listed ("Quilhaven" → "Quillhaven"; `[output] vocabulary_spelling`, off when the language is `auto`).
 2. **Corrections** (`voiceio corrections add WRONG RIGHT`, `voiceio vocab suggest`, `voiceio corrections audit`). The way to get a term that is not said as it is written: `voiceio corrections add "cube control" kubectl`.
-3. **Fine-tuning** (`voiceio learn`): trains a personal LoRA on your retained audio and tells you when it does at least as well as your current model on held-out clips; you promote it with one command, or automatically with `--auto-promote`, which switches only when the new model clearly wins on at least 30 test clips. After a `rollback` it asks again.
+3. **Fine-tuning** (`voiceio learn`): trains a personal LoRA on your retained audio and compares it with your current model on clips it never trained on; you promote it with one command, or automatically with `--auto-promote`, which switches only when the new model clearly wins on at least 30 test clips. A test counts only once its texts are checked (by you, or because two models heard the same words): voiceio tells you which are left. After a `rollback` it asks again.
 
 ```bash
 voiceio learn import DIR --source phone   # optional external clips
 voiceio learn label                       # teacher model (large-v3-turbo) transcribes clips
-voiceio learn review [--test|--web]       # verify/fix disputed words
+voiceio learn review [--web] [--test]     # correct the texts: it learns from these; --test: the ones it is judged by
 voiceio learn augment                     # synthetic TTS examples of rare terms
-voiceio learn build                       # freeze versioned train/dev/test dataset
+voiceio learn build [--reviewed-only]     # freeze versioned train/dev/test dataset; for Cohere, only from checked texts
 voiceio learn train --base cohere-transcribe-2.0-nano   # add --colab or --remote to train elsewhere
 voiceio learn eval [--streaming|--pipeline]   # your current model; --model PATH for the new one
 voiceio learn promote <run>               # voiceio learn rollback undoes it
 voiceio service restart                   # after either: the new model is loaded at the start
-voiceio learn maintain                    # label new clips, retrain once >= min_new (50)
+voiceio learn maintain                    # label new clips, retrain once enough are new (see below)
 voiceio learn schedule on [--at 02:00 --every day] [--auto-promote]
 voiceio learn stop | status | report [--json]
 voiceio learn tts                         # export clean clips for personal TTS voice
 ```
+
+## What it learns from
+
+- **Cohere** learns only from texts you corrected or confirmed. `voiceio learn maintain` starts once 25 recordings are checked (`[learn] min_new`, if that is lower), and again with every 25 more. The labeling model makes more mistakes than Cohere itself, so its texts are a draft for you to correct, not something to learn from.
+- **Whisper and Parakeet** learn from the labeling model's texts and your corrections, once `[learn] min_new` (50) recordings are new.
 
 ## Scheduling & safety
 
