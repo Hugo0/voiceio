@@ -189,6 +189,33 @@ def test_a_keystroke_typer_types_once_when_the_level_rewrites():
     assert typed[0] == ("type_text", "We should")     # while speaking, less the last word
 
 
+def test_without_type_live_a_keystroke_typer_types_only_the_final_text():
+    """output.type_live = false: the words show in the bubble alone, also
+    after the app's style becomes known."""
+    from voiceio.streaming import StreamingSession
+    from voiceio.typers.base import TyperBackend
+    typer, bubble = MagicMock(spec=TyperBackend), []
+    tidy = Pipeline.from_config(Config(polish=PolishConfig("tidy")))
+    s = StreamingSession(MagicMock(), typer, MagicMock(sample_rate=16000), type_live=False,
+                         on_interim=bubble.append, freeze_secs=0, pipeline=tidy)
+    s._process_and_display("We should meet", np.zeros(16000, np.float32), final=False)
+    s.set_pipeline(tidy)
+    s._process_and_display("We should meet at three.", np.zeros(32000, np.float32), final=False)
+    typer.type_text.assert_not_called()
+    assert bubble == ["We should meet", "We should meet at three."]
+    s._process_and_display("We should meet at four.", np.zeros(48000, np.float32), final=True)
+    typer.type_text.assert_called_once_with("We should meet at four.")
+    typer.delete_chars.assert_not_called()
+
+
+def test_type_live_reaches_the_session_from_the_config():
+    from voiceio.core.engine import Engine
+    from voiceio.config import OutputConfig
+    engine = MagicMock(cfg=Config(output=OutputConfig(type_live=False)))
+    session = Engine.session(engine, MagicMock(sample_rate=16000), MagicMock())
+    assert session._hold is True
+
+
 def test_what_was_held_back_is_typed_when_the_final_decode_fails():
     from voiceio.typers.base import TyperBackend
     typed, _ = _session(MagicMock(spec=TyperBackend), "clean", INTERIMS, None)

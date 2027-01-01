@@ -217,6 +217,7 @@ class StreamingSession:
         bias: Bias | None = None,
         on_settled: Callable[[str | None, str, int], None] | None = None,
         pause_backoff_secs: float = _PAUSE_CUT_BACKOFF_SECS,
+        type_live: bool = True,
     ):
         self._decoder = decoder
         # Captured once per session: vocabulary/prompt changes made while this
@@ -224,7 +225,8 @@ class StreamingSession:
         # The one exception is set_bias(): on-screen terms read just after
         # the start.
         self._bias = bias or Bias()
-        self._hold = getattr(pipeline, "rewrites", False)
+        self._type_live = type_live
+        self._hold = not type_live or getattr(pipeline, "rewrites", False)
         self._display = TypedText(typer, hold=self._hold)
         # Output-ownership gate: the app sets this so a superseded session (its
         # generation was overtaken by a newer recording) stops emitting ANY
@@ -479,7 +481,7 @@ class StreamingSession:
         was only known after the session started."""
         with self._pipeline_lock, self._apply_lock:
             self._pipeline = pipeline
-            self._hold = pipeline.rewrites
+            self._hold = not self._type_live or pipeline.rewrites
             if not self._display.text:
                 self._new_display(self._display.typer)
 

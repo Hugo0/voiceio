@@ -265,6 +265,7 @@ class Engine:
             on_interim=on_interim,
             on_typer_broken=on_typer_broken,
             freeze_secs=self.cfg.output.streaming_freeze_secs,
+            type_live=self.cfg.output.type_live,
             bias=bias or self.bias(),
             **options,
         )

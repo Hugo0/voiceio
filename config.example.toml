@@ -66,6 +66,8 @@ input_latency_ms = 0          # how late your audio arrives (Bluetooth ~200-500,
 [output]
 method = "auto"               # auto | ibus | ydotool | wtype | xdotool | clipboard | pynput
 streaming = true              # show text while you speak
+type_live = true              # false: type only the final text (the words show in the bubble, see
+                              # bubble.show_text; IBus keeps its preview)
 punctuation_cleanup = true    # capitalization and spacing
 number_conversion = true      # "twenty five" → "25"
 vocabulary_spelling = true    # a non-word one letter off a vocabulary.txt term (two in long words) becomes that term
@@ -121,8 +123,9 @@ notify_clipboard = false
 enabled = false
 
 [bubble]
-enabled = true                # macOS: a pill above the Dock while you dictate (never takes
-                              # focus). No effect elsewhere
+enabled = true                # a pill at the bottom of the screen while you dictate (never takes focus).
+                              # Default: true on macOS, false on Linux, where it needs Wayland with
+                              # layer-shell (KDE, sway, Hyprland; not GNOME) and gtk4-layer-shell
 show_text = false             # also show the words heard so far; off: just "Listening"
 
 [daemon]

@@ -1,8 +1,8 @@
 """Recording bubble: the line protocol and the daemon side of the helper process.
 
-The helper itself (AppKit) is replaced by a pipe: these tests read the exact
-bytes the daemon writes, the way _panel.py reads them. Only the last test runs
-the real helper, on macOS.
+The helper itself (AppKit, GTK) is replaced by a pipe: these tests read the
+exact bytes the daemon writes, the way _panel.py reads them. Only the last two
+tests run a real helper, on macOS and on a Wayland desktop with layer-shell.
 """
 from __future__ import annotations
 
@@ -13,11 +13,12 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
-from voiceio import bubble, config
-from voiceio.bubble import _panel
+from voiceio import bubble, config, platform
+from voiceio.bubble import _panel, _panel_gtk
 
 
 class FakeHelper:
@@ -149,7 +150,10 @@ def test_status_only_restart_shows_the_state_without_text(status_helpers):
 
 def test_the_bubble_defaults_to_status_only():
     assert config.BubbleConfig().show_text is False
-    assert config.BubbleConfig().enabled is True
+
+
+def test_the_bubble_is_on_by_default_only_on_macos():
+    assert config.BubbleConfig().enabled is (sys.platform == "darwin")
 
 
 def test_show_text_is_read_from_the_config_file(tmp_path):
@@ -168,17 +172,41 @@ def test_listening_is_the_label_while_recording_without_words():
     assert _panel.PLACEHOLDER["processing"] == "Transcribing…"
 
 
-def test_importing_never_loads_appkit():
-    code = ("import sys, voiceio.app, voiceio.bubble._panel; "
-            "assert 'AppKit' not in sys.modules and 'Quartz' not in sys.modules")
+def test_importing_never_loads_a_toolkit():
+    code = ("import sys, voiceio.app, voiceio.bubble._panel, voiceio.bubble._panel_gtk; "
+            "assert not {'AppKit', 'Quartz', 'gi'} & set(sys.modules)")
     subprocess.run([sys.executable, "-c", code], check=True, timeout=120)
 
 
 # ── daemon side ─────────────────────────────────────────────────────────
 
-def test_off_macos_nothing_starts(monkeypatch):
+def test_on_windows_nothing_starts(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(bubble, "_spawn", lambda: pytest.fail("spawned on Windows"))
+    bubble.start()
+    bubble.show("recording")
+    assert bubble.is_alive()
+
+
+def test_linux_runs_the_gtk_helper_with_the_system_python(monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setattr(bubble, "_spawn", lambda: pytest.fail("spawned off macOS"))
+    monkeypatch.setattr(platform, "find_system_python",
+                        lambda probe: "/usr/bin/python3" if probe == _panel_gtk.PROBE else None)
+    spawned = []
+    monkeypatch.setattr(bubble, "_spawn",
+                        lambda: spawned.append(list(bubble._command)) or FakeHelper())
+    bubble.start()
+    bubble._proc.returncode = 1
+    bubble.restart()                  # the same helper again
+    bubble._proc.returncode = 0
+    assert spawned == [["/usr/bin/python3", _panel_gtk.__file__]] * 2
+
+
+def test_linux_without_layer_shell_starts_nothing(monkeypatch):
+    """GNOME, X11, or no gtk4-layer-shell: the probe finds no python."""
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(platform, "find_system_python", lambda probe: None)
+    monkeypatch.setattr(bubble, "_spawn", lambda: pytest.fail("spawned without layer-shell"))
     bubble.start()
     bubble.show("recording")
     bubble.set_text("hello")
@@ -288,5 +316,70 @@ def test_ctrl_c_in_the_terminal_does_not_keep_the_helper_alive():
         bubble._write(proc, "quit")
         proc.stdin.close()
         assert proc.wait(timeout=30) == 0
+    finally:
+        bubble.stop()
+
+
+@pytest.mark.parametrize("optimize", [0, 2])
+@pytest.mark.parametrize("display, layer_shell, cairo, ok", [
+    (True, True, True, True),
+    (False, True, True, False),
+    (True, False, True, False),
+    (True, True, False, False),
+])
+def test_the_probe_says_no_also_under_pythonoptimize(
+        monkeypatch, optimize, display, layer_shell, cairo, ok):
+    gi = MagicMock()
+    if not cairo:
+        gi.require_foreign.side_effect = ImportError
+    gi.repository.Gtk.init_check.return_value = display
+    gi.repository.Gtk4LayerShell.is_supported.return_value = layer_shell
+    for name, module in (("ctypes", MagicMock()), ("cairo", MagicMock()),
+                         ("gi", gi), ("gi.repository", gi.repository)):
+        monkeypatch.setitem(sys.modules, name, module)
+    probe = compile(_panel_gtk.PROBE, "probe", "exec", optimize=optimize)
+    if ok:
+        exec(probe, {})
+    else:
+        with pytest.raises((SystemExit, ImportError)):
+            exec(probe, {})
+
+
+def test_the_gtk_helper_exits_rather_than_take_clicks(monkeypatch):
+    class Exited(Exception):
+        pass
+
+    def leave(code):
+        raise Exited(code)
+    monkeypatch.setitem(sys.modules, "cairo", MagicMock())
+    monkeypatch.setattr(_panel_gtk.os, "_exit", leave)
+    window = MagicMock()
+    _panel_gtk.Bubble._let_clicks_through(window)     # worked: stays
+    window.get_surface().set_input_region.side_effect = TypeError
+    with pytest.raises(Exited, match="1"):
+        _panel_gtk.Bubble._let_clicks_through(window)
+
+
+# ── the real helper (Linux) ─────────────────────────────────────────────
+
+def test_the_gtk_helper_goes_through_its_states_and_quits(monkeypatch):
+    """Runs only on a desktop that can show it: the probe decides."""
+    if sys.platform != "linux" or not platform.find_system_python(_panel_gtk.PROBE):
+        pytest.skip("needs Wayland with layer-shell, GTK4 and gtk4-layer-shell")
+    bubble.start(show_text=True)
+    proc = bubble._proc
+    errors = []
+    monkeypatch.setattr(bubble.log, "debug", lambda msg, *a: errors.append(msg % a))
+    bubble.show("recording")
+    bubble.set_text("my secret words")
+    bubble.show("processing")
+    bubble.show("idle")
+    time.sleep(1.5)                   # past the interpreter's start
+    os.kill(proc.pid, signal.SIGINT)  # Ctrl-C in the daemon's terminal: not for it
+    time.sleep(0.2)
+    try:
+        bubble._write(proc, "quit")
+        assert proc.wait(timeout=30) == 0
+        assert not any(" on '" in e or "secret" in e for e in errors)
     finally:
         bubble.stop()
