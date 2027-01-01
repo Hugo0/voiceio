@@ -41,6 +41,9 @@ Recommends:     (wl-clipboard or xclip)
 Suggests:       ydotool
 Suggests:       wtype
 Suggests:       xdotool
+# The recording bubble on Wayland, off by default (Fedora; openSUSE).
+Suggests:       (gtk4-layer-shell or typelib-1_0-Gtk4LayerShell-1_0)
+Suggests:       (python3-cairo or python3-gobject-cairo)
 
 %description
 Press a hotkey, speak, and the text appears at your cursor. Speech is

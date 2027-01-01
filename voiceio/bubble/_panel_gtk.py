@@ -57,7 +57,13 @@ window.voiceio-bubble { background: transparent; }
 }
 .voiceio-pill label { color: rgba(255, 255, 255, 0.60); font-weight: 500; }
 .voiceio-pill label.words { color: rgba(255, 255, 255, 0.92); }
-.voiceio-pill spinner { color: rgba(255, 255, 255, 0.80); }
+/* Not a Gtk.Spinner: that is an icon, and blank where the theme's can't be drawn. */
+.voiceio-busy {
+  border: 2px solid rgba(255, 255, 255, 0.20); border-top-color: rgba(255, 255, 255, 0.85);
+  border-radius: 8px; min-width: 11px; min-height: 11px;
+  animation: voiceio-turn 1s linear infinite;
+}
+@keyframes voiceio-turn { to { transform: rotate(1turn); } }
 .voiceio-dot {
   background: #ff453a; border-radius: 5px; min-width: 9px; min-height: 9px;
   animation: voiceio-pulse 0.75s ease-in-out infinite alternate;
@@ -94,11 +100,12 @@ class Bubble:
         pill.add_css_class("voiceio-pill")
         self._dot = Gtk.Box(valign=Gtk.Align.CENTER)
         self._dot.add_css_class("voiceio-dot")
-        self._spinner = Gtk.Spinner(valign=Gtk.Align.CENTER)
+        self._busy = Gtk.Box(valign=Gtk.Align.CENTER)
+        self._busy.add_css_class("voiceio-busy")
         self._label = Gtk.Label(wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
                                 natural_wrap_mode=Gtk.NaturalWrapMode.WORD,
                                 max_width_chars=LINE_CHARS, xalign=0.0)
-        for child in (self._dot, self._spinner, self._label):
+        for child in (self._dot, self._busy, self._label):
             pill.append(child)
         window.set_child(pill)
         self.window = window
@@ -125,7 +132,6 @@ class Bubble:
         elif command == "idle":
             self.state = "idle"
             self.window.set_visible(False)
-            self._spinner.stop()
             self.text = ""
             self._label.set_text("")
 
@@ -133,8 +139,7 @@ class Bubble:
         """Put the current state and text into the widgets."""
         recording = self.state == "recording"
         self._dot.set_visible(recording)
-        self._spinner.set_visible(not recording)
-        (self._spinner.stop if recording else self._spinner.start)()
+        self._busy.set_visible(not recording)
         self._label.set_text(self.text or PLACEHOLDER.get(self.state, ""))
         if recording and self.text:
             self._label.add_css_class("words")

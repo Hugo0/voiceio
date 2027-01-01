@@ -26,6 +26,8 @@ optdepends=(
   'wtype: typing fallback on wlroots compositors'
   'ydotool: typing fallback on any Wayland compositor'
   'xdotool: typing fallback on X11'
+  'gtk4-layer-shell: recording bubble on Wayland'
+  'python-cairo: recording bubble on Wayland'
 )
 # Prebuilt wheels: stripping can corrupt their patchelf-ed libraries.
 options=('!strip' '!debug')

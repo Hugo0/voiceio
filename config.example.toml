@@ -123,7 +123,7 @@ notify_clipboard = false
 enabled = false
 
 [bubble]
-enabled = true                # a pill at the bottom of the screen while you dictate (never takes focus).
+# enabled = true              # a pill at the bottom of the screen while you dictate (never takes focus).
                               # Default: true on macOS, false on Linux, where it needs Wayland with
                               # layer-shell (KDE, sway, Hyprland; not GNOME) and gtk4-layer-shell
 show_text = false             # also show the words heard so far; off: just "Listening"

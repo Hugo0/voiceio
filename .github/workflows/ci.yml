@@ -132,6 +132,32 @@ jobs:
           pytest tests/test_x11_keys.py -q -rs | tee /tmp/x11-keys.txt
           ! grep -q skipped /tmp/x11-keys.txt
 
+  bubble-e2e:
+    # The real recording bubble on headless sway: seen, no focus taken, clicks
+    # go through (packaging/ci/bubble_e2e.py). In a container because the
+    # runner's own Ubuntu has no gtk4-layer-shell. It installs the packages
+    # voiceio doctor names.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: debian:13
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Install sway and what the bubble needs
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends sway foot grim fonts-dejavu-core python3
+          needs=$(python3 -c 'from voiceio import platform as p; print(p.pkg_install("python3-gi", "python3-gi-cairo", "gtk4-layer-shell"))')
+          echo "$needs"
+          ${needs#sudo } -y --no-install-recommends
+
+      - name: Show the bubble
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: packaging/ci/typing-e2e.sh bubble
+
   lint:
     runs-on: ubuntu-latest
     steps:

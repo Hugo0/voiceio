@@ -4,16 +4,18 @@
 #
 #   typing-e2e.sh x11       Xvfb + a Tk window: xdotool, clipboard (xclip)
 #   typing-e2e.sh wayland   headless sway + foot: wtype, clipboard (wl-copy)
+#   typing-e2e.sh bubble    headless sway + foot: the recording bubble (bubble_e2e.py)
 #
 # Needs: x11 -> Xvfb xdotool xclip python3-tk; wayland -> sway foot wtype
-# wl-clipboard. PYTHON (default python3) must import voiceio.
+# wl-clipboard; bubble -> sway foot grim, and what bubble_e2e.py lists.
+# PYTHON (default python3) must import voiceio.
 # Stops only the processes it started.
 set -eu
 
 leg=${1:-}
 case $leg in
-    x11|wayland) ;;
-    *) echo "usage: $0 x11|wayland" >&2; exit 2 ;;
+    x11|wayland|bubble) ;;
+    *) echo "usage: $0 x11|wayland|bubble" >&2; exit 2 ;;
 esac
 here=$(cd "$(dirname "$0")" && pwd)
 py=${PYTHON:-python3}
@@ -68,8 +70,12 @@ else
 fi
 
 status=0
-"$py" "$here/typing_e2e.py" "$leg" || status=$?
-if [ "$status" -ne 0 ] && [ "$leg" = wayland ]; then
+if [ "$leg" = bubble ]; then
+    "$py" "$here/bubble_e2e.py" || status=$?
+else
+    "$py" "$here/typing_e2e.py" "$leg" || status=$?
+fi
+if [ "$status" -ne 0 ] && [ "$leg" != x11 ]; then
     echo "--- sway log (tail)"; tail -40 "$work/sway.log"
 fi
 exit "$status"

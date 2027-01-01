@@ -5,7 +5,7 @@ Maintainer: Hugo Montenegro <h@hugo0.com>
 Installed-Size: @INSTALLED_SIZE@
 Depends: libc6 (>= 2.35), libportaudio2, ibus, gir1.2-ibus-1.0, python3, python3-gi
 Recommends: gir1.2-ayatanaappindicator3-0.1, gir1.2-gtk-3.0, libnotify-bin, wl-clipboard | xclip
-Suggests: ydotool, wtype, xdotool
+Suggests: ydotool, wtype, xdotool, libgtk4-layer-shell0, gir1.2-gtk4layershell-1.0, gir1.2-gtk-4.0, python3-gi-cairo
 Section: sound
 Priority: optional
 Homepage: https://voiceio.dev/

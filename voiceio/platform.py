@@ -394,12 +394,15 @@ _PKG_NAMES: dict[str, dict[str, str]] = {
     "dnf": {
         "gir1.2-ibus-1.0": "ibus-libs",
         "python3-gi": "python3-gobject",
+        # pycairo has no cairo typelib, which GTK 4's needs.
+        "python3-gi-cairo": "python3-cairo gobject-introspection",
         "gir1.2-ayatanaappindicator3-0.1": "libayatana-appindicator-gtk3",
         "espeak-ng": "espeak-ng",
     },
     "pacman": {
         "gir1.2-ibus-1.0": "ibus",
         "python3-gi": "python-gobject",
+        "python3-gi-cairo": "python-cairo",
         "portaudio19-dev": "portaudio",
         "gir1.2-ayatanaappindicator3-0.1": "libayatana-appindicator",
         "espeak-ng": "espeak-ng",
@@ -407,6 +410,8 @@ _PKG_NAMES: dict[str, dict[str, str]] = {
     },
     "zypper": {
         "gir1.2-ibus-1.0": "typelib-1_0-IBus-1_0",
+        "gtk4-layer-shell": "typelib-1_0-Gtk4LayerShell-1_0",
+        "python3-gi-cairo": "python3-gobject-cairo",
         "python3-gi": "python3-gobject",
         "gir1.2-ayatanaappindicator3-0.1": "typelib-1_0-AyatanaAppIndicator3-0_1",
         "espeak-ng": "espeak-ng",
@@ -414,12 +419,14 @@ _PKG_NAMES: dict[str, dict[str, str]] = {
     "xbps": {
         "gir1.2-ibus-1.0": "ibus",
         "python3-gi": "python3-gobject",
+        "python3-gi-cairo": "python3-cairo",
         "portaudio19-dev": "portaudio-devel",
         "gir1.2-ayatanaappindicator3-0.1": "libayatana-appindicator",
     },
     "apk": {
         "gir1.2-ibus-1.0": "ibus",
         "python3-gi": "py3-gobject3",
+        "python3-gi-cairo": "py3-cairo",
         "portaudio19-dev": "portaudio-dev",
         "gir1.2-ayatanaappindicator3-0.1": "libayatana-appindicator",
     },
@@ -427,11 +434,15 @@ _PKG_NAMES: dict[str, dict[str, str]] = {
     # emerge resolves when the name is unique in the tree.
     "apt": {
         "cudnn": "nvidia-cudnn",
+        # Debian's typelib package depends on neither the library nor GTK 4.
+        "gtk4-layer-shell": "libgtk4-layer-shell0 gir1.2-gtk4layershell-1.0 gir1.2-gtk-4.0",
     },
     "emerge": {
         "ibus": "app-i18n/ibus",
         "gir1.2-ibus-1.0": "app-i18n/ibus",  # typelib comes with USE=introspection
         "python3-gi": "dev-python/pygobject",
+        "gtk4-layer-shell": "gui-libs/gtk4-layer-shell",
+        "python3-gi-cairo": "dev-python/pycairo",
         "portaudio19-dev": "media-libs/portaudio",
         "gir1.2-ayatanaappindicator3-0.1": "dev-libs/libayatana-appindicator",
         "espeak-ng": "app-accessibility/espeak-ng",
@@ -444,6 +455,7 @@ _PKG_NAMES: dict[str, dict[str, str]] = {
     "nix": {
         "gir1.2-ibus-1.0": "ibus",
         "python3-gi": "python3Packages.pygobject3",
+        "python3-gi-cairo": "python3Packages.pycairo",
         "portaudio19-dev": "portaudio",
         "gir1.2-ayatanaappindicator3-0.1": "libayatana-appindicator",
     },

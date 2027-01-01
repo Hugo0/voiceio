@@ -109,14 +109,17 @@ def test_example_config_matches_defaults():
                 # Unset (never asked) has no TOML spelling: documented commented out.
                 assert defaults.ping is None and "ping" not in example["telemetry"]
                 continue
+            if (sec.name, f.name) == ("bubble", "enabled"):
+                # On on macOS, off on Linux: commented out, so that a copied
+                # example keeps each platform's default.
+                assert "enabled" not in example["bubble"]
+                continue
             assert f.name in example[sec.name], f"{sec.name}.{f.name} missing"
             if (sec.name, f.name) == ("model", "name"):
                 # "auto" resolves to the default decoder on construction
                 assert example["model"]["name"] == "auto"
                 assert ModelConfig(name="auto").name == defaults.name
                 continue
-            if (sec.name, f.name) == ("bubble", "enabled"):
-                continue    # the one default that differs: on on macOS, off on Linux
             assert example[sec.name][f.name] == getattr(defaults, f.name), \
                 f"{sec.name}.{f.name}: example differs from default"
     for name, section in example.items():

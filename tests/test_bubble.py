@@ -360,6 +360,33 @@ def test_the_gtk_helper_exits_rather_than_take_clicks(monkeypatch):
         _panel_gtk.Bubble._let_clicks_through(window)
 
 
+# ── voiceio doctor ──────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("desktop, display, enabled, python, says", [
+    ("kde", "wayland", True, None, "Install:"),
+    ("sway", "wayland", True, "/usr/bin/python3", ""),
+    ("kde", "wayland", False, None, ""),          # the default on Linux: no advice
+    ("gnome", "wayland", True, None, "this desktop can't show it"),
+    ("i3", "x11", True, None, "this desktop can't show it"),
+])
+def test_doctor_says_why_a_bubble_that_is_on_does_not_show(
+        monkeypatch, desktop, display, enabled, python, says):
+    from voiceio import health
+    cfg = config.Config()
+    cfg.bubble.enabled = enabled
+    monkeypatch.setattr(config, "load", lambda *a: cfg)
+    monkeypatch.setattr(platform, "find_system_python", lambda probe: python)
+    monkeypatch.setattr(platform, "_detect_pkg_manager", lambda: "dnf")
+    why = health._bubble_problem(platform.Platform("linux", display, desktop))
+    assert says in why if says else why == ""
+    if says == "Install:":
+        assert "gtk4-layer-shell" in why and "python3-cairo" in why and "gir1.2" not in why
+        monkeypatch.setattr(platform, "_detect_pkg_manager", lambda: "apt")
+        why = health._bubble_problem(platform.Platform("linux", display, desktop))
+        # Debian's typelib package brings neither of the other two.
+        assert "libgtk4-layer-shell0 gir1.2-gtk4layershell-1.0 gir1.2-gtk-4.0" in why
+
+
 # ── the real helper (Linux) ─────────────────────────────────────────────
 
 def test_the_gtk_helper_goes_through_its_states_and_quits(monkeypatch):

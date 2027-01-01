@@ -197,6 +197,9 @@ def check_health(p: plat.Platform | None = None) -> HealthReport:
         report.kde_blocks_typing = not others
     if dead := _unused_keyboard_access(report):
         report.warnings.append(dead)
+    if hidden := _bubble_problem(report.platform):
+        report.warnings.append(hidden)
+        report.public_wording[hidden] = "the recording bubble is on but can't show"
 
     return report
 
@@ -289,6 +292,27 @@ def _unused_keyboard_access(report: HealthReport) -> str:
 
 KDE_IBUS_STEPS = ("System Settings → Keyboard → Virtual Keyboard → choose IBus Wayland → Apply, "
                   "then log out and in.")
+
+
+def _bubble_problem(p: plat.Platform) -> str:
+    """Why the recording bubble, turned on by hand on Linux, doesn't show."""
+    if not p.is_linux:
+        return ""
+    try:
+        from voiceio.config import load
+        if not load().bubble.enabled:
+            return ""
+    except Exception:  # noqa: BLE001 — the config has its own check
+        return ""
+    if p.is_gnome or not p.is_wayland:
+        return ("The recording bubble is on, but this desktop can't show it: it needs "
+                "Wayland with layer-shell (KDE, sway, Hyprland; not GNOME or X11).")
+    from voiceio.bubble._panel_gtk import PROBE
+    if plat.find_system_python(PROBE):
+        return ""
+    packages = plat.pkg_install("python3-gi", "python3-gi-cairo", "gtk4-layer-shell")
+    return ("The recording bubble is on, but something it needs is missing. "
+            f"Install: {packages}, then run 'voiceio service restart'.")
 
 
 def kde_lacks_ibus(p: plat.Platform, kwinrc: Path | None = None) -> bool:
