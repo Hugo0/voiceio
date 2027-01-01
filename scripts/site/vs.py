@@ -12,7 +12,7 @@ V = {  # voiceio; sources: docs/models.md, docs/linux.md, docs/learning.md, docs
     "processing": "On your computer. Optional text-only cloud cleanup, off by default",
     "models": "Parakeet-TDT 0.6b (sherpa-onnx), Cohere Transcribe 2.0 Nano (PyTorch, 14 languages), Whisper (faster-whisper, or a whisper.cpp server)",
     "open": "Yes (MIT)",
-    "live": "Yes: underlined preview inside the app through IBus on Linux; typed as you speak on macOS, with a recording bubble",
+    "live": "Yes: underlined preview inside the app through IBus on Linux; typed as you speak on macOS. A recording bubble on macOS, and if you turn it on, on KDE, sway and Hyprland",
     "vocab": "A word list that steers the model: any number of names on Parakeet and Cohere, about 35 terms on Whisper. Plus find-and-replace corrections",
     "learns": "Yes: a word list and corrections, and opt-in training on your own recordings, scored on clips it never trained on before you switch",
     "control": "Spoken punctuation and \"new line\"; \"scratch that\" and \"undo that\" if you turn on editing commands",

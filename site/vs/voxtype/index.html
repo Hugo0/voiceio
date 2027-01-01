@@ -86,14 +86,14 @@
   <h2 id="features">Feature comparison</h2>
   <div class="table-scroll"><table class="cmp">
     <caption class="label" style="text-align:left;padding:12px 14px 0">voiceio vs Voxtype · checked 2026-12-23</caption>
-    <thead><tr><th scope="col">&nbsp;</th><th scope="col">voiceio 1.40.0</th><th scope="col">Voxtype</th></tr></thead>
+    <thead><tr><th scope="col">&nbsp;</th><th scope="col">voiceio 1.41.0</th><th scope="col">Voxtype</th></tr></thead>
     <tbody>
       <tr><th scope="row">Platforms</th><td class="us">Linux (Wayland and X11: GNOME, KDE, Hyprland, sway, i3); macOS on Apple Silicon, best effort</td><td>Linux (Hyprland, Niri, sway, River, GNOME, KDE, X11); macOS beta</td></tr>
       <tr><th scope="row">Price</th><td class="us">Free, MIT</td><td>Free, MIT</td></tr>
       <tr><th scope="row">Where speech is decoded</th><td class="us">On your computer. Optional text-only cloud cleanup, off by default</td><td>On your computer by default; optional remote Whisper server or Soniox cloud backend</td></tr>
       <tr><th scope="row">Speech models</th><td class="us">Parakeet-TDT 0.6b (sherpa-onnx), Cohere Transcribe 2.0 Nano (PyTorch, 14 languages), Whisper (faster-whisper, or a whisper.cpp server)</td><td>Nine engines: Whisper (whisper.cpp, the default), Parakeet, Moonshine, SenseVoice, Paraformer, Dolphin, Omnilingual, Cohere Transcribe, OpenVINO Whisper</td></tr>
       <tr><th scope="row">Open source</th><td class="us">Yes (MIT)</td><td>Yes (MIT)</td></tr>
-      <tr><th scope="row">Live typing into apps</th><td class="us">Yes: underlined preview inside the app through IBus on Linux; typed as you speak on macOS, with a recording bubble</td><td>Optional streaming mode types at the cursor as you speak (toggle activation; experimental revision mode corrects with backspace). Default: type after release</td></tr>
+      <tr><th scope="row">Live typing into apps</th><td class="us">Yes: underlined preview inside the app through IBus on Linux; typed as you speak on macOS. A recording bubble on macOS, and if you turn it on, on KDE, sway and Hyprland</td><td>Optional streaming mode types at the cursor as you speak (toggle activation; experimental revision mode corrects with backspace). Default: type after release</td></tr>
       <tr><th scope="row">Custom vocabulary</th><td class="us">A word list that steers the model: any number of names on Parakeet and Cohere, about 35 terms on Whisper. Plus find-and-replace corrections</td><td>Whisper initial prompt, replacement table, spoken punctuation, post-processing command</td></tr>
       <tr><th scope="row">Learns from you</th><td class="us">Yes: a word list and corrections, and opt-in training on your own recordings, scored on clips it never trained on before you switch</td><td>Not stated</td></tr>
       <tr><th scope="row">Voice commands</th><td class="us">Spoken punctuation and &quot;new line&quot;; &quot;scratch that&quot; and &quot;undo that&quot; if you turn on editing commands</td><td>Spoken punctuation; no computer control stated</td></tr>
