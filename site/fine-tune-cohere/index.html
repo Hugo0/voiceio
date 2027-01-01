@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Fine-Tune Cohere Transcribe 2.0 Nano on Your Voice | voiceio</title>
-<meta name="description" content="LoRA fine-tune Cohere Transcribe 2.0 Nano (456M, Apache 2.0) on your voice via local CPU, Apple Silicon MPS, or one-command Colab GPU — 4.62% WER at 22x RT.">
+<meta name="description" content="LoRA fine-tune Cohere Transcribe 2.0 Nano (456M, Apache 2.0) on your voice via local CPU, Apple Silicon MPS, or one-command Colab GPU, and what it does and does not improve.">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#f5f6f8">
@@ -13,26 +13,26 @@
 <meta property="og:site_name" content="voiceio">
 <meta property="og:url" content="https://voiceio.dev/fine-tune-cohere/">
 <meta property="og:title" content="Fine-Tune Cohere Transcribe 2.0 Nano on Your Voice | voiceio">
-<meta property="og:description" content="LoRA fine-tune Cohere Transcribe 2.0 Nano (456M, Apache 2.0) on your voice via local CPU, Apple Silicon MPS, or one-command Colab GPU — 4.62% WER at 22x RT.">
+<meta property="og:description" content="LoRA fine-tune Cohere Transcribe 2.0 Nano (456M, Apache 2.0) on your voice via local CPU, Apple Silicon MPS, or one-command Colab GPU, and what it does and does not improve.">
 <meta property="og:image" content="https://voiceio.dev/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Fine-Tune Cohere Transcribe 2.0 Nano on Your Voice | voiceio">
-<meta name="twitter:description" content="LoRA fine-tune Cohere Transcribe 2.0 Nano (456M, Apache 2.0) on your voice via local CPU, Apple Silicon MPS, or one-command Colab GPU — 4.62% WER at 22x RT.">
+<meta name="twitter:description" content="LoRA fine-tune Cohere Transcribe 2.0 Nano (456M, Apache 2.0) on your voice via local CPU, Apple Silicon MPS, or one-command Colab GPU, and what it does and does not improve.">
 <meta name="twitter:image" content="https://voiceio.dev/og.png">
 <script type="application/ld+json">
 {"@context": "https://schema.org", "@graph": [
   {"@type": "Person", "@id": "https://voiceio.dev/#person", "name": "Hugo Montenegro", "url": "https://hugo0.com"},
   {"@type": "Organization", "@id": "https://voiceio.dev/#organization", "name": "voiceio", "url": "https://voiceio.dev/", "logo": "https://voiceio.dev/og.png", "founder": {"@id": "https://voiceio.dev/#person"}, "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]},
   {"@type": "WebSite", "@id": "https://voiceio.dev/#website", "name": "voiceio", "url": "https://voiceio.dev/", "publisher": {"@id": "https://voiceio.dev/#organization"}},
-  {"@type": "TechArticle", "@id": "https://voiceio.dev/fine-tune-cohere/#article", "headline": "Fine-Tune Cohere Transcribe 2.0 Nano on Your Own Voice (2026)", "description": "Practical guide to PEFT LoRA fine-tuning Cohere Transcribe 2.0 Nano (456M, Apache 2.0) on Linux and macOS with voiceio — local CPU, Apple Silicon MPS, or one-command Colab GPU.", "datePublished": "2026-12-09", "dateModified": "2026-12-23", "author": {"@id": "https://voiceio.dev/#person"}, "publisher": {"@id": "https://voiceio.dev/#organization"}, "mainEntityOfPage": "https://voiceio.dev/fine-tune-cohere/"},
-  {"@type": "Dataset", "@id": "https://voiceio.dev/fine-tune-cohere/#dataset", "name": "Local CPU ASR Benchmark: Cohere Transcribe 2.0 Nano vs Parakeet-TDT vs Whisper (LoRA + Trie Hotwords)", "description": "Held-out 84-clip (12,582-word, 68 proper-noun terms) CPU benchmark on AMD Ryzen 9 7940HS comparing zero-shot and PEFT LoRA fine-tuned Cohere Transcribe 2.0 Nano, Parakeet-TDT-0.6b-v2, and Whisper-small on WER, proper-noun vocabulary recall, and real-time factor.", "url": "https://voiceio.dev/fine-tune-cohere/", "license": "https://creativecommons.org/licenses/by/4.0/", "creator": {"@id": "https://voiceio.dev/#person"}, "publisher": {"@id": "https://voiceio.dev/#organization"}, "datePublished": "2026-12-09", "dateModified": "2026-12-23", "distribution": [{"@type": "DataDownload", "encodingFormat": "text/csv", "contentUrl": "https://voiceio.dev/fine-tune-cohere/benchmarks.csv"}]},
+  {"@type": "TechArticle", "@id": "https://voiceio.dev/fine-tune-cohere/#article", "headline": "Fine-Tune Cohere Transcribe 2.0 Nano on Your Own Voice (2026)", "description": "Practical guide to PEFT LoRA fine-tuning Cohere Transcribe 2.0 Nano (456M, Apache 2.0) on Linux and macOS with voiceio — local CPU, Apple Silicon MPS, or one-command Colab GPU.", "datePublished": "2026-12-09", "dateModified": "2027-01-01", "author": {"@id": "https://voiceio.dev/#person"}, "publisher": {"@id": "https://voiceio.dev/#organization"}, "mainEntityOfPage": "https://voiceio.dev/fine-tune-cohere/"},
+  {"@type": "Dataset", "@id": "https://voiceio.dev/fine-tune-cohere/#dataset", "name": "Local CPU speech recognition benchmark: Cohere Transcribe 2.0 Nano vs Parakeet-TDT vs Whisper on accented English conversation", "description": "Words wrong, by kind of error, and CPU speed of Cohere Transcribe 2.0 Nano, Parakeet-TDT 0.6b v2, v3 and Ultra, and Whisper small and large-v3-turbo on 1,338 EdAcc recordings (22,951 words, 12 speakers) with human transcripts.", "url": "https://voiceio.dev/fine-tune-cohere/", "license": "https://creativecommons.org/licenses/by/4.0/", "creator": {"@id": "https://voiceio.dev/#person"}, "publisher": {"@id": "https://voiceio.dev/#organization"}, "datePublished": "2026-12-09", "dateModified": "2027-01-01", "distribution": [{"@type": "DataDownload", "encodingFormat": "text/csv", "contentUrl": "https://voiceio.dev/fine-tune-cohere/benchmarks.csv"}]},
   {"@type": "BreadcrumbList", "@id": "https://voiceio.dev/fine-tune-cohere/#breadcrumb", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "voiceio", "item": "https://voiceio.dev/"}, {"@type": "ListItem", "position": 2, "name": "Fine-tune Cohere Transcribe 2.0", "item": "https://voiceio.dev/fine-tune-cohere/"}]},
   {"@type": "FAQPage", "@id": "https://voiceio.dev/fine-tune-cohere/#faq", "mainEntity": [
     {"@type": "Question", "name": "Can I fine-tune Cohere Transcribe 2.0 Nano without a GPU?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. On CPU, voiceio freezes the FastConformer encoder, caches its bfloat16 hidden states once, and trains a compact decoder-only PEFT LoRA (14 MB) in ~5 minutes for a few hundred clips. On Apple Silicon Macs it trains automatically on the Metal GPU (MPS), and for multi-hour datasets you can run one-command Google Colab GPU training with voiceio learn train --base cohere-transcribe-2.0-nano --colab."}},
-    {"@type": "Question", "name": "Does Cohere Transcribe 2.0 Nano support custom vocabulary hotwords?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. voiceio includes an unbounded proper-noun trie LogitsProcessor (BiasMode.UNBOUNDED) that boosts vocabulary.txt and on-screen context proper nouns during decoding. On our 84-clip held-out set, it lifts zero-shot vocab recall from 73.5% to 79.4% (beating stock Parakeet's 77.9%) and lifts a LoRA fine-tune from 88.2% to 92.6%."}},
-    {"@type": "Question", "name": "How fast does it run locally on CPU?", "acceptedAnswer": {"@type": "Answer", "text": "On modern x86_64 CPUs with AVX-512 BF16 (e.g. Ryzen 7940HS), native bfloat16 decodes at 20–22x realtime (~1.1s for an 18s clip) with zero WER loss. On CPUs without AVX-512 BF16 (older ones, and most Intel laptops), voiceio uses layer-by-layer dynamic int8 quantization (~2.5 GB peak RAM; on an older 4-core server about 1.6s for a 7s clip) and sequential <=30s chunking for multi-minute recordings."}},
+    {"@type": "Question", "name": "Does Cohere Transcribe 2.0 Nano support custom vocabulary hotwords?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. voiceio includes an unbounded proper-noun trie LogitsProcessor (BiasMode.UNBOUNDED) that boosts vocabulary.txt and on-screen context proper nouns during decoding. Terms one letter off a listed one are then written as listed."}},
+    {"@type": "Question", "name": "How fast does it run locally on CPU?", "acceptedAnswer": {"@type": "Answer", "text": "On modern x86_64 CPUs with AVX-512 BF16 (e.g. Ryzen 7940HS), native bfloat16 decodes at 20–22x realtime (~1.1s for an 18s clip) without losing accuracy to quantization. On CPUs without AVX-512 BF16 (older ones, and most Intel laptops), voiceio uses layer-by-layer dynamic int8 quantization (~2.5 GB peak RAM; on an older 4-core server about 1.6s for a 7s clip) and sequential <=30s chunking for multi-minute recordings."}},
     {"@type": "Question", "name": "Does fine-tuning break Spanish or other languages?", "acceptedAnswer": {"@type": "Answer", "text": "With conservative LoRA scaling (lora_alpha=80 on r=64) and voiceio's per-clip language tracking, English fine-tunes preserve mid-sentence Spanish and German code-switching cleanly. Recording even 5–10% clips in your second language trains a single bilingual LoRA."}}
   ]},
   {"@type": "SoftwareApplication", "@id": "https://voiceio.dev/#software", "name": "voiceio", "description": "Local, open-source voice dictation for Linux and macOS that fine-tunes itself on your voice.", "url": "https://voiceio.dev/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Linux, macOS", "license": "https://opensource.org/licenses/MIT", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "author": {"@id": "https://voiceio.dev/#person"}, "publisher": {"@id": "https://voiceio.dev/#organization"}, "downloadUrl": "https://pypi.org/project/python-voiceio/", "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]}
@@ -62,30 +62,49 @@
 <nav class="crumbs label" aria-label="Breadcrumb"><ol><li><a href="/">voiceio</a></li><li aria-current="page">Fine-tune Cohere Transcribe 2.0</li></ol></nav>
 
 <header class="head">
-  <span class="label">// guide · 2026-12-09</span>
+  <span class="label">// guide · 2026-12-09 · updated 2027-01-01</span>
   <h1>Fine-tune Cohere Transcribe 2.0 Nano on your voice.</h1>
-  <p class="lede"><code>CohereLabs/cohere-transcribe-2.0-nano</code> (456M, Apache 2.0, 14 languages) beats stock Parakeet out of the box at 22× realtime on a laptop CPU. With a PEFT LoRA fine-tune on your own recordings — runnable on a laptop CPU, Apple Silicon GPU (MPS), or one-command Google Colab — we cut held-out WER from <strong>5.90% → 4.62%</strong>. With the vocabulary list on as well, proper-noun recall went from <strong>73.5% → 92.6%</strong> at 4.83% WER.</p>
-  <div class="meta"><span class="chip">Apache 2.0</span><span class="chip">14 languages</span><span class="chip">Linux &amp; macOS</span><span class="chip on">4.62% WER · 22× RT</span></div>
+  <p class="lede"><code>CohereLabs/cohere-transcribe-2.0-nano</code> (456M, Apache 2.0, 14 languages) runs at 22× realtime on a laptop CPU, and voiceio can train a PEFT LoRA for it on your own recordings: on a laptop CPU, an Apple Silicon GPU (MPS) or Google Colab. We tested what that is good for. <strong>It comes to write the way you correct it. With 25 to 50 corrected recordings it did not hear better.</strong></p>
+  <div class="meta"><span class="chip">Apache 2.0</span><span class="chip">14 languages</span><span class="chip">Linux &amp; macOS</span><span class="chip on">22× realtime on a laptop CPU</span></div>
 </header>
 
 <section class="part" aria-labelledby="bench">
   <span class="label">// real numbers</span>
-  <h2 id="bench">Held-out benchmark (84 clips, 12,582 words, Ryzen 9 7940HS CPU)</h2>
-  <p>Every row below was scored on the exact same held-out <code>v0007</code> test split (80.8 minutes of real desktop and phone dictations, 68 spoken personal vocabulary terms).</p>
+  <h2 id="bench">Six models on 1,338 public recordings</h2>
+  <p>Free conversation by 12 speakers of <a href="https://huggingface.co/datasets/edinburghcstr/edacc">EdAcc</a> in many English accents, 130 minutes, written down by people. voiceio's own decoders, no word list, on GitHub's free 4-CPU machines. Repeat it with <a href="https://github.com/Hugo0/voiceio/blob/main/scripts/bench/edacc.py"><code>scripts/bench/edacc.py</code></a>.</p>
   <div class="table-scroll"><table class="cmp">
-    <thead><tr><th scope="col">Model</th><th scope="col">WER ↓</th><th scope="col">Vocab recall ↑</th><th scope="col">CPU speed</th><th scope="col">~18s clip</th></tr></thead>
+    <thead><tr><th scope="col">Model</th><th scope="col">Words wrong ↓</th><th scope="col">one for another</th><th scope="col">missing</th><th scope="col">added</th><th scope="col">Speed</th></tr></thead>
     <tbody>
-      <tr><th scope="row">Stock Parakeet-TDT-0.6b-v2 (sherpa int8 + 349 hotwords)</th><td>6.71%</td><td>77.9% (53/68)</td><td>12.9× RT</td><td>1.40 s</td></tr>
-      <tr><th scope="row">Fine-tuned Parakeet-TDT-0.6b-v2 LoRA r=64 + hotwords</th><td>6.00%</td><td>95.6% (65/68)</td><td>12.9× RT</td><td>1.40 s</td></tr>
-      <tr><th scope="row">Stock Cohere Transcribe 2.0 Nano (<code>clean</code>, bf16)</th><td>5.90%</td><td>73.5% (50/68)</td><td>22.4× RT</td><td>1.10 s</td></tr>
-      <tr><th scope="row">Stock Cohere Nano + trie hotwords (<code>v1.24+</code>)</th><td class="us">5.91%</td><td class="us">79.4% (54/68)</td><td>22.0× RT</td><td>1.10 s</td></tr>
-      <tr><th scope="row">Cohere Nano + 4.8-min CPU LoRA (r=32, 273 clips)</th><td>5.87%</td><td>82.4% (56/68)</td><td>20.3× RT</td><td>1.20 s</td></tr>
-      <tr><th scope="row">Cohere Nano + 24-min Colab L4 LoRA (r=64, alpha=80, 4,703 clips)</th><td class="us"><strong>4.62%</strong></td><td>88.2% (60/68)</td><td class="us"><strong>22.0× RT</strong></td><td class="us"><strong>1.08 s</strong></td></tr>
-      <tr><th scope="row">Cohere Nano + Colab L4 LoRA + trie hotwords (<code>v1.24+</code>)</th><td class="us"><strong>4.83%</strong></td><td class="us"><strong>92.6% (63/68)</strong></td><td>21.6× RT</td><td>1.10 s</td></tr>
+      <tr><th scope="row">Parakeet-TDT 0.6b Ultra</th><td class="us"><strong>12.9%</strong></td><td>5.8%</td><td>5.7%</td><td>1.5%</td><td>12× RT</td></tr>
+      <tr><th scope="row">Parakeet-TDT 0.6b v3</th><td>13.1%</td><td>5.8%</td><td>5.6%</td><td>1.7%</td><td>10× RT</td></tr>
+      <tr><th scope="row">Parakeet-TDT 0.6b v2</th><td>14.9%</td><td>6.2%</td><td>7.2%</td><td>1.5%</td><td>10× RT</td></tr>
+      <tr><th scope="row">Cohere Transcribe 2.0 Nano (<code>clean</code>)</th><td>15.7%</td><td class="us"><strong>5.0%</strong></td><td>9.8%</td><td>1.0%</td><td class="us"><strong>17× RT</strong></td></tr>
+      <tr><th scope="row">Whisper large-v3-turbo</th><td>18.6%</td><td>5.6%</td><td>11.9%</td><td>1.1%</td><td>3× RT</td></tr>
+      <tr><th scope="row">Whisper small</th><td>21.9%</td><td>7.0%</td><td>13.8%</td><td>1.1%</td><td>4× RT</td></tr>
     </tbody>
   </table></div>
-  <p class="label" style="margin-top:8px">Open benchmark data (CC BY 4.0): <a href="/fine-tune-cohere/benchmarks.csv" style="text-decoration:underline">download benchmarks.csv</a>.</p>
-  <p>Without AVX-512 BF16 (older CPUs, and most Intel laptops) <code>voiceio</code> automatically switches to layer-by-layer dynamic <code>int8</code> quantization with sequential <code>≤30s</code> chunking. On an older 4-core server: <strong>about 2.4–2.6 GB peak RAM</strong> even on 6-minute clips, about 1.6 s on a 7 s clip, and <strong>3.0% WER</strong> on live 25 s clips (down from 11.9% on Parakeet v3).</p>
+  <p class="label" style="margin-top:8px">Open benchmark data (CC BY 4.0): <a href="/fine-tune-cohere/benchmarks.csv" style="text-decoration:underline">download benchmarks.csv</a>, with 95% intervals.</p>
+  <p>Cohere leaves out false starts and repetitions on purpose; the people who wrote these recordings down did not, so much of its "missing" is what you would want gone from a dictation. Where it writes a word, it is the least often the wrong one.</p>
+  <p>Without AVX-512 BF16 (older CPUs, and most Intel laptops) <code>voiceio</code> automatically switches to layer-by-layer dynamic <code>int8</code> quantization with sequential <code>≤30s</code> chunking: about 2.4–2.6 GB peak RAM even on 6-minute clips, and about 1.6 s on a 7 s clip on an older 4-core server.</p>
+</section>
+
+<section class="part" aria-labelledby="gain">
+  <span class="label">// what training improves</span>
+  <h2 id="gain">Your style, not its hearing</h2>
+  <p>Same speakers, same recordings. For each of them we trained a model on 25 or 50 other recordings with correct texts, the way voiceio does it on a CPU:</p>
+  <div class="table-scroll"><table class="cmp">
+    <thead><tr><th scope="col">Cohere Transcribe 2.0 Nano</th><th scope="col">Words wrong ↓</th><th scope="col">one for another</th><th scope="col">missing</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">as published, leaving out false starts</th><td>15.8%</td><td>5.0%</td><td>9.7%</td></tr>
+      <tr><th scope="row">trained on 25 corrected recordings</th><td>13.7%</td><td>6.0%</td><td>6.2%</td></tr>
+      <tr><th scope="row">trained on 50 corrected recordings</th><td>13.5%</td><td>6.0%</td><td>6.0%</td></tr>
+      <tr><th scope="row">not trained, told to write everything (<code>verbatim</code>)</th><td class="us"><strong>12.6%</strong></td><td>5.2%</td><td>6.2%</td></tr>
+    </tbody>
+  </table></div>
+  <p>Training moved the model toward the texts it was given: fewer words left out. The untrained model does that better when simply asked to, and the trained ones took slightly more words for others. So train it to write the way you do. For names and jargon, start with <code>voiceio vocab add</code> and <code>voiceio corrections add</code>.</p>
+  <p>Training on texts another model wrote did worse: with 120 recordings labeled by Whisper large-v3-turbo, the result was worse for 9 of 12 speakers. That is why voiceio trains Cohere only on texts you corrected, and calls a new model better only once the test texts are checked. Not tested here: many hours of speech on a GPU, and names.</p>
+  <h3>A correction</h3>
+  <p>Until January 2027 this page said that training cut the errors on the author's own dictation from 5.90% to 4.62%. The texts of those 84 recordings had been written by Whisper large-v3-turbo, 17 of them then revised by a language model without listening, and no person had checked them. The numbers show how closely each model agrees with Whisper, not how well it hears, so we took them down. They are still <a href="/fine-tune-cohere/own-dictation.csv">here</a>.</p>
 </section>
 
 <section class="part" aria-labelledby="install-cohere">
@@ -102,7 +121,9 @@ voiceio vocab add SwarmRider Kalshi Hetzner      # immediately biased via trie</
   <h2 id="train">Three ways to train your personal LoRA</h2>
   <h3>1. Local CPU or Apple Silicon GPU (MPS)</h3>
   <p>On CPU, <code>voiceio</code> freezes the FastConformer encoder, caches its hidden states once, and trains a compact ~14 MB decoder-only LoRA. On Apple Silicon Macs, it uses Metal (MPS) automatically:</p>
-  <pre><code>voiceio learn label && voiceio learn build
+  <pre><code>voiceio learn label                    # a first draft of every text
+voiceio learn review --web             # correct it: Cohere learns from these
+voiceio learn build --reviewed-only
 voiceio learn train --base cohere-transcribe-2.0-nano</code></pre>
   <h3>2. One-command Google Colab GPU (best for 5–30+ hours of data)</h3>
   <p>Compresses your exported WAV windows to 48 kbps Opus chunks, trains full encoder+decoder LoRA <code>r=64</code> with multi-device microphone augmentation (desk, laptop, and phone narrowband), downloads the adapter, <strong>wipes all personal audio from Colab in a <code>finally:</code> block</strong>, and stops the VM:</p>
@@ -115,11 +136,12 @@ voiceio learn train --base cohere-transcribe-2.0-nano --colab --colab-gpu L4</co
 <section class="part" aria-labelledby="eval-promote">
   <span class="label">// step 3 · verify &amp; switch</span>
   <h2 id="eval-promote">Benchmark on held-out audio, then promote</h2>
-  <p>Never trust training loss alone — score your fine-tune on clips it never saw, then switch:</p>
-  <pre><code>voiceio learn eval --model cohere:~/.local/share/voiceio/learn/models/&lt;run&gt;/cohere
+  <p>Never trust training loss alone. Score the new model on clips it never saw, against texts you checked, then switch:</p>
+  <pre><code>voiceio learn review --test --web      # the texts the two models are judged by
+voiceio learn eval --model cohere:~/.local/share/voiceio/learn/models/&lt;run&gt;/cohere
 voiceio learn promote &lt;run&gt;
 voiceio service restart</code></pre>
-  <p><strong>Tip on scaling:</strong> if a 3–4 epoch <code>r=64</code> run ever loops on long recordings, lowering <code>lora_alpha</code> from <code>128</code> to <code>80</code> in <code>adapter_config.json</code> (zero retraining!) eliminated every loop on our 84-clip benchmark and dropped WER from 8.46% to <strong>4.62%</strong> while preserving Spanish and German code-switching.</p>
+  <p><strong>Tip on scaling:</strong> if a 3–4 epoch <code>r=64</code> run ever loops on long recordings, lowering <code>lora_alpha</code> from <code>128</code> to <code>80</code> in <code>adapter_config.json</code> (no retraining) removed every loop in our 84 test recordings, and Spanish and German in mid-sentence still worked.</p>
 </section>
 
 <section class="part" aria-labelledby="faq">
@@ -132,7 +154,7 @@ voiceio service restart</code></pre>
     </details>
     <details>
       <summary>Does Cohere Transcribe 2.0 Nano support custom vocabulary hotwords?</summary>
-      <p>Yes. Starting in <code>v1.24.0</code>, <code>CohereDecoder</code> includes an unbounded proper-noun trie <code>LogitsProcessor</code> (<code>BiasMode.UNBOUNDED</code>) that boosts <code>vocabulary.txt</code> and on-screen context terms during decoding — lifting zero-shot recall from 73.5% to 79.4% and LoRA recall from 88.2% to 92.6%.</p>
+      <p>Yes. Starting in <code>v1.24.0</code>, <code>CohereDecoder</code> includes an unbounded proper-noun trie <code>LogitsProcessor</code> (<code>BiasMode.UNBOUNDED</code>) that boosts <code>vocabulary.txt</code> and on-screen context terms during decoding. Terms one letter off a listed one are then written as listed.</p>
     </details>
     <details>
       <summary>Does fine-tuning break Spanish or other languages?</summary>

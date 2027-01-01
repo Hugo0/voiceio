@@ -1,9 +1,7 @@
-model,variant,precision,hardware,held_out_clips,wer_pct,vocab_recall_pct,decode_18s_sec,speed_x_rt,measured_date,notes
-cohere-transcribe-2.0-nano,GPU LoRA r=64 alpha=80 (4703 clips),bf16,Ryzen 9 7940HS CPU,84,4.62,88.2,1.08,22.0,2026-12-08,21.7h personal clips trained on Colab L4
-cohere-transcribe-2.0-nano,GPU LoRA r=64 alpha=80 + trie hotwords,bf16,Ryzen 9 7940HS CPU,84,4.83,92.6,1.10,21.6,2026-12-08,Unbounded proper-noun trie logits biasing
-cohere-transcribe-2.0-nano,CPU LoRA r=32 (273 clips / 4.8 min),bf16,Ryzen 9 7940HS CPU,84,5.87,82.4,1.20,20.3,2026-12-07,Cached-encoder CPU-only fine-tune
-cohere-transcribe-2.0-nano,Zero-shot clean (no hotwords),bf16,Ryzen 9 7940HS CPU,84,5.90,73.5,1.10,22.4,2026-12-07,Stock checkpoint; about 2.5 GB peak RAM with layerwise int8 on non-BF16 CPUs (since 1.32.1)
-cohere-transcribe-2.0-nano,Zero-shot clean + trie hotwords,bf16,Ryzen 9 7940HS CPU,84,5.91,79.4,1.10,22.0,2026-12-08,Unbounded proper-noun trie logits biasing
-parakeet-tdt-0.6b-v2,LoRA r=64 + Aho-Corasick hotwords,int8,Ryzen 9 7940HS CPU,84,6.00,95.6,1.40,12.9,2026-11-29,sherpa-onnx 2.0.2 modified beam search
-whisper-small,Fine-tune v0001 (beam 2 ~35 hotwords),int8,Ryzen 9 7940HS CPU,84,6.02,79.4,3.00,6.0,2026-10-23,faster-whisper CTranslate2
-parakeet-tdt-0.6b-v2,Zero-shot + Aho-Corasick hotwords,int8,Ryzen 9 7940HS CPU,84,6.71,77.9,1.40,12.9,2026-10-23,sherpa-onnx 2.0.2 modified beam search
+model,words_wrong_pct,low95,high95,other_word_pct,missing_pct,added_pct,times_realtime
+parakeet-tdt-0.6b-ultra,12.9,10.6,15.2,5.8,5.7,1.5,12.1
+parakeet-tdt-0.6b-v3,13.1,10.8,15.3,5.8,5.6,1.7,9.7
+parakeet-tdt-0.6b-v2,14.9,12.4,17.3,6.2,7.2,1.5,10.1
+cohere-transcribe-2.0-nano,15.7,13.6,17.8,5.0,9.8,1.0,16.8
+large-v3-turbo,18.6,16.4,20.7,5.6,11.9,1.1,3.2
+small,21.9,19.3,24.5,7.0,13.8,1.1,4.1

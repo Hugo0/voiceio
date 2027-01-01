@@ -74,7 +74,7 @@ def linux():
   <ul class="ticks">
     <li><b>Vocabulary.</b> <code>voiceio vocab add Kalshi</code> tells the model to listen for a name. Parakeet and Cohere Transcribe take any number of capitalized names; Whisper fits about 35 terms per decode, ranked by how often you use them.</li>
     <li><b>Corrections.</b> Find-and-replace rules for words that still come out wrong: <code>voiceio corrections add kalchi Kalshi</code>.</li>
-    <li><b>Fine-tuning.</b> <code>voiceio learn</code> trains the model on recordings you chose to keep, and tells you when the new one does at least as well on clips it never trained on. <code>voiceio learn schedule on</code> does it every week while you are away. It needs the <code>[train]</code> extra: <code>python-voiceio[desktop,cohere,train]</code>.</li>
+    <li><b>Fine-tuning.</b> <code>voiceio learn</code> trains the model on recordings you chose to keep, and compares it with your current one on clips it never trained on. A new model counts as better only against texts you checked. <code>voiceio learn schedule on</code> does it every week while you are away. It needs the <code>[train]</code> extra: <code>python-voiceio[desktop,cohere,train]</code>.</li>
   </ul>
 </section>
 
@@ -104,7 +104,7 @@ def offline():
         ("Can speech to text work without internet?",
          "Yes. Models such as Whisper run on an ordinary CPU. voiceio downloads the model once, from its own source, and then decodes everything on your computer."),
         ("Is offline dictation as accurate as cloud dictation?",
-         "It depends on the model and your speech. On the author's 84 held-out clips, stock Cohere Transcribe 2.0 Nano made 5.9% word errors, and Parakeet with a word list 6.7%, on a laptop CPU (<a href=\"/fine-tune-cohere/\">benchmark</a>); we have not measured cloud services. voiceio's answer for names and jargon is to fine-tune the local model on your own voice; <code>voiceio learn eval</code> measures the result on your clips."),
+         "It depends on the model and your speech. On 1,338 public recordings of conversations in many English accents, Parakeet Ultra got 12.9% of the words wrong, Cohere Transcribe 2.0 Nano 15.7% and Whisper large-v3-turbo 18.6% (<a href=\"/fine-tune-cohere/#bench\">benchmark</a>). Clear dictation goes better. We have not measured cloud services. For names and jargon, voiceio has a word list and corrections; <code>voiceio learn eval</code> measures a model on your own recordings."),
         ("What does voiceio send over the network?",
          "The model download, once. After that your dictation stays on your computer: no account and no audio upload. What you can choose to turn on includes a cleanup pass that sends text (never audio) to an LLM endpoint you configure, training on a Colab or remote GPU, which gets your training recordings, and one anonymous weekly count."),
         ("Do I need a GPU?",

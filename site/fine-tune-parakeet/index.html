@@ -77,8 +77,8 @@
 
 <section class="part" aria-labelledby="results">
   <span class="label">// results</span>
-  <h2 id="results">What it actually improved</h2>
-  <p>Most dictation errors aren't everyday English — they're your accent, your cadence, and the proper nouns and jargon you say every day. Fine-tuning with LoRA (<code>r=64</code>, 8 epochs, multi-device acoustic augmentation) on a few hours of real dictations gave a large drop in both word error rate and missed vocabulary while keeping identical CPU inference speed:</p>
+  <h2 id="results">What we measured, and what it is worth</h2>
+  <p>Most dictation errors aren't everyday English — they're your accent, your cadence, and the proper nouns and jargon you say every day. Fine-tuning with LoRA (<code>r=64</code>, 8 epochs, multi-device acoustic augmentation) on a few hours of real dictations gave these numbers, at the same speed on a CPU. <b>Read them with care:</b> the texts they are scored against were written by another model (Whisper large-v3-turbo), not checked by a person, so they show how closely each model agrees with it:</p>
   <div class="table-scroll"><table class="cmp">
     <thead><tr><th scope="col">Held-out eval set</th><th scope="col">Model</th><th scope="col">WER</th><th scope="col">Vocab recall</th><th scope="col">CPU speed</th></tr></thead>
     <tbody>
@@ -163,9 +163,9 @@
   <span class="label">// hard-won lessons</span>
   <h2 id="gotchas">Four gotchas we already fixed for you</h2>
   <ul class="ticks">
-    <li><b>LoRA beats full fine-tuning on personal data:</b> On a few hours of speech, full fine-tuning drifts and loses generalization across microphones. LoRA (<code>r=64</code>) merged back into the base linear layers beat full FT on held-out WER and vocab recall with zero inference overhead.</li>
+    <li><b>LoRA beats full fine-tuning on personal data:</b> On a few hours of speech, full fine-tuning drifts and loses generalization across microphones. LoRA (<code>r=64</code>) merged back into the base linear layers came closer to our test texts than full fine-tuning, at the same speed.</li>
     <li><b>Fine-tuned models need a gentler hotword boost:</b> Stock Parakeet uses <code>hotwords_score = 2.0</code>, which works out of the box. But once a fine-tuned model already knows your vocabulary, <code>2.0</code> can hallucinate repeated proper nouns on quiet clips. <code>voiceio</code> automatically drops <code>hotwords_score</code> to <code>1.2</code> for fine-tuned Parakeet models (this removed the repeated-name loops in our test clips).</li>
-    <li><b>Use <code>parakeet-tdt-0.6b-v2</code>, not <code>v3</code> int8:</b> In our held-out benchmarks (before 14 December 2026), <code>v3</code>'s int8 encoder dropped whole sentences. Its files have since been replaced with better ones, which we haven't measured on these clips. For English, <code>v2</code> stays the most accurate.</li>
+    <li><b><code>v3</code> int8 had a bad export:</b> In our held-out benchmarks (before 14 December 2026), <code>v3</code>'s int8 encoder dropped whole sentences. Its files have since been replaced with better ones, and on <a href="/fine-tune-cohere/#bench">1,338 public recordings</a> of accented conversation <code>v3</code> is now ahead (13.1% of the words wrong, <code>v2</code> 14.9%). We trained <code>v2</code>.</li>
     <li><b>Make sure you have <code>sherpa-onnx &gt;= 2.0.2</code>:</b> Older releases truncated NeMo TDT speech under modified beam search and mis-split BPE hotwords. Both fixes (<a href="https://github.com/k2-fsa/sherpa-onnx/pull/4084">#4084</a> and <a href="https://github.com/k2-fsa/sherpa-onnx/pull/4088">#4088</a>) landed upstream in <code>2.0.2</code>, and the <code>sherpa</code> extra pulls it automatically.</li>
   </ul>
 </section>

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>voiceio: local voice dictation for Linux and macOS</title>
-<meta name="description" content="Free, open-source dictation that types into any app, terminals and coding agents included. Runs on your own computer, offline, and can learn your voice.">
+<meta name="description" content="Free, open-source dictation that types into any app, terminals and coding agents included. Runs on your own computer, offline, and learns your names and jargon.">
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#f5f6f8">
@@ -14,17 +14,17 @@
 <meta property="og:site_name" content="voiceio">
 <meta property="og:url" content="https://voiceio.dev/">
 <meta property="og:title" content="voiceio: local voice dictation for Linux and macOS">
-<meta property="og:description" content="Free, open-source dictation that types into any app, terminals and coding agents included. Runs on your own computer, offline, and can learn your voice.">
+<meta property="og:description" content="Free, open-source dictation that types into any app, terminals and coding agents included. Runs on your own computer, offline, and learns your names and jargon.">
 <meta property="og:image" content="https://voiceio.dev/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="voiceio: local voice dictation for Linux and macOS">
-<meta name="twitter:description" content="Free, open-source dictation that types into any app, terminals and coding agents included. Runs on your own computer, offline, and can learn your voice.">
+<meta name="twitter:description" content="Free, open-source dictation that types into any app, terminals and coding agents included. Runs on your own computer, offline, and learns your names and jargon.">
 <meta name="twitter:image" content="https://voiceio.dev/og.png">
 <!-- gen:ld -->
 <script type="application/ld+json">
-{"@context": "https://schema.org", "@graph": [{"@type": "Person", "@id": "https://voiceio.dev/#person", "name": "Hugo Montenegro", "url": "https://hugo0.com"}, {"@type": "Organization", "@id": "https://voiceio.dev/#organization", "name": "voiceio", "url": "https://voiceio.dev/", "logo": "https://voiceio.dev/og.png", "founder": {"@id": "https://voiceio.dev/#person"}, "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]}, {"@type": "WebSite", "@id": "https://voiceio.dev/#website", "name": "voiceio", "url": "https://voiceio.dev/", "publisher": {"@id": "https://voiceio.dev/#organization"}}, {"@type": "SoftwareApplication", "@id": "https://voiceio.dev/#software", "name": "voiceio", "softwareVersion": "1.39.0", "description": "Free, open-source voice dictation for Linux and macOS. Press a hotkey, speak, and the words are typed into the focused app. Speech is decoded on your own computer with Parakeet-TDT, Cohere Transcribe 2.0 Nano or Whisper, and the model can be fine-tuned on your voice.", "url": "https://voiceio.dev/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Linux, macOS", "license": "https://opensource.org/licenses/MIT", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "author": {"@id": "https://voiceio.dev/#person"}, "publisher": {"@id": "https://voiceio.dev/#organization"}, "downloadUrl": "https://pypi.org/project/python-voiceio/", "releaseNotes": "https://github.com/Hugo0/voiceio/releases", "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]}, {"@type": "FAQPage", "@id": "https://voiceio.dev/#faq", "mainEntity": [{"@type": "Question", "name": "Is it really free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. voiceio is MIT licensed, with no account, no paid tier and no word limit. The speech models are free too; each has its own license, listed in docs/models.md."}}, {"@type": "Question", "name": "Does it work offline?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. voiceio downloads a speech model once and then decodes your speech on your own computer, with no account and no audio upload. More about offline use."}}, {"@type": "Question", "name": "Can I dictate to Claude Code, Codex or another coding agent?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. voiceio types into the focused app, terminals included, and you can add your project's names with voiceio vocab add to its word list. With text-to-speech on (the [tts] extra if you use pipx), an agent can answer out loud with voiceio say."}}, {"@type": "Question", "name": "How well does it work outside English?", "acceptedAnswer": {"@type": "Answer", "text": "It depends on the language and the model. For 24 more European languages, new installs get Parakeet Ultra: on 2,400 public test recordings it got 11.4% of the words wrong, Parakeet v3 13.4%. Cohere Transcribe 2.0 Nano covers 14 languages, Japanese, Chinese, Korean, Arabic and Vietnamese among them. Whisper covers 100, some much better than others. You choose with voiceio models use. All models."}}, {"@type": "Question", "name": "Does it work on Wayland?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, and on X11. On GNOME, KDE Plasma, Hyprland, sway and i3 it uses its own IBus input method to show an underlined preview in the app, with wtype, ydotool and xdotool as fallbacks. How that works."}}, {"@type": "Question", "name": "And on macOS?", "acceptedAnswer": {"@type": "Answer", "text": "On Apple Silicon, as a best effort: Linux comes first. It runs as a login item, shows a recording bubble and types as you speak. The one-line install works there too."}}, {"@type": "Question", "name": "Can it learn my voice and vocabulary?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, both. Give it a list of the names you use. Then keep your recordings and turn on learning: with the training packages installed (python-voiceio[desktop,cohere,train]), it trains the model on your own voice every week while you are away, and tells you when the new one does at least as well on clips it never trained on. You switch with one command, or let it switch by itself. See the measurements."}}]}]}
+{"@context": "https://schema.org", "@graph": [{"@type": "Person", "@id": "https://voiceio.dev/#person", "name": "Hugo Montenegro", "url": "https://hugo0.com"}, {"@type": "Organization", "@id": "https://voiceio.dev/#organization", "name": "voiceio", "url": "https://voiceio.dev/", "logo": "https://voiceio.dev/og.png", "founder": {"@id": "https://voiceio.dev/#person"}, "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]}, {"@type": "WebSite", "@id": "https://voiceio.dev/#website", "name": "voiceio", "url": "https://voiceio.dev/", "publisher": {"@id": "https://voiceio.dev/#organization"}}, {"@type": "SoftwareApplication", "@id": "https://voiceio.dev/#software", "name": "voiceio", "softwareVersion": "1.39.0", "description": "Free, open-source voice dictation for Linux and macOS. Press a hotkey, speak, and the words are typed into the focused app. Speech is decoded on your own computer with Parakeet-TDT, Cohere Transcribe 2.0 Nano or Whisper, and the model can be fine-tuned on your voice.", "url": "https://voiceio.dev/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Linux, macOS", "license": "https://opensource.org/licenses/MIT", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "author": {"@id": "https://voiceio.dev/#person"}, "publisher": {"@id": "https://voiceio.dev/#organization"}, "downloadUrl": "https://pypi.org/project/python-voiceio/", "releaseNotes": "https://github.com/Hugo0/voiceio/releases", "sameAs": ["https://github.com/Hugo0/voiceio", "https://pypi.org/project/python-voiceio/"]}, {"@type": "FAQPage", "@id": "https://voiceio.dev/#faq", "mainEntity": [{"@type": "Question", "name": "Is it really free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. voiceio is MIT licensed, with no account, no paid tier and no word limit. The speech models are free too; each has its own license, listed in docs/models.md."}}, {"@type": "Question", "name": "Does it work offline?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. voiceio downloads a speech model once and then decodes your speech on your own computer, with no account and no audio upload. More about offline use."}}, {"@type": "Question", "name": "Can I dictate to Claude Code, Codex or another coding agent?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. voiceio types into the focused app, terminals included, and you can add your project's names with voiceio vocab add to its word list. With text-to-speech on (the [tts] extra if you use pipx), an agent can answer out loud with voiceio say."}}, {"@type": "Question", "name": "How well does it work outside English?", "acceptedAnswer": {"@type": "Answer", "text": "It depends on the language and the model. For 24 more European languages, new installs get Parakeet Ultra: on 2,400 public test recordings it got 11.4% of the words wrong, Parakeet v3 13.4%. Cohere Transcribe 2.0 Nano covers 14 languages, Japanese, Chinese, Korean, Arabic and Vietnamese among them. Whisper covers 100, some much better than others. You choose with voiceio models use. All models."}}, {"@type": "Question", "name": "Does it work on Wayland?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, and on X11. On GNOME, KDE Plasma, Hyprland, sway and i3 it uses its own IBus input method to show an underlined preview in the app, with wtype, ydotool and xdotool as fallbacks. How that works."}}, {"@type": "Question", "name": "And on macOS?", "acceptedAnswer": {"@type": "Answer", "text": "On Apple Silicon, as a best effort: Linux comes first. It runs as a login item, shows a recording bubble and types as you speak. The one-line install works there too."}}, {"@type": "Question", "name": "Can it learn my voice and vocabulary?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, both. Give it a list of the names you use. Then keep your recordings and turn on learning: with the training packages installed (python-voiceio[desktop,cohere,train]), it trains the model on your own recordings while you are away, and tells you when the new one wins on clips it never trained on, once you have checked their texts. For names, the word list and corrections do the most. See the measurements."}}]}]}
 </script>
 <!-- /gen:ld -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%2384cc3a'/%3E%3Cpath d='M3 7h2v2H3zM6 4h2v8H6zM9 6h2v4H9zM12 7h1v2h-1z' fill='%23151820'/%3E%3C/svg%3E">
@@ -460,43 +460,44 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
         <div class="cell-head"><span class="num">03</span><span class="label">learn</span></div>
         <div class="art"><canvas data-shape="loop" data-gap="4"></canvas></div>
         <h3>It learns your words.</h3>
-        <p>Your names, your stack, your jargon. Add a word and the model listens for it. Turn on learning and it trains on your own voice while you're away.</p>
+        <p>Your names, your stack, your jargon. Add a word and the model listens for it. What still comes out wrong, you fix once.</p>
       </article>
     </div>
   </section>
 
   <section class="block wrap" id="learns">
     <div class="label kicker">// it learns you</div>
-    <h2>A speech model that gets better at you.</h2>
-    <p class="sub">Stock models trip over the words you say most: people, products, your stack. voiceio trains its model on your own voice, from your own recordings. Works with <a href="/fine-tune-cohere/">Cohere Transcribe 2.0 Nano</a>, <a href="/fine-tune-parakeet/">Parakeet</a> or Whisper.</p>
+    <h2>Your words, spelled your way.</h2>
+    <p class="sub">Stock models trip over the words you say most: people, products, your stack. Put them on a list and voiceio listens for them. Fix one once and it stays fixed. Want more? It can train <a href="/fine-tune-cohere/">Cohere Transcribe 2.0 Nano</a>, <a href="/fine-tune-parakeet/">Parakeet</a> or Whisper on your own recordings.</p>
     <div class="bento">
       <div class="cell b-lg scan">
-        <div class="cell-head"><span class="num">01</span><span class="label">one sentence, two models</span></div>
-        <figure class="pane" style="margin:22px 0 0" aria-label="One dictation, decoded by stock Whisper and by a model tuned on the speaker">
+        <div class="cell-head"><span class="num">01</span><span class="label">one sentence, twice</span></div>
+        <figure class="pane" style="margin:22px 0 0" aria-label="One dictation, without and with your words">
           <div class="pane-head">
             <span class="label"><span class="recdot" aria-hidden="true"></span>dictating</span>
             <span class="seg" role="group" aria-label="Model">
-              <button type="button" data-m="stock" aria-pressed="false">stock whisper</button>
-              <button type="button" data-m="tuned" aria-pressed="true">tuned on you</button>
+              <button type="button" data-m="stock" aria-pressed="false">without your words</button>
+              <button type="button" data-m="tuned" aria-pressed="true">with your words</button>
             </span>
           </div>
           <div class="transcript" id="transcript" aria-hidden="true"></div>
-          <p class="sr" id="pane-said" role="status">Tuned on you: Ship the PostgreSQL migration, fix the Grafana alert, and rerun the Kalshi backtest on Hetzner.</p>
+          <p class="sr" id="pane-said" role="status">With your words: Ship the PostgreSQL migration, fix the Grafana alert, and rerun the Kalshi backtest on Hetzner.</p>
           <div class="pane-wave" aria-hidden="true"><canvas data-shape="wave" data-gap="3"></canvas></div>
           <div class="pane-foot" id="pane-note">An illustration. Underlined text is the live preview; it commits when you stop.</div>
         </figure>
         <h3 style="font-size:26px;margin-top:24px">Your names come out right.</h3>
-        <p style="max-width:54ch">People, products, your whole stack. It learns how you say them, from your own dictation.</p>
+        <p style="max-width:54ch">People, products, your whole stack. Add them once; near misses are put right, too.</p>
       </div>
       <div class="cell b-sm scan">
         <div class="cell-head"><span class="num">02</span><span class="label">measured</span></div>
-        <h3 style="font-size:21px;margin-top:20px">Names and terms it got right</h3>
+        <h3 style="font-size:21px;margin-top:20px">Fewer wrong words than Whisper</h3>
         <div class="meter" id="meter">
-          <div><div class="row"><span>stock Cohere Nano</span><b>50 of 68</b></div><div class="track"><div class="fill stock" data-w="73.5"></div></div></div>
-          <div><div class="row"><span>tuned, plus a word list</span><b>63 of 68</b></div><div class="track"><div class="fill tuned" data-w="92.6"></div></div></div>
+          <div><div class="row"><span>Whisper small</span><b>21.9%</b></div><div class="track"><div class="fill stock" data-w="87.6"></div></div></div>
+          <div><div class="row"><span>Whisper large-v3-turbo</span><b>18.6%</b></div><div class="track"><div class="fill stock" data-w="74.4"></div></div></div>
+          <div><div class="row"><span>Cohere Nano in voiceio</span><b>15.7%</b></div><div class="track"><div class="fill tuned" data-w="62.8"></div></div></div>
+          <div><div class="row"><span>Parakeet Ultra in voiceio</span><b>12.9%</b></div><div class="track"><div class="fill tuned" data-w="51.6"></div></div></div>
         </div>
-        <div class="big">22×<small>realtime: Cohere Nano on a laptop CPU (Ryzen 9 7940HS), before and after tuning.</small></div>
-        <p class="fine">The author's own dictation, 84 held-out clips. Tuning and word list together also took word errors from 5.9% to 4.8%. Trained on 21.7 hours of recordings on a Colab GPU, with the tuning strength picked on the same clips. <a href="/fine-tune-cohere/">All results and the data</a>; <code>voiceio learn eval</code> scores yours.</p>
+        <p class="fine">Words wrong in 1,338 public recordings (<a href="https://huggingface.co/datasets/edinburghcstr/edacc">EdAcc</a>): free conversation in many accents, written down by people. Clear dictation goes better, and Cohere Nano runs at 22× realtime on a laptop CPU. <a href="/fine-tune-cohere/#bench">All results</a>, and <a href="https://github.com/Hugo0/voiceio/blob/main/scripts/bench/edacc.py">the script</a> to repeat them; <code>voiceio learn eval</code> scores your own.</p>
       </div>
       <div class="cell b-sm scan">
         <div class="cell-head"><span class="num">03</span><span class="label">on your terms</span></div>
@@ -505,7 +506,7 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
           <li><b>When you say.</b> Every week, Sunday at 03:30, or at the time you pick.</li>
           <li><b>Only when you are away.</b> It works while nobody is at the computer, on mains power, and stops within seconds when you are back.</li>
           <li><b>Never a surprise.</b> It tells you when it starts. One command stops it.</li>
-          <li><b>You decide.</b> When the new model does at least as well on clips it never trained on, you hear about it. Switch with one command, or let it switch by itself.</li>
+          <li><b>You decide.</b> A new model has to win on clips it never trained on, with texts you checked. Then switch with one command, or let it switch by itself.</li>
         </ul>
         <p class="fine"><code>voiceio learn schedule on --at 02:00</code></p>
       </div>
@@ -538,7 +539,7 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
   <section class="block wrap" id="compare">
     <div class="label kicker">// compare</div>
     <h2>How it stacks up.</h2>
-    <p class="sub">Local. Open source. Live preview. A model that learns your voice. Facts from each tool's own pages, read on <!-- gen:checked -->2026-12-23<!-- /gen:checked -->. Voxtype, Talon, Dragon and Aqua Voice are in the <a href="/vs/">full comparison</a>, with sources.</p>
+    <p class="sub">Local. Open source. Live preview. Learns your words. Facts from each tool's own pages, read on <!-- gen:checked -->2026-12-23<!-- /gen:checked -->. Voxtype, Talon, Dragon and Aqua Voice are in the <a href="/vs/">full comparison</a>, with sources.</p>
     <div class="table-scroll" style="margin-top:36px" tabindex="0" role="region" aria-label="Comparison table"><!-- gen:compare -->
       <table class="ledger cmp">
         <thead><tr><td></td><th scope="col">voiceio</th><th scope="col"><a href="/vs/wispr-flow/">Wispr Flow</a></th><th scope="col"><a href="/vs/superwhisper/">Superwhisper</a></th><th scope="col"><a href="/vs/nerd-dictation/">nerd-dictation</a></th></tr></thead>
@@ -548,7 +549,7 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
         <tr><th scope="row">Open source</th><td class="us">yes, MIT</td><td>no</td><td>no</td><td>yes, GPL-3.0</td></tr>
         <tr><th scope="row">Price</th><td class="us">free</td><td>free with a weekly limit; Pro $15/month</td><td>free with local Whisper models, on Linux with any offline model; Pro $8.49/month</td><td>free</td></tr>
         <tr><th scope="row">Words appear as you speak</th><td class="us">yes, inside the app</td><td>no, inserted when you stop</td><td>in its own window (Pro), pasted when you stop</td><td>yes, typed as you speak</td></tr>
-        <tr><th scope="row">Learns from you</th><td class="us">fine-tunes the model on your recordings, opt-in</td><td>adds words you correct to its dictionary</td><td>learns corrected words (Linux app)</td><td>not stated</td></tr>
+        <tr><th scope="row">Learns from you</th><td class="us">word list, corrections, and training on your recordings, opt-in</td><td>adds words you correct to its dictionary</td><td>learns corrected words (Linux app)</td><td>not stated</td></tr>
         <tr><th scope="row">Better at</th><td class="us">privacy, live preview on Linux, your own names and jargon</td><td>AI cleanup, one account on every device</td><td>AI formatting modes, choice of cloud models</td><td>being tiny: one Python file, nothing in the background</td></tr>
         </tbody>
       </table>
@@ -648,7 +649,7 @@ footer a { text-decoration: underline; text-underline-offset: 3px; text-decorati
 </details>
 <details>
   <summary>Can it learn my voice and vocabulary?</summary>
-  <p>Yes, both. Give it a list of the names you use. Then keep your recordings and turn on learning: with the training packages installed (<code>python-voiceio[desktop,cohere,train]</code>), it trains the model on your own voice every week while you are away, and tells you when the new one does at least as well on clips it never trained on. You switch with one command, or let it switch by itself. <a href="/fine-tune-cohere/">See the measurements</a>.</p>
+  <p>Yes, both. Give it a list of the names you use. Then keep your recordings and turn on learning: with the training packages installed (<code>python-voiceio[desktop,cohere,train]</code>), it trains the model on your own recordings while you are away, and tells you when the new one wins on clips it never trained on, once you have checked their texts. For names, the word list and corrections do the most. <a href="/fine-tune-cohere/">See the measurements</a>.</p>
 </details>
 </div>
 <!-- /gen:faq -->
@@ -1478,8 +1479,8 @@ void main(){
     [" alert, and rerun the ", ""], ["Kalshi|kalchi", "t"], [" backtest on ", ""], ["Hetzner|Hertzner", "t"], [".", ""],
   ];
   const NOTES = {
-    tuned: "Tuned on you: the names come out right.",
-    stock: "Stock Whisper: close, but wrong on the names.",
+    tuned: "With your words: the names come out right.",
+    stock: "Without them: close, but wrong on the names.",
   };
   const pane = document.getElementById("transcript");
   const note = document.getElementById("pane-note");

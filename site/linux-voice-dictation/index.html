@@ -96,7 +96,7 @@
   <ul class="ticks">
     <li><b>Vocabulary.</b> <code>voiceio vocab add Kalshi</code> tells the model to listen for a name. Parakeet and Cohere Transcribe take any number of capitalized names; Whisper fits about 35 terms per decode, ranked by how often you use them.</li>
     <li><b>Corrections.</b> Find-and-replace rules for words that still come out wrong: <code>voiceio corrections add kalchi Kalshi</code>.</li>
-    <li><b>Fine-tuning.</b> <code>voiceio learn</code> trains the model on recordings you chose to keep, and tells you when the new one does at least as well on clips it never trained on. <code>voiceio learn schedule on</code> does it every week while you are away. It needs the <code>[train]</code> extra: <code>python-voiceio[desktop,cohere,train]</code>.</li>
+    <li><b>Fine-tuning.</b> <code>voiceio learn</code> trains the model on recordings you chose to keep, and compares it with your current one on clips it never trained on. A new model counts as better only against texts you checked. <code>voiceio learn schedule on</code> does it every week while you are away. It needs the <code>[train]</code> extra: <code>python-voiceio[desktop,cohere,train]</code>.</li>
   </ul>
 </section>
 

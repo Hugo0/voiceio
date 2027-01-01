@@ -22,23 +22,24 @@ curl -fsSL https://voiceio.dev/install.sh | sh
 - 🤖 **Made for coding agents.** Talk to Claude Code and Codex instead of typing prompts. Teach it your project's names. Agents can talk back with `voiceio say`.
 - 🔒 **Yours.** Your voice is decoded on your computer. No account, no upload, no word limit. Works offline.
 - ✂️ **As polished as you like.** `voiceio polish` goes from your exact words, through no ums, to "at 3, no wait, 4" typed as "at 4". `voiceio style on` drops the full stop from a one-line chat message.
-- 🧠 **Learns you.** Turn on learning and it trains its speech model on your own voice while you are away. When the new one is at least as good, one command switches.
+- 🧠 **Learns you.** Names, products, your stack: put a word on the list, or fix it once, and it comes out right from then on. Want more? It can train its model on your own recordings, and a new one has to hold up against texts you checked before it replaces the old.
 - ⚡ **Fast without a GPU.** 18 seconds of speech, decoded in 1.4 s on a laptop CPU with Parakeet, the packages' default for English. Cohere Transcribe does it in 1.1 s. The last word is there about a second after you stop (median 0.9 to 1.2 s with Parakeet on 4-CPU machines, sway and X11).
 - 🌍 **Not only English.** Parakeet for 24 more European languages, Cohere Transcribe for 14, Whisper for 100. Dates, abbreviations and the French space before "?" stay the way you'd write them.
 
 ## The numbers
 
-Names and technical terms it got right: **50 of 68 out of the box, 63 of 68 with tuning and a word list**, at 22x realtime on a laptop CPU.
+How many words each model gets wrong, on real conversations in 12 different voices and many accents:
 
-| Model | Word errors | Names right | 18 s of speech takes |
+| Model | Words wrong | Took one word for another | Speed on 4 CPUs |
 |---|---|---|---|
-| Cohere Transcribe 2.0 Nano, stock | 5.9% | 50 of 68 | 1.1 s |
-| **Cohere Transcribe 2.0 Nano, tuned + word list** | **4.8%** | **63 of 68** | **1.1 s** |
-| Parakeet-TDT 0.6b v2, stock + word list | 6.7% | 53 of 68 | 1.4 s |
-| Parakeet-TDT 0.6b v2, tuned + word list | 6.0% | 65 of 68 | 1.4 s |
-| Whisper small, our fine-tune + word list | 6.0% | 54 of 68 | 3.0 s |
+| **Parakeet Ultra** | **12.9%** | 5.8% | 12x realtime |
+| Parakeet v3 | 13.1% | 5.8% | 10x |
+| Parakeet v2, the packages' default for English | 14.9% | 6.2% | 10x |
+| **Cohere Transcribe 2.0 Nano** | 15.7% | **5.0%** | **17x** |
+| Whisper large-v3-turbo | 18.6% | 5.6% | 3x |
+| Whisper small | 21.9% | 7.0% | 4x |
 
-<sub>The author's own dictation: 84 held-out clips on a Ryzen 9 7940HS laptop CPU. The Cohere tune trained on 21.7 hours of recordings on a Colab GPU, and its strength setting was picked on these clips. [Data and method](https://voiceio.dev/fine-tune-cohere/). `voiceio learn eval` scores a model on your own clips.</sub>
+<sub>1,338 public recordings (130 minutes) from [EdAcc](https://huggingface.co/datasets/edinburghcstr/edacc), written down by people, on GitHub's free 4-CPU machines. Free conversation is hard for every model: on clearly read sentences, Cohere and Parakeet v2 get 5 to 6% wrong. Cohere leaves out false starts on purpose, and that counts against it here. Repeat it: [scripts/bench/edacc.py](https://github.com/Hugo0/voiceio/blob/main/scripts/bench/edacc.py). `voiceio learn eval` scores a model on your own recordings.</sub>
 
 ## How it compares
 
@@ -50,7 +51,7 @@ Names and technical terms it got right: **50 of 68 out of the box, 63 of 68 with
 | **Open source** | yes, MIT | no | no | yes, GPL-3.0 |
 | **Price** | free | free with a weekly limit; Pro $15/month | free with local Whisper models, on Linux with any offline model; Pro $8.49/month | free |
 | **Words appear as you speak** | yes, inside the app | no, inserted when you stop | in its own window (Pro), pasted when you stop | yes, typed as you speak |
-| **Learns from you** | fine-tunes the model on your recordings, opt-in | adds words you correct to its dictionary | learns corrected words (Linux app) | not stated |
+| **Learns from you** | word list, corrections, and training on your recordings, opt-in | adds words you correct to its dictionary | learns corrected words (Linux app) | not stated |
 | **Better at** | privacy, live preview on Linux, your own names and jargon | AI cleanup, one account on every device | AI formatting modes, choice of cloud models | being tiny: one Python file, nothing in the background |
 
 From each project's own pages, read on 2026-12-23.
@@ -104,7 +105,7 @@ voiceio say --from build-bot "tests are green"   # let an agent speak; waits whi
 
 `voiceio say` needs a voice: the packages bring the engine and download the voice (about 60 MB) the first time; with pipx add the `[tts]` extra. On Apple Silicon, the `[mlx]` extra and `engine = "qwen3-mlx"` or `"zonos3-mlx"` (smaller and faster) under `[tts]` give a far more natural one, on your own GPU. See [Choosing a voice](https://github.com/Hugo0/voiceio/blob/main/docs/speech.md).
 
-Teach it your voice. Say yes to keeping recordings in setup, and install the training packages with `pipx install --force 'python-voiceio[desktop,cohere,train]'`:
+Train it on your own recordings. Say yes to keeping recordings in setup, and install the training packages with `pipx install --force 'python-voiceio[desktop,cohere,train]'`:
 
 ```bash
 voiceio learn schedule on                        # every week, only while you are away from the computer

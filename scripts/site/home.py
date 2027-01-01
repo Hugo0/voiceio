@@ -16,7 +16,7 @@ TABLE = [
     ("Price", ["free", "free with a weekly limit; Pro $15/month", "free with local Whisper models, on Linux with any offline model; Pro $8.49/month", "free"]),
     ("Words appear as you speak", ["yes, inside the app", "no, inserted when you stop",
                                    "in its own window (Pro), pasted when you stop", "yes, typed as you speak"]),
-    ("Learns from you", ["fine-tunes the model on your recordings, opt-in", "adds words you correct to its dictionary",
+    ("Learns from you", ["word list, corrections, and training on your recordings, opt-in", "adds words you correct to its dictionary",
                          "learns corrected words (Linux app)", "not stated"]),
     ("Better at", ["privacy, live preview on Linux, your own names and jargon", "AI cleanup, one account on every device",
                    "AI formatting modes, choice of cloud models", "being tiny: one Python file, nothing in the background"]),
@@ -36,7 +36,7 @@ FAQ = [
     ("And on macOS?",
      "On Apple Silicon, as a best effort: Linux comes first. It runs as a login item, shows a recording bubble and types as you speak. The one-line install works there too."),
     ("Can it learn my voice and vocabulary?",
-     "Yes, both. Give it a list of the names you use. Then keep your recordings and turn on learning: with the training packages installed (<code>python-voiceio[desktop,cohere,train]</code>), it trains the model on your own voice every week while you are away, and tells you when the new one does at least as well on clips it never trained on. You switch with one command, or let it switch by itself. <a href=\"/fine-tune-cohere/\">See the measurements</a>."),
+     "Yes, both. Give it a list of the names you use. Then keep your recordings and turn on learning: with the training packages installed (<code>python-voiceio[desktop,cohere,train]</code>), it trains the model on your own recordings while you are away, and tells you when the new one wins on clips it never trained on, once you have checked their texts. For names, the word list and corrections do the most. <a href=\"/fine-tune-cohere/\">See the measurements</a>."),
 ]
 
 

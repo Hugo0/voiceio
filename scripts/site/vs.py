@@ -14,7 +14,7 @@ V = {  # voiceio; sources: docs/models.md, docs/linux.md, docs/learning.md, docs
     "open": "Yes (MIT)",
     "live": "Yes: underlined preview inside the app through IBus on Linux; typed as you speak on macOS, with a recording bubble",
     "vocab": "A word list that steers the model: any number of names on Parakeet and Cohere, about 35 terms on Whisper. Plus find-and-replace corrections",
-    "learns": "Yes, opt-in: fine-tunes the model on your own recordings and scores it on clips it never trained on before you switch",
+    "learns": "Yes: a word list and corrections, and opt-in training on your own recordings, scored on clips it never trained on before you switch",
     "control": "Spoken punctuation and \"new line\"; \"scratch that\" and \"undo that\" if you turn on editing commands",
 }
 
@@ -34,7 +34,7 @@ C["voxtype"] = dict(
         "You prefer push-to-talk (hold the key, release to type).",
     ],
     us_if=[
-        "The same names and terms keep coming out wrong: <code>voiceio learn</code> fine-tunes the model on your own recordings and measures it on clips it never trained on.",
+        "The same names and terms keep coming out wrong: voiceio has a word list and corrections, and can train the model on your own recordings.",
         "You want to see words as you speak, as an underlined preview corrected in place rather than typed and backspaced.",
         "You want vocabulary hotwords ranked by how often you use them, plus find-and-replace correction rules.",
         "You want to dictate from your phone through a server you run, with the same vocabulary and model.",
@@ -81,7 +81,7 @@ C["aqua-voice"] = dict(
         "You are on Linux. Aqua's own comparison page says it does not run there.",
         "You want audio to stay on your machine and dictation to work offline.",
         "You want software you can read and change (MIT), with no account and no word limits.",
-        "You want the model itself to learn your names from your own voice, not only a word list.",
+        "You want to train the model on your own recordings, not only keep a word list.",
     ],
     them={
         "platforms": "Mac, Windows 10/11, iOS 26+, Android 10+. Not Linux (a CLI for settings and file transcription installs on Linux)",
@@ -125,7 +125,7 @@ C["wispr-flow"] = dict(
         "You want speech decoded on your own machine and dictation that works offline.",
         "You want open source, no account and no word limit.",
         "You want to see your words in the app as you speak; Wispr's docs say Flow inserts the finished text after you stop.",
-        "You want the model itself to learn your names, from your own recordings on your own disk.",
+        "You want the option to train the model on your own recordings, on your own disk.",
         "Your Linux machine is not x86-64, which Wispr's installer requires.",
     ],
     them={
@@ -174,7 +174,7 @@ C["superwhisper"] = dict(
         "You want open source: code you can read, audit and change.",
         "You use X11 (i3, for example); Superwhisper's Linux app needs Wayland with Hyprland, KDE Plasma or GNOME.",
         "You want words to appear in the app as you speak; Superwhisper shows its realtime preview in its recording window and pastes the result.",
-        "You want the model itself to learn your voice, by fine-tuning on your own recordings.",
+        "You want the option to train the model on your own recordings.",
     ],
     them={
         "platforms": "macOS, Windows, Linux (Wayland: Hyprland, KDE Plasma, GNOME; x86-64 and ARM), iOS, Android",
@@ -237,7 +237,7 @@ C["dragon"] = dict(
         ("Does voiceio replace Dragon's voice commands?",
          "No. voiceio handles dictation, spoken punctuation, \"new line\" and, if you turn them on, a few editing commands such as \"scratch that\". For hands-free control of the whole computer, look at <a href=\"/vs/talon/\">Talon</a>."),
         ("Does voiceio learn my voice like Dragon?",
-         "In a different way. Dragon adapts its profile as you dictate. voiceio keeps your recordings (only if you opt in), trains its speech model on them, and tells you when the new one does at least as well on clips it never trained on. You switch with one command."),
+         "In a different way. Dragon adapts its profile as you dictate. voiceio keeps your recordings (only if you opt in), trains its speech model on them, and compares the new one with the old on clips it never trained on, once you have checked their texts. You switch with one command."),
         ("Is Dragon still available for Mac?",
          "No. Nuance's support site says Dragon Professional Individual for Mac was discontinued effective 22 October 2018."),
     ],
@@ -307,7 +307,7 @@ C["talon"] = dict(
     us_if=[
         "You are on Wayland, which Talon does not support.",
         "You mostly write prose, messages and notes and want a live preview of long sentences.",
-        "You want open source and a model that learns your names from your own voice.",
+        "You want open source, and a model you can train on your own recordings.",
         "You want to keep using your keyboard and add dictation on a hotkey.",
     ],
     them={
@@ -373,7 +373,7 @@ C["whisper"] = dict(
         ("Which Whisper model does voiceio use?",
          "Whisper small through faster-whisper, when neither Parakeet nor Cohere Transcribe is installed or covers your language. You can switch to medium, large-v3-turbo or distil-large-v3 with <code>voiceio models use</code>, or point it at a whisper.cpp server."),
         ("Does voiceio recommend Whisper or a newer model?",
-         "A newer one where it covers your language. On 84 held-out clips of the author's dictation, on a Ryzen 9 7940HS laptop CPU, stock Cohere Transcribe 2.0 Nano made 5.9% word errors and stock Parakeet with a word list 6.7%, both faster than a fine-tuned Whisper small (6.0%). Whisper covers far more languages. The numbers are on the <a href=\"/fine-tune-cohere/\">benchmark page</a>."),
+         "A newer one where it covers your language. On 1,338 public recordings of conversations in many English accents, Parakeet Ultra got 12.9% of the words wrong, Cohere Transcribe 2.0 Nano 15.7%, Whisper large-v3-turbo 18.6% and Whisper small 21.9%, and on the same CPUs the first two ran 3 to 5 times as fast as the Whisper models. Whisper covers far more languages. The numbers are on the <a href=\"/fine-tune-cohere/#bench\">benchmark page</a>."),
         ("Can I use Whisper for dictation on Wayland?",
          "Yes. See <a href=\"/whisper-dictation-wayland/\">Whisper dictation on Wayland</a>."),
     ],
