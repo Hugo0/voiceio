@@ -1,6 +1,7 @@
 name: Model pins
 
-# A model archive replaced upstream breaks setup for everyone who picks it.
+# A model archive replaced upstream breaks setup for everyone who picks it, and a
+# withdrawn cloud model ends the correction for everyone who uses it.
 # See scripts/check_pins.py. Downloads and publishes nothing.
 on:
   schedule:

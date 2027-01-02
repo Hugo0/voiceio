@@ -1,5 +1,5 @@
 """scripts/check_pins.py: a model archive replaced upstream is noticed, and so
-is a Hugging Face repository that is gone."""
+is a Hugging Face repository or a cloud model that is gone."""
 from __future__ import annotations
 
 import dataclasses
@@ -24,15 +24,21 @@ def check(monkeypatch):
     spec = importlib.util.spec_from_file_location("check_pins", SCRIPT)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    mod.slept = []
+    monkeypatch.setattr(mod.time, "sleep", mod.slept.append)
     return mod
 
 
 SMALL = b"a small file"
 
 
-def _serve(check, monkeypatch, change, hub=lambda url: None):
+CLOUD = ("google/gemini-2.5-flash-lite", "openai/gpt-6-luna", "anthropic/claude-haiku-5.5")
+
+
+def _serve(check, monkeypatch, change, hub=lambda url: None, cloud=dict.fromkeys(CLOUD)):
     """GitHub, listing every pinned archive with its first pin, after `change`,
-    and Hugging Face with every pinned file, unless `hub(url)` says otherwise."""
+    Hugging Face with every pinned file, unless `hub(url)` says otherwise, and
+    OpenRouter with the models of `cloud` and their end dates."""
     digests = {url.rsplit("/", 1)[1]: known[0] for _, url, known in check.pinned()}
     change(digests)
     body = json.dumps({"assets": [
@@ -43,6 +49,9 @@ def _serve(check, monkeypatch, change, hub=lambda url: None):
         url = req.full_url
         if url.startswith("https://api.github.com/"):
             return io.BytesIO(body)
+        if url.startswith("https://openrouter.ai/"):
+            return io.BytesIO(json.dumps({"data": [
+                {"id": n, "expiration_date": end} for n, end in cloud.items()]}).encode())
         if (other := hub(url)) is not None:
             return io.BytesIO(other)
         h = next(h for h in pinned if f"/{h.repo}/" in url and h.revision in url)
@@ -109,3 +118,33 @@ def test_a_small_file_is_hashed(check, monkeypatch, capsys):
            lambda url: b"other" if url.endswith("/s.txt") else None)
     assert check.main() == 1
     assert "serves another s.txt" in capsys.readouterr().out
+
+
+def test_a_busy_server_is_asked_again(check, monkeypatch):
+    answers = [429, 503]
+
+    def hub(url):
+        if answers:
+            raise urllib.error.HTTPError(url, answers.pop(0), "busy", {}, None)
+    _serve(check, monkeypatch, lambda d: None, hub)
+    assert check.main() == 0
+    assert check.slept == list(check.WAITS[:2])
+
+
+def test_a_server_that_stays_busy_is_an_error(check, monkeypatch):
+    def hub(url):
+        raise urllib.error.HTTPError(url, 429, "busy", {}, None)
+    _serve(check, monkeypatch, lambda d: None, hub)
+    with pytest.raises(urllib.error.HTTPError):
+        check.main()
+    assert check.slept == list(check.WAITS)
+
+
+def test_a_cloud_model_that_is_gone_or_ends_fails(check, monkeypatch, capsys):
+    _serve(check, monkeypatch, lambda d: None,
+           cloud={CLOUD[0]: "2027-03-01", CLOUD[2]: None})
+    assert check.main() == 1
+    out = capsys.readouterr().out
+    assert "(openrouter.ai): OpenRouter says it ends on 2027-03-01" in out
+    assert "gpt-6-luna (api.openai.com): OpenRouter no longer lists openai/gpt-6-luna" in out
+    assert "ok claude-haiku-5-5 (api.anthropic.com)" in out

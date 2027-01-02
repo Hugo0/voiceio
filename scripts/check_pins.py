@@ -8,21 +8,46 @@ name. With one source gone setup still works; with both it does not, so
 the digests both sites publish and downloads only the few small files that have
 none. A new digest is never trusted by itself: look at what changed upstream,
 then pin it by hand.
+
+It also looks up the cloud models setup picks for an API key: a provider that
+withdraws one turns the correction off without a word.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import os
+import re
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from voiceio import llm_api  # noqa: E402
 from voiceio.core.decoders import catalog  # noqa: E402
 from voiceio.tts import supertonic_engine  # noqa: E402
+
+
+WAITS = (10, 30, 60)   # seconds before each new try at a busy server
+
+
+def _get(url: str, headers: dict[str, str] | None = None) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": "voiceio", **(headers or {})})
+    for wait in (*WAITS, None):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                return resp.read()
+        except (urllib.error.URLError, TimeoutError) as e:
+            # Any other answer is about the file, not about the server's day.
+            busy = not isinstance(e, urllib.error.HTTPError) or e.code == 429 or e.code >= 500
+            if wait is None or not busy:
+                raise
+            print(f"   {url}: {e}; again in {wait} s")
+            time.sleep(wait)
+    raise AssertionError("unreachable")
 
 
 def pinned() -> list[tuple[str, str, tuple[str, ...]]]:
@@ -37,13 +62,11 @@ def published(url: str) -> str:
     """The sha256 GitHub lists for a release asset, "" when it has none."""
     # https://github.com/<owner>/<repo>/releases/download/<tag>/<file>
     owner, repo, _, _, tag, file = url.removeprefix("https://github.com/").split("/")
-    req = urllib.request.Request(
-        f"https://api.github.com/repos/{owner}/{repo}/releases/tags/{tag}",
-        headers={"User-Agent": "voiceio", "Accept": "application/vnd.github+json"})
+    headers = {"Accept": "application/vnd.github+json"}
     if token := os.environ.get("GITHUB_TOKEN"):
-        req.add_header("Authorization", f"Bearer {token}")
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        assets = json.load(resp)["assets"]
+        headers["Authorization"] = f"Bearer {token}"
+    assets = json.loads(_get(f"https://api.github.com/repos/{owner}/{repo}/releases/tags/{tag}",
+                             headers))["assets"]
     for a in assets:
         if a["name"] == file:
             return (a.get("digest") or "").removeprefix("sha256:")
@@ -54,12 +77,6 @@ def hubs() -> list[tuple[str, catalog.HubFiles]]:
     """(name, files) of every model voiceio gets from Hugging Face itself."""
     return [(m.name, m.hub) for m in catalog.CATALOG if m.hub] + [
         (supertonic_engine.MODEL, supertonic_engine._HUB)]
-
-
-def _get(url: str) -> bytes:
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "voiceio"}),
-                                timeout=60) as resp:
-        return resp.read()
 
 
 def hub_problem(hub: catalog.HubFiles) -> str:
@@ -81,8 +98,32 @@ def hub_problem(hub: catalog.HubFiles) -> str:
     return ""
 
 
-def problems() -> list[str]:
+def _openrouter_name(host: str, model: str) -> str:
+    """What OpenRouter, whose list needs no key, calls a provider's own model."""
+    if host == "api.openai.com":
+        return f"openai/{model}"
+    if host == "api.anthropic.com":   # claude-haiku-5-5 is claude-haiku-5.5 there
+        return "anthropic/" + re.sub(r"-(\d+)-(\d+)$", r"-\1.\2", model)
+    return model
+
+
+def cloud_problems() -> list[str]:
+    """The cloud models setup picks that are gone, or have an end date."""
+    listed = {m["id"]: m for m in json.loads(_get("https://openrouter.ai/api/v1/models"))["data"]}
     bad = []
+    for host, model in llm_api._MODELS.items():
+        name = _openrouter_name(host, model)
+        if name not in listed:
+            bad.append(f"{model} ({host}): OpenRouter no longer lists {name}")
+        elif end := listed[name].get("expiration_date"):
+            bad.append(f"{model} ({host}): OpenRouter says it ends on {end}")
+        else:
+            print(f"ok {model} ({host})")
+    return bad
+
+
+def problems() -> list[str]:
+    bad = cloud_problems()
     for name, hub in hubs():
         if wrong := hub_problem(hub):
             bad.append(f"{name}: {wrong}; new installs now depend on the GitHub archive")
