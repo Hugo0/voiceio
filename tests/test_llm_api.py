@@ -332,7 +332,9 @@ def test_the_quick_models_are_told_not_to_think_first(url, model, sent, not_sent
     assert sent.items() <= body.items() and not not_sent & set(body)
 
 
-@pytest.mark.parametrize("status, good", [(200, True), (429, True), (401, False), (403, False), (404, False)])
+@pytest.mark.parametrize("status, good", [
+    (200, True), (429, True), (500, True), (400, False), (401, False), (403, False), (404, False),
+])
 def test_a_model_the_service_lacks_is_no_good_setup(status, good):
     with patch("http.client.HTTPSConnection", return_value=_fake_conn({"choices": []}, status)):
         assert check_api_key(_cfg()) is good

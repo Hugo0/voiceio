@@ -359,12 +359,13 @@ def check_api_key(cfg: CloudConfig, api_key: str = "") -> bool:
 
     try:
         if _is_anthropic(base_url):
-            _anthropic_request(base_url, cfg.model, "", messages, key, 1, 10)
+            _anthropic_request(base_url, cfg.model, "", messages, key, 16, 10)
         else:
-            _openai_request(base_url, cfg.model, "", messages, key, 1, 10)
+            _openai_request(base_url, cfg.model, "", messages, key, 16, 10)
         return True
     except urllib.error.HTTPError as e:
-        # 404: no such model. Any other (rate limit, etc.) means the key itself is valid
-        return e.code not in (401, 403, 404)
+        # 404: no such model. 400: it refuses the request, and would each time.
+        # Any other (rate limit, etc.) means the key itself is valid.
+        return e.code not in (400, 401, 403, 404)
     except Exception:
         return False
