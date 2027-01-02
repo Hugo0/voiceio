@@ -63,6 +63,7 @@ voiceio service status      # expect running
 | `PortAudioError` / no mic | Install `portaudio19-dev` / `portaudio-devel` / `portaudio` |
 | No text injection backend | Install IBus + GObject bindings (step 1), re-run `voiceio setup --defaults` |
 | Hotkey does nothing (Wayland) | `voiceio doctor --fix` (installs udev uaccess rule) or bind `voiceio toggle` |
+| The app you dictate into reacts to the hotkey too, e.g. pastes an image | On Linux voiceio listens to the hotkey without taking it from the app. Bind the same keys to `voiceio toggle` in your desktop's keyboard settings: the desktop then keeps them, and one press still counts once. Or pick another hotkey: `voiceio config set hotkey.key ctrl+alt+d` |
 | `step=install` (exit 3) | Installed via `uvx` cache; reinstall with `uv tool` or `pipx` |
 | `sounddevice` missing | Reinstall with `[desktop]` extra |
 
