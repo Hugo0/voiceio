@@ -70,6 +70,7 @@ def test_write_config_sets_api_key_when_provided(cfg_paths):
     ("sk-tr-abc", "TrustedRouter", "https://api.trustedrouter.com/v1"),
     ("sk-proj-abc", "OpenAI", "https://api.openai.com/v1"),
     ("sk-ant-abc", "Anthropic", "https://api.anthropic.com/v1"),
+    ("aiapi_abc", "AI API (aiapi.network)", "https://api.aiapi.network/v1"),
 ])
 def test_wizard_sends_a_pasted_key_to_its_own_provider(cfg_paths, monkeypatch, capsys, key, name, url):
     from voiceio import llm_api
@@ -120,6 +121,7 @@ def test_wizard_asks_whose_key_it_is_before_sending_it(cfg_paths, monkeypatch, c
     ("sk-or-abc", "https://openrouter.ai/api/v1"),
     ("sk-tr-abc", "https://api.trustedrouter.com/v1"),
     ("sk-ant-abc", "https://api.anthropic.com/v1"),
+    ("aiapi_abc", "https://api.aiapi.network/v1"),
     ("other", "https://openrouter.ai/api/v1"),
 ])
 def test_write_config_finds_the_endpoint_of_a_key_given_alone(cfg_paths, key, url):
@@ -1067,6 +1069,8 @@ def test_a_regional_language_is_its_language(typed, code):
     ({"cloud_api_key": "gsk_abc"}, "cloud_base_url"),
     ({"cloud_api_key": "sk-ant-abc", "cloud_base_url": "https://api.openai.com/v1"}, "api.anthropic.com"),
     ({"cloud_api_key": "sk-or-abc", "cloud_base_url": "https://api.anthropic.com/v1"}, "openrouter.ai"),
+    ({"cloud_api_key": "sk-proj-abc", "cloud_base_url": "https://api.aiapi.network/v1"}, "api.openai.com"),
+    ({"cloud_api_key": "aiapi_abc", "cloud_base_url": "https://openrouter.ai/api/v1"}, "api.aiapi.network"),
 ])
 def test_noninteractive_gives_no_company_the_key_of_another(cfg_paths, monkeypatch, capsys, answers, why):
     _patch_noninteractive(monkeypatch)

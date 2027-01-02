@@ -1,8 +1,8 @@
 """Multi-provider chat completions API client.
 
 Supports OpenRouter, TrustedRouter, OpenAI, Anthropic (native Messages API),
-Together, Groq, local Ollama (via /v1/chat/completions), etc. Zero dependencies
-beyond stdlib.
+AI API (aiapi.network), Together, Groq, local Ollama (via /v1/chat/completions),
+etc. Zero dependencies beyond stdlib.
 """
 from __future__ import annotations
 
@@ -81,6 +81,7 @@ _ENV_KEYS = {
     "api.trustedrouter.com": "TRUSTEDROUTER_API_KEY",
     "api.openai.com": "OPENAI_API_KEY",
     "api.anthropic.com": "ANTHROPIC_API_KEY",
+    "api.aiapi.network": "AIAPI_NETWORK_API_KEY",
 }
 # What setup picks for each: small and quick, [postcorrect] waits 3 seconds.
 _MODELS = {
@@ -88,6 +89,7 @@ _MODELS = {
     "api.trustedrouter.com": DEFAULT_CLOUD_MODEL,
     "api.openai.com": "gpt-6-luna",
     "api.anthropic.com": "claude-haiku-5-5",
+    "api.aiapi.network": "glm-5.3-flash",
 }
 # What it picked before: gone, or (gpt-4o-mini) gone on 2027-01-14. A config that still
 # says one of these gets the one above.
@@ -97,6 +99,8 @@ _NO_THINKING: dict[str, dict] = {
     "gpt-6-luna": {"reasoning_effort": "none"},
     "claude-haiku-5-5": {"thinking": {"type": "disabled"}},
 }
+# Models there that can think first: the request asks them not to.
+_AIAPI_NETWORK_THINKING = ("glm-5.3-flash", "gpt-6.1-terra")
 _consent_warned = False
 
 
@@ -260,6 +264,8 @@ def _openai_request(
         body |= {"max_completion_tokens": max_tokens} | _NO_THINKING.get(model, {})
     else:
         body["max_tokens"] = max_tokens
+        if _service(base_url) == "api.aiapi.network" and model in _AIAPI_NETWORK_THINKING:
+            body["reasoning_effort"] = "none"  # [postcorrect] waits 3 s: no time to think first
 
     headers = {
         "Content-Type": "application/json",
@@ -331,7 +337,7 @@ def chat(
 
 def says_whose(api_key: str) -> bool:
     """The key's own start names its provider; for any other, `detect_provider` only guesses."""
-    return api_key.startswith("sk-")
+    return api_key.startswith(("sk-", "aiapi_"))
 
 
 def detect_provider(api_key: str) -> tuple[str, str]:
@@ -344,6 +350,8 @@ def detect_provider(api_key: str) -> tuple[str, str]:
         return "https://api.anthropic.com/v1", _MODELS["api.anthropic.com"]
     if api_key.startswith(("sk-proj-", "sk-")):
         return "https://api.openai.com/v1", _MODELS["api.openai.com"]
+    if api_key.startswith("aiapi_"):
+        return "https://api.aiapi.network/v1", _MODELS["api.aiapi.network"]
     # A guess: ask whose key it is before sending it there (see says_whose).
     return "https://openrouter.ai/api/v1", _MODELS["openrouter.ai"]
 

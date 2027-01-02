@@ -174,9 +174,11 @@ prompt_file = ""              # path to prompt file, e.g. "~/.config/voiceio/pro
 [cloud]
 # The endpoint for [postcorrect] above; [autocorrect] before 1.0. Instead of a key
 # here, set the variable of the service in base_url: OPENROUTER_API_KEY, OPENAI_API_KEY,
-# ANTHROPIC_API_KEY or TRUSTEDROUTER_API_KEY. Each goes to its own service only; any
-# other address needs its key here.
+# ANTHROPIC_API_KEY, TRUSTEDROUTER_API_KEY or AIAPI_NETWORK_API_KEY. Each goes to its
+# own service only; any other address needs its key here.
 # For TrustedRouter: base_url = "https://api.trustedrouter.com/v1", same model ids.
+# For AI API (aiapi.network): base_url = "https://api.aiapi.network/v1",
+# model = "glm-5.3-flash".
 # Point base_url at http://localhost:11434/v1 (Ollama) or llama-server to run
 # [postcorrect] completely locally with no API key.
 api_key = ""

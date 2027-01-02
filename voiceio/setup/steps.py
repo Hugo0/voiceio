@@ -809,7 +809,7 @@ def _choose_cloud(state: SetupState) -> None:
     print(f"  your word list and the title of the window you type in. Never the sound.{RESET}\n")
     ac_options = [
         ("Skip", "no cloud API key"),
-        ("Enable", "paste an API key (OpenRouter, TrustedRouter, OpenAI, or Anthropic)"),
+        ("Enable", "paste an API key (OpenRouter, TrustedRouter, OpenAI, Anthropic, or AI API)"),
     ]
     if _ask_choice(ac_options, default=0) != 1:
         return
@@ -828,6 +828,8 @@ def _choose_cloud(state: SetupState) -> None:
             provider_name = "OpenAI"
         elif "anthropic.com" in det_url:
             provider_name = "Anthropic"
+        elif "aiapi.network" in det_url:
+            provider_name = "AI API (aiapi.network)"
         print(f"  {DIM}Detected: {provider_name}{RESET}")
     else:
         # Never one company's key to another: not even to check it.

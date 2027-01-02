@@ -68,7 +68,8 @@ def test_resolve_empty():
 
 
 _ENV = {"OPENROUTER_API_KEY": "sk-or-env", "OPENAI_API_KEY": "sk-proj-env",
-        "ANTHROPIC_API_KEY": "sk-ant-env", "TRUSTEDROUTER_API_KEY": "sk-tr-env"}
+        "ANTHROPIC_API_KEY": "sk-ant-env", "TRUSTEDROUTER_API_KEY": "sk-tr-env",
+        "AIAPI_NETWORK_API_KEY": "aiapi_env"}
 
 
 @pytest.mark.parametrize("url, own", [
@@ -77,6 +78,7 @@ _ENV = {"OPENROUTER_API_KEY": "sk-or-env", "OPENAI_API_KEY": "sk-proj-env",
     ("https://eu.api.openai.com/v1", "OPENAI_API_KEY"),
     ("https://api.anthropic.com/v1", "ANTHROPIC_API_KEY"),
     ("https://API.TrustedRouter.com:443/v1/", "TRUSTEDROUTER_API_KEY"),
+    ("https://api.aiapi.network/v1", "AIAPI_NETWORK_API_KEY"),
 ])
 def test_an_env_key_goes_to_its_own_company_only(url, own):
     cfg = _cfg(api_key="", base_url=url)
@@ -91,6 +93,7 @@ def test_an_env_key_goes_to_its_own_company_only(url, own):
     "https://api.groq.com/openai/v1", "http://localhost:11434/v1", "http://api.openai.com/v1",
     "https://api.openai.com.example.org/v1", "https://notopenrouter.ai/v1",
     "https://example.org/api.openai.com", "https://api.openai.com@example.org/v1",
+    "https://api.aiapi.network.example.org/v1", "http://api.aiapi.network/v1",
     "https://api.openai.com:8443/v1", "https://api.openai.com:x/v1", "https://[broken", "",
 ])
 @patch.dict("os.environ", _ENV, clear=True)
@@ -251,6 +254,23 @@ def test_check_api_key_anthropic():
     assert path.endswith("/messages")
 
 
+@pytest.mark.parametrize("url, model, effort", [
+    ("https://api.aiapi.network/v1", "glm-5.3-flash", "none"),
+    ("https://api.aiapi.network/v1", "gpt-6.1-terra", "none"),
+    ("https://api.aiapi.network/v1", "glm-5.4", None),
+    ("https://openrouter.ai/api/v1", "glm-5.3-flash", None),
+])
+def test_only_aiapi_network_is_told_not_to_think(url, model, effort):
+    conn = _fake_conn({"choices": [{"message": {"content": "ok"}}]})
+    with patch("http.client.HTTPSConnection", return_value=conn), \
+         patch("voiceio.llm_api._cloud_call_allowed", return_value=True):
+        assert chat(_cfg(base_url=url, model=model, api_key="aiapi_test"), "", "hi") == "ok"
+    path, headers, body = _request_kwargs(conn)
+    assert path.endswith("/chat/completions")
+    assert headers["Authorization"] == "Bearer aiapi_test"
+    assert body["model"] == model and body.get("reasoning_effort") == effort
+
+
 # ── detect_provider ─────────────────────────────────────────────────────
 
 
@@ -277,6 +297,10 @@ def test_detect_openai():
     assert "openai.com" in base_url and model == "gpt-6-luna"
 
 
+def test_detect_aiapi_network():
+    assert detect_provider("aiapi_abc123") == ("https://api.aiapi.network/v1", "glm-5.3-flash")
+
+
 def test_detect_unknown_defaults_openrouter():
     base_url, _ = detect_provider("unknown-key-format")
     assert "openrouter" in base_url
@@ -290,6 +314,7 @@ _LITE = "google/gemini-2.5-flash-lite"
     ("https://openrouter.ai/api/v1", _LITE, _LITE, _LITE),
     ("https://api.openai.com/v1", _LITE, _LITE, "gpt-6-luna"),
     ("https://api.anthropic.com/v1", _LITE, _LITE, "claude-haiku-5-5"),
+    ("https://api.aiapi.network/v1", _LITE, _LITE, "glm-5.3-flash"),
     # What setup wrote before, withdrawn since.
     ("https://openrouter.ai/api/v1", "moonshotai/kimi-k2-0905", "", _LITE),
     ("https://api.openai.com/v1", "gpt-4o-mini", _LITE, "gpt-6-luna"),

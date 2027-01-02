@@ -88,9 +88,10 @@ def _whose_key(key: str, url: str) -> str:
     home = detect_provider(key)[0]
     if not url:
         return "" if says_whose(key) else "whose key is this? Give cloud_base_url too"
-    if not key.startswith(("sk-or-", "sk-ant-", "sk-proj-")):
+    known = ("sk-or-", "sk-ant-", "sk-proj-", "aiapi_")
+    if not key.startswith(known):
         return ""       # many companies' keys start with "sk-"
-    others = {urlsplit(detect_provider(k)[0]).hostname for k in ("sk-or-", "sk-ant-", "sk-proj-")}
+    others = {urlsplit(detect_provider(k)[0]).hostname for k in known}
     given = urlsplit(url).hostname
     return (f"this key belongs to {urlsplit(home).hostname}, not {given}"
             if given in others and given != urlsplit(home).hostname else "")
