@@ -385,7 +385,7 @@ class VoiceIO:
             self._postcorrect = PostCorrector(cfg)
             if self._postcorrect.is_available():
                 log.info("PostCorrect: %s (mode=%s)",
-                         cfg.postcorrect.model or cfg.cloud.model,
+                         self._postcorrect.model,
                          self._postcorrect.describe_mode())
             else:
                 log.warning("PostCorrect enabled but no API key for [cloud].base_url: "

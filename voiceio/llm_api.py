@@ -15,7 +15,7 @@ import threading
 import urllib.error
 from urllib.parse import urlsplit
 
-from voiceio.config import CloudConfig
+from voiceio.config import DEFAULT_CLOUD_MODEL, CloudConfig
 
 log = logging.getLogger(__name__)
 
@@ -82,6 +82,21 @@ _ENV_KEYS = {
     "api.openai.com": "OPENAI_API_KEY",
     "api.anthropic.com": "ANTHROPIC_API_KEY",
 }
+# What setup picks for each: small and quick, [postcorrect] waits 3 seconds.
+_MODELS = {
+    "openrouter.ai": DEFAULT_CLOUD_MODEL,
+    "api.trustedrouter.com": DEFAULT_CLOUD_MODEL,
+    "api.openai.com": "gpt-6-luna",
+    "api.anthropic.com": "claude-haiku-5-5",
+}
+# What it picked before: gone, or (gpt-4o-mini) gone on 2027-01-14. A config that still
+# says one of these gets the one above.
+_WITHDRAWN = ("moonshotai/kimi-k2-0905", "claude-sonnet-4-20250514", "gpt-4o-mini")
+# These two think first unless told not to: no time for that in 3 seconds.
+_NO_THINKING: dict[str, dict] = {
+    "gpt-6-luna": {"reasoning_effort": "none"},
+    "claude-haiku-5-5": {"thinking": {"type": "disabled"}},
+}
 _consent_warned = False
 
 
@@ -90,8 +105,8 @@ def _is_anthropic(base_url: str) -> bool:
     return "api.anthropic.com" in base_url
 
 
-def env_api_key(base_url: str) -> str:
-    """The key in the environment that belongs to this address, or ""."""
+def _service(base_url: str) -> str:
+    """Which company of `_ENV_KEYS` this address belongs to, or ""."""
     try:
         url = urlsplit(base_url)
         host = url.hostname or ""
@@ -99,10 +114,29 @@ def env_api_key(base_url: str) -> str:
             return ""
     except ValueError:  # not a valid address
         return ""
-    for owner, var in _ENV_KEYS.items():
+    for owner in _ENV_KEYS:
         if host == owner or host.endswith("." + owner):     # eu.api.openai.com
-            return os.environ.get(var, "")
+            return owner
     return ""
+
+
+def env_api_key(base_url: str) -> str:
+    """The key in the environment that belongs to this address, or ""."""
+    service = _service(base_url)
+    return os.environ.get(_ENV_KEYS[service], "") if service else ""
+
+
+def correction_model(cloud: CloudConfig, model: str) -> str:
+    """The model to ask for at this address: `model` ([postcorrect]), else [cloud]'s.
+
+    Passed over is a name this service can't know: the default of [postcorrect]
+    is an OpenRouter id, and setup's earlier choices are withdrawn.
+    """
+    own = _MODELS.get(_service(cloud.base_url), "")
+    unknown = {"", *(_WITHDRAWN if own else ())}
+    if own != DEFAULT_CLOUD_MODEL:
+        unknown.add(DEFAULT_CLOUD_MODEL)
+    return next((m for m in (model, cloud.model) if m not in unknown), own or cloud.model)
 
 
 def _is_local(base_url: str) -> bool:
@@ -180,6 +214,7 @@ def _anthropic_request(
     }
     if system:
         body["system"] = system
+    body |= _NO_THINKING.get(model, {})
 
     headers = {
         "Content-Type": "application/json",
@@ -219,9 +254,12 @@ def _openai_request(
 
     body = {
         "model": model,
-        "max_tokens": max_tokens,
         "messages": all_messages,
     }
+    if _service(base_url) == "api.openai.com":      # its newer models refuse "max_tokens"
+        body |= {"max_completion_tokens": max_tokens} | _NO_THINKING.get(model, {})
+    else:
+        body["max_tokens"] = max_tokens
 
     headers = {
         "Content-Type": "application/json",
@@ -281,7 +319,8 @@ def chat(
         )
     except urllib.error.HTTPError as e:
         # Not the body: it can quote the request, so the dictated text.
-        log.warning("API request failed (HTTP %d)", e.code)
+        log.warning("API request failed (HTTP %d%s)", e.code,
+                    f": does this service have the model {cfg.model!r}?" if e.code == 404 else "")
         return None
     except Exception as e:
         cause = getattr(e, "reason", None)      # of a URLError: no network, a timeout
@@ -298,19 +337,19 @@ def says_whose(api_key: str) -> bool:
 def detect_provider(api_key: str) -> tuple[str, str]:
     """Detect provider from API key prefix. Returns (base_url, model)."""
     if api_key.startswith("sk-or-"):
-        return "https://openrouter.ai/api/v1", "moonshotai/kimi-k2-0905"
+        return "https://openrouter.ai/api/v1", _MODELS["openrouter.ai"]
     if api_key.startswith("sk-tr-"):
-        return "https://api.trustedrouter.com/v1", "moonshotai/kimi-k2-0905"
+        return "https://api.trustedrouter.com/v1", _MODELS["api.trustedrouter.com"]
     if api_key.startswith("sk-ant-"):
-        return "https://api.anthropic.com/v1", "claude-sonnet-4-20250514"
+        return "https://api.anthropic.com/v1", _MODELS["api.anthropic.com"]
     if api_key.startswith(("sk-proj-", "sk-")):
-        return "https://api.openai.com/v1", "gpt-4o-mini"
+        return "https://api.openai.com/v1", _MODELS["api.openai.com"]
     # A guess: ask whose key it is before sending it there (see says_whose).
-    return "https://openrouter.ai/api/v1", "moonshotai/kimi-k2-0905"
+    return "https://openrouter.ai/api/v1", _MODELS["openrouter.ai"]
 
 
 def check_api_key(cfg: CloudConfig, api_key: str = "") -> bool:
-    """Validate an API key with a minimal request."""
+    """Validate an API key, and that the service has the model, with a minimal request."""
     key = api_key or resolve_api_key(cfg)
     if not key:
         return False
@@ -325,9 +364,7 @@ def check_api_key(cfg: CloudConfig, api_key: str = "") -> bool:
             _openai_request(base_url, cfg.model, "", messages, key, 1, 10)
         return True
     except urllib.error.HTTPError as e:
-        if e.code == 401:
-            return False
-        # Other errors (rate limit, etc.) mean the key itself is valid
-        return e.code != 403
+        # 404: no such model. Any other (rate limit, etc.) means the key itself is valid
+        return e.code not in (401, 403, 404)
     except Exception:
         return False

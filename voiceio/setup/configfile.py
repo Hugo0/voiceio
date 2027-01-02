@@ -83,6 +83,7 @@ def _write_config(
     cloud_api_key: str = "",
     cloud_base_url: str = "",
     cloud_model: str = "",
+    postcorrect_enabled: bool | None = None,
     tts_enabled: bool = True,
     tts_engine: str = "auto",
     tts_speed: float = 1.0,
@@ -140,6 +141,8 @@ def _write_config(
             "base_url": cloud_base_url or det_url,
             "model": cloud_model or det_model,
         })
+    if postcorrect_enabled is not None:     # only when the user was asked
+        section("postcorrect")["enabled"] = postcorrect_enabled
 
     # May hold a cloud API key: written 0600 from the first byte.
     from voiceio.config import secure_write

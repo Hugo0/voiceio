@@ -40,7 +40,7 @@ voiceio setup --defaults   # prints [voiceio-setup] step=... status=...
 voiceio setup --answers '{"model":"cohere-transcribe-2.0-nano","language":"en","hotkey":"ctrl+alt+v","retain_audio":false,"install_service":true}'
 ```
 
-Accepted `--answers` keys: `model`, `language`, `hotkey`, `retain_audio`, `backend` (`auto|evdev|socket|pynput`), `streaming`, `tts_enabled`, `tts_engine`, `tts_speed`, `llm_enabled`, `llm_model`, `cloud_api_key`, `cloud_base_url`, `cloud_model`, `sound_enabled`, `notify_clipboard`, `commands_enabled`, `punctuation_cleanup`, `number_conversion`, `voice_input_prefix`, `tray_enabled`, `install_service`, `download_model`, `install_system_deps`.
+Accepted `--answers` keys: `model`, `language`, `hotkey`, `retain_audio`, `backend` (`auto|evdev|socket|pynput`), `streaming`, `tts_enabled`, `tts_engine`, `tts_speed`, `llm_enabled`, `llm_model`, `cloud_api_key`, `cloud_base_url`, `cloud_model`, `postcorrect_enabled` (fix misheard words with that cloud service: it gets the text of each dictation, the last three, the word list and the window title, never the sound, so ask the user first), `sound_enabled`, `notify_clipboard`, `commands_enabled`, `punctuation_cleanup`, `number_conversion`, `voice_input_prefix`, `tray_enabled`, `install_service`, `download_model`, `install_system_deps`.
 
 `model` takes any name from `voiceio models list`, any other Whisper size (`large-v3`), a Hugging Face id or a folder.
 

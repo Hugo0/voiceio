@@ -10,7 +10,9 @@ import pytest
 
 from voiceio import llm_api
 from voiceio.config import CloudConfig
-from voiceio.llm_api import _is_local, chat, check_api_key, detect_provider, resolve_api_key
+from voiceio.llm_api import (
+    _is_local, chat, check_api_key, correction_model, detect_provider, resolve_api_key,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -255,29 +257,85 @@ def test_check_api_key_anthropic():
 def test_detect_openrouter():
     base_url, model = detect_provider("sk-or-abc123")
     assert "openrouter" in base_url
-    assert "kimi" in model
+    assert model == "google/gemini-2.5-flash-lite"
 
 
 def test_detect_trustedrouter():
     base_url, model = detect_provider("sk-tr-abc123")
     assert base_url == "https://api.trustedrouter.com/v1"
-    assert model == "moonshotai/kimi-k2-0905"
+    assert model == "google/gemini-2.5-flash-lite"
 
 
 def test_detect_anthropic():
     base_url, model = detect_provider("sk-ant-abc123")
     assert "anthropic.com" in base_url
-    assert "claude" in model
+    assert model == "claude-haiku-5-5"
 
 
 def test_detect_openai():
     base_url, model = detect_provider("sk-proj-abc123")
-    assert "openai.com" in base_url
+    assert "openai.com" in base_url and model == "gpt-6-luna"
 
 
 def test_detect_unknown_defaults_openrouter():
     base_url, _ = detect_provider("unknown-key-format")
     assert "openrouter" in base_url
+
+
+_LITE = "google/gemini-2.5-flash-lite"
+
+
+@pytest.mark.parametrize("url, cloud, own, asked", [
+    # Nothing set by hand: what this service has.
+    ("https://openrouter.ai/api/v1", _LITE, _LITE, _LITE),
+    ("https://api.openai.com/v1", _LITE, _LITE, "gpt-6-luna"),
+    ("https://api.anthropic.com/v1", _LITE, _LITE, "claude-haiku-5-5"),
+    # What setup wrote before, withdrawn since.
+    ("https://openrouter.ai/api/v1", "moonshotai/kimi-k2-0905", "", _LITE),
+    ("https://api.openai.com/v1", "gpt-4o-mini", _LITE, "gpt-6-luna"),
+    ("https://api.anthropic.com/v1", "claude-sonnet-4-20250514", _LITE, "claude-haiku-5-5"),
+    # The user's own choice stays.
+    ("https://openrouter.ai/api/v1", "a/b", _LITE, _LITE),
+    ("https://openrouter.ai/api/v1", "a/b", "c/d", "c/d"),
+    ("https://api.openai.com/v1", "gpt-6-sol", _LITE, "gpt-6-sol"),
+    ("https://api.openai.com/v1", "gpt-6-sol", "gpt-6.1-terra", "gpt-6.1-terra"),
+    # A service we don't know: an OpenRouter id only when there is nothing else.
+    ("https://api.example.com/v1", "big", _LITE, "big"),
+    ("http://localhost:11434/v1", "gemma3", _LITE, "gemma3"),
+    ("https://api.example.com/v1", "gpt-4o-mini", "", "gpt-4o-mini"),
+    ("https://api.example.com/v1", _LITE, _LITE, _LITE),
+    ("https://api.example.com/v1", "", "", ""),
+])
+def test_a_service_is_asked_for_a_model_it_has(url, cloud, own, asked):
+    """An OpenAI or Anthropic key from setup came with OpenRouter's name for the model."""
+    assert correction_model(_cfg(base_url=url, model=cloud), own) == asked
+
+
+@pytest.mark.parametrize("url, model, sent, not_sent", [
+    ("https://api.openai.com/v1", "gpt-6-luna",
+     {"max_completion_tokens": 99, "reasoning_effort": "none"}, {"max_tokens"}),
+    ("https://api.openai.com/v1", "gpt-6-sol",
+     {"max_completion_tokens": 99}, {"max_tokens", "reasoning_effort"}),
+    ("https://openrouter.ai/api/v1", _LITE,
+     {"max_tokens": 99}, {"max_completion_tokens", "reasoning_effort", "thinking"}),
+    ("https://api.anthropic.com/v1", "claude-haiku-5-5",
+     {"max_tokens": 99, "thinking": {"type": "disabled"}}, {"reasoning_effort"}),
+    ("https://api.anthropic.com/v1", "claude-opus-5-6", {"max_tokens": 99}, {"thinking"}),
+])
+def test_the_quick_models_are_told_not_to_think_first(url, model, sent, not_sent):
+    conn = _fake_conn({"choices": [{"message": {"content": "ok"}}],
+                       "content": [{"type": "text", "text": "ok"}]})
+    with patch("http.client.HTTPSConnection", return_value=conn), \
+         patch("voiceio.llm_api._cloud_call_allowed", return_value=True):
+        assert chat(_cfg(base_url=url, model=model), "sys", "hi", max_tokens=99) == "ok"
+    body = _request_kwargs(conn)[2]
+    assert sent.items() <= body.items() and not not_sent & set(body)
+
+
+@pytest.mark.parametrize("status, good", [(200, True), (429, True), (401, False), (403, False), (404, False)])
+def test_a_model_the_service_lacks_is_no_good_setup(status, good):
+    with patch("http.client.HTTPSConnection", return_value=_fake_conn({"choices": []}, status)):
+        assert check_api_key(_cfg()) is good
 
 
 # ── keep-alive connection pool ───────────────────────────────────────────

@@ -131,6 +131,8 @@ class SetupState:
             cloud_api_key=self.cloud_api_key,
             cloud_base_url=self.cloud_base_url,
             cloud_model=self.cloud_model,
+            # A key is only asked for after "Enable"; "Skip" leaves what there is.
+            postcorrect_enabled=True if self.cloud_api_key else None,
             tts_enabled=self.tts_enabled, tts_engine=self.tts_engine,
             tts_speed=self.tts_speed,
             retain_audio=self.retain_audio,
@@ -802,7 +804,9 @@ def _ask_whose_key() -> tuple[str, str, str]:
 
 def _choose_cloud(state: SetupState) -> None:
     print(f"\n  {BOLD}Autocorrect{RESET}")
-    print(f"  {DIM}The optional cloud pass (postcorrect) uses an LLM to fix misheard words at the end of each dictation.{RESET}\n")
+    print(f"  {DIM}The optional cloud pass (postcorrect) uses an LLM to fix misheard words at the end of each dictation.")
+    print("  It sends the service you choose the text of each dictation and, to get names right, the last three,")
+    print(f"  your word list and the title of the window you type in. Never the sound.{RESET}\n")
     ac_options = [
         ("Skip", "no cloud API key"),
         ("Enable", "paste an API key (OpenRouter, TrustedRouter, OpenAI, or Anthropic)"),
@@ -841,7 +845,8 @@ def _choose_cloud(state: SetupState) -> None:
         state.cloud_model = det_model
         _record_cloud_consent()
     else:
-        print(f"  {YELLOW}⚠{RESET}  Validation failed. You can set it later in config.toml.")
+        print(f"  {YELLOW}⚠{RESET}  Not saved: {provider_name} didn't accept the key or the model "
+              f"{det_model}, or can't be reached. You can set both later in config.toml.")
 
 
 def _step_advanced(state: SetupState) -> None:

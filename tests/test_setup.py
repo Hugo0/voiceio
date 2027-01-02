@@ -83,12 +83,13 @@ def test_wizard_sends_a_pasted_key_to_its_own_provider(cfg_paths, monkeypatch, c
     steps._choose_cloud(state)
     assert [(c.api_key, c.base_url) for c in checked] == [(key, url)]
     assert (state.cloud_api_key, state.cloud_base_url) == (key, url)
+    assert state.config_kwargs()["postcorrect_enabled"] is True
     assert f"Detected: {name}" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("choices,typed,sent_to", [
     ([1, 0], ["gsk_abc"], None),                                        # skip
-    ([1, 1], ["gsk_abc"], ("https://openrouter.ai/api/v1", "moonshotai/kimi-k2-0905")),
+    ([1, 1], ["gsk_abc"], ("https://openrouter.ai/api/v1", "google/gemini-2.5-flash-lite")),
     ([1, 2], ["gsk_abc", "https://api.example.com/v1/", "some-model"],
      ("https://api.example.com/v1", "some-model")),
     ([1, 2], ["gsk_abc", "http://api.example.com/v1", "https://[broken", "api.example.com", ""], None),
@@ -110,6 +111,7 @@ def test_wizard_asks_whose_key_it_is_before_sending_it(cfg_paths, monkeypatch, c
     assert [(c.base_url, c.model) for c in checked] == ([sent_to] if sent_to else [])
     assert (state.cloud_base_url, state.cloud_model) == (sent_to or ("", ""))
     assert state.cloud_api_key == ("gsk_abc" if sent_to else "")
+    assert state.config_kwargs()["postcorrect_enabled"] is (True if sent_to else None)
     assert len(consent) == (1 if sent_to else 0)
     assert next(typed, None) is None and next(choices, None) is None
 
@@ -126,6 +128,21 @@ def test_write_config_finds_the_endpoint_of_a_key_given_alone(cfg_paths, key, ur
         streaming=True, backend="evdev", cloud_api_key=key, quiet=True,
     )
     assert configfile._load_raw_config()["cloud"]["base_url"] == url
+
+
+@pytest.mark.parametrize("before,said,after", [
+    (None, None, None), (None, True, True), (True, None, True), (True, False, False),
+])
+def test_correction_is_switched_only_when_the_user_was_asked(cfg_paths, before, said, after):
+    """Setup saved the key and left the correction off."""
+    if before is not None:
+        cfg_paths.parent.mkdir(parents=True, exist_ok=True)
+        cfg_paths.write_text(f"[postcorrect]\nenabled = {str(before).lower()}\n")
+    configfile._write_config(
+        model="small", language="en", hotkey="ctrl+alt+v", method="auto",
+        streaming=True, backend="evdev", postcorrect_enabled=said, quiet=True,
+    )
+    assert configfile._load_raw_config().get("postcorrect", {}).get("enabled") is after
 
 
 def test_write_config_roundtrips_through_loader(cfg_paths):
@@ -1148,3 +1165,7 @@ def test_noninteractive_sends_a_key_to_its_own_provider(cfg_paths, monkeypatch, 
     answers = {"cloud_api_key": key} | ({"cloud_base_url": given} if given else {})
     assert noninteractive.run_setup_noninteractive(answers) == 0
     assert configfile._load_raw_config()["cloud"]["base_url"] == url
+    # It sends out what was dictated, so a key alone doesn't turn it on.
+    assert "postcorrect" not in configfile._load_raw_config()
+    assert noninteractive.run_setup_noninteractive(answers | {"postcorrect_enabled": True}) == 0
+    assert configfile._load_raw_config()["postcorrect"]["enabled"] is True

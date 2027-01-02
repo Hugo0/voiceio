@@ -297,13 +297,18 @@ class LLMConfig:
     prompt_file: str = ""    # path to custom prompt file (live-reloaded; overrides prompt/mode)
 
 
+# Bake-off on the real correction prompt: 0.44 s, with fixes identical to
+# kimi-k2's 2.0 s. An OpenRouter id: see llm_api.correction_model for the others.
+DEFAULT_CLOUD_MODEL = "google/gemini-2.5-flash-lite"
+
+
 @dataclass
 class CloudConfig:
     """The OpenAI-compatible endpoint for the opt-in cloud features (text only,
     never audio). Was `[autocorrect]` before 1.0; old files are migrated."""
     api_key: str = ""                      # API key, or set OPENROUTER_API_KEY env var
     base_url: str = "https://openrouter.ai/api/v1"  # Any OpenAI-compatible endpoint
-    model: str = "moonshotai/kimi-k2-0905"   # Model ID (OpenRouter format) — fast, cheap, non-thinking
+    model: str = DEFAULT_CLOUD_MODEL       # as the service at base_url calls it
     timeout_secs: float = 30.0
 
 
@@ -320,11 +325,8 @@ class PostCorrectConfig:
     """
     enabled: bool = False
     # Latency-critical (blocks the commit): default to a fast cheap model.
-    # Bake-off on the real correction prompt: gemini-2.5-flash-lite 0.44s
-    # with fixes identical to kimi-k2's 2.0s. OpenRouter model id — on a
-    # custom base_url set a model your endpoint serves (empty = use
-    # [cloud].model).
-    model: str = "google/gemini-2.5-flash-lite"
+    # Left as it is, a service that has no such model gets [cloud].model.
+    model: str = DEFAULT_CLOUD_MODEL
     # It blocks the commit: past this the original text is kept.
     timeout_secs: float = 3.0
     min_words: int = 4           # skip utterances shorter than this

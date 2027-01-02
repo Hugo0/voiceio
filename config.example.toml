@@ -164,7 +164,7 @@ max_age_days = 0
 
 [postcorrect]
 enabled = false               # LLM pass at the end of each dictation (cloud or local OpenAI-compatible API)
-model = "google/gemini-2.5-flash-lite"
+model = "google/gemini-2.5-flash-lite"   # an OpenRouter id; left as it is, a service without it gets [cloud] model
 timeout_secs = 3.0            # past this the original text is kept
 min_words = 4
 mode = "auto"                 # "auto" (clean if remove_disfluencies else fix) | "fix" | "clean" | "ramble"
@@ -181,7 +181,7 @@ prompt_file = ""              # path to prompt file, e.g. "~/.config/voiceio/pro
 # [postcorrect] completely locally with no API key.
 api_key = ""
 base_url = "https://openrouter.ai/api/v1"
-model = "moonshotai/kimi-k2-0905"
+model = "google/gemini-2.5-flash-lite"   # as this service calls it: "gpt-6-luna" at OpenAI, "claude-haiku-5-5" at Anthropic
 timeout_secs = 30.0
 
 [llm]

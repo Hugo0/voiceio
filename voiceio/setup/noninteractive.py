@@ -25,7 +25,7 @@ _ALLOWED_ANSWER_KEYS = {
     "model", "language", "hotkey", "backend", "streaming",
     "tts_enabled", "tts_engine", "tts_speed",
     "llm_enabled", "llm_model",
-    "cloud_api_key", "cloud_base_url", "cloud_model",
+    "cloud_api_key", "cloud_base_url", "cloud_model", "postcorrect_enabled",
     "sound_enabled", "notify_clipboard", "commands_enabled",
     "punctuation_cleanup", "number_conversion", "voice_input_prefix",
     "tray_enabled", "install_service", "download_model", "install_system_deps",
@@ -36,6 +36,7 @@ _YES_NO = {
     "streaming", "tts_enabled", "llm_enabled", "sound_enabled", "notify_clipboard",
     "commands_enabled", "punctuation_cleanup", "number_conversion", "tray_enabled",
     "install_service", "download_model", "install_system_deps", "retain_audio",
+    "postcorrect_enabled",
 }
 
 
@@ -289,6 +290,9 @@ def run_setup_noninteractive(answers: dict | None = None, *, install_deps: bool 
         llm_model=str(answers.get("llm_model", "")),
         cloud_api_key=cloud_key,
         cloud_base_url=cloud_url, cloud_model=cloud_model,
+        # It sends out what was dictated: a key alone doesn't turn it on.
+        postcorrect_enabled=(bool(answers["postcorrect_enabled"])
+                             if "postcorrect_enabled" in answers else None),
         # Keeping recordings is the user's call; an agent only sets it if told.
         retain_audio=bool(answers["retain_audio"]) if "retain_audio" in answers else None,
         tts_enabled=bool(answers.get("tts_enabled", True)),

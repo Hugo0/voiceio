@@ -19,6 +19,7 @@ from collections.abc import Iterable
 
 from voiceio import guard
 from voiceio.config import CloudConfig, Config
+from voiceio.llm_api import correction_model
 from voiceio.llm_prompts import (
     PROMPT_CLEAN,
     PROMPT_FIX,
@@ -64,6 +65,7 @@ class PostCorrector:
         )
         # API key / base_url come from [cloud].
         self._cloud = cfg.cloud
+        self.model = correction_model(cfg.cloud, cfg.postcorrect.model)
         self._available: bool | None = None
         # Wall-clock seconds of the most recent LLM call (latency metrics).
         self.last_secs: float | None = None
@@ -118,7 +120,7 @@ class PostCorrector:
         """[cloud] settings carrying the postcorrect model + timeout."""
         return dataclasses.replace(
             self._cloud,
-            model=self._pc.model or self._cloud.model,
+            model=self.model,
             timeout_secs=self._pc.timeout_secs,
         )
 
@@ -145,7 +147,7 @@ class PostCorrector:
             "after": after,
             "outcome": outcome,
             "secs": round(self.last_secs, 3) if self.last_secs is not None else None,
-            "model": self._pc.model or self._cloud.model,
+            "model": self.model,
             "mode": self._effective_mode,
             "context": self._effective_ctx,
         })
