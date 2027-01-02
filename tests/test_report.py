@@ -64,6 +64,19 @@ def test_scrub_keeps_versions_and_backend_names(identity):
     assert out == "voiceio 1.10.0.2 · ibus · python 3.12.3"
 
 
+@pytest.mark.parametrize("host", ["fedora", "fedora.zelda-home.lan"])
+def test_a_host_named_after_its_distro_does_not_hide_the_distro(identity, monkeypatch, host):
+    # A Fedora 45 report of 2027-01-02 said "system: <host> Linux 45".
+    monkeypatch.setattr(report.sys, "platform", "linux")
+    monkeypatch.setattr(report._py_platform, "freedesktop_os_release",
+                        lambda: {"NAME": "Fedora Linux", "ID": "fedora", "VERSION_ID": "45"})
+    monkeypatch.setattr(report.socket, "gethostname", lambda: host)
+    text = report.build_report(_health(), comment=f"{FAKE_USER} on {FAKE_HOST}, {host}", cfg=Config())
+    assert "system: Fedora Linux 45 ·" in text
+    assert "comment: <user> on <host>, " in text
+    _assert_private(text)
+
+
 def test_report_scrubs_check_messages_and_comment(identity):
     health = _health(
         hotkey_backends=[BackendStatus("evdev", False, f"{FAKE_HOME}/dev denied for {FAKE_USER}")],

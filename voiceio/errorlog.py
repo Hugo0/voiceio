@@ -32,6 +32,19 @@ _FRAME = re.compile(r'^\s+File "([^"]+)", line (\d+)')
 _EXC_LINE = re.compile(r"^([A-Za-z_][\w.]{0,120})(?::|$)")
 _NAME = re.compile(r"^[A-Za-z_][\w.]{0,120}$")
 _PKG = Path(__file__).resolve().parent
+# What the errors of the "voiceio" logger that come without a traceback start
+# with. Six modules share that name, so alone it says nothing.
+_PHRASES = (
+    "Another voiceio instance is already running",
+    "Audio stream recovery failed",
+    "IBus engine crashed",
+    "No working typer backend available",
+    "Resume: decoder worker failed",
+    "Shutdown: step",
+    "The previous voiceio instance is still stopping",
+    "Transcriber worker permanently failed",
+    "Typing the dictation failed",
+)
 
 
 def last_error(log_path: Path | None = None, crash_path: Path | None = None,
@@ -82,14 +95,14 @@ def _log_errors(lines: list[str]):
 def _categories() -> dict[str, tuple[str, ...]]:
     """Logger name -> the fixed phrases its ERROR messages start with."""
     from voiceio import audio_devices
-    return {"voiceio.audio_devices": audio_devices.REPORT_CATEGORIES}
+    return {"voiceio": _PHRASES, "voiceio.audio_devices": audio_devices.REPORT_CATEGORIES}
 
 
 def _category(logger: str, message: str) -> str:
-    """The declared phrase `message` starts with (followed by ':'), as our
-    own constant; '' when none matches."""
+    """The declared phrase `message` starts with, as our own constant; '' when
+    none matches."""
     for phrase in _categories().get(logger, ()):
-        if message.startswith(phrase + ":"):
+        if message.startswith(phrase) and not message[len(phrase):][:1].isalnum():
             return phrase
     return ""
 

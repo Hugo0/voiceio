@@ -46,9 +46,20 @@ _DEVICE_ID = re.compile(r"/dev/(?:input|disk|serial)/by-(?:id|path|uuid)/\S+")
 _LONG_HEX = re.compile(r"\b[0-9a-f]{12,}\b", re.I)
 
 
+def _distro_words() -> set[str]:
+    """This distro's own names. Fedora calls every new machine "fedora": as a
+    host name that says nothing about its owner, and hiding it hid the distro."""
+    try:
+        rel = _py_platform.freedesktop_os_release()
+    except OSError:
+        return set()
+    return {w.lower() for w in (rel.get("ID", ""), *rel.get("NAME", "").split())}
+
+
 def _identities() -> list[tuple[str, str]]:
     """(string, placeholder) for the user and machine names, longest first."""
     out: dict[str, str] = {}
+    public = _distro_words()
     for get, tag in ((socket.gethostname, "<host>"), (_py_platform.node, "<host>"),
                      (getpass.getuser, "<user>"),
                      (lambda: os.environ.get("USER", ""), "<user>"),
@@ -58,7 +69,7 @@ def _identities() -> list[tuple[str, str]]:
         except Exception:  # noqa: BLE001
             continue
         for s in (v, v.split(".")[0]) if v else ():
-            if len(s) >= 2:
+            if len(s) >= 2 and s.lower() not in public:
                 out[s] = tag
     return sorted(out.items(), key=lambda kv: len(kv[0]), reverse=True)
 

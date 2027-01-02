@@ -1,8 +1,10 @@
 """The last error in a report, and the service's repeated-error nudge."""
 from __future__ import annotations
 
+import ast
 import datetime as dt
 import logging
+from pathlib import Path
 
 from voiceio import errorlog
 
@@ -46,7 +48,6 @@ def test_last_error_names_only_type_frame_and_age(tmp_path):
 
 def test_an_error_voiceio_went_on_after_is_marked(tmp_path):
     """A report said "failed: none" above an error that was over by then."""
-    from pathlib import Path
     later = "2026-11-05 13:10:00,000 voiceio INFO Stopped recording (4.2s)\n"
     got = errorlog.last_error(_log(tmp_path, SERVICE_LOG + later), tmp_path / "none", now=NOW)
     assert got == "DecodeError at voiceio/streaming.py:488 (2 h ago, recorded since)"
@@ -76,6 +77,32 @@ def test_an_error_without_traceback_names_its_logger(tmp_path):
     log = f"2026-11-05 14:30:00,000 voiceio.recorder ERROR mic gone: {SECRET}\n"
     got = errorlog.last_error(_log(tmp_path, log), tmp_path / "none", now=NOW)
     assert got == "logged by voiceio.recorder (30 min ago)"
+
+
+def test_an_error_of_the_shared_logger_says_which_one(tmp_path):
+    log = f"2026-11-05 14:30:00,000 voiceio ERROR IBus engine crashed (rc=1): {SECRET}\n"
+    got = errorlog.last_error(_log(tmp_path, log), tmp_path / "none", now=NOW)
+    assert got == "logged by voiceio: IBus engine crashed (30 min ago)"
+    log = f"2026-11-05 14:30:00,000 voiceio ERROR {SECRET}\n"
+    assert errorlog.last_error(_log(tmp_path, log), tmp_path / "none", now=NOW) == "logged by voiceio (30 min ago)"
+
+
+def test_every_error_of_the_shared_logger_has_a_phrase():
+    found = set()
+    for path in Path(errorlog.__file__).parent.rglob("*.py"):
+        source = path.read_text(encoding="utf-8")
+        if 'getLogger("voiceio")' not in source:
+            continue
+        for node in ast.walk(ast.parse(source)):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr in ("error", "critical")
+                    and getattr(node.func.value, "id", "") == "log"
+                    and not any(k.arg == "exc_info" for k in node.keywords)):
+                message = node.args[0].value
+                phrase = errorlog._category("voiceio", message)
+                assert phrase, f"{path.name}:{node.lineno}: add {message!r} to errorlog._PHRASES"
+                found.add(phrase)
+    assert found == set(errorlog._PHRASES)   # none left over either
 
 
 def test_errors_older_than_a_week_are_left_out(tmp_path):
